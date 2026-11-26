@@ -18,7 +18,8 @@ def make_cfg(tmp, **auth_extra):
     auth.set_htpasswd_user(htp, "alice", PW, rounds=4)
     return config.parse({
         "demo": True, "database": os.path.join(tmp, "t.db"),
-        "web": {"secure_cookies": False},
+        "web": {"secure_cookies": False, "allowed_clients": ["192.0.2.0/24"],
+                "trusted_proxies": ["198.51.100.1"]},
         "auth": {"htpasswd": htp, **auth_extra},
         "sites": [{"name": "Site A", "switches": [
             {"name": "SW 1", "host": "192.0.2.1", "model": "M4250-10G2F-PoE+"},
@@ -30,8 +31,8 @@ class WebTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.cfg, self.htp = make_cfg(self.tmp.name)
-        self.client = TestClient(create_app(self.cfg, poll_fn=demo.poll_switch),
-                                 base_url="http://testserver")
+        self.app = create_app(self.cfg, poll_fn=demo.poll_switch)
+        self.client = TestClient(self.app, base_url="http://testserver", client=("192.0.2.50", 50000))
         self.client.__enter__()
 
     def tearDown(self):
@@ -95,6 +96,29 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.login(user="bad user").status_code, 401)
         r = self.client.post("/api/login", json={"username": "a", "password": "b", "x": 1})
         self.assertEqual(r.status_code, 422)
+
+
+    def test_allowlist(self):
+        def get(peer, xff=None):
+            c = TestClient(self.app, client=(peer, 1234))
+            return c.get("/", headers={"X-Forwarded-For": xff} if xff else {}).status_code
+        self.assertEqual(get("192.0.2.77"), 200)                     # allowed network
+        self.assertEqual(get("203.0.113.9"), 403)                    # not allowed
+        self.assertEqual(get("203.0.113.9", "192.0.2.5"), 403)       # untrusted peer: XFF ignored
+        self.assertEqual(get("198.51.100.1", "192.0.2.5"), 200)      # trusted proxy, allowed client
+        self.assertEqual(get("198.51.100.1", "203.0.113.9"), 403)    # trusted proxy, foreign client
+        self.assertEqual(get("198.51.100.1", "192.0.2.5, 203.0.113.9"), 403)  # spoofed left entry
+        self.assertEqual(get("198.51.100.1"), 403)                   # proxy itself not allowed
+        self.assertEqual(get("198.51.100.1", "garbage"), 403)
+
+    def test_rate_limit_uses_forwarded_ip(self):
+        proxy = TestClient(self.app, client=("198.51.100.1", 1234))
+        for _ in range(5):
+            proxy.post("/api/login", json={"username": "x", "password": "wrong"},
+                       headers={"X-Forwarded-For": "192.0.2.66"})
+        other = proxy.post("/api/login", json={"username": "alice", "password": PW},
+                           headers={"X-Forwarded-For": "192.0.2.67"})
+        self.assertEqual(other.status_code, 200)   # other user behind same proxy not blocked
 
 
 class HtpasswdTest(unittest.TestCase):

@@ -8,11 +8,23 @@ max_parallel_polls: 8            # switches polled at the same time
 database: /var/lib/switch-overview/data.db
 demo: false                      # true = generated data, no SNMP
 
-# SNMP v2c, read-only. Defaults for every switch; override per switch under "snmp:".
+# SNMP, read-only. snmp_defaults apply to every switch; a switch's own "snmp:"
+# overrides single values. Nothing set at all -> SNMP v2c with community "public".
 snmp_defaults:
-  community: "change-me"
+  version: 2c                    # 2c | 3
+  community: "change-me"         # v2c only
   timeout: 2                     # seconds
   retries: 1
+  # SNMPv3 - security level follows from what is set:
+  #   no auth_protocol         -> noAuthNoPriv
+  #   auth_protocol only       -> authNoPriv
+  #   auth_ + priv_protocol    -> authPriv (encrypted, recommended)
+  # version: 3
+  # user: "monitor"
+  # auth_protocol: SHA256        # none | MD5 | SHA | SHA224 | SHA256 | SHA384 | SHA512
+  # auth_key: "min-8-chars"
+  # priv_protocol: AES           # none | DES | AES | AES192 | AES256 | AES192C | AES256C
+  # priv_key: "min-8-chars"      #   (C = Cisco-style key extension; MD5/DES are weak)
 
 # Web server. Two ways to get HTTPS:
 #  A) behind a reverse proxy (e.g. Caddy): listen 127.0.0.1, tls mode off (port 8080)
@@ -22,6 +34,13 @@ web:
   listen: 127.0.0.1
   # port: 8080                    # default 8080 without TLS, 8443 with TLS
   secure_cookies: true            # B: always on; A: keep true behind HTTPS
+  # Who may use the web interface (IPs or networks). EMPTY = NOBODY (default).
+  allowed_clients: []
+  #   - 192.0.2.0/24              # e.g. the AV/office network
+  # Reverse proxies (same or other host) whose X-Forwarded-For is trusted.
+  # Clients behind a proxy are checked by their real IP; the proxy itself
+  # does not need to be in allowed_clients.
+  trusted_proxies: [127.0.0.1, "::1"]
   tls:
     mode: "off"                   # off | self-signed | files
     # self-signed: created at first start in <database dir>/tls, renewed automatically
@@ -76,3 +95,12 @@ sites:
         host: 198.51.100.21
         snmp:
           community: "other-community"
+      - name: "Floor 3"
+        host: 198.51.100.22
+        snmp:                          # this switch uses SNMPv3 with encryption
+          version: 3
+          user: "monitor"
+          auth_protocol: SHA
+          auth_key: "change-me-auth"
+          priv_protocol: AES
+          priv_key: "change-me-priv"

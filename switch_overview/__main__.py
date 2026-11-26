@@ -44,7 +44,9 @@ def _validate_web(cfg: config.AppCfg):
 def cmd_check_config(cfg: config.AppCfg, _args) -> int:
     auth_cfg, web = _validate_web(cfg)
     print(f"web: {'https' if web.https else 'http'}://{web.listen}:{web.effective_port} "
-          f"(tls={web.tls.mode}), secure cookies={web.secure}; "
+          f"(tls={web.tls.mode}), secure cookies={web.secure}\n"
+          f"     allowed clients: {', '.join(web.allowed_clients) or 'NOBODY (list is empty)'}; "
+          f"trusted proxies: {', '.join(web.trusted_proxies) or '-'}\n     "
           f"login: htpasswd={auth_cfg.htpasswd or '-'}, ldap={'on' if auth_cfg.ldap else 'off'}")
     n = len(cfg.all_switches())
     print(f"OK: {len(cfg.sites)} site(s), {n} switch(es), "
@@ -52,7 +54,7 @@ def cmd_check_config(cfg: config.AppCfg, _args) -> int:
     for site in cfg.sites:
         print(f"  {site.id}: {site.name} ({len(site.switches)} switches)")
         for sw in site.switches:
-            print(f"    {sw.id}: {sw.name} [{sw.host}]")
+            print(f"    {sw.id}: {sw.name} [{sw.host}] SNMP {sw.snmp.level}")
     return 0
 
 
@@ -126,10 +128,14 @@ def cmd_serve(cfg: config.AppCfg, args) -> int:
     if not web.https and not local:
         log.warning("plain HTTP on %s: passwords travel unencrypted unless a reverse proxy "
                     "is the only client. Consider web.tls.mode.", web.listen)
+    if not web.allowed_clients:
+        log.warning("web.allowed_clients is empty: NOBODY can use the web interface. "
+                    "Add client IPs/networks to the config.")
     cert, key = tls_files(cfg, web)
     log.warning("listening on %s://%s:%d", "https" if cert else "http", web.listen, web.effective_port)
     uvicorn.run(create_app(cfg), host=web.listen, port=web.effective_port, log_level=args.log_level,
-                proxy_headers=True, forwarded_allow_ips="127.0.0.1,::1", server_header=False,
+                proxy_headers=False,  # X-Forwarded-For is handled in web.py (trusted_proxies)
+                server_header=False,
                 ssl_certfile=cert, ssl_keyfile=key, ssl_version=ssl.PROTOCOL_TLS_SERVER,
                 ssl_ciphers="ECDHE+AESGCM:ECDHE+CHACHA20")
     return 0

@@ -28,12 +28,37 @@ class ConfigError(ValueError):
     pass
 
 
+AUTH_PROTOCOLS = ("none", "MD5", "SHA", "SHA224", "SHA256", "SHA384", "SHA512")
+# AES192/AES256: key extension after Blumenthal (net-snmp style);
+# AES192C/AES256C: after Reeder (Cisco style). Which one a switch uses: see its docs.
+PRIV_PROTOCOLS = ("none", "DES", "AES", "AES192", "AES256", "AES192C", "AES256C")
+WEAK = {"MD5", "DES"}
+
+
 @dataclass(frozen=True)
 class SnmpCreds:
-    community: str = field(default="public", repr=False)  # secret: never in repr/logs
+    version: str = "2c"                                    # "2c" or "3"
+    community: str = field(default="public", repr=False)  # v2c; secret: never in repr/logs
+    # SNMPv3 (USM). Security level follows from what is set:
+    # auth none -> noAuthNoPriv, auth only -> authNoPriv, auth + priv -> authPriv
+    user: str | None = None
+    auth_protocol: str = "none"
+    auth_key: str | None = field(default=None, repr=False)
+    priv_protocol: str = "none"
+    priv_key: str | None = field(default=None, repr=False)
     port: int = 161
     timeout: float = 2.0
     retries: int = 1
+
+    @property
+    def level(self) -> str:
+        if self.version != "3":
+            return f"v{self.version}"
+        if self.auth_protocol == "none":
+            return "v3 noAuthNoPriv"
+        if self.priv_protocol == "none":
+            return f"v3 authNoPriv ({self.auth_protocol})"
+        return f"v3 authPriv ({self.auth_protocol}/{self.priv_protocol})"
 
 
 @dataclass(frozen=True)
@@ -122,21 +147,60 @@ def _number(raw: dict, key: str, default: float, lo: float, hi: float) -> float:
     return v
 
 
-def _creds(base: dict, override: dict | None) -> SnmpCreds:
+def _choice(value: Any, allowed: tuple[str, ...], what: str) -> str:
+    v = "none" if value in (None, False, "") else str(value)
+    for a in allowed:
+        if v.upper() == a.upper():
+            return a
+    raise ConfigError(f"snmp {what} must be one of: {', '.join(allowed)}")
+
+
+def _creds(base: dict, override: dict | None, where: str = "snmp_defaults") -> SnmpCreds:
+    """Per-switch settings override snmp_defaults; nothing set -> SNMP v2c."""
     merged = {**base, **(override or {})}
     unknown = set(merged) - set(SnmpCreds.__dataclass_fields__)
     if unknown:
-        raise ConfigError(f"unknown snmp option(s): {', '.join(sorted(unknown))} "
-                          "(only SNMP v2c read-only is supported)")
+        raise ConfigError(f"{where}: unknown snmp option(s): {', '.join(sorted(unknown))}")
+    version = str(merged.get("version", "2c")).lower().lstrip("v")
+    version = {"2": "2c"}.get(version, version)
+    if version not in ("2c", "3"):
+        raise ConfigError(f"{where}: snmp version must be 2c or 3")
     try:
-        c = SnmpCreds(community=merged.get("community", "public"), port=int(merged.get("port", 161)),
-                      timeout=float(merged.get("timeout", 2.0)), retries=int(merged.get("retries", 1)))
+        c = SnmpCreds(
+            version=version, community=merged.get("community", "public"),
+            user=merged.get("user"),
+            auth_protocol=_choice(merged.get("auth_protocol"), AUTH_PROTOCOLS, "auth_protocol"),
+            auth_key=merged.get("auth_key"),
+            priv_protocol=_choice(merged.get("priv_protocol"), PRIV_PROTOCOLS, "priv_protocol"),
+            priv_key=merged.get("priv_key"),
+            port=int(merged.get("port", 161)), timeout=float(merged.get("timeout", 2.0)),
+            retries=int(merged.get("retries", 1)))
     except (TypeError, ValueError):
-        raise ConfigError("snmp port/timeout/retries must be numbers") from None
-    if not isinstance(c.community, str) or not c.community:
-        raise ConfigError("snmp community must be a non-empty string")
+        raise ConfigError(f"{where}: snmp port/timeout/retries must be numbers") from None
     if not 0 < c.port < 65536 or not 0.2 <= c.timeout <= 30 or not 0 <= c.retries <= 5:
-        raise ConfigError("snmp port/timeout/retries out of range")
+        raise ConfigError(f"{where}: snmp port/timeout/retries out of range")
+    if c.version == "2c":
+        if not isinstance(c.community, str) or not c.community:
+            raise ConfigError(f"{where}: snmp community must be a non-empty string")
+        return c
+    # --- v3 checks ---
+    if not c.user or not isinstance(c.user, str):
+        raise ConfigError(f"{where}: snmp v3 needs 'user'")
+    if c.auth_protocol == "none" and c.auth_key:
+        raise ConfigError(f"{where}: auth_key given but auth_protocol is none")
+    if c.auth_protocol != "none" and (not isinstance(c.auth_key, str) or len(c.auth_key) < 8):
+        raise ConfigError(f"{where}: auth_key must be at least 8 characters")
+    if c.priv_protocol != "none":
+        if c.auth_protocol == "none":
+            raise ConfigError(f"{where}: encryption (priv) needs authentication (auth) too")
+        if not isinstance(c.priv_key, str) or len(c.priv_key) < 8:
+            raise ConfigError(f"{where}: priv_key must be at least 8 characters")
+    elif c.priv_key:
+        raise ConfigError(f"{where}: priv_key given but priv_protocol is none")
+    weak = {c.auth_protocol, c.priv_protocol} & WEAK
+    if weak:
+        log.warning("%s: weak SNMPv3 algorithm(s) %s; use SHA256/AES if the switch supports it",
+                    where, "/".join(sorted(weak)))
     return c
 
 
@@ -146,7 +210,7 @@ def _warn_permissions(path: str) -> None:
     except OSError:
         return
     if mode & stat.S_IROTH:
-        log.warning("config file %s is world-readable; it contains SNMP communities. "
+        log.warning("config file %s is world-readable; it contains SNMP credentials. "
                     "Use chmod 640.", path)
 
 
@@ -185,7 +249,8 @@ def parse(raw: dict[str, Any]) -> AppCfg:
         cfg.vlan_colors[vid] = str(color).lower()
 
     snmp_defaults = dict(raw.get("snmp_defaults") or {})
-    _creds(snmp_defaults, None)  # validate defaults even if no switch uses them
+    if snmp_defaults:
+        _creds(snmp_defaults, None)  # validate defaults even if no switch uses them
     site_ids: set[str] = set()
     for s in raw.get("sites") or []:
         if not isinstance(s, dict) or not s.get("name"):
@@ -206,7 +271,7 @@ def parse(raw: dict[str, Any]) -> AppCfg:
                 raise ConfigError(f"duplicate switch id '{swid}' (set an explicit 'id')")
             switch = SwitchCfg(
                 id=swid, name=str(sw.get("name") or host), host=host, site_id=sid,
-                snmp=_creds(snmp_defaults, sw.get("snmp")),
+                snmp=_creds(snmp_defaults, sw.get("snmp"), f"switch '{swid}'"),
                 model=sw.get("model"), fiber_ports=parse_ports(sw.get("fiber_ports")),
             )
             cfg._by_id[swid] = switch

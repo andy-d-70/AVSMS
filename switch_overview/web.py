@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from . import auth as authmod
-from . import config, demo, snmp
+from . import config, demo, netaccess, snmp
 from .poller import Poller
 from .store import Store
 
@@ -54,8 +54,18 @@ class WebCfg(BaseModel):
     port: int | None = Field(None, ge=1024, le=65535)  # default 8443 with TLS, else 8080
     secure_cookies: bool = True          # forced on with TLS; false only for plain-http tests
     tls: TlsCfg = TlsCfg()
+    # Reverse proxies whose X-Forwarded-For is trusted (IPs or networks).
+    trusted_proxies: list[str] = ["127.0.0.1", "::1"]
+    # Who may use the web interface (IPs or networks). Empty = nobody.
+    allowed_clients: list[str] = []
 
     model_config = {"extra": "forbid"}
+
+    @field_validator("trusted_proxies", "allowed_clients")
+    @classmethod
+    def _networks(cls, v, info):
+        netaccess.parse_networks(v, info.field_name)
+        return v
 
     @property
     def https(self) -> bool:
@@ -99,8 +109,23 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
     app = FastAPI(title="Switch Overview", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
 
+    refused_log = netaccess.LogThrottle()
+    trusted = netaccess.parse_networks(web.trusted_proxies, "trusted_proxies")
+    allowlist = netaccess.parse_networks(web.allowed_clients, "allowed_clients")
+
     @app.middleware("http")
     async def headers(request: Request, call_next):
+        xff = ",".join(request.headers.getlist("x-forwarded-for")) or None
+        ip = netaccess.client_ip(request.client.host if request.client else None, xff, trusted)
+        request.state.client_ip = str(ip) if ip else "unknown"
+        if not netaccess.allowed(ip, allowlist):
+            if refused_log.should_log(request.state.client_ip):   # no log flooding by scanners
+                log.warning("refused %s %s from %s (not in web.allowed_clients; "
+                            "further refusals from this address logged every 10 min)",
+                            request.method, request.url.path[:100], request.state.client_ip)
+            response = Response("access denied\n", status_code=403, media_type="text/plain")
+            response.headers.update(SECURITY_HEADERS)
+            return response
         response = await call_next(request)
         response.headers.update(SECURITY_HEADERS)
         if request.url.path.startswith("/api/"):
@@ -110,8 +135,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
         return response
 
     def client_ip(request: Request) -> str:
-        # uvicorn resolves X-Forwarded-For only from trusted proxies (127.0.0.1)
-        return request.client.host if request.client else "unknown"
+        return request.state.client_ip      # set by the middleware (proxy-aware)
 
     async def require_user(request: Request) -> dict[str, Any]:
         s = await state["auth"].session(request.cookies.get(cookie))

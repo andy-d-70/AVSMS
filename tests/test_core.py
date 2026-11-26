@@ -38,11 +38,52 @@ class ConfigTest(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(config.ConfigError):
                 config.parse(raw)
 
+    def test_snmp_versions(self):
+        v3 = {"version": 3, "user": "mon", "auth_protocol": "sha256", "auth_key": "authkey123",
+              "priv_protocol": "aes", "priv_key": "privkey123"}
+        cfg = config.parse({"snmp_defaults": {"community": "c1"}, "sites": [{"name": "S", "switches": [
+            {"name": "a", "host": "192.0.2.1"},                                   # default v2c
+            {"name": "b", "host": "192.0.2.2", "snmp": v3},                       # authPriv
+            {"name": "c", "host": "192.0.2.3", "snmp": {"version": "3", "user": "ro"}},  # noAuthNoPriv
+            {"name": "d", "host": "192.0.2.4", "snmp": {**v3, "priv_protocol": "none", "priv_key": None}}]}]})
+        lv = {s.id: s.snmp.level for s in cfg.all_switches()}
+        self.assertEqual(lv, {"a": "v2c", "b": "v3 authPriv (SHA256/AES)", "c": "v3 noAuthNoPriv",
+                              "d": "v3 authNoPriv (SHA256)"})
+        self.assertEqual(cfg.switch("a").snmp.community, "c1")
+        self.assertEqual(config.parse({"sites": []}).sites, [])         # nothing set: fine
+        self.assertNotIn("authkey123", repr(cfg.switch("b")))
+        bad = [
+            {"version": 3},                                                     # no user
+            {"version": 3, "user": "u", "auth_protocol": "SHA"},                # no auth key
+            {"version": 3, "user": "u", "auth_protocol": "SHA", "auth_key": "short"},
+            {"version": 3, "user": "u", "priv_protocol": "AES", "priv_key": "privkey123"},  # priv w/o auth
+            {"version": 3, "user": "u", "auth_protocol": "SHA", "auth_key": "authkey123", "priv_protocol": "AES"},
+            {"version": 3, "user": "u", "auth_protocol": "ROT13", "auth_key": "authkey123"},
+            {"version": 1, "community": "x"},
+            {"version": 3, "user": "u", "auth_key": "authkey123"},              # key without protocol
+        ]
+        for snmp in bad:
+            with self.subTest(snmp=snmp), self.assertRaises(config.ConfigError):
+                config.parse({"sites": [{"name": "S", "switches": [{"host": "192.0.2.9", "snmp": snmp}]}]})
+
+    def test_snmp_engines_per_credentials(self):
+        cfg = config.parse({"sites": [{"name": "S", "switches": [
+            {"name": "a", "host": "192.0.2.1", "snmp": {"version": 3, "user": "u", "auth_protocol": "SHA", "auth_key": "key-one-11"}},
+            {"name": "b", "host": "192.0.2.2", "snmp": {"version": 3, "user": "u", "auth_protocol": "SHA", "auth_key": "key-two-22"}},
+            {"name": "c", "host": "192.0.2.3"}, {"name": "d", "host": "192.0.2.4"}]}]})
+        keys = [snmp._auth_data(s.snmp)[0] for s in cfg.all_switches()]
+        self.assertNotEqual(keys[0], keys[1])      # same user, other key -> own engine
+        self.assertEqual(keys[2], keys[3])         # v2c shares one engine
+
     def test_parse_ports(self):
         self.assertEqual(config.parse_ports("1-3, 7"), (1, 2, 3, 7))
 
 
 class SnmpParseTest(unittest.TestCase):
+    def test_explain(self):
+        self.assertIn("wrong auth_key", snmp.explain(ConnectionError("Wrong SNMP PDU digest")))
+        self.assertEqual(snmp.explain(ConnectionError("other")), "other")
+
     def test_portlist(self):
         self.assertEqual(snmp.portlist(b"\x80\x01"), [1, 16])
         self.assertEqual(snmp.portlist(b"\xc0"), [1, 2])

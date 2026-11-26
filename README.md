@@ -4,7 +4,7 @@ Read-only web overview of NETGEAR AV line switches (M4250, M4350):
 which port is patched to which VLAN (untagged and tagged), grouped into sites.
 
 - Configuration in one YAML text file; nothing is configured in the UI
-- SNMP v2c, read-only, standard MIBs only (IF-MIB, Q-BRIDGE-MIB, LLDP-MIB)
+- SNMP v2c or v3 (per switch, with or without auth/encryption), read-only, standard MIBs only
 - Data stored in SQLite, polled every 15 minutes and refreshed when a switch is opened
 - No Docker, never runs as root
 

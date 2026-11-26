@@ -1,4 +1,4 @@
-"""Read-only SNMP v2c polling of NETGEAR M4250 / M4350 switches.
+"""Read-only SNMP (v2c or v3) polling of NETGEAR M4250 / M4350 switches.
 
 Only standard MIBs are used. There is no SET code in this project on purpose.
 Points that still need verification on real hardware are marked UNVERIFIED.
@@ -11,9 +11,12 @@ import re
 import time
 from typing import Any
 
+import hashlib
+
+from pysnmp.hlapi.v3arch import asyncio as hl
 from pysnmp.hlapi.v3arch.asyncio import (
     CommunityData, ContextData, ObjectIdentity, ObjectType, SnmpEngine,
-    UdpTransportTarget, bulk_walk_cmd, get_cmd,
+    UdpTransportTarget, UsmUserData, bulk_walk_cmd, get_cmd,
 )
 
 from .config import SwitchCfg
@@ -68,14 +71,37 @@ POE_STATES = {1: "disabled", 2: "searching", 3: "delivering", 4: "fault",
 WALKS_PER_SWITCH = 4   # parallel table walks per switch, keeps switch CPU load low
 _NAME_RE = re.compile(r"^(?:(\d+)/)?(\d+)/(\d+)$")
 
-_engine: SnmpEngine | None = None
+_AUTH = {"none": hl.usmNoAuthProtocol, "MD5": hl.usmHMACMD5AuthProtocol,
+         "SHA": hl.usmHMACSHAAuthProtocol, "SHA224": hl.usmHMAC128SHA224AuthProtocol,
+         "SHA256": hl.usmHMAC192SHA256AuthProtocol, "SHA384": hl.usmHMAC256SHA384AuthProtocol,
+         "SHA512": hl.usmHMAC384SHA512AuthProtocol}
+_PRIV = {"none": hl.usmNoPrivProtocol, "DES": hl.usmDESPrivProtocol, "AES": hl.usmAesCfb128Protocol,
+         "AES192": hl.usmAesBlumenthalCfb192Protocol, "AES256": hl.usmAesBlumenthalCfb256Protocol,
+         "AES192C": hl.usmAesCfb192Protocol, "AES256C": hl.usmAesCfb256Protocol}
+
+# One SNMP engine per distinct v3 credential set (pysnmp keeps USM users per engine,
+# so the same user name with different keys on two switches must not share one).
+_engines: dict[str, SnmpEngine] = {}
 
 
-def engine() -> SnmpEngine:
-    global _engine
-    if _engine is None:
-        _engine = SnmpEngine()
-    return _engine
+def engine(key: str = "v2c") -> SnmpEngine:
+    eng = _engines.get(key)
+    if eng is None:
+        eng = _engines[key] = SnmpEngine()
+    return eng
+
+
+def _auth_data(c) -> tuple[str, Any]:
+    """-> (engine key, pysnmp auth object)"""
+    if c.version == "2c":
+        return "v2c", CommunityData(c.community, mpModel=1)
+    key = hashlib.sha256("\0".join(str(x) for x in (
+        c.user, c.auth_protocol, c.auth_key, c.priv_protocol, c.priv_key)).encode()).hexdigest()
+    return key, UsmUserData(
+        c.user,
+        authKey=c.auth_key if c.auth_protocol != "none" else None,
+        privKey=c.priv_key if c.priv_protocol != "none" else None,
+        authProtocol=_AUTH[c.auth_protocol], privProtocol=_PRIV[c.priv_protocol])
 
 
 def _val(v: Any) -> Any:
@@ -114,7 +140,7 @@ def portlist(bitmap: bytes) -> list[int]:
 class Session:
     def __init__(self, sw: SwitchCfg):
         self.sw = sw
-        self.auth = CommunityData(sw.snmp.community, mpModel=1)  # v2c
+        self.engine_key, self.auth = _auth_data(sw.snmp)
         self.target = None
         self.sem = asyncio.Semaphore(WALKS_PER_SWITCH)
 
@@ -125,7 +151,7 @@ class Session:
 
     async def get(self, oids: list[str]) -> dict[str, Any]:
         err, status, _idx, binds = await get_cmd(
-            engine(), self.auth, self.target, ContextData(),
+            engine(self.engine_key), self.auth, self.target, ContextData(),
             *[ObjectType(ObjectIdentity(o)) for o in oids])
         if err:
             raise ConnectionError(str(err))
@@ -139,7 +165,7 @@ class Session:
         prefix = base + "."
         async with self.sem:
             async for err, status, _idx, binds in bulk_walk_cmd(
-                    engine(), self.auth, self.target, ContextData(), 0, 25,
+                    engine(self.engine_key), self.auth, self.target, ContextData(), 0, 25,
                     ObjectType(ObjectIdentity(base)), lexicographicMode=False):
                 if err:
                     raise ConnectionError(str(err))
@@ -165,7 +191,32 @@ def _last(d: dict[str, Any]) -> dict[int, Any]:
     return {int(k.rsplit(".", 1)[-1]): v for k, v in d.items()}
 
 
+_HINTS = (("digest", "authentication failed - wrong auth_key or auth_protocol?"),
+          ("unknown user", "unknown SNMPv3 user on the switch"),
+          ("unknownusername", "unknown SNMPv3 user on the switch"),
+          ("decrypt", "decryption failed - wrong priv_key or priv_protocol?"),
+          ("unsupported security level", "security level not allowed for this user on the switch"),
+          ("no snmp response", "no answer - host down, firewall, wrong port, or wrong community/user"))
+
+
+def explain(exc: BaseException) -> str:
+    """Adds a short hint to pysnmp's error texts (never includes credentials)."""
+    msg = str(exc) or exc.__class__.__name__
+    low = msg.lower()
+    for needle, hint in _HINTS:
+        if needle in low:
+            return f"{msg} ({hint})"
+    return msg
+
+
 async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
+    try:
+        return await _poll_switch(sw)
+    except (ConnectionError, OSError) as exc:
+        raise ConnectionError(explain(exc)) from None
+
+
+async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     t0 = time.monotonic()
     s = Session(sw)
     await s.open()
