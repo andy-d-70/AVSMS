@@ -8,6 +8,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Data stored in SQLite, polled every 15 minutes and refreshed when a switch is opened
 - No Docker, never runs as root
 
+- HTTPS via reverse proxy or built in (self-signed or own certificate)
 - Login required (local htpasswd users with bcrypt, optional LDAP / Active Directory)
 
 > Status: early development. Backend, login and a basic web UI work;
@@ -55,15 +56,11 @@ A login is always required. Users come from
 Sessions are stored server-side (only a hash of the token). After 5 failed logins
 per client IP or username, logins are blocked for 5 minutes.
 
-## Running behind Caddy
+## HTTPS
 
-The app listens on `127.0.0.1:8080` and expects a reverse proxy for HTTPS:
-
-```
-switches.example.org {
-    reverse_proxy 127.0.0.1:8080
-}
-```
+Either behind a reverse proxy such as Caddy (app on `127.0.0.1:8080`), or built in
+on port 8443 with a self-signed certificate (created and renewed automatically) or
+your own certificate files. TLS 1.2+ only. See [INSTALL.md](INSTALL.md).
 
 Server installation: see [INSTALL.md](INSTALL.md).
 

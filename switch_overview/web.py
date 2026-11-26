@@ -8,12 +8,12 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import auth as authmod
 from . import config, demo, snmp
@@ -34,12 +34,40 @@ SECURITY_HEADERS = {
 }
 
 
-class WebCfg(BaseModel):
-    listen: str = "127.0.0.1"
-    port: int = Field(8080, ge=1024, le=65535)
-    secure_cookies: bool = True      # false only for local testing without HTTPS
+class TlsCfg(BaseModel):
+    mode: Literal["off", "self-signed", "files"] = "off"
+    cert_file: str | None = None         # mode files: own certificate (full chain, PEM)
+    key_file: str | None = None
+    hostnames: list[str] | None = None   # mode self-signed: names/IPs in the certificate
+    dir: str | None = None               # mode self-signed: default <database dir>/tls
 
     model_config = {"extra": "forbid"}
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _yaml_off(cls, v):
+        return "off" if v is False else v    # YAML reads unquoted `off` as false
+
+
+class WebCfg(BaseModel):
+    listen: str = "127.0.0.1"
+    port: int | None = Field(None, ge=1024, le=65535)  # default 8443 with TLS, else 8080
+    secure_cookies: bool = True          # forced on with TLS; false only for plain-http tests
+    tls: TlsCfg = TlsCfg()
+
+    model_config = {"extra": "forbid"}
+
+    @property
+    def https(self) -> bool:
+        return self.tls.mode != "off"
+
+    @property
+    def effective_port(self) -> int:
+        return self.port or (8443 if self.https else 8080)
+
+    @property
+    def secure(self) -> bool:
+        return self.https or self.secure_cookies
 
 
 class Login(BaseModel):
@@ -52,7 +80,7 @@ class Login(BaseModel):
 def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
     web = WebCfg(**cfg.web)
     auth_cfg = authmod.parse(cfg.auth)
-    cookie = "__Host-session" if web.secure_cookies else "session"
+    cookie = "__Host-session" if web.secure else "session"
     state: dict[str, Any] = {}
 
     @asynccontextmanager
@@ -77,7 +105,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
         response.headers.update(SECURITY_HEADERS)
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
-        if web.secure_cookies:  # served via HTTPS (Caddy)
+        if web.secure:  # served via HTTPS (built-in or Caddy)
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
@@ -107,13 +135,13 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
         if not token:
             raise HTTPException(401, "invalid username or password")
         response.set_cookie(cookie, token, max_age=int(auth_cfg.session_hours * 3600),
-                            httponly=True, secure=web.secure_cookies, samesite="strict", path="/")
+                            httponly=True, secure=web.secure, samesite="strict", path="/")
         return {"ok": True}
 
     @app.post("/api/logout", dependencies=[Depends(same_origin)])
     async def logout(request: Request, response: Response):
         await state["auth"].logout(request.cookies.get(cookie))
-        response.delete_cookie(cookie, path="/", secure=web.secure_cookies, httponly=True,
+        response.delete_cookie(cookie, path="/", secure=web.secure, httponly=True,
                                samesite="strict")
         return {"ok": True}
 

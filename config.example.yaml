@@ -14,11 +14,21 @@ snmp_defaults:
   timeout: 2                     # seconds
   retries: 1
 
-# Web server: runs behind Caddy (HTTPS), so it only listens on localhost.
+# Web server. Two ways to get HTTPS:
+#  A) behind a reverse proxy (e.g. Caddy): listen 127.0.0.1, tls mode off (port 8080)
+#  B) built-in HTTPS: listen 0.0.0.0, tls mode self-signed or files (port 8443)
+# Ports below 1024 are not allowed (no root).
 web:
   listen: 127.0.0.1
-  port: 8080
-  secure_cookies: true            # keep true behind HTTPS
+  # port: 8080                    # default 8080 without TLS, 8443 with TLS
+  secure_cookies: true            # B: always on; A: keep true behind HTTPS
+  tls:
+    mode: "off"                   # off | self-signed | files
+    # self-signed: created at first start in <database dir>/tls, renewed automatically
+    # hostnames: [switches.example.org, 192.0.2.10]   # names/IPs browsers use
+    # files: own certificate (PEM, full chain) - restart the service after renewal
+    # cert_file: /etc/ssl/certs/switches.example.org.pem
+    # key_file: /etc/ssl/private/switches.example.org.key
 
 # Login is always required. Local users and/or LDAP / Active Directory.
 auth:

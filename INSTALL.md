@@ -6,7 +6,7 @@ All commands as an admin user with `sudo`. The app itself never runs as root.
 ## 1. Packages and service user
 
 ```bash
-sudo apt install -y git python3-venv apache2-utils
+sudo apt install -y git python3-venv apache2-utils openssl
 sudo useradd --system --home-dir /var/lib/switch-overview --shell /usr/sbin/nologin switchoverview
 ```
 
@@ -50,15 +50,34 @@ sudo systemctl enable --now switch-overview
 sudo systemctl status switch-overview          # logs: journalctl -u switch-overview -f
 ```
 
-## 6. Caddy (HTTPS)
+## 6. HTTPS (choose one)
 
-Add to `/etc/caddy/Caddyfile`, then `sudo systemctl reload caddy`:
+**A) Caddy in front** (config: `listen: 127.0.0.1`, `tls.mode: "off"`). Add to
+`/etc/caddy/Caddyfile`, then `sudo systemctl reload caddy`:
 
 ```
 switches.example.org {
     reverse_proxy 127.0.0.1:8080
 }
 ```
+
+**B) Built-in HTTPS on port 8443** (config: `listen: 0.0.0.0` and)
+
+- self-signed: `tls: {mode: self-signed, hostnames: [switches.example.org, 192.0.2.10]}`
+  (created automatically in `/var/lib/switch-overview/tls/`; browsers warn once)
+- own certificate: `tls: {mode: files, cert_file: ..., key_file: ...}`; the key must
+  be readable by the service user:
+  ```bash
+  sudo chgrp switchoverview /path/to/key.pem && sudo chmod 640 /path/to/key.pem
+  ```
+  Restart the service after renewing the certificate.
+
+```bash
+sudo systemctl restart switch-overview
+sudo ufw allow 8443/tcp          # only if ufw is active
+```
+
+Open `https://switches.example.org:8443`.
 
 ## Switches
 

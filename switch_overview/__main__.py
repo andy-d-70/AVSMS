@@ -43,7 +43,8 @@ def _validate_web(cfg: config.AppCfg):
 
 def cmd_check_config(cfg: config.AppCfg, _args) -> int:
     auth_cfg, web = _validate_web(cfg)
-    print(f"web: {web.listen}:{web.port}, secure cookies={web.secure_cookies}; "
+    print(f"web: {'https' if web.https else 'http'}://{web.listen}:{web.effective_port} "
+          f"(tls={web.tls.mode}), secure cookies={web.secure}; "
           f"login: htpasswd={auth_cfg.htpasswd or '-'}, ldap={'on' if auth_cfg.ldap else 'off'}")
     n = len(cfg.all_switches())
     print(f"OK: {len(cfg.sites)} site(s), {n} switch(es), "
@@ -102,16 +103,35 @@ def cmd_show(cfg: config.AppCfg, args) -> int:
     return 0
 
 
+def tls_files(cfg: config.AppCfg, web) -> tuple[str | None, str | None]:
+    from . import tls
+    if web.tls.mode == "files":
+        return tls.check_files(web.tls.cert_file, web.tls.key_file)
+    if web.tls.mode == "self-signed":
+        hosts = tls.check_hosts(web.tls.hostnames or tls.default_hosts())
+        directory = web.tls.dir or os.path.join(os.path.dirname(os.path.abspath(cfg.database)), "tls")
+        return tls.ensure_self_signed(directory, hosts)
+    return None, None
+
+
 def cmd_serve(cfg: config.AppCfg, args) -> int:
+    import ssl
+
     import uvicorn
 
     from .web import create_app
     _auth, web = _validate_web(cfg)
-    if web.listen not in ("127.0.0.1", "::1", "localhost"):
-        logging.getLogger("switch_overview").warning(
-            "listening on %s: make sure only the reverse proxy can reach this port", web.listen)
-    uvicorn.run(create_app(cfg), host=web.listen, port=web.port, log_level=args.log_level,
-                proxy_headers=True, forwarded_allow_ips="127.0.0.1,::1", server_header=False)
+    log = logging.getLogger("switch_overview")
+    local = web.listen in ("127.0.0.1", "::1", "localhost")
+    if not web.https and not local:
+        log.warning("plain HTTP on %s: passwords travel unencrypted unless a reverse proxy "
+                    "is the only client. Consider web.tls.mode.", web.listen)
+    cert, key = tls_files(cfg, web)
+    log.warning("listening on %s://%s:%d", "https" if cert else "http", web.listen, web.effective_port)
+    uvicorn.run(create_app(cfg), host=web.listen, port=web.effective_port, log_level=args.log_level,
+                proxy_headers=True, forwarded_allow_ips="127.0.0.1,::1", server_header=False,
+                ssl_certfile=cert, ssl_keyfile=key, ssl_version=ssl.PROTOCOL_TLS_SERVER,
+                ssl_ciphers="ECDHE+AESGCM:ECDHE+CHACHA20")
     return 0
 
 
