@@ -1,0 +1,58 @@
+"""Generated switch data for trying the app without switches (`demo: true`).
+
+Produces the same snapshot format as snmp.poll_switch. Data is stable per
+switch id, so the UI looks the same on every start.
+"""
+from __future__ import annotations
+
+import asyncio
+import random
+from typing import Any
+
+from .config import SwitchCfg
+from .models import port_media
+
+_MODELS = ["M4250-26G4F-PoE+", "M4250-10G2F-PoE+", "M4350-24X4V", "M4250-40G8F-PoE+"]
+_VLANS = {1: "default", 10: "Dante-Primary", 11: "Dante-Secondary", 20: "Video-NDI",
+          30: "Control", 40: "Management", 50: "Lighting-sACN"}
+_DEVICES = ["Stagebox", "DSP-Core", "Wireless-Receiver", "Mixing-Console", "PTZ-Camera",
+            "Touch-Panel", "Amplifier", "Video-Encoder", "Lighting-Node"]
+
+
+def _ports(sw: SwitchCfg, rnd: random.Random, model: str) -> list[dict[str, Any]]:
+    media = port_media(model)
+    ports = []
+    for i, med in enumerate(media, start=1):
+        uplink = i > len(media) - 2              # last two ports: trunks
+        up = uplink or rnd.random() < 0.65
+        vid = 40 if uplink else rnd.choice([10, 10, 11, 20, 30, 50, 1])
+        tagged = sorted(v for v in _VLANS if v not in (1, 40)) if uplink else (
+            [11] if vid == 10 and rnd.random() < 0.2 else [])
+        ports.append({
+            "ifindex": i, "port": i, "name": f"0/{i}",
+            "alias": "Uplink" if uplink else rnd.choice(["", "", f"Room {rnd.randint(1, 30)}",
+                                                          f"Rack {rnd.choice('ABC')}{rnd.randint(1, 9)}"]),
+            "media": med, "admin": "up", "oper": "up" if up else "down",
+            "speed": (10000 if "M4350" in model or med == "fiber" else 1000) if up else 0,
+            "pvid": vid, "untagged": [vid], "tagged": tagged,
+            "poe": ("delivering" if up else "searching") if med == "copper" and "PoE" in model else None,
+            "lldp": {"sys_name": rnd.choice(_DEVICES), "port_desc": "eth0"}
+                    if up and rnd.random() < 0.6 else None,
+        })
+    return ports
+
+
+async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
+    await asyncio.sleep(0.05)
+    if sw.host.endswith(".99"):  # demo: one unreachable switch
+        raise ConnectionError("No SNMP response received before timeout (demo)")
+    rnd = random.Random(sw.id)
+    model = sw.model or rnd.choice(_MODELS)
+    return {
+        "model": model,
+        "sys": {"name": sw.name.replace(" ", "-"), "descr": f"{model} (demo)",
+                "location": "Demo", "uptime_s": rnd.randint(100_000, 5_000_000)},
+        "vlans": {str(k): v for k, v in _VLANS.items()},
+        "ports": _ports(sw, rnd, model),
+        "poll_ms": rnd.randint(40, 180),
+    }

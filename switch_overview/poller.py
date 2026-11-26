@@ -1,0 +1,112 @@
+"""Scheduling of SNMP polls.
+
+- Background: every switch is polled every `poll_interval_minutes`.
+- On view: `refresh(switch_id)` polls now if the stored data is older than
+  `refresh_on_view_seconds`. Concurrent requests for the same switch share one
+  poll (per-switch lock), so many viewers never cause a burst of SNMP traffic.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import time
+from typing import Any, Awaitable, Callable
+
+from .config import AppCfg, SwitchCfg
+from .store import Store
+
+log = logging.getLogger("switch_overview.poller")
+
+POLL_TIMEOUT_S = 60      # hard limit for one switch poll
+TICK_S = 10              # how often the scheduler checks for due switches
+
+PollFn = Callable[[SwitchCfg], Awaitable[dict[str, Any]]]
+
+
+class Poller:
+    def __init__(self, cfg: AppCfg, store: Store, poll_fn: PollFn):
+        self.cfg = cfg
+        self.store = store
+        self.poll_fn = poll_fn
+        self.sem = asyncio.Semaphore(cfg.max_parallel_polls)
+        self.locks: dict[str, asyncio.Lock] = {s.id: asyncio.Lock() for s in cfg.all_switches()}
+        self.next_due: dict[str, float] = {}
+        self._task: asyncio.Task | None = None
+        self._running: set[asyncio.Task] = set()
+
+    # --- one poll ------------------------------------------------------------
+    async def poll(self, sw: SwitchCfg) -> bool:
+        """Polls one switch and stores the result. Returns True on success."""
+        lock = self.locks.setdefault(sw.id, asyncio.Lock())
+        async with lock:
+            return await self._poll_locked(sw)
+
+    async def _poll_locked(self, sw: SwitchCfg) -> bool:
+        async with self.sem:
+            when = time.time()
+            try:
+                snap = await asyncio.wait_for(self.poll_fn(sw), POLL_TIMEOUT_S)
+            except Exception as exc:  # unreachable, timeout, bad community ...
+                msg = str(exc) or exc.__class__.__name__
+                log.warning("poll %s failed: %s", sw.id, msg)
+                await self.store.asave_error(sw.id, when, msg)
+                ok = False
+            else:
+                await self.store.asave_ok(sw.id, when, snap)
+                log.debug("poll %s ok in %s ms", sw.id, snap.get("poll_ms"))
+                ok = True
+        self.next_due[sw.id] = when + self.cfg.poll_interval_s
+        return ok
+
+    # --- on view -------------------------------------------------------------
+    async def refresh(self, switch_id: str) -> dict[str, Any] | None:
+        """Returns stored data, polling first if it is older than refresh_on_view."""
+        sw = self.cfg.switch(switch_id)
+        if sw is None:
+            return None
+        lock = self.locks.setdefault(sw.id, asyncio.Lock())
+        if lock.locked():          # a poll is running: wait for it, do not start another
+            async with lock:
+                pass
+        else:
+            async with lock:
+                row = await self.store.aget(sw.id)
+                if not row or time.time() - row["last_poll"] >= self.cfg.refresh_on_view_s:
+                    await self._poll_locked(sw)
+        return await self.store.aget(sw.id)
+
+    # --- background schedule -------------------------------------------------
+    async def start(self) -> None:
+        status = await self.store.astatus_all()
+        now = time.time()
+        interval = self.cfg.poll_interval_s
+        for sw in self.cfg.all_switches():
+            last = (status.get(sw.id) or {}).get("last_poll")
+            if last is None or now - last >= interval:
+                # due now; spread first polls over a short window
+                self.next_due[sw.id] = now + random.uniform(0, min(30.0, interval))
+            else:
+                self.next_due[sw.id] = last + interval
+        removed = await asyncio.to_thread(self.store.prune, {s.id for s in self.cfg.all_switches()})
+        if removed:
+            log.info("removed %d switch(es) no longer in config from database", removed)
+        self._task = asyncio.create_task(self._loop())
+        log.info("polling %d switches every %.0f min", len(self.next_due), interval / 60)
+
+    async def stop(self) -> None:
+        tasks = [t for t in (self._task, *self._running) if t]
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _loop(self) -> None:
+        while True:
+            now = time.time()
+            for sw in self.cfg.all_switches():
+                if self.next_due.get(sw.id, 0) <= now and not self.locks[sw.id].locked():
+                    self.next_due[sw.id] = now + self.cfg.poll_interval_s  # no re-trigger
+                    t = asyncio.create_task(self.poll(sw))
+                    self._running.add(t)
+                    t.add_done_callback(self._running.discard)
+            await asyncio.sleep(TICK_S)

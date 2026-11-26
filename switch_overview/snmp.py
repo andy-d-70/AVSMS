@@ -1,0 +1,274 @@
+"""Read-only SNMP v2c polling of NETGEAR M4250 / M4350 switches.
+
+Only standard MIBs are used. There is no SET code in this project on purpose.
+Points that still need verification on real hardware are marked UNVERIFIED.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from typing import Any
+
+from pysnmp.hlapi.v3arch.asyncio import (
+    CommunityData, ContextData, ObjectIdentity, ObjectType, SnmpEngine,
+    UdpTransportTarget, bulk_walk_cmd, get_cmd,
+)
+
+from .config import SwitchCfg
+from .models import detect_model, port_media
+
+log = logging.getLogger("switch_overview.snmp")
+
+# --- SNMPv2-MIB --------------------------------------------------------------
+SYS_DESCR = "1.3.6.1.2.1.1.1.0"
+SYS_UPTIME = "1.3.6.1.2.1.1.3.0"
+SYS_NAME = "1.3.6.1.2.1.1.5.0"
+SYS_LOCATION = "1.3.6.1.2.1.1.6.0"
+# --- IF-MIB ------------------------------------------------------------------
+IF_TYPE = "1.3.6.1.2.1.2.2.1.3"
+IF_ADMIN = "1.3.6.1.2.1.2.2.1.7"        # 1 up, 2 down
+IF_OPER = "1.3.6.1.2.1.2.2.1.8"         # 1 up, 2 down, ...
+IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"      # NETGEAR: "0/1" or "1/0/1"
+IF_HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"  # Mbit/s
+IF_ALIAS = "1.3.6.1.2.1.31.1.1.1.18"    # port description set by the admin
+# --- ENTITY-MIB --------------------------------------------------------------
+ENT_MODEL = "1.3.6.1.2.1.47.1.1.1.1.13"
+# --- BRIDGE-MIB / Q-BRIDGE-MIB ----------------------------------------------
+BASEPORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"       # dot1dBasePortIfIndex.{bridgePort}
+Q_PVID = "1.3.6.1.2.1.17.7.1.4.5.1.1"             # dot1qPvid.{bridgePort}
+Q_VLAN_NAME = "1.3.6.1.2.1.17.7.1.4.3.1.1"        # dot1qVlanStaticName.{vid}
+Q_CUR_EGRESS = "1.3.6.1.2.1.17.7.1.4.2.1.4"       # dot1qVlanCurrentEgressPorts.{timeMark}.{vid}
+Q_CUR_UNTAGGED = "1.3.6.1.2.1.17.7.1.4.2.1.5"     # dot1qVlanCurrentUntaggedPorts.{timeMark}.{vid}
+Q_STATIC_EGRESS = "1.3.6.1.2.1.17.7.1.4.3.1.2"    # dot1qVlanStaticEgressPorts.{vid} (fallback)
+Q_STATIC_UNTAGGED = "1.3.6.1.2.1.17.7.1.4.3.1.4"  # dot1qVlanStaticUntaggedPorts.{vid} (fallback)
+# --- POWER-ETHERNET-MIB (RFC 3621) -------------------------------------------
+# pethPsePortDetectionStatus.{group}.{port}  UNVERIFIED: group = unit, port = front port
+PETH_DETECT = "1.3.6.1.2.1.105.1.1.1.6"
+# --- LLDP-MIB ----------------------------------------------------------------
+# lldpRemXxx.{timeMark}.{lldpRemLocalPortNum}.{index}  UNVERIFIED: localPortNum = ifIndex
+LLDP_REM_PORT_ID = "1.0.8802.1.1.2.1.4.1.1.7"
+LLDP_REM_PORT_DESC = "1.0.8802.1.1.2.1.4.1.1.8"
+LLDP_REM_SYS_NAME = "1.0.8802.1.1.2.1.4.1.1.9"
+
+REQUIRED = {IF_OPER, IF_NAME}
+TEXT_COLUMNS = {IF_NAME, IF_ALIAS, ENT_MODEL, Q_VLAN_NAME,
+                LLDP_REM_PORT_ID, LLDP_REM_PORT_DESC, LLDP_REM_SYS_NAME}
+COLUMNS = [IF_TYPE, IF_ADMIN, IF_OPER, IF_NAME, IF_HIGH_SPEED, IF_ALIAS, ENT_MODEL,
+           BASEPORT_IFINDEX, Q_PVID, Q_VLAN_NAME, Q_CUR_EGRESS, Q_CUR_UNTAGGED,
+           Q_STATIC_EGRESS, Q_STATIC_UNTAGGED, PETH_DETECT,
+           LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID]
+
+ETHERNET_IFTYPES = {6, 62, 69, 117}
+OPER_STATES = {1: "up", 2: "down", 3: "testing", 4: "unknown", 5: "dormant",
+               6: "notPresent", 7: "lowerLayerDown"}
+POE_STATES = {1: "disabled", 2: "searching", 3: "delivering", 4: "fault",
+              5: "test", 6: "otherFault"}
+WALKS_PER_SWITCH = 4   # parallel table walks per switch, keeps switch CPU load low
+_NAME_RE = re.compile(r"^(?:(\d+)/)?(\d+)/(\d+)$")
+
+_engine: SnmpEngine | None = None
+
+
+def engine() -> SnmpEngine:
+    global _engine
+    if _engine is None:
+        _engine = SnmpEngine()
+    return _engine
+
+
+def _val(v: Any) -> Any:
+    """SNMP value -> int | bytes | None. Text is decoded later where needed."""
+    cls = v.__class__.__name__
+    if cls in ("NoSuchObject", "NoSuchInstance", "EndOfMibView", "Null"):
+        return None
+    if hasattr(v, "asOctets"):
+        return bytes(v.asOctets())
+    try:
+        return int(v)
+    except Exception:
+        return v.prettyPrint()
+
+
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+MAX_TEXT = 255
+
+
+def text(v: Any) -> str:
+    """Decodes untrusted device text (e.g. LLDP from any neighbor): removes control
+    characters (terminal escape sequences) and limits the length."""
+    if isinstance(v, bytes):
+        s = v.decode("utf-8", "replace")
+    else:
+        s = "" if v is None else str(v)
+    return _CONTROL_RE.sub("", s).strip()[:MAX_TEXT]
+
+
+def portlist(bitmap: bytes) -> list[int]:
+    """Q-BRIDGE PortList: first octet MSB = bridge port 1."""
+    return [i * 8 + bit + 1 for i, byte in enumerate(bitmap)
+            for bit in range(8) if byte & (0x80 >> bit)]
+
+
+class Session:
+    def __init__(self, sw: SwitchCfg):
+        self.sw = sw
+        self.auth = CommunityData(sw.snmp.community, mpModel=1)  # v2c
+        self.target = None
+        self.sem = asyncio.Semaphore(WALKS_PER_SWITCH)
+
+    async def open(self) -> None:
+        self.target = await UdpTransportTarget.create(
+            (self.sw.host, self.sw.snmp.port),
+            timeout=self.sw.snmp.timeout, retries=self.sw.snmp.retries)
+
+    async def get(self, oids: list[str]) -> dict[str, Any]:
+        err, status, _idx, binds = await get_cmd(
+            engine(), self.auth, self.target, ContextData(),
+            *[ObjectType(ObjectIdentity(o)) for o in oids])
+        if err:
+            raise ConnectionError(str(err))
+        if status:
+            raise ConnectionError(status.prettyPrint())
+        return {str(name): _val(val) for name, val in binds}
+
+    async def walk(self, base: str) -> dict[str, Any]:
+        """Walks one column, returns {index-suffix: value}. Missing tables give {}."""
+        out: dict[str, Any] = {}
+        prefix = base + "."
+        async with self.sem:
+            async for err, status, _idx, binds in bulk_walk_cmd(
+                    engine(), self.auth, self.target, ContextData(), 0, 25,
+                    ObjectType(ObjectIdentity(base)), lexicographicMode=False):
+                if err:
+                    raise ConnectionError(str(err))
+                if status:
+                    log.debug("%s: walk %s: %s", self.sw.id, base, status.prettyPrint())
+                    break
+                for name, val in binds:
+                    oid = str(name)
+                    if not oid.startswith(prefix):
+                        return out
+                    v = _val(val)
+                    if v is not None:
+                        out[oid[len(prefix):]] = v
+        return out
+
+
+def _num(d: dict[str, Any]) -> dict[int, Any]:
+    return {int(k): v for k, v in d.items() if k.isdigit()}
+
+
+def _last(d: dict[str, Any]) -> dict[int, Any]:
+    """Index '{timeMark}.{vid}' or '{vid}' -> {vid: value}"""
+    return {int(k.rsplit(".", 1)[-1]): v for k, v in d.items()}
+
+
+async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
+    t0 = time.monotonic()
+    s = Session(sw)
+    await s.open()
+    sysv = await s.get([SYS_DESCR, SYS_UPTIME, SYS_NAME, SYS_LOCATION])
+
+    results = await asyncio.gather(*[s.walk(c) for c in COLUMNS], return_exceptions=True)
+    w: dict[str, dict[str, Any]] = {}
+    for col, res in zip(COLUMNS, results):
+        if isinstance(res, BaseException):
+            if col in REQUIRED:
+                raise res
+            log.info("%s: optional table %s not available: %s", sw.id, col, res)
+            res = {}
+        w[col] = res
+    return build_snapshot(sw, sysv, w, round((time.monotonic() - t0) * 1000))
+
+
+def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, Any]],
+                   poll_ms: int) -> dict[str, Any]:
+    """Pure function: raw SNMP tables -> snapshot dict (unit-testable)."""
+    model = sw.model or detect_model(*(text(v) for v in w[ENT_MODEL].values()),
+                                     text(sysv.get(SYS_DESCR)))
+    media = port_media(model)
+    fiber_override = set(sw.fiber_ports or ())
+
+    # bridge port -> ifIndex (UNVERIFIED on NETGEAR; identity if table missing)
+    bp2if = _num(w[BASEPORT_IFINDEX])
+    to_if = (lambda bp: bp2if.get(bp, bp)) if bp2if else (lambda bp: bp)
+    pvid = {to_if(bp): v for bp, v in _num(w[Q_PVID]).items()}
+
+    egress = _last(w[Q_CUR_EGRESS]) or _last(w[Q_STATIC_EGRESS])
+    untag = _last(w[Q_CUR_UNTAGGED]) or _last(w[Q_STATIC_UNTAGGED])
+    member_untagged: dict[int, set[int]] = {}
+    member_tagged: dict[int, set[int]] = {}
+    for vid, bitmap in egress.items():
+        if not isinstance(bitmap, bytes):
+            continue
+        utg = set(portlist(untag.get(vid) or b"")) if isinstance(untag.get(vid), bytes) else set()
+        for bp in portlist(bitmap):
+            target = member_untagged if bp in utg else member_tagged
+            target.setdefault(to_if(bp), set()).add(vid)
+    vlans = {vid: text(name) for vid, name in _last(w[Q_VLAN_NAME]).items()}
+    for vid in egress:
+        vlans.setdefault(vid, "")
+
+    poe: dict[int, str] = {}
+    for k, v in w[PETH_DETECT].items():
+        parts = k.split(".")
+        if len(parts) == 2 and parts[0] == "1":
+            poe[int(parts[1])] = POE_STATES.get(v, str(v))
+
+    lldp: dict[int, dict[str, str]] = {}
+    for col, key in ((LLDP_REM_SYS_NAME, "sys_name"), (LLDP_REM_PORT_DESC, "port_desc"),
+                     (LLDP_REM_PORT_ID, "port_id")):
+        for k, v in w[col].items():
+            parts = k.split(".")
+            if len(parts) >= 3 and text(v):
+                lldp.setdefault(int(parts[1]), {})[key] = text(v)
+
+    names = {i: text(v) for i, v in _num(w[IF_NAME]).items()}
+    types, admin, oper = _num(w[IF_TYPE]), _num(w[IF_ADMIN]), _num(w[IF_OPER])
+    speed, alias = _num(w[IF_HIGH_SPEED]), _num(w[IF_ALIAS])
+    eth = [i for i in sorted(names) if types.get(i) in ETHERNET_IFTYPES]
+    netgear_style = any(_NAME_RE.match(names[i]) for i in eth)
+
+    ports = []
+    for seq, ifindex in enumerate(eth, start=1):
+        m = _NAME_RE.match(names[ifindex])
+        if netgear_style:
+            if not m:
+                continue  # LAGs, VLAN interfaces, CPU, loopback
+            portno = int(m.group(3)) + 100 * int(m.group(2))  # slot != 0 -> add-on module
+        else:
+            portno = seq
+        if fiber_override:
+            med = "fiber" if portno in fiber_override else "copper"
+        else:
+            med = media[portno - 1] if 0 < portno <= len(media) else "copper"
+        untagged = sorted(member_untagged.get(ifindex, ()))
+        ports.append({
+            "ifindex": ifindex,
+            "port": portno,
+            "name": names[ifindex],
+            "alias": text(alias.get(ifindex)),
+            "media": med,
+            "admin": "up" if admin.get(ifindex) == 1 else "down",
+            "oper": OPER_STATES.get(oper.get(ifindex), "unknown"),
+            "speed": speed.get(ifindex) or 0,
+            "pvid": pvid.get(ifindex),
+            "untagged": untagged,
+            "tagged": sorted(member_tagged.get(ifindex, set()) - set(untagged)),
+            "poe": poe.get(portno),
+            "lldp": lldp.get(ifindex),
+        })
+    ports.sort(key=lambda p: p["port"])
+
+    uptime = sysv.get(SYS_UPTIME)
+    return {
+        "model": model,
+        "sys": {"name": text(sysv.get(SYS_NAME)), "descr": text(sysv.get(SYS_DESCR)),
+                "location": text(sysv.get(SYS_LOCATION)),
+                "uptime_s": round(uptime / 100) if isinstance(uptime, int) else None},
+        "vlans": {str(k): v for k, v in sorted(vlans.items())},
+        "ports": ports,
+        "poll_ms": poll_ms,
+    }

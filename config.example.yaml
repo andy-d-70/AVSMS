@@ -1,0 +1,39 @@
+# Switch Overview configuration
+# Copy to /etc/switch-overview/config.yaml and chmod 640 (contains SNMP communities).
+title: "AV Switch Overview"
+
+poll_interval_minutes: 15        # background poll of every switch
+refresh_on_view_seconds: 60      # opening a switch in the UI re-polls if data is older
+max_parallel_polls: 8            # switches polled at the same time
+database: /var/lib/switch-overview/data.db
+demo: false                      # true = generated data, no SNMP
+
+# SNMP v2c, read-only. Defaults for every switch; override per switch under "snmp:".
+snmp_defaults:
+  community: "change-me"
+  timeout: 2                     # seconds
+  retries: 1
+
+# Optional: colors per VLAN ID (e.g. copied from the NETGEAR AV UI).
+# VLANs without a color get a stable automatic color.
+vlan_colors:
+  1: "#9e9e9e"
+  10: "#7b2cbf"
+  20: "#2a9d8f"
+
+sites:
+  - name: "Main Hall"
+    description: "Stage and FOH"
+    switches:
+      - name: "Stage Left"
+        host: 192.0.2.11
+      - name: "FOH Rack"
+        host: 192.0.2.12
+        # model: "M4250-26G4F-PoE+"   # override auto-detection
+        # fiber_ports: "27-30"        # override which ports are drawn as SFP
+  - name: "Meeting Rooms"
+    switches:
+      - name: "Floor 2"
+        host: 198.51.100.21
+        snmp:
+          community: "other-community"
