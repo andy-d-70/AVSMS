@@ -1,0 +1,46 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mockup – Sites</title>
+<link rel="stylesheet" href="mock.css"><script src="mock.js"></script></head><body>
+<div class="topbar"><div class="brand"><span class="logo"></span>AV Switch Overview</div>
+  <div class="crumb"><b>Sites</b></div><div class="spacer"></div>
+  <div class="fresh"><span class="dot"></span>14 switches · background poll every 15 min</div>
+  <span class="user">j.doe</span><button class="btn">Log out</button></div>
+<div class="page">
+  <div class="toolbar"><h1>Sites</h1><span class="muted">3 sites · 14 switches · 1 unreachable</span>
+    <div class="search">Search switch, IP, port description, neighbor …</div></div>
+  <div id="sites"></div>
+</div>
+<div class="mock-badge">MOCKUP</div>
+<script>
+const SITES = [
+  { name: "Main Hall", desc: "Stage, FOH and broadcast", open: true, sw: [
+    ["Stage Left", "192.0.2.11", "M4250-26G4F-PoE+", "updated 2 min ago"],
+    ["Stage Right", "192.0.2.12", "M4250-26G4F-PoE+", "updated 2 min ago"],
+    ["FOH Rack", "192.0.2.13", "M4250-10G2F-PoE+", "updated 40 s ago"],
+    ["Broadcast Core", "192.0.2.1", "M4350-24X4V", "updated 6 min ago"],
+    ["Amp Room", "192.0.2.14", "M4250-10G2F-PoE+", null],
+    ["Lighting Desk", "192.0.2.15", "M4250-26G4F-PoE+", "updated 9 min ago"] ] },
+  { name: "Meeting Rooms", desc: "Floors 1–3", sw: Array(5) },
+  { name: "Studio B", desc: "Recording and streaming", sw: Array(3) } ];
+const root = document.getElementById("sites");
+SITES.forEach((site, si) => {
+  const row = document.createElement("div"); row.className = "site-row" + (site.open ? " open" : "");
+  const off = site.sw.filter((x) => x && !x[3]).length;
+  row.innerHTML = `<div class="head"><span class="chev">${site.open ? "▼" : "▶"}</span><span class="name"></span><span class="desc"></span>
+    <div class="stats"><span>${site.sw.length} switches</span><span><span class="dot ${off ? "bad" : ""}"></span> ${off ? off + " unreachable" : "all reachable"}</span></div></div>`;
+  row.querySelector(".name").textContent = site.name; row.querySelector(".desc").textContent = site.desc;
+  if (site.open) {
+    const tiles = document.createElement("div"); tiles.className = "tiles";
+    site.sw.forEach(([name, ip, model, fresh], i) => {
+      const t = document.createElement("div"); t.className = "tile" + (fresh ? "" : " offline");
+      t.append(panel(model, makePorts(100 + i, model), { mini: true }));
+      t.insertAdjacentHTML("beforeend", `<div class="t1"><span class="dot ${fresh ? "" : "bad"}"></span><span class="nm"></span></div>
+        <div class="t2"><span class="ip">${ip}</span><span>${model}</span></div>
+        <div class="t3"><span>${fresh || "unreachable · showing data from 2 h ago"}</span><span>${fresh ? "VLANs 10 11 20 30 40 50" : ""}</span></div>`);
+      t.querySelector(".nm").textContent = name;
+      tiles.append(t);
+    });
+    row.append(tiles);
+  }
+  root.append(row);
+});
+</script></body></html>

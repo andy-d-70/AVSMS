@@ -14,6 +14,17 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 > Status: early development. Backend, login and a basic web UI work;
 > the full UI with switch front panels is in progress.
 
+## Screenshots (design mockups)
+
+The UI is laid out for screens of 1920 px and wider. Mockups with sample data:
+
+| Sites | Switch |
+|---|---|
+| ![Sites](docs/screenshots/sites.png) | ![Switch](docs/screenshots/switch.png) |
+
+Switch view: port colour = untagged VLAN, coloured strip = tagged VLANs, faded = no link,
+hatched = tagged only. Sources in [`docs/mockups/`](docs/mockups/).
+
 ## Requirements
 
 - Linux (developed for Ubuntu Server), Python 3.11+, `python3-venv`

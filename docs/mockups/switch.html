@@ -1,0 +1,75 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mockup – Switch</title>
+<link rel="stylesheet" href="mock.css"><script src="mock.js"></script></head><body>
+<div class="topbar"><div class="brand"><span class="logo"></span>AV Switch Overview</div>
+  <div class="crumb"><span>Main Hall</span><span class="sep">›</span><b>Stage Left</b><span class="ip">192.0.2.11</span><span class="model">M4250-26G4F-PoE+</span></div>
+  <div class="spacer"></div>
+  <div class="fresh"><span class="dot live"></span>live · updated 4 s ago · next in 6 s</div>
+  <div class="seg"><span>Auto-refresh</span><b>off</b><b class="on">10 s</b><b>30 s</b><b>60 s</b></div>
+  <button class="btn">↻ Refresh</button><span class="user">j.doe</span><button class="btn">Log out</button></div>
+<div class="layout">
+  <aside class="sidebar" id="side"></aside>
+  <main class="content">
+    <div class="card">
+      <div class="card-head"><h2>Front panel</h2><span class="meta">port colour = untagged VLAN · strip = tagged VLANs · faded = no link</span></div>
+      <div class="panel-grid"><div class="panel-wrap" id="panel"></div><div id="detail"></div></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Ports</h2><span class="meta" id="pmeta"></span></div>
+      <div class="split" id="tables"></div>
+    </div>
+  </main>
+</div>
+<div class="mock-badge">MOCKUP</div>
+<script>
+const MODEL = "M4250-26G4F-PoE+", ports = makePorts(100, MODEL);
+// sidebar
+const side = document.getElementById("side");
+side.innerHTML = "<h3>Sites</h3>";
+[["Main Hall", [["Stage Left", "192.0.2.11", 1], ["Stage Right", "192.0.2.12", 1], ["FOH Rack", "192.0.2.13", 1], ["Broadcast Core", "192.0.2.1", 1], ["Amp Room", "192.0.2.14", 0], ["Lighting Desk", "192.0.2.15", 1]]],
+ ["Meeting Rooms", [["Floor 1", "198.51.100.21", 1], ["Floor 2", "198.51.100.22", 1], ["Floor 3", "198.51.100.23", 1]]],
+ ["Studio B", []]].forEach(([site, sws]) => {
+  side.insertAdjacentHTML("beforeend", `<div class="site">${site}<small>${sws.length || 3}</small></div>`);
+  sws.forEach(([n, ip, ok]) => side.insertAdjacentHTML("beforeend",
+    `<div class="sw ${n === "Stage Left" ? "active" : ""}"><span class="dot ${ok ? "" : "bad"}"></span>${n}<span class="ip">${ip}</span></div>`));
+});
+// panel + tooltip
+const wrap = document.getElementById("panel");
+wrap.append(panel(MODEL, ports, { highlight: 29 }));
+const p29 = ports[28];
+document.getElementById("detail").innerHTML = (`<div class="tooltip"><h4>Selected: port 29 · ${p29.alias}</h4>
+  <div class="row"><span>Link</span><span>up · 10G · SFP+</span></div>
+  <div class="row"><span>Untagged</span><span>40 Management</span></div>
+  <div class="row"><span>Tagged</span><span>10, 11, 20, 30, 50</span></div>
+  <div class="row"><span>Neighbor</span><span>${p29.lldp} · Te1/0/12</span></div><div class="row"><span>ifName</span><span>0/29</span></div><div class="hint">Click or hover a port for details</div></div>`);
+// legend with port counts
+const legend = document.getElementById("legend");
+Object.keys(VLANS).map(Number).forEach((v) => {
+  const u = ports.filter((p) => p.untagged.includes(v)).length, t = ports.filter((p) => p.tagged.includes(v)).length;
+  if (!u && !t) return;
+  const it = document.createElement("div"); it.className = "item";
+  it.innerHTML = `<span class="sw8" style="background:${color(v)}"></span><b>${v}</b> ${VLANS[v][0]} <span class="count">${u} untagged${t ? " · " + t + " tagged" : ""}</span>`;
+  legend.append(it);
+});
+legend.insertAdjacentHTML("beforeend", `<div class="hint"><span><i></i>tagged VLANs</span><span>▨ tagged only</span><span>✕ disabled</span></div>`);
+// tables (two halves side by side on wide screens)
+const up = ports.filter((p) => p.up).length;
+document.getElementById("pmeta").textContent = `${ports.length} ports · ${up} up · ${ports.filter((p) => p.tagged.length).length} with tagged VLANs`;
+const half = Math.ceil(ports.length / 2);
+for (const part of [ports.slice(0, half), ports.slice(half)]) {
+  const tbl = document.createElement("table"); tbl.className = "ports";
+  tbl.innerHTML = "<thead><tr><th>Port</th><th>Link</th><th>Description</th><th>Untagged</th><th>Tagged</th><th>PoE</th><th>Neighbor (LLDP)</th></tr></thead>";
+  const tb = document.createElement("tbody");
+  part.forEach((p) => {
+    const tr = document.createElement("tr"); if (!p.up) tr.className = "down";
+    tr.innerHTML = `<td class="num">${p.n}</td><td><span class="link"><span class="dot ${p.up ? "" : "bad"}" style="${p.up ? "" : "background:#c5cad1"}"></span>${p.admin === "down" ? "disabled" : p.up ? p.speed : "down"}</span></td>
+      <td></td><td class="u"></td><td class="t"></td><td>${p.poe ? `<span class="poe">${p.poe}</span>` : ""}</td><td>${p.lldp}</td>`;
+    tr.children[2].textContent = p.alias || "";
+    if (p.untagged.length) p.untagged.forEach((v) => tr.querySelector(".u").append(chip(v)));
+    else tr.querySelector(".u").innerHTML = '<span class="muted">–</span>';
+    p.tagged.forEach((v) => tr.querySelector(".t").append(chip(v, true)));
+    tb.append(tr);
+  });
+  tbl.append(tb); document.getElementById("tables").append(tbl);
+}
+</script></body></html>
