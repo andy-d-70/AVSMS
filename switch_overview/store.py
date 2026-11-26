@@ -18,9 +18,25 @@ CREATE TABLE IF NOT EXISTS switch_state (
     last_poll  REAL NOT NULL,       -- unix time of the last attempt
     last_ok    REAL,                -- unix time of the last successful poll
     error      TEXT,                -- error of the last attempt, NULL if ok
-    snapshot   TEXT                 -- JSON of the last successful poll
+    snapshot   TEXT,                -- JSON of the last successful poll
+    summary    TEXT                 -- small JSON for the site list (model, ports up ...)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,    -- sha256 of the cookie value, never the token itself
+    username   TEXT NOT NULL,
+    source     TEXT NOT NULL,       -- htpasswd | ldap
+    created    REAL NOT NULL,
+    expires    REAL NOT NULL
 );
 """
+
+
+def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
+    ports = snapshot.get("ports") or []
+    return {"model": snapshot.get("model"),
+            "sys_name": (snapshot.get("sys") or {}).get("name"),
+            "ports_total": len(ports),
+            "ports_up": sum(1 for p in ports if p.get("oper") == "up")}
 
 
 class Store:
@@ -37,6 +53,9 @@ class Store:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=NORMAL")
             self._db.executescript(SCHEMA)
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(switch_state)")}
+            if "summary" not in cols:  # upgrade from first schema
+                self._db.execute("ALTER TABLE switch_state ADD COLUMN summary TEXT")
 
     def close(self) -> None:
         with self._lock:
@@ -45,12 +64,14 @@ class Store:
     # --- sync API (used from worker threads / CLI) ---------------------------
     def save_ok(self, switch_id: str, when: float, snapshot: dict[str, Any]) -> None:
         data = json.dumps(snapshot, separators=(",", ":"))
+        summary = json.dumps(summarize(snapshot), separators=(",", ":"))
         with self._lock:
             self._db.execute(
-                "INSERT INTO switch_state (switch_id, last_poll, last_ok, error, snapshot) "
-                "VALUES (?, ?, ?, NULL, ?) ON CONFLICT(switch_id) DO UPDATE SET "
+                "INSERT INTO switch_state (switch_id, last_poll, last_ok, error, snapshot, summary) "
+                "VALUES (?, ?, ?, NULL, ?, ?) ON CONFLICT(switch_id) DO UPDATE SET "
                 "last_poll=excluded.last_poll, last_ok=excluded.last_ok, error=NULL, "
-                "snapshot=excluded.snapshot", (switch_id, when, when, data))
+                "snapshot=excluded.snapshot, summary=excluded.summary",
+                (switch_id, when, when, data, summary))
 
     def save_error(self, switch_id: str, when: float, error: str) -> None:
         # keeps the last good snapshot, only records the failed attempt
@@ -61,11 +82,12 @@ class Store:
                 "error=excluded.error", (switch_id, when, error[:500]))
 
     def status_all(self) -> dict[str, dict[str, Any]]:
-        """Lightweight status of all switches (no snapshots)."""
+        """Lightweight status of all switches (summary only, no snapshots)."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT switch_id, last_poll, last_ok, error FROM switch_state").fetchall()
-        return {r[0]: {"last_poll": r[1], "last_ok": r[2], "error": r[3]} for r in rows}
+                "SELECT switch_id, last_poll, last_ok, error, summary FROM switch_state").fetchall()
+        return {r[0]: {"last_poll": r[1], "last_ok": r[2], "error": r[3],
+                       "summary": json.loads(r[4]) if r[4] else None} for r in rows}
 
     def get(self, switch_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -85,6 +107,28 @@ class Store:
             self._db.executemany("DELETE FROM switch_state WHERE switch_id = ?",
                                  [(i,) for i in gone])
         return len(gone)
+
+    # --- sessions -------------------------------------------------------------
+    def session_create(self, token_hash: str, username: str, source: str,
+                       now: float, expires: float) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
+            self._db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
+                             (token_hash, username, source, now, expires))
+
+    def session_get(self, token_hash: str, now: float) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT username, source, expires FROM sessions "
+                "WHERE token_hash = ? AND expires > ?", (token_hash, now)).fetchone()
+        return {"username": row[0], "source": row[1], "expires": row[2]} if row else None
+
+    def session_delete(self, token_hash: str | None = None, username: str | None = None) -> None:
+        with self._lock:
+            if token_hash:
+                self._db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+            if username:
+                self._db.execute("DELETE FROM sessions WHERE username = ?", (username,))
 
     # --- async wrappers ------------------------------------------------------
     async def asave_ok(self, *a) -> None:

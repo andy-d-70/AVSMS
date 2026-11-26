@@ -115,6 +115,7 @@ class PollerTest(unittest.TestCase):
         snap = store.get("sw-1")
         self.assertLess(time.time() - snap["last_ok"], 5)
         self.assertEqual(store.prune({"sw-1"}), 1)
+        store.close()
 
 
 if __name__ == "__main__":

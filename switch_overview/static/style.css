@@ -1,0 +1,20 @@
+/* Minimal styles (Phase 3). Full design follows in Phase 4. */
+:root { --bg:#f4f5f7; --fg:#1d1f24; --muted:#6b7280; --accent:#5b2a86; --bar:#1f2a44; --ok:#2e7d32; --bad:#c62828; }
+* { box-sizing: border-box; }
+body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+header { display:flex; gap:1rem; align-items:center; background:var(--bar); color:#fff; padding:.5rem 1.5rem; position:sticky; top:0; }
+header h1 { font-size:1.1rem; margin:0; flex:1; }
+main { max-width:2400px; margin:0 auto; padding:1rem 1.5rem; }
+form#login { max-width:320px; margin:4rem auto; display:grid; gap:.75rem; background:#fff; padding:1.5rem; border-radius:6px; }
+input { width:100%; padding:.4rem; }
+button { cursor:pointer; padding:.4rem .8rem; }
+.error { color:var(--bad); min-height:1em; }
+.site { background:#fff; border-radius:6px; margin-bottom:.75rem; }
+.site > h2 { margin:0; padding:.75rem 1rem; font-size:1rem; cursor:pointer; }
+.site .switches { display:flex; flex-wrap:wrap; gap:.75rem; padding:0 1rem 1rem; }
+.sw { border:1px solid #ddd; border-radius:6px; padding:.5rem .75rem; min-width:200px; cursor:pointer; background:#fafafa; }
+.sw .state.ok { color:var(--ok); } .sw .state.bad { color:var(--bad); }
+.muted { color:var(--muted); }
+table { border-collapse:collapse; width:100%; background:#fff; }
+th, td { text-align:left; padding:.3rem .6rem; border-bottom:1px solid #eee; }
+.vlan { display:inline-block; padding:0 .4rem; border-radius:3px; color:#fff; margin-right:.2rem; }

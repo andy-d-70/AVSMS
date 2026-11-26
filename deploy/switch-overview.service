@@ -1,0 +1,40 @@
+[Unit]
+Description=Switch Overview (read-only NETGEAR VLAN/port web UI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=switchoverview
+Group=switchoverview
+WorkingDirectory=/opt/switch-overview
+ExecStart=/opt/switch-overview/venv/bin/python -m switch_overview --config /etc/switch-overview/config.yaml --log-level info serve
+Restart=on-failure
+RestartSec=5
+# /var/lib/switch-overview (database), owned by the service user
+StateDirectory=switch-overview
+StateDirectoryMode=0700
+UMask=0077
+# Hardening
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

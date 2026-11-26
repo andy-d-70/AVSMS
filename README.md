@@ -8,8 +8,10 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Data stored in SQLite, polled every 15 minutes and refreshed when a switch is opened
 - No Docker, never runs as root
 
-> Status: early development. Backend (config, SNMP polling, storage) works;
-> web UI and login are in progress.
+- Login required (local htpasswd users with bcrypt, optional LDAP / Active Directory)
+
+> Status: early development. Backend, login and a basic web UI work;
+> the full UI with switch front panels is in progress.
 
 ## Requirements
 
@@ -24,9 +26,46 @@ venv/bin/pip install -r requirements.txt
 venv/bin/python -m switch_overview --config config.demo.yaml check-config
 venv/bin/python -m switch_overview --config config.demo.yaml poll
 venv/bin/python -m switch_overview --config config.demo.yaml show stage-left
+venv/bin/python -m switch_overview --config config.demo.yaml passwd demo   # create a login
+venv/bin/python -m switch_overview --config config.demo.yaml serve
+# open http://127.0.0.1:8080
 ```
 
 Run these as a normal user; the app refuses to run as root.
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `check-config` | validate the config file |
+| `poll [SWITCH_ID ...]` | poll now and store the result |
+| `show SWITCH_ID` | print stored port/VLAN data |
+| `serve` | web app + background polling |
+| `passwd USER [--delete] [--file PATH]` | add, change or remove a local user (bcrypt) |
+
+## Login
+
+A login is always required. Users come from
+
+- an htpasswd file with **bcrypt** entries (`htpasswd -B -C 12 FILE USER` or the `passwd`
+  command); other hash types are ignored. Removing a user ends their sessions.
+- and/or LDAP / Active Directory (LDAPS or StartTLS only), either with a service
+  account (search + bind) or direct bind, optionally limited to one group.
+
+Sessions are stored server-side (only a hash of the token). After 5 failed logins
+per client IP or username, logins are blocked for 5 minutes.
+
+## Running behind Caddy
+
+The app listens on `127.0.0.1:8080` and expects a reverse proxy for HTTPS:
+
+```
+switches.example.org {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Server installation: see [INSTALL.md](INSTALL.md).
 
 ## Configuration
 
@@ -47,6 +86,7 @@ communities.
 ## Tests
 
 ```bash
+venv/bin/pip install -r requirements-dev.txt
 venv/bin/python -m unittest -v
 ```
 

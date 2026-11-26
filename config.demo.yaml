@@ -2,6 +2,12 @@
 title: "AV Switch Overview (demo)"
 demo: true
 database: ./data/demo.db
+web:
+  listen: 127.0.0.1
+  port: 8080
+  secure_cookies: false   # demo over plain http on localhost only
+auth:
+  htpasswd: ./data/demo.htpasswd   # create: python -m switch_overview --config config.demo.yaml passwd demo
 vlan_colors:
   10: "#7b2cbf"
   11: "#c77dff"

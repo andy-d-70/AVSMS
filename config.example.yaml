@@ -14,6 +14,35 @@ snmp_defaults:
   timeout: 2                     # seconds
   retries: 1
 
+# Web server: runs behind Caddy (HTTPS), so it only listens on localhost.
+web:
+  listen: 127.0.0.1
+  port: 8080
+  secure_cookies: true            # keep true behind HTTPS
+
+# Login is always required. Local users and/or LDAP / Active Directory.
+auth:
+  session_hours: 12
+  # Local users, bcrypt only. Create with:
+  #   htpasswd -B -C 12 /etc/switch-overview/htpasswd USER   (apache2-utils; -C 12 = cost)
+  #   python -m switch_overview passwd USER
+  htpasswd: /etc/switch-overview/htpasswd
+  # ldap:
+  #   enabled: true
+  #   url: ldaps://dc1.example.org          # ldap:// only together with start_tls: true
+  #   start_tls: false
+  #   ca_file: /etc/ssl/certs/example-ca.pem  # if the server CA is not in the system store
+  #   timeout: 5
+  #   # Variant A - search with a service account (recommended for AD):
+  #   bind_dn: "CN=svc-switchoverview,OU=Service,DC=example,DC=org"
+  #   bind_password: "change-me"
+  #   user_base: "OU=Users,DC=example,DC=org"
+  #   user_filter: "(&(objectClass=user)(sAMAccountName={username}))"
+  #   # Variant B - direct bind without service account:
+  #   # user_template: "{username}@example.org"
+  #   # Optional: only members of this group (nested groups work in AD):
+  #   required_group: "CN=AV-Viewers,OU=Groups,DC=example,DC=org"
+
 # Optional: colors per VLAN ID (e.g. copied from the NETGEAR AV UI).
 # VLANs without a color get a stable automatic color.
 vlan_colors:

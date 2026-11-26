@@ -1,0 +1,164 @@
+"""FastAPI web app: login, read-only JSON API and static UI.
+
+Meant to run on 127.0.0.1 behind Caddy (HTTPS). Every API call except
+/api/login needs a valid session.
+"""
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import auth as authmod
+from . import config, demo, snmp
+from .poller import Poller
+from .store import Store
+
+log = logging.getLogger("switch_overview.web")
+STATIC = Path(__file__).parent / "static"
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; "
+                               "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+                               "base-uri 'none'; form-action 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+
+
+class WebCfg(BaseModel):
+    listen: str = "127.0.0.1"
+    port: int = Field(8080, ge=1024, le=65535)
+    secure_cookies: bool = True      # false only for local testing without HTTPS
+
+    model_config = {"extra": "forbid"}
+
+
+class Login(BaseModel):
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=authmod.MAX_PASSWORD)
+
+    model_config = {"extra": "forbid"}
+
+
+def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
+    web = WebCfg(**cfg.web)
+    auth_cfg = authmod.parse(cfg.auth)
+    cookie = "__Host-session" if web.secure_cookies else "session"
+    state: dict[str, Any] = {}
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        store = Store(cfg.database)
+        poller = Poller(cfg, store, poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_switch))
+        state.update(store=store, poller=poller,
+                     auth=authmod.Authenticator(auth_cfg, store, ldap))
+        await poller.start()
+        try:
+            yield
+        finally:
+            await poller.stop()
+            store.close()
+
+    app = FastAPI(title="Switch Overview", lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.update(SECURITY_HEADERS)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        if web.secure_cookies:  # served via HTTPS (Caddy)
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return response
+
+    def client_ip(request: Request) -> str:
+        # uvicorn resolves X-Forwarded-For only from trusted proxies (127.0.0.1)
+        return request.client.host if request.client else "unknown"
+
+    async def require_user(request: Request) -> dict[str, Any]:
+        s = await state["auth"].session(request.cookies.get(cookie))
+        if not s:
+            raise HTTPException(401, "login required")
+        return s
+
+    def same_origin(request: Request) -> None:
+        """CSRF guard for POSTs, in addition to SameSite=Strict cookies."""
+        origin = request.headers.get("origin")
+        if origin and origin.split("://", 1)[-1] != request.headers.get("host"):
+            raise HTTPException(403, "cross-origin request refused")
+
+    # --- auth --------------------------------------------------------------
+    @app.post("/api/login", dependencies=[Depends(same_origin)])
+    async def login(body: Login, request: Request, response: Response):
+        try:
+            token = await state["auth"].login(body.username, body.password, client_ip(request))
+        except PermissionError as exc:
+            raise HTTPException(429, str(exc))
+        if not token:
+            raise HTTPException(401, "invalid username or password")
+        response.set_cookie(cookie, token, max_age=int(auth_cfg.session_hours * 3600),
+                            httponly=True, secure=web.secure_cookies, samesite="strict", path="/")
+        return {"ok": True}
+
+    @app.post("/api/logout", dependencies=[Depends(same_origin)])
+    async def logout(request: Request, response: Response):
+        await state["auth"].logout(request.cookies.get(cookie))
+        response.delete_cookie(cookie, path="/", secure=web.secure_cookies, httponly=True,
+                               samesite="strict")
+        return {"ok": True}
+
+    @app.get("/api/me")
+    async def me(user=Depends(require_user)):
+        return {"user": user["username"], "title": cfg.title, "demo": cfg.demo}
+
+    # --- data (read-only) ----------------------------------------------------
+    @app.get("/api/sites")
+    async def sites(_user=Depends(require_user)):
+        status = await state["store"].astatus_all()
+        return {
+            "title": cfg.title,
+            "poll_interval_s": cfg.poll_interval_s,
+            "sites": [{
+                "id": site.id, "name": site.name, "description": site.description,
+                "switches": [{"id": sw.id, "name": sw.name, "host": sw.host,
+                              **(status.get(sw.id) or {})} for sw in site.switches],
+            } for site in cfg.sites],
+        }
+
+    @app.get("/api/switches/{switch_id}")
+    async def switch(switch_id: str, _user=Depends(require_user)):
+        sw = cfg.switch(switch_id)
+        if not sw:
+            raise HTTPException(404, "unknown switch")
+        row = await state["poller"].refresh(sw.id) or {}
+        site = cfg.site(sw.site_id)
+        return {"id": sw.id, "name": sw.name, "host": sw.host,
+                "site": {"id": site.id, "name": site.name},
+                "vlan_colors": {str(k): v for k, v in cfg.vlan_colors.items()},
+                "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
+                "error": row.get("error"), "data": row.get("snapshot")}
+
+    @app.exception_handler(404)
+    async def not_found(request: Request, exc):
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"detail": getattr(exc, "detail", "not found")}, status_code=404)
+        return FileResponse(STATIC / "index.html")  # SPA: unknown paths load the UI
+
+    # --- static UI (no secrets in it; data comes from the API) ----------------
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    async def index():
+        return FileResponse(STATIC / "index.html")
+
+    return app

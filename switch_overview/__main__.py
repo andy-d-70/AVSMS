@@ -3,6 +3,8 @@
   python -m switch_overview check-config  [--config FILE]
   python -m switch_overview poll [SWITCH_ID ...] [--config FILE]
   python -m switch_overview show SWITCH_ID [--config FILE]
+  python -m switch_overview serve [--config FILE]
+  python -m switch_overview passwd USERNAME [--config FILE | --file HTPASSWD]
 """
 from __future__ import annotations
 
@@ -27,7 +29,22 @@ def _backend(cfg: config.AppCfg):
     return demo.poll_switch if cfg.demo else snmp.poll_switch
 
 
+def _validate_web(cfg: config.AppCfg):
+    """auth + web sections are validated here (they belong to the web modules)."""
+    from pydantic import ValidationError
+
+    from . import auth
+    from .web import WebCfg
+    try:
+        return auth.parse(cfg.auth), WebCfg(**cfg.web)
+    except ValidationError as exc:
+        raise config.ConfigError(f"web: {exc.errors()[0]['loc']}: {exc.errors()[0]['msg']}") from None
+
+
 def cmd_check_config(cfg: config.AppCfg, _args) -> int:
+    auth_cfg, web = _validate_web(cfg)
+    print(f"web: {web.listen}:{web.port}, secure cookies={web.secure_cookies}; "
+          f"login: htpasswd={auth_cfg.htpasswd or '-'}, ldap={'on' if auth_cfg.ldap else 'off'}")
     n = len(cfg.all_switches())
     print(f"OK: {len(cfg.sites)} site(s), {n} switch(es), "
           f"poll every {cfg.poll_interval_s / 60:g} min, demo={cfg.demo}")
@@ -85,6 +102,45 @@ def cmd_show(cfg: config.AppCfg, args) -> int:
     return 0
 
 
+def cmd_serve(cfg: config.AppCfg, args) -> int:
+    import uvicorn
+
+    from .web import create_app
+    _auth, web = _validate_web(cfg)
+    if web.listen not in ("127.0.0.1", "::1", "localhost"):
+        logging.getLogger("switch_overview").warning(
+            "listening on %s: make sure only the reverse proxy can reach this port", web.listen)
+    uvicorn.run(create_app(cfg), host=web.listen, port=web.port, log_level=args.log_level,
+                proxy_headers=True, forwarded_allow_ips="127.0.0.1,::1", server_header=False)
+    return 0
+
+
+def cmd_passwd(cfg: config.AppCfg | None, args) -> int:
+    import getpass
+
+    from . import auth
+    path = args.file or (cfg.auth.get("htpasswd") if cfg else None)
+    if not path:
+        print("no htpasswd file: set auth.htpasswd in the config or use --file", file=sys.stderr)
+        return 2
+    if args.delete:
+        if not auth.set_htpasswd_user(path, args.username, None):
+            print(f"{args.username} not found in {path}", file=sys.stderr)
+            return 1
+        print(f"removed {args.username} from {path} (their sessions end on next request)")
+        return 0
+    pw = getpass.getpass("Password: ")
+    if len(pw) < 10:
+        print("password too short (min. 10 characters)", file=sys.stderr)
+        return 2
+    if pw != getpass.getpass("Repeat:   "):
+        print("passwords do not match", file=sys.stderr)
+        return 2
+    auth.set_htpasswd_user(path, args.username, pw)
+    print(f"saved {args.username} in {path}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="switch_overview",
                                  description="Read-only VLAN/port overview for NETGEAR AV switches")
@@ -97,17 +153,26 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("switch_ids", nargs="*")
     s = sub.add_parser("show", help="print stored data of one switch")
     s.add_argument("switch_id")
+    sub.add_parser("serve", help="run the web app and background polling")
+    pw = sub.add_parser("passwd", help="add/change (bcrypt) or delete a local user")
+    pw.add_argument("username")
+    pw.add_argument("--file", help="htpasswd file (default: auth.htpasswd from config)")
+    pw.add_argument("--delete", action="store_true")
     args = ap.parse_args(argv)
 
     _refuse_root()
     logging.basicConfig(level=args.log_level.upper(),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if args.cmd == "passwd" and args.file:
+        return cmd_passwd(None, args)
+    cmds = {"check-config": cmd_check_config, "poll": cmd_poll, "show": cmd_show,
+            "serve": cmd_serve, "passwd": cmd_passwd}
     try:
         cfg = config.load(args.config)
+        return cmds[args.cmd](cfg, args)
     except (OSError, config.ConfigError, ValueError, TypeError) as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
-    return {"check-config": cmd_check_config, "poll": cmd_poll, "show": cmd_show}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":
