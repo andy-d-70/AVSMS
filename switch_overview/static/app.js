@@ -70,6 +70,8 @@ function chip(vid, names, tagged) {
 
 // --- SVG front panel ------------------------------------------------------------
 // ports: [{port, fiber, up, disabled, vid (untagged or null), tagged: []}]
+// Models whose front panel has all ports in one row (add only after checking the hardware).
+const SINGLE_ROW = new Set(["M4250-10G2XF-PoE+"]);
 let panelCount = 0;
 function panel(model, ports, { mini = false, onSelect = null } = {}) {
   // consecutive ports of the same media form one block; odd above, even below
@@ -79,16 +81,19 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
     if (last && last.fiber === p.fiber) last.ports.push(p);
     else blocks.push({ fiber: p.fiber, ports: [p] });
   }
-  const left = mini ? 28 : 160, top = mini ? 24 : 38, bot = mini ? 70 : 96, H = mini ? 118 : 168;
+  const flat = SINGLE_ROW.has(model);
+  const left = mini ? 28 : 160, top = mini ? 24 : 38, bot = mini ? 70 : 96;
+  const H = flat ? (mini ? 72 : 112) : (mini ? 118 : 168);
   let x = left;
   const places = [];
   for (const b of blocks) {
-    const cols = Math.ceil(b.ports.length / 2), pitch = b.fiber ? 58 : 46;
+    const cols = flat ? b.ports.length : Math.ceil(b.ports.length / 2), pitch = b.fiber ? 58 : 46;
     b.ports.forEach((p, i) => {
-      const c = Math.floor(i / 2), gap = b.fiber ? 0 : Math.floor(c / 6) * 16;
-      places.push({ p, x: x + c * pitch + gap, y: i % 2 ? bot : top, isTop: i % 2 === 0 });
+      const c = flat ? i : Math.floor(i / 2), gap = b.fiber || flat ? 0 : Math.floor(c / 6) * 16;
+      const lower = !flat && i % 2 === 1;
+      places.push({ p, x: x + c * pitch + gap, y: lower ? bot : top, isTop: !lower });
     });
-    x += cols * pitch + (b.fiber ? 0 : Math.floor((cols - 1) / 6) * 16) + 28;
+    x += cols * pitch + (b.fiber || flat ? 0 : Math.floor((cols - 1) / 6) * 16) + 28;
   }
   const W = Math.max(x + (mini ? 8 : 16), mini ? 330 : 520);
   const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" });
