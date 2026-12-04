@@ -40,20 +40,19 @@ hatched = tagged only. Sources in [`docs/mockups/`](docs/mockups/).
 - Linux (Debian / Ubuntu Server), Python 3.11+, `python3-venv`
 - SNMP v2c or v3 read access from the server to the switches
 
-## Quick start with demo data
+## Demo
+
+A static simulation of the web UI with made-up data: plain files for any web server,
+no Python or database there. Clicking around works, nothing is saved.
 
 ```bash
 python3 -m venv venv
-venv/bin/pip install -r requirements.txt
-venv/bin/python -m switch_overview --config config.demo.yaml check-config
-venv/bin/python -m switch_overview --config config.demo.yaml poll
-venv/bin/python -m switch_overview --config config.demo.yaml show stage-left
-venv/bin/python -m switch_overview --config config.demo.yaml passwd demo   # create a login
-venv/bin/python -m switch_overview --config config.demo.yaml serve
-# open http://127.0.0.1:8080
+venv/bin/pip install -r requirements-dev.txt
+venv/bin/python tools/build_demo.py          # writes dist/demo/
 ```
 
-Run these as a normal user; the app refuses to run as root.
+Copy the content of `dist/demo/` to the web server (any sub-folder works) and rebuild
+after updates. To look locally: `python3 -m http.server -d dist/demo -b 127.0.0.1 8000`.
 
 ## Commands
 
