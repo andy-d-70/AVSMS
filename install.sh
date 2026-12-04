@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Install or update Switch Overview on Debian or Ubuntu. Safe to run again:
-# an existing config, user file and database are kept.
-#   sudo ./install.sh         run with systemd (default)
-#   sudo ./install.sh --pm2   run with pm2 (pm2 must be installed system-wide)
+# Install or update Switch Overview on Debian or Ubuntu. Ends with a running,
+# checked web server, or with an error. Safe to run again: an existing config,
+# user file and database are kept.
+#   sudo ./install.sh [options]
+#   --systemd | --pm2    how to run it (asked on a first install)
+#   --user NAME          run as an existing user instead of creating
+#                        the user and group "switchoverview"
+#   --non-interactive    ask nothing
 set -euo pipefail
 umask 022   # the service user must be able to read the app and venv
 
@@ -10,110 +14,316 @@ APP_DIR=/opt/switch-overview
 ETC_DIR=/etc/switch-overview
 STATE_DIR=/var/lib/switch-overview
 CONFIG=$ETC_DIR/config.yaml
-SVC_USER=switchoverview
+USERS=$ETC_DIR/htpasswd
+DEFAULT_USER=switchoverview
 UNIT=switch-overview
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
-# pm2 always runs as the service user, with its own home directory
-as_pm2() { runuser -u "$SVC_USER" -- env HOME="$STATE_DIR" PM2_HOME="$STATE_DIR/.pm2" pm2 "$@"; }
-check_config() {
-    runuser -u "$SVC_USER" -- venv/bin/python -m switch_overview --config "$CONFIG" check-config \
-        || die "config check failed; not restarted"
+tmp_config=
+trap '[[ -z $tmp_config ]] || rm -f "$tmp_config"' EXIT
+
+# ask VAR "question" [default] - repeats until there is an answer
+ask() {
+    local answer=
+    while [[ -z $answer ]]; do
+        read -r -p "$2${3:+ [$3]}: " answer || die "no input"
+        answer=${answer:-${3-}}
+    done
+    printf -v "$1" '%s' "$answer"
+}
+ask_secret() {
+    local answer=
+    while [[ -z $answer ]]; do
+        read -r -s -p "$2 (hidden): " answer || die "no input"
+        echo
+    done
+    printf -v "$1" '%s' "$answer"
+}
+yes_no() {   # yes_no "question" - default yes
+    local answer
+    read -r -p "$1 [Y/n]: " answer || die "no input"
+    [[ -z $answer || $answer == [Yy]* ]]
 }
 
-case "$#:${1-}" in
-    0:) mode=systemd ;;
-    1:--pm2) mode=pm2 ;;
-    *) die "usage: sudo ./install.sh [--pm2]" ;;
-esac
+helper() { venv/bin/python -I deploy/setup_helper.py "$@"; }
+as_user() { runuser -u "$SVC_USER" -- "$@"; }
+app() { (umask 077; as_user venv/bin/python -m switch_overview --config "$1" "${@:2}"); }
+# pm2 always runs as the service user, with its own home directory
+as_pm2() { as_user env HOME="$STATE_DIR" PM2_HOME="$STATE_DIR/.pm2" pm2 "$@"; }
+
+usage="usage: sudo ./install.sh [--systemd|--pm2] [--user NAME] [--non-interactive]"
+mode=
+want_user=
+interactive=1
+[[ -t 0 ]] || interactive=0
+while (($#)); do
+    case $1 in
+        --systemd) mode=systemd ;;
+        --pm2) mode=pm2 ;;
+        --user) [[ -n ${2-} ]] || die "$usage"; want_user=$2; shift ;;
+        --non-interactive) interactive=0 ;;
+        *) die "$usage" ;;
+    esac
+    shift
+done
 [[ $EUID -eq 0 ]] || die "run with sudo: sudo ./install.sh"
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 [[ $src == "$APP_DIR" ]] || die "the repo must be cloned to $APP_DIR (found: $src)"
-command -v apt-get >/dev/null || die "apt-get not found (Ubuntu/Debian only)"
+command -v apt-get >/dev/null || die "apt-get not found (Debian/Ubuntu only)"
 cd "$APP_DIR"
 
-# never let systemd and pm2 both start the app
-if [[ $mode == pm2 ]]; then
-    command -v pm2 >/dev/null || die "pm2 not found, see INSTALL.md"
-    if systemctl is-enabled --quiet "$UNIT" 2>/dev/null || systemctl is-active --quiet "$UNIT"; then
-        die "systemd service is in use; first: sudo systemctl disable --now $UNIT"
-    fi
-elif [[ -e /etc/systemd/system/pm2-$SVC_USER.service ]]; then
-    die "this server uses pm2; run: sudo ./install.sh --pm2"
+# --- service account ---------------------------------------------------------
+# the owner of the data directory is the user of an earlier install
+prev_user=
+if [[ -d $STATE_DIR ]]; then
+    prev_user=$(stat -c %U "$STATE_DIR")
+    [[ $prev_user == root || $prev_user == UNKNOWN ]] && prev_user=
+fi
+SVC_USER=${want_user:-${prev_user:-$DEFAULT_USER}}
+[[ -z $prev_user || $prev_user == "$SVC_USER" ]] \
+    || die "already installed for user $prev_user; see INSTALL.md, 'Service account'"
+[[ $SVC_USER =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]] || die "unsupported user name: $SVC_USER"
+if id -u "$SVC_USER" >/dev/null 2>&1; then
+    [[ $(id -u "$SVC_USER") -ne 0 ]] || die "the service must not run as root"
+    SVC_GROUP=$(id -gn "$SVC_USER")
+    [[ $SVC_GROUP =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]] || die "unsupported group name: $SVC_GROUP"
+else
+    [[ $SVC_USER == "$DEFAULT_USER" ]] || die "user $SVC_USER does not exist"
+    SVC_GROUP=$DEFAULT_USER
+fi
+echo "The app will run as user '$SVC_USER', group '$SVC_GROUP'."
+if [[ $SVC_USER != "$DEFAULT_USER" ]]; then
+    echo "WARNING: this existing account, and its group, can read the SNMP credentials."
+    echo "         A compromised app would have all rights of this account."
 fi
 
+# --- systemd or pm2 ----------------------------------------------------------
+pm2_unit=/etc/systemd/system/pm2-$SVC_USER.service
+current=
+if grep -qsF "$STATE_DIR/.pm2" "$pm2_unit"; then
+    current=pm2
+elif systemctl is-enabled --quiet "$UNIT" 2>/dev/null || systemctl is-active --quiet "$UNIT"; then
+    current=systemd
+fi
+if [[ -z $mode ]]; then
+    mode=$current
+    if [[ -z $mode ]]; then
+        mode=systemd
+        if ((interactive)); then
+            echo
+            echo "How should the app be started?"
+            echo "  1) systemd  built into the system, sandboxed (recommended)"
+            echo "  2) pm2      needs Node.js"
+            ask choice "Choose 1 or 2" 1
+            [[ $choice == 1 || $choice == 2 ]] || die "invalid choice: $choice"
+            [[ $choice == 1 ]] || mode=pm2
+        fi
+    fi
+fi
+[[ -z $current || $current == "$mode" ]] \
+    || die "already running with $current; remove that first (INSTALL.md)"
+if [[ $mode == pm2 && -e $pm2_unit && $current != pm2 ]]; then
+    die "user $SVC_USER already has its own pm2 startup; use another user"
+fi
+
+# --- software ----------------------------------------------------------------
 step "System packages"
 apt-get update -q
-apt-get install -y -q python3-venv apache2-utils openssl
+apt-get install -y -q python3 python3-venv apache2-utils openssl
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
+    || die "Python 3.11 or newer is required, found: $(python3 --version)"
+
+if [[ $mode == pm2 ]] && ! command -v pm2 >/dev/null; then
+    ((interactive)) || die "pm2 not found, see INSTALL.md"
+    echo "pm2 is not installed. Installing it runs third-party code from npm as root."
+    if yes_no "Install nodejs, npm and pm2 now?"; then
+        apt-get install -y -q nodejs npm
+        npm install -g pm2
+        command -v pm2 >/dev/null || die "pm2 installation failed"
+    elif yes_no "Use systemd instead?"; then
+        mode=systemd
+    else
+        die "pm2 is missing"
+    fi
+fi
 
 step "Service user and directories"
 if ! id -u "$SVC_USER" >/dev/null 2>&1; then
+    echo "creating system user and group '$SVC_USER'"
     useradd --system --user-group --home-dir "$STATE_DIR" --shell /usr/sbin/nologin "$SVC_USER"
 fi
-install -d -m 750 -o root -g "$SVC_USER" "$ETC_DIR"
-install -d -m 700 -o "$SVC_USER" -g "$SVC_USER" "$STATE_DIR"
+install -d -m 750 -o root -g "$SVC_GROUP" "$ETC_DIR"
+install -d -m 700 -o "$SVC_USER" -g "$SVC_GROUP" "$STATE_DIR"
 
 step "Python environment"
 [[ -x venv/bin/python ]] || python3 -m venv venv
 venv/bin/pip install --disable-pip-version-check -q -r requirements.txt
-runuser -u "$SVC_USER" -- venv/bin/python -c 'import switch_overview' \
+as_user venv/bin/python -c 'import switch_overview' \
     || die "user $SVC_USER cannot load the app; check permissions of $APP_DIR"
 
-step "Configuration"
-if [[ -e $CONFIG ]]; then
-    echo "keeping existing $CONFIG"
-else
-    install -m 640 -o root -g "$SVC_USER" config.example.yaml "$CONFIG"
-    echo "created $CONFIG from the example"
-fi
+# --- configuration -----------------------------------------------------------
+first_switch() {
+    local site name host version community= v3_user= auth= auth_key= priv= priv_key=
+    local proxy=0 hostnames= clients cidr ip= net=
+    echo "First switch (add more later in $CONFIG)."
+    ask site "Site name" "Main site"
+    ask name "Switch name" "Switch 1"
+    ask host "Switch management IP or host name"
+    ask version "SNMP version, 2c or 3" 2c
+    if [[ $version == 3 ]]; then
+        ask v3_user "SNMPv3 user"
+        ask auth "Auth protocol (none, SHA, SHA256, SHA512, ...)" SHA
+        if [[ ${auth,,} != none ]]; then
+            ask_secret auth_key "Auth key, 8+ characters"
+            ask priv "Privacy protocol (none, AES, AES256, ...)" AES
+            [[ ${priv,,} == none ]] || ask_secret priv_key "Privacy key, 8+ characters"
+        fi
+    else
+        version=2c
+        ask_secret community "SNMP read-only community"
+    fi
 
-run="cd $APP_DIR && sudo -u $SVC_USER venv/bin/python -m switch_overview --config $CONFIG"
-next_steps() {
-    cat <<EOF
+    echo
+    echo "Web access."
+    if yes_no "Built-in HTTPS on port 8443 (n = behind a reverse proxy on this server)?"; then
+        cidr=$(ip -o -4 addr show scope global 2>/dev/null | awk '{print $4; exit}') || cidr=
+        if [[ -n $cidr ]]; then
+            ip=${cidr%/*}
+            net=$(helper network "$cidr")
+        fi
+        ask hostnames "Names/IPs of this server for the certificate" "$(hostname)${ip:+ $ip}"
+    else
+        proxy=1
+    fi
+    echo "Which clients may open the web page? IPs or networks, e.g. 192.0.2.0/24"
+    ask clients "Allowed clients" "$net"
 
-Installed. The app is NOT running yet. Next:
-
-  1. Edit sites, switches, SNMP and web.allowed_clients (empty = nobody):
-       sudo nano $CONFIG
-  2. Create a web user (use -c only if the file does not exist yet):
-       sudo htpasswd -B -C 12 -c $ETC_DIR/htpasswd USERNAME
-       sudo chown root:$SVC_USER $ETC_DIR/htpasswd
-       sudo chmod 640 $ETC_DIR/htpasswd
-  3. Check and test:
-       $run check-config
-       $run poll
-  4. Start: $1
-EOF
+    SO_SITE=$site SO_SWITCH_NAME=$name SO_SWITCH_HOST=$host SO_SNMP_VERSION=$version \
+    SO_COMMUNITY=$community SO_V3_USER=$v3_user SO_V3_AUTH_PROTO=${auth:-none} \
+    SO_V3_AUTH_KEY=$auth_key SO_V3_PRIV_PROTO=${priv:-none} SO_V3_PRIV_KEY=$priv_key \
+    SO_PROXY=$proxy SO_HOSTNAMES=$hostnames SO_CLIENTS=$clients \
+    SO_DATABASE=$STATE_DIR/data.db SO_HTPASSWD=$USERS \
+        helper write "$tmp_config"
 }
 
-if [[ $mode == pm2 ]]; then
-    step "pm2"
-    pid=$(as_pm2 pid "$UNIT" | tail -n 1)
-    if [[ $pid =~ ^[1-9][0-9]*$ ]]; then
-        check_config
-        as_pm2 restart "$UNIT"
-        echo
-        echo "Updated and restarted. Verify with pm2 status (INSTALL.md)."
-    else
-        next_steps "see INSTALL.md, section 4 (pm2)"
-    fi
-    exit 0
-fi
-
-step "Service"
-install -m 644 "deploy/$UNIT.service" "/etc/systemd/system/$UNIT.service"
-systemctl daemon-reload
-systemctl enable "$UNIT"
-
-if systemctl is-active --quiet "$UNIT"; then
-    check_config
-    systemctl restart "$UNIT"
-    sleep 3
-    systemctl is-active --quiet "$UNIT" || die "service did not start: journalctl -u $UNIT"
-    echo
-    echo "Updated and restarted."
+step "Configuration"
+if [[ -e $CONFIG ]] && ! cmp -s "$CONFIG" config.example.yaml; then
+    echo "keeping existing $CONFIG"
 else
-    next_steps "sudo systemctl start $UNIT"
+    ((interactive)) || die "NOT RUNNING: no configuration yet. Run without --non-interactive, or write $CONFIG first"
+    while true; do
+        tmp_config=$(mktemp "$ETC_DIR/.config.XXXXXX")
+        chgrp "$SVC_GROUP" "$tmp_config"
+        chmod 640 "$tmp_config"
+        first_switch
+        app "$tmp_config" check-config && break
+        rm -f "$tmp_config"
+        yes_no "The settings are not valid (see above). Enter them again?" || die "NOT RUNNING: no valid configuration"
+    done
+    mv "$tmp_config" "$CONFIG"
+    tmp_config=
+    echo "written: $CONFIG"
 fi
+as_user test -r "$CONFIG" || die "user $SVC_USER cannot read $CONFIG; run: sudo chgrp $SVC_GROUP $CONFIG"
+app "$CONFIG" check-config || die "NOT RUNNING: fix $CONFIG, then run install.sh again"
+settings=$(helper web "$CONFIG")
+read -r scheme probe_host port loopback has_clients <<<"$settings"
+
+step "Web user"
+if [[ -s $USERS ]]; then
+    echo "keeping existing $USERS"
+elif ((interactive)); then
+    echo "Create the first user for the web login."
+    while true; do
+        ask web_user "User name"
+        [[ $web_user =~ ^[A-Za-z0-9_][A-Za-z0-9._@-]{0,63}$ ]] && break
+        echo "use letters, digits and . _ @ -"
+    done
+    for attempt in 1 2 3; do
+        (umask 027; htpasswd -B -C 12 -c "$USERS" "$web_user") && break
+        [[ $attempt -lt 3 ]] || die "NOT RUNNING: no web user created"
+    done
+else
+    echo "WARNING: no local web user; login only works if LDAP is configured"
+fi
+if [[ -e $USERS ]]; then
+    chown "root:$SVC_GROUP" "$USERS"
+    chmod 640 "$USERS"
+fi
+
+# --- start and verify --------------------------------------------------------
+running=0
+if [[ $mode == systemd ]]; then
+    systemctl is-active --quiet "$UNIT" && running=1
+else
+    [[ $(as_pm2 pid "$UNIT" | tail -n 1) =~ ^[1-9][0-9]*$ ]] && running=1
+fi
+
+if ((!running)); then
+    helper portfree "$probe_host" "$port" || die "NOT RUNNING: port $port is already in use"
+    step "Switch test"
+    app "$CONFIG" poll || echo "WARNING: not every switch answered; check IP and SNMP settings. Installing anyway."
+fi
+
+failed() {
+    echo
+    if [[ $mode == systemd ]]; then
+        journalctl -u "$UNIT" -n 30 --no-pager || true
+    else
+        as_pm2 logs "$UNIT" --nostream --lines 30 || true
+    fi
+    die "NOT RUNNING: $*"
+}
+
+step "Start with $mode"
+if [[ $mode == systemd ]]; then
+    unit_file=/etc/systemd/system/$UNIT.service
+    sed -e "s/^User=.*/User=$SVC_USER/" -e "s/^Group=.*/Group=$SVC_GROUP/" "deploy/$UNIT.service" >"$unit_file"
+    chmod 644 "$unit_file"
+    systemctl daemon-reload
+    systemctl enable "$UNIT"
+    systemctl restart "$UNIT" || failed "systemd could not start the service"
+else
+    if ((running)); then
+        as_pm2 restart "$UNIT"
+    else
+        as_pm2 delete "$UNIT" >/dev/null 2>&1 || true
+        as_pm2 start deploy/ecosystem.config.js || failed "pm2 could not start the app"
+    fi
+    as_pm2 save
+    if [[ $current != pm2 ]]; then
+        pm2 startup systemd -u "$SVC_USER" --hp "$STATE_DIR"
+        # hand over to the boot service now, which also proves that it works
+        as_pm2 kill
+        systemctl restart "pm2-$SVC_USER" || failed "the pm2 boot service did not start"
+    fi
+fi
+
+step "Check"
+helper probe "$scheme" "$probe_host" "$port" || failed "the web server does not answer"
+sleep 3   # catch a crash right after start
+if [[ $mode == systemd ]]; then
+    systemctl is-active --quiet "$UNIT" || failed "the service stopped again"
+else
+    [[ $(as_pm2 pid "$UNIT" | tail -n 1) =~ ^[1-9][0-9]*$ ]] || failed "the app stopped again"
+fi
+
+if ((!loopback)) && command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
+    if ((interactive)) && yes_no "The firewall (ufw) is active. Allow TCP $port?"; then
+        ufw allow "$port/tcp"
+    else
+        echo "Firewall: allow clients with: sudo ufw allow $port/tcp"
+    fi
+fi
+
+echo
+echo "RUNNING ($mode, user $SVC_USER)."
+if ((loopback)); then
+    echo "Listening on $probe_host:$port - point your reverse proxy there (INSTALL.md)."
+else
+    echo "Open: $scheme://$(hostname -I 2>/dev/null | awk '{print $1}'):$port"
+fi
+((has_clients)) || echo "WARNING: web.allowed_clients is empty, so NOBODY can open the page. Edit $CONFIG."
+echo "Config: $CONFIG (more switches, VLAN colors)"

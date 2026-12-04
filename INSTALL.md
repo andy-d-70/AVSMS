@@ -20,7 +20,7 @@ update, internet access to the package mirrors, github.com and PyPI.
 | `openssl` | built-in HTTPS | `install.sh` |
 | Python libraries (`requirements.txt`) | the app | `install.sh` (pip, into `venv/`) |
 | `snmp` | optional: `snmpwalk` for troubleshooting | you |
-| `nodejs`, `npm`, `pm2` | only with `--pm2` | you |
+| `nodejs`, `npm`, `pm2` | only with pm2 | `install.sh`, after asking |
 | `caddy` | only for HTTPS variants A and C | you |
 
 A minimal Debian often has no `sudo`. As root (`su -`):
@@ -52,32 +52,71 @@ The repository is public: no GitHub account is needed.
 ```bash
 sudo apt update && sudo apt install -y git
 sudo git clone https://github.com/andy-d-70/netgear-avline-visualizer.git /opt/switch-overview     # must be this path
-sudo /opt/switch-overview/install.sh              # systemd (recommended)
+sudo /opt/switch-overview/install.sh
 ```
 
-To run with **pm2** instead, install it first and pass `--pm2`:
+The installer asks for what is missing and ends with a **running, checked** web
+server (`RUNNING ...`), or with an error that says why (`NOT RUNNING: ...`):
+
+1. systemd (recommended) or pm2; a missing pm2 can be installed for you
+2. first switch: site, name, IP, SNMP v2c community or SNMPv3 user and keys
+3. web access: built-in HTTPS on 8443 or local reverse proxy, allowed clients
+4. first web user and password
+
+It installs the packages, **creates a system user and a group** (see below), writes
+`/etc/switch-overview/config.yaml`, tests the switch, starts the app and enables it
+at boot. A switch that does not answer gives a warning only.
+
+Options: `--systemd` or `--pm2`, `--user NAME`, `--non-interactive` (asks nothing;
+needs an existing config).
+
+### Service account
+
+By default `install.sh` creates the system user **and** group `switchoverview`
+(no password, no login shell). The app runs as this user, never as root.
+
+| Path | Owner : group, mode | The app can |
+|---|---|---|
+| `/opt/switch-overview` | whoever cloned it (use `sudo`: root) | read |
+| `/etc/switch-overview/` | root : service group, 750 | read |
+| `config.yaml`, `htpasswd` | root : service group, 640 | read |
+| `/var/lib/switch-overview/` | service user, 700 | read and write |
+
+To use an **existing user** instead (its primary group is used, nothing is created):
 
 ```bash
-sudo apt install -y nodejs npm
-sudo npm install -g pm2
-sudo /opt/switch-overview/install.sh --pm2
+sudo /opt/switch-overview/install.sh --user NAME      # may be combined with --pm2
 ```
 
-The script installs packages, creates the service user `switchoverview`, the
-virtualenv and `/etc/switch-overview/config.yaml`. Without `--pm2` it also installs
-the systemd service (enabled at boot, not started yet). Use only one of the two.
+A dedicated account is safer: the chosen user and every member of its group can read
+the SNMP credentials, and a compromised app gets that user's rights. Do not use an
+admin account. Then replace `switchoverview` in the commands of this guide with your
+user (`-u`) or group (`root:...`). Later runs of `install.sh` keep the user.
 
-## 2. Configure
+Changing the user of an existing install:
 
 ```bash
-sudo nano /etc/switch-overview/config.yaml        # sites, switches, SNMP, web.allowed_clients
-
-sudo htpasswd -B -C 12 -c /etc/switch-overview/htpasswd USERNAME   # -c only for the first user
-sudo chown root:switchoverview /etc/switch-overview/htpasswd
-sudo chmod 640 /etc/switch-overview/htpasswd
+sudo systemctl disable --now switch-overview
+sudo chown -R NAME: /var/lib/switch-overview
+sudo chgrp "$(id -gn NAME)" /etc/switch-overview/config.yaml /etc/switch-overview/htpasswd
+sudo /opt/switch-overview/install.sh --user NAME
+sudo systemctl start switch-overview
 ```
 
-## 3. Test
+(With pm2, first remove its process and startup unit: `p delete switch-overview`,
+`p save --force`, `sudo pm2 unstartup systemd -u OLDUSER --hp /var/lib/switch-overview`.)
+
+## 2. Add switches and users
+
+```bash
+sudo nano /etc/switch-overview/config.yaml     # more sites/switches; see config.example.yaml
+sudo /opt/switch-overview/install.sh           # checks the config, restarts, verifies
+
+sudo htpasswd -B -C 12 /etc/switch-overview/htpasswd USERNAME     # add / change a web user
+sudo ls -l /etc/switch-overview                # sudo needed to look inside
+```
+
+## 3. Test switches
 
 ```bash
 cd /opt/switch-overview
@@ -87,13 +126,13 @@ so poll
 so show SWITCH_ID
 ```
 
-## 4. Start
+## 4. Status and logs
 
 **systemd:**
 
 ```bash
-sudo systemctl start switch-overview
 sudo systemctl status switch-overview          # logs: journalctl -u switch-overview -f
+sudo systemctl restart switch-overview
 ```
 
 **pm2** (runs as `switchoverview`, never as root):
@@ -101,15 +140,12 @@ sudo systemctl status switch-overview          # logs: journalctl -u switch-over
 ```bash
 cd /opt/switch-overview
 p() { sudo -u switchoverview env HOME=/var/lib/switch-overview PM2_HOME=/var/lib/switch-overview/.pm2 pm2 "$@"; }
-p start deploy/ecosystem.config.js
-p save                                         # remember for the next boot
-sudo pm2 startup systemd -u switchoverview --hp /var/lib/switch-overview   # start at boot
 p status                                       # logs: p logs switch-overview
+p restart switch-overview
 ```
 
 pm2 does not rotate logs by itself (`p install pm2-logrotate`), and the sandboxing of
-the systemd service does not apply. Wherever this guide says
-`systemctl restart switch-overview`, use `p restart switch-overview`.
+the systemd service does not apply.
 
 ## 5. Access and HTTPS
 
@@ -172,12 +208,11 @@ authentication and encryption (e.g. SHA + AES). Enter the same values in the con
 
 ```bash
 sudo git -C /opt/switch-overview pull
-sudo /opt/switch-overview/install.sh          # pm2: add --pm2. Keeps config, users, data
+sudo /opt/switch-overview/install.sh          # keeps config, users, data; restarts, verifies
 ```
 
-## Users
+## Remove a web user
 
 ```bash
-sudo htpasswd -B -C 12 /etc/switch-overview/htpasswd USERNAME   # add / change
-sudo htpasswd -D /etc/switch-overview/htpasswd USERNAME   # remove (sessions end at once)
+sudo htpasswd -D /etc/switch-overview/htpasswd USERNAME   # sessions end at once
 ```
