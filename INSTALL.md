@@ -211,6 +211,19 @@ sudo git -C /opt/switch-overview pull
 sudo /opt/switch-overview/install.sh          # keeps config, users, data; restarts, verifies
 ```
 
+## Uninstall
+
+```bash
+sudo /opt/switch-overview/install.sh --uninstall           # asks before each deletion
+sudo /opt/switch-overview/install.sh --uninstall --purge   # deletes everything, no questions
+```
+
+The service is always removed. Config, users and database, the `switchoverview`
+account and the app folder are only deleted if you answer `y` (or use `--purge`).
+An account given with `--user` is never deleted; neither is an app folder with local
+changes. Packages (and pm2) and firewall rules stay. To keep your settings:
+`sudo cp /etc/switch-overview/config.yaml ~/` first (it contains SNMP secrets).
+
 ## Remove a web user
 
 ```bash

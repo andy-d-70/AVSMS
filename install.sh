@@ -7,6 +7,8 @@
 #   --user NAME          run as an existing user instead of creating
 #                        the user and group "switchoverview"
 #   --non-interactive    ask nothing
+#   --uninstall          remove the service; asks before deleting anything else
+#   --uninstall --purge  remove service, config, users, data, account and app
 set -euo pipefail
 umask 022   # the service user must be able to read the app and venv
 
@@ -46,6 +48,13 @@ yes_no() {   # yes_no "question" - default yes
     read -r -p "$1 [Y/n]: " answer || die "no input"
     [[ -z $answer || $answer == [Yy]* ]]
 }
+confirm_delete() {   # default no; --purge means yes, without a terminal means no
+    local answer
+    ((purge)) && return 0
+    ((interactive)) || return 1
+    read -r -p "$1 [y/N]: " answer || return 1
+    [[ $answer == [Yy]* ]]
+}
 
 helper() { venv/bin/python -I deploy/setup_helper.py "$@"; }
 as_user() { runuser -u "$SVC_USER" -- "$@"; }
@@ -53,7 +62,9 @@ app() { (umask 077; as_user venv/bin/python -m switch_overview --config "$1" "${
 # pm2 always runs as the service user, with its own home directory
 as_pm2() { as_user env HOME="$STATE_DIR" PM2_HOME="$STATE_DIR/.pm2" pm2 "$@"; }
 
-usage="usage: sudo ./install.sh [--systemd|--pm2] [--user NAME] [--non-interactive]"
+usage="usage: sudo ./install.sh [--systemd|--pm2] [--user NAME] [--non-interactive] | --uninstall [--purge]"
+uninstall=0
+purge=0
 mode=
 want_user=
 interactive=1
@@ -64,10 +75,13 @@ while (($#)); do
         --pm2) mode=pm2 ;;
         --user) [[ -n ${2-} ]] || die "$usage"; want_user=$2; shift ;;
         --non-interactive) interactive=0 ;;
+        --uninstall) uninstall=1 ;;
+        --purge) purge=1 ;;
         *) die "$usage" ;;
     esac
     shift
 done
+((uninstall || !purge)) || die "$usage"
 [[ $EUID -eq 0 ]] || die "run with sudo: sudo ./install.sh"
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 [[ $src == "$APP_DIR" ]] || die "the repo must be cloned to $APP_DIR (found: $src)"
@@ -97,6 +111,72 @@ echo "The app will run as user '$SVC_USER', group '$SVC_GROUP'."
 if [[ $SVC_USER != "$DEFAULT_USER" ]]; then
     echo "WARNING: this existing account, and its group, can read the SNMP credentials."
     echo "         A compromised app would have all rights of this account."
+fi
+
+# --- uninstall ---------------------------------------------------------------
+# true if the app folder holds nothing but a clean, pushed clone (plus venv)
+only_a_clone() {
+    local changes unpushed
+    changes=$(git -C "$APP_DIR" status --porcelain --ignored 2>/dev/null) || return 1
+    unpushed=$(git -C "$APP_DIR" log --branches --not --remotes --oneline 2>/dev/null) || return 1
+    changes=$(grep -vE '^!! (venv/|(.*/)?__pycache__/)$' <<<"$changes" || true)
+    [[ -z $changes && -z $unpushed ]]
+}
+
+remove_all() {
+    local pm2_unit=/etc/systemd/system/pm2-$SVC_USER.service
+    step "Stop and remove the service"
+    if command -v pm2 >/dev/null && [[ -d $STATE_DIR/.pm2 ]] && id -u "$SVC_USER" >/dev/null 2>&1; then
+        as_pm2 delete "$UNIT" >/dev/null 2>&1 || true
+        as_pm2 kill >/dev/null 2>&1 || true
+    fi
+    if grep -qsF "$STATE_DIR/.pm2" "$pm2_unit"; then
+        systemctl disable --now "pm2-$SVC_USER" || true
+        rm -f "$pm2_unit"
+    fi
+    if [[ -e /etc/systemd/system/$UNIT.service ]]; then
+        systemctl disable --now "$UNIT" || die "could not stop $UNIT; nothing deleted"
+        rm -f "/etc/systemd/system/$UNIT.service"
+    fi
+    systemctl daemon-reload
+    systemctl reset-failed "$UNIT" >/dev/null 2>&1 || true
+
+    local data_gone=0
+    if confirm_delete "Delete config, web users, database and certificate ($ETC_DIR, $STATE_DIR)?"; then
+        rm -rf -- "$ETC_DIR" "$STATE_DIR"
+        data_gone=1
+        echo "deleted"
+    else
+        echo "kept: $ETC_DIR and $STATE_DIR"
+    fi
+
+    # only the account this script creates, and only when its files are gone
+    if ((data_gone)) && [[ $SVC_USER == "$DEFAULT_USER" ]] && id -u "$SVC_USER" >/dev/null 2>&1 \
+        && confirm_delete "Delete the system user and group '$SVC_USER'?"; then
+        userdel "$SVC_USER"
+        if getent group "$SVC_USER" >/dev/null; then groupdel "$SVC_USER"; fi
+        echo "deleted"
+    fi
+
+    local app_gone=0
+    if confirm_delete "Delete the app folder $APP_DIR?"; then
+        if only_a_clone; then
+            cd /
+            rm -rf -- "$APP_DIR"
+            app_gone=1
+            echo "deleted"
+        else
+            echo "kept: $APP_DIR has local changes or files that are not on the git server"
+        fi
+    fi
+
+    echo
+    echo "UNINSTALLED. Not touched: installed packages (and pm2), firewall rules."
+    ((app_gone)) || echo "The app folder is still there: $APP_DIR"
+}
+
+if ((uninstall)); then
+    remove_all; exit 0   # one line: the script file may just have been deleted
 fi
 
 # --- systemd or pm2 ----------------------------------------------------------
