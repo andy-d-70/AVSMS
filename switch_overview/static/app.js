@@ -351,6 +351,8 @@ function neighborActions(sw, port, found) {
 }
 
 // --- switch view ----------------------------------------------------------------
+// what stays when the same switch is drawn again: clicked port and discovery results
+let viewed = { id: null, pinned: null, found: new Map() };
 function speed(p) {
   if (p.admin === "down") return "disabled";
   if (p.oper !== "up") return p.oper;
@@ -371,7 +373,8 @@ function renderSwitch(sites, sw) {
   $("#crumb").replaceChildren(el("a", { href: "#/" }, sw.site.name), el("span", { class: "sep" }, "›"),
     el("b", {}, sw.name), el("span", { class: "ip" }, sw.host), el("span", { class: "model" }, d ? d.model || "" : ""));
   $("#fresh").replaceChildren(dot(sw.error ? "bad" : "ok"),
-    sw.error ? (sw.last_ok ? `last poll failed · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`);
+    sw.error ? (sw.last_ok ? `last poll failed · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
+    sw.refreshing ? " · updating …" : "");
   const content = el("main", { class: "content" });
   $("#switch").replaceChildren(sidebar(sites, sw.id), content);
   if (sw.error) content.append(el("p", { class: "alert" }, `Switch did not answer: ${sw.error}`));
@@ -380,12 +383,13 @@ function renderSwitch(sites, sw) {
   const names = d.vlans || {};
   const detail = el("div", { class: "detail" });
   const rows = new Map();
-  let front, pinned = false;
-  const found = new Map();            // discovery results by port
+  let front;
+  if (viewed.id !== sw.id) viewed = { id: sw.id, pinned: null, found: new Map() };
+  const found = viewed.found;         // discovery results by port
   const select = (n, click) => {
     const p = d.ports.find((q) => q.port === n);
-    if (!p || (pinned && !click)) return;   // hovering must not replace a clicked port
-    if (click) pinned = true;
+    if (!p || (viewed.pinned !== null && !click)) return;   // hovering must not replace a clicked port
+    if (click) viewed.pinned = n;
     front.select(n);
     rows.forEach((tr, port) => tr.classList.toggle("selected", port === n));
     const line = (k, v) => el("div", { class: "row" }, el("span", {}, k), el("span", {}, v || "–"));
@@ -436,8 +440,8 @@ function renderSwitch(sites, sw) {
       `${d.ports.length} ports · ${d.ports.filter((p) => p.oper === "up").length} up · ${d.ports.filter((p) => p.tagged.length).length} with tagged VLANs`)),
     el("div", { class: half < d.ports.length ? "tables split" : "tables" },
       table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null)));
-  const first = d.ports.find((p) => p.oper === "up") || d.ports[0];
-  if (first) select(first.port);
+  const first = d.ports.find((p) => p.port === viewed.pinned) || d.ports.find((p) => p.oper === "up") || d.ports[0];
+  if (first) select(first.port, first.port === viewed.pinned);
 }
 
 // --- VLAN colour import ------------------------------------------------------------
@@ -514,22 +518,36 @@ async function render() {
     document.title = me.title; $("#title").textContent = me.title; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
     $("#sites").hidden = !!match; $("#switch").hidden = !match;
-    const sites = await api("/api/sites");
+    if (match && !$("#switch").childElementCount) $("#switch").replaceChildren(el("p", { class: "content" }, "Loading ..."));
+    // fetched side by side: each waits for the network only once
+    const [sites, second] = await Promise.all([api("/api/sites"),
+      match ? api(`/api/switches/${match[1]}`)                 // already URL-encoded
+        : me.can_discover ? api("/api/discovered") : null]);
     if (nav !== navigation) return;
     if (!match) {
-      const found = me.can_discover ? await api("/api/discovered") : { entries: [], snmp_sources: [] };
+      const found = second || { entries: [], snmp_sources: [] };
       snmpSources = found.snmp_sources;
       const discovered = found.entries;
       if (nav !== navigation) return;
       $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSites(sites, discovered); return;
     }
-    if (!$("#switch").childElementCount) $("#switch").replaceChildren(el("p", { class: "content" }, "Loading ..."));
-    const sw = await api(`/api/switches/${match[1]}`);       // already URL-encoded
-    if (nav === navigation) renderSwitch(sites, sw);
+    renderSwitch(sites, second);
+    if (second.refreshing) follow(nav, match[1], sites, second.last_poll);
   } catch (e) {
     if (e instanceof LoginRequired || nav !== navigation) return;
     const target = match ? $("#switch") : $("#sites");
     target.replaceChildren(el("p", { class: "alert content" }, `Could not load: ${e.message}`));
+  }
+}
+
+// the page shows stored data at once; fetch again until the running poll is done
+async function follow(nav, id, sites, before) {
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    if (nav !== navigation) return;
+    const sw = await api(`/api/switches/${id}`).catch(() => null);
+    if (nav !== navigation || !sw) return;
+    if (sw.last_poll !== before) { renderSwitch(sites, { ...sw, refreshing: false }); return; }
   }
 }
 

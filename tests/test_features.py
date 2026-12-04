@@ -1,6 +1,8 @@
 """VLAN colour import and neighbour discovery (no network)."""
+import asyncio
 import importlib.util
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -8,7 +10,10 @@ import yaml
 from fastapi.testclient import TestClient
 
 from switch_overview import config, demo, inventory, neighbors, snmp
+from switch_overview.poller import Poller
+from switch_overview.store import Store
 from switch_overview.web import create_app
+from switch_overview.worker import Worker
 
 from .test_web import PW, make_cfg
 
@@ -88,6 +93,54 @@ class BracketTest(unittest.TestCase):
         for raw in ({"color_editors": "a"}, {"discovery": {"users": "a"}}, {"discovery": {"networks": "x"}}):
             with self.assertRaisesRegex(config.ConfigError, "square brackets"):
                 config.parse(raw)
+
+
+class SpeedTest(unittest.TestCase):
+    def test_view_does_not_wait_for_the_poll(self):
+        cfg = config.parse({**BASE, "refresh_on_view_seconds": 0, "database": ":memory:"})
+
+        async def main():
+            store = Store(":memory:")
+            gate = asyncio.Event()
+
+            async def slow(sw):
+                await gate.wait()
+                return {"model": "new", "sys": {}, "ports": []}
+
+            poller = Poller(cfg, store, slow)
+            store.save_ok("one", 1.0, {"model": "old", "sys": {}, "ports": []})
+            for _ in range(3):            # answers at once; only one poll runs
+                row, refreshing = await asyncio.wait_for(poller.view("one"), 1)
+                self.assertEqual((row["snapshot"]["model"], refreshing), ("old", True))
+                await asyncio.sleep(0.05)
+            gate.set()
+            await asyncio.gather(*poller._running)
+            self.assertEqual(store.get("one")["snapshot"]["model"], "new")
+
+        asyncio.run(main())
+
+    def test_worker_runs_elsewhere_and_cancels(self):
+        async def main():
+            worker, cancelled = Worker(), threading.Event()
+
+            async def where():
+                return threading.current_thread().name
+
+            async def hang():
+                try:
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
+
+            self.assertEqual(await worker.wrap(where)(), "snmp")
+            with self.assertRaises(TimeoutError):
+                await asyncio.wait_for(worker.wrap(hang)(), 0.1)
+            self.assertTrue(cancelled.wait(2))
+            worker.stop()
+            self.assertFalse(worker.thread.is_alive())
+
+        asyncio.run(main())
 
 
 class ApiTest(unittest.TestCase):

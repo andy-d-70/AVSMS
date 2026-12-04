@@ -1,8 +1,8 @@
 """Scheduling of SNMP polls.
 
 - Background: every switch is polled every `poll_interval_minutes`.
-- On view: `refresh(switch_id)` polls now if the stored data is older than
-  `refresh_on_view_seconds`. Concurrent requests for the same switch share one
+- On view: `view(switch_id)` answers at once with the stored data and, if it is older
+  than `refresh_on_view_seconds`, polls in the background (`refresh`). Concurrent requests for the same switch share one
   poll (per-switch lock), so many viewers never cause a burst of SNMP traffic.
 """
 from __future__ import annotations
@@ -80,6 +80,26 @@ class Poller:
                     await self._poll_locked(sw)
         return await self.store.aget(sw.id)
 
+    async def view(self, switch_id: str) -> tuple[dict[str, Any] | None, bool]:
+        """-> (stored data, newer data is on the way). Waits only for a never polled switch."""
+        sw = self.cfg.switch(switch_id)
+        if sw is None:
+            return None, False
+        row = await self.store.aget(sw.id)
+        if not row:
+            return await self.refresh(sw.id), False
+        busy = self.locks.setdefault(sw.id, asyncio.Lock()).locked()
+        if not busy and time.time() - row["last_poll"] < self.cfg.refresh_on_view_s:
+            return row, False
+        if not busy:
+            self._spawn(self.refresh(sw.id))
+        return row, True
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._running.add(task)
+        task.add_done_callback(self._running.discard)
+
     # --- background schedule -------------------------------------------------
     async def start(self) -> None:
         status = await self.store.astatus_all()
@@ -110,7 +130,5 @@ class Poller:
             for sw in self.cfg.all_switches():
                 if self.next_due.get(sw.id, 0) <= now and not self.locks.setdefault(sw.id, asyncio.Lock()).locked():
                     self.next_due[sw.id] = now + self.cfg.poll_interval_s  # no re-trigger
-                    t = asyncio.create_task(self.poll(sw))
-                    self._running.add(t)
-                    t.add_done_callback(self._running.discard)
+                    self._spawn(self.poll(sw))
             await asyncio.sleep(TICK_S)

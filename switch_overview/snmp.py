@@ -87,6 +87,11 @@ _PRIV = {"none": hl.usmNoPrivProtocol, "DES": hl.usmDESPrivProtocol, "AES": hl.u
 _engines: dict[str, SnmpEngine] = {}
 
 
+def reset_engines() -> None:
+    """Needed when SNMP moves to another event loop."""
+    _engines.clear()
+
+
 def engine(key: str = "v2c") -> SnmpEngine:
     eng = _engines.get(key)
     if eng is None:

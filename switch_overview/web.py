@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import auth as authmod
 from . import config, demo, dns as dnslib, inventory, neighbors, netaccess, snmp
+from .worker import Worker
 from .poller import Poller
 from .store import Store
 
@@ -173,7 +174,11 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         store = Store(cfg.database)
-        poller = Poller(cfg, store, poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_switch))
+        snmp.reset_engines()
+        worker = Worker()                  # SNMP decoding must not stall web requests
+        state["identify"] = worker.wrap(identify)
+        poller = Poller(cfg, store, worker.wrap(
+            poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_switch)))
         state.update(store=store, poller=poller,
                      auth=authmod.Authenticator(auth_cfg, store, ldap))
         inventory.apply(cfg, store.discovered_all())   # before start(): it prunes unknown ids
@@ -182,6 +187,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             yield
         finally:
             await poller.stop()
+            await asyncio.to_thread(worker.stop)
             store.close()
 
     app = FastAPI(title="Switch Overview", lifespan=lifespan,
@@ -280,7 +286,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         sw = cfg.switch(switch_id)
         if not sw:
             raise HTTPException(404, "unknown switch")
-        row = await state["poller"].refresh(sw.id) or {}
+        row, refreshing = await state["poller"].view(sw.id)
+        row = row or {}
         site = cfg.site(sw.site_id)
         snapshot = row.get("snapshot")
         if snapshot:
@@ -293,7 +300,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "site": {"id": site.id, "name": site.name},
                 "vlan_colors": await vlan_colors(),
                 "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
-                "error": row.get("error"), "data": snapshot}
+                "error": row.get("error"), "data": snapshot, "refreshing": refreshing}
 
     # --- changes (permitted users only) ----------------------------------------
     def color_editor(user=Depends(require_user)):
@@ -355,7 +362,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             log.warning("user %s probes %s (%s)", user["username"], address,
                         f"seen on {seen_on} port {port}" if seen_on else "entered by hand")
             try:
-                found = await asyncio.wait_for(identify(neighbors.target(template, address)), 20)
+                found = await asyncio.wait_for(state["identify"](neighbors.target(template, address)), 20)
             except (ConnectionError, OSError, TimeoutError) as exc:
                 return {"address": address, "ok": False, "error": str(exc) or "timeout"}
             ptr = snmp.text(await dns.reverse(address))
