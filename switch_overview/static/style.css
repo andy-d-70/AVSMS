@@ -120,10 +120,17 @@ td.descr { max-width:280px; overflow:hidden; text-overflow:ellipsis; }
 .found pre { background:#0b0f19; padding:8px; border-radius:6px; overflow:auto; user-select:all; }
 .dialog.narrow { width:min(440px, 94vw); }
 .dialog label { display:block; font-size:13px; font-weight:700; margin-bottom:12px; }
-.dialog label input { display:block; width:100%; margin-top:6px; border:1px solid #cfd4da; border-radius:6px; padding:9px 12px; font:inherit; }
+.dialog label[hidden] { display:none; }
+.dialog label input, .dialog label select { display:block; width:100%; margin-top:6px; border:1px solid #cfd4da; border-radius:6px; padding:9px 12px; font:inherit; }
 .choices .btn, .choices .nlink { margin:0 8px 6px 0; }
 .detail .choices { margin-top:10px; }
 .card.discovered { margin-top:20px; overflow:auto; }
 .card.discovered table.ports tr { cursor:default; }
-.card.discovered .choices .btn { margin-bottom:0; }
-.card.discovered .btn.act { border-color:var(--accent); color:var(--accent); }
+.card.discovered td.actions-cell { text-align:right; }
+.burger { font-size:16px; line-height:1; padding:6px 11px; }
+.menu { position:fixed; text-align:left; margin:0; inset:auto; min-width:220px; max-height:min(420px, 80vh); overflow:auto; padding:6px 0; background:var(--surface); color:var(--text); border:1px solid var(--line); border-radius:8px; box-shadow:0 12px 32px rgba(0,0,0,.22); }
+.menu h4 { margin:4px 14px; font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); }
+.menu button { display:block; width:100%; text-align:left; border:0; background:transparent; color:inherit; font:inherit; padding:9px 14px; cursor:pointer; }
+.menu button:hover, .menu button:focus-visible { background:#efeafd; }
+.menu hr { border:0; border-top:1px solid var(--line); margin:6px 0; }
+.detail .nbr { padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid #2d3548; }

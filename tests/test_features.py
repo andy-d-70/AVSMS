@@ -104,7 +104,17 @@ class ApiTest(unittest.TestCase):
             return await demo.identify(sw)
 
         self.cfg = cfg
-        client = TestClient(create_app(cfg, poll_fn=demo.poll_switch, identify_fn=identify),
+
+        class Dns:      # no real lookups in tests
+            names = {"new.example.net": ["203.0.113.9"], "far.example.net": ["198.51.100.9"]}
+
+            async def resolve(self, name):
+                return self.names.get(name, [])
+
+            async def reverse(self, address):
+                return "new.example.net" if address == "203.0.113.9" else ""
+
+        client = TestClient(create_app(cfg, poll_fn=demo.poll_switch, identify_fn=identify, dns=Dns()),
                             base_url="http://testserver", client=("192.0.2.50", 1))
         client.__enter__()
         self.addCleanup(client.__exit__, None, None, None)
@@ -189,6 +199,50 @@ class ApiTest(unittest.TestCase):
         inventory.apply(self.cfg, [])                    # as freshly loaded from config.yaml
         client.__enter__()
         self.assertEqual(client.get("/api/switches/n").json()["site"]["name"], "Roof")
+
+    def test_add_to_chosen_site(self):
+        client = self.start()
+        self.login(client)
+        host = self.discover(client)
+        client.post(f"/api/discovered/{host}/add", json={"name": "N", "site": "new", "site_name": "Roof"})
+        client.delete(f"/api/discovered/{host}")
+        host = self.discover_again(client)
+        url = f"/api/discovered/{host}/add"
+        self.assertEqual(client.post(url, json={"name": "N", "site": "existing", "site_id": "roof"}).status_code, 422)
+        r = client.post(url, json={"name": "N", "site": "existing", "site_id": "site-a"})
+        self.assertEqual(r.json(), {"switch_id": "n", "site_id": "site-a"})
+
+    def discover_again(self, client):
+        """Another neighbour port: the same address may not be probed twice in a row."""
+        data = client.get("/api/switches/sw-1").json()["data"]
+        port = [p["port"] for p in data["ports"] if p["lldp"] and not p["lldp"]["switch_id"]][1]
+        return client.post(f"/api/switches/sw-1/ports/{port}/discover").json()["address"]
+
+    def test_add_by_hand(self):
+        client = self.start()
+        self.login(client)
+        url = "/api/discovered/check"
+        for bad, status in (({"address": "bad host;x"}, 422), ({"address": "nowhere.example.net"}, 422),
+                            ({"address": "far.example.net"}, 422), ({"address": "198.51.100.9"}, 422),
+                            ({"address": "203.0.113.9", "snmp_from": "nope"}, 422),
+                            ({"address": "203.0.113.9", "community": "x"}, 422)):
+            self.assertEqual(client.post(url, json=bad).status_code, status, bad)
+        self.assertEqual(self.probes, [])          # nothing was sent anywhere
+        r = client.post(url, json={"address": "new.example.net"}).json()
+        self.assertEqual(self.probes, ["203.0.113.9"])
+        self.assertEqual((r["entry"]["host"], r["entry"]["ptr"], r["entry"]["ptr_ok"], r["entry"]["seen_on"]),
+                         ("203.0.113.9", "new.example.net", True, None))
+        r = client.post("/api/discovered/203.0.113.9/add",
+                        json={"name": "Hand", "site": "existing", "site_id": "site-a"})
+        self.assertEqual(r.status_code, 200)
+        added = self.cfg.switch("hand")
+        self.assertEqual((added.snmp, added.snmp_from), (self.cfg.snmp_defaults, inventory.DEFAULTS))
+        self.assertEqual(client.post(url, json={"address": "203.0.113.9"}).status_code, 409)
+
+    def test_add_by_hand_needs_permission(self):
+        client = self.start(users=())
+        self.login(client)
+        self.assertEqual(client.post("/api/discovered/check", json={"address": "203.0.113.9"}).status_code, 403)
 
     def test_adding_needs_permission(self):
         client = self.start(users=())

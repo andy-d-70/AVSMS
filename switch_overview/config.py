@@ -101,6 +101,7 @@ class AppCfg:
     color_editors: tuple[str, ...] = ()       # web users who may import VLAN colours
     discovery_users: tuple[str, ...] = ()     # web users who may probe LLDP neighbours
     discovery_networks: tuple[str, ...] = ()  # only addresses in these are ever probed
+    snmp_defaults: SnmpCreds = field(default_factory=SnmpCreds)
     auth: dict[str, Any] = field(default_factory=dict)   # validated by the auth module
     web: dict[str, Any] = field(default_factory=dict)    # validated by the web module
     sites: list[SiteCfg] = field(default_factory=list)
@@ -290,7 +291,7 @@ def parse(raw: dict[str, Any]) -> AppCfg:
 
     snmp_defaults = dict(raw.get("snmp_defaults") or {})
     if snmp_defaults:
-        _creds(snmp_defaults, None)  # validate defaults even if no switch uses them
+        cfg.snmp_defaults = _creds(snmp_defaults, None)  # validated even if no switch uses them
     site_ids: set[str] = set()
     for s in raw.get("sites") or []:
         if not isinstance(s, dict) or not s.get("name"):

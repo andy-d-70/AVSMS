@@ -1,8 +1,8 @@
-"""Switches added from discovery in the web UI, merged into the loaded configuration.
+"""Switches added in the web UI (discovered or entered by hand), merged into the config.
 
-The database holds only name, address, site and the id of a config.yaml switch whose
-SNMP settings are used - never credentials. An added switch is active only while that
-config switch exists and the address is still inside discovery.networks.
+The database holds only name, address, site and which SNMP settings are used: those of
+a config.yaml switch, or snmp_defaults - never credentials. An added switch is active
+only while those settings exist and the address is inside discovery.networks.
 config.yaml wins: an address configured there is never added a second time.
 """
 from __future__ import annotations
@@ -12,7 +12,9 @@ from dataclasses import replace
 from typing import Any, Iterable
 
 from . import neighbors
-from .config import AppCfg, SiteCfg, slug
+from .config import AppCfg, SiteCfg, SwitchCfg, slug
+
+DEFAULTS = "@defaults"      # use snmp_defaults; "@" never occurs in a switch id
 
 log = logging.getLogger("switch_overview.inventory")
 
@@ -25,6 +27,14 @@ def unique(base: str, taken: set[str]) -> str:
     return candidate
 
 
+def template(cfg: AppCfg, snmp_from: str) -> SwitchCfg | None:
+    """A switch carrying the chosen SNMP settings; None if they are gone."""
+    if snmp_from == DEFAULTS:
+        return SwitchCfg(id=DEFAULTS, name="", host="", site_id="", snmp=cfg.snmp_defaults)
+    sw = cfg.switch(snmp_from)
+    return sw if sw and not sw.snmp_from else None
+
+
 def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]]) -> None:
     """Replaces all previously added switches with the added ones in 'rows'."""
     cfg.sites = [s for s in cfg.sites if not s.added]
@@ -35,10 +45,10 @@ def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]]) -> None:
     for row in rows:
         if not row["site_id"] or row["host"] in hosts:
             continue
-        parent = cfg.switch(row["snmp_from"])
+        parent = template(cfg, row["snmp_from"])
         try:
             neighbors.probe_address(cfg, {"address": row["host"]})
-            if not parent or parent.snmp_from:
+            if not parent:
                 raise ValueError(f"switch '{row['snmp_from']}' is no longer in the config")
         except ValueError as exc:
             log.warning("added switch %s is inactive: %s", row["host"], exc)

@@ -33,6 +33,7 @@ async function api(path, opts = {}) {
 function showLogin() {
   navigation++;                       // drop answers that are still on their way
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  for (const m of document.querySelectorAll(".menu:popover-open")) m.hidePopover();
   $("#app").hidden = true;
   $("#sites").replaceChildren(); $("#switch").replaceChildren(); $("#crumb").replaceChildren();
   $("#login-page").hidden = false;
@@ -201,7 +202,8 @@ function renderSites(data, discovered = []) {
   draw();
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Sites"),
     el("span", { class: "muted" }, `${data.sites.length} sites · ${all.length} switches · ${all.filter((s) => s.error).length} unreachable`),
-    search, me.can_edit_colors ? el("button", { class: "btn light", type: "button", onclick: openImport }, "Import VLAN colours") : null), list, discoveredCard(discovered) || "");
+    search, me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => openManual(data.sites) }, "Add switch") : null,
+    me.can_edit_colors ? el("button", { class: "btn light", type: "button", onclick: openImport }, "Import VLAN colours") : null), list, discoveredCard(discovered, data.sites) || "");
 }
 
 // --- LLDP neighbours ------------------------------------------------------------
@@ -220,32 +222,72 @@ function discoveryResult(r) {
   return el("div", { class: "found" }, el("b", {}, e.name || e.host),
     el("div", {}, `${e.model || "unknown model"} · ${e.host}`), el("div", { class: "faint" }, e.descr || ""),
     el("div", { class: "choices" }, ...entryActions(e)),
+    el("div", { class: "faint" }, dnsText(e)),
     el("div", { class: "faint" }, "Also listed under “Discovered switches” on the Sites page."));
 }
 
 // --- adding discovered switches ---------------------------------------------------
-let adding = null;
-function openAdd(entry, where) {
-  adding = { entry, where };
-  $("#add-title").textContent = where === "this" ? `Add to ${entry.this_site.name}` : "Add to new site";
-  $("#add-what").textContent = `${entry.model || "unknown model"} · ${entry.host}`;
-  $("#add-name").value = (entry.name || entry.host).slice(0, 64);
+let adding = null, snmpSources = [];
+// where: this | existing | new | choose (then the dialog offers the list of sites)
+function openAdd(entry, where, site = null, sites = []) {
+  adding = { entry, where, site };
+  $("#add-title").textContent = where === "choose" ? "Add switch" : where === "new" ? "Add to new site" : `Add to ${(site || entry.this_site).name}`;
+  $("#add-what").textContent = [entry.model || "unknown model", entry.host, entry.ptr].filter(Boolean).join(" · ");
+  $("#add-dns").textContent = dnsText(entry);
+  $("#add-name").value = (entry.name || entry.ptr.split(".")[0] || entry.host).slice(0, 64);
+  $("#add-choice").replaceChildren(...sites.map((s) => el("option", { value: s.id }, s.name)), el("option", { value: "" }, "New site …"));
+  $("#add-choice-row").hidden = where !== "choose";
   $("#add-site").value = "";
-  $("#add-site-row").hidden = where !== "new";
-  $("#add-site").required = where === "new";
+  siteFields();
   $("#add-msg").textContent = "";
   $("#add").showModal();
 }
+function siteFields() {
+  const isNew = adding.where === "new" || (adding.where === "choose" && !$("#add-choice").value);
+  $("#add-site-row").hidden = !isNew;
+  $("#add-site").required = isNew;
+}
+const dnsText = (e) => (!e.ptr ? "DNS: no PTR record for this address."
+  : e.ptr_ok ? `DNS: PTR ${e.ptr}, and its A record points back to ${e.host}.`
+    : `DNS warning: PTR says ${e.ptr}, but that name does not point back to ${e.host}.`);
+$("#add-choice").addEventListener("change", siteFields);
 $("#add form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
+  const chosen = $("#add-choice").value;
+  const where = adding.where !== "choose" ? adding.where : chosen ? "existing" : "new";
+  const siteId = adding.where === "choose" ? chosen : adding.site ? adding.site.id : "";
   try {
     const r = await api(`/api/discovered/${encodeURIComponent(adding.entry.host)}/add`, { method: "POST",
-      body: JSON.stringify({ name: $("#add-name").value, site: adding.where, site_name: $("#add-site").value }) });
+      body: JSON.stringify({ name: $("#add-name").value, site: where, site_id: siteId, site_name: $("#add-site").value }) });
     openSites.add(r.site_id);
     $("#add").close(); await render();
   } catch (e) { $("#add-msg").textContent = e.message; }
 });
 $("#add-cancel").addEventListener("click", () => $("#add").close());
+
+// --- switch entered by hand ---------------------------------------------------------
+let manualSites = [];
+function openManual(sites) {
+  manualSites = sites;
+  $("#manual-address").value = "";
+  $("#manual-snmp").replaceChildren(...snmpSources.map((s) => el("option", { value: s.id }, s.name)));
+  $("#manual-msg").textContent = "";
+  $("#manual").showModal();
+}
+$("#manual form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const button = $("#manual-check");
+  button.disabled = true; $("#manual-msg").textContent = "Looking up and asking the switch …";
+  try {
+    const r = await api("/api/discovered/check", { method: "POST",
+      body: JSON.stringify({ address: $("#manual-address").value.trim(), snmp_from: $("#manual-snmp").value }) });
+    if (!$("#manual").open) return;
+    if (r.ok) { $("#manual").close(); await render(); openAdd(r.entry, "choose", null, manualSites); }
+    else $("#manual-msg").textContent = `${r.address} did not answer: ${r.error}`;
+  } catch (e) { $("#manual-msg").textContent = e.message; }
+  finally { button.disabled = false; }
+});
+$("#manual-cancel").addEventListener("click", () => $("#manual").close());
 
 async function forgetEntry(e) {
   const question = e.added ? `Remove ${e.host} from the overview and from this list?` : `Remove ${e.host} from this list?`;
@@ -254,19 +296,42 @@ async function forgetEntry(e) {
   catch (err) { window.alert(err.message); }
 }
 
-function discoveredCard(entries) {
+// "☰" menu of one row. A popover lies above the table, so it is never clipped.
+function entryMenu(e, sites) {
+  const menu = el("div", { class: "menu", popover: "auto" });
+  const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
+  if (e.switch_id) menu.append(item("Open this switch", () => { location.hash = `#/switch/${encodeURIComponent(e.switch_id)}`; }));
+  else if (!e.added) {
+    menu.append(el("h4", {}, "Add to site"), ...sites.map((s) =>
+      item(e.this_site && e.this_site.id === s.id ? `${s.name} (seen here)` : s.name, () => openAdd(e, "existing", s))),
+      item("New site …", () => openAdd(e, "new")), el("hr"));
+  }
+  if (e.added || !e.switch_id) menu.append(item("Remove", () => forgetEntry(e)));
+  const button = el("button", { class: "btn light burger", type: "button", "aria-label": `Actions for ${e.name || e.host}` }, "☰");
+  button.popoverTargetElement = menu;
+  menu.addEventListener("toggle", (ev) => {
+    if (ev.newState !== "open") return;
+    const b = button.getBoundingClientRect(), h = menu.offsetHeight;
+    menu.style.left = `${Math.max(8, b.right - menu.offsetWidth)}px`;
+    menu.style.top = `${b.bottom + h + 8 > window.innerHeight ? Math.max(8, b.top - h - 4) : b.bottom + 4}px`;
+  });
+  return [button, menu];
+}
+
+function discoveredCard(entries, sites) {
   if (!entries.length) return null;
   const status = (e) => (e.switch_id ? (e.added ? "added here" : "in config.yaml") : e.added ? "added, inactive" : "not added");
   return el("div", { class: "card discovered" },
-    el("div", { class: "card-head" }, el("h2", {}, "Discovered switches"), el("span", { class: "muted" }, `${entries.length} found on request`)),
+    el("div", { class: "card-head" }, el("h2", {}, "Discovered switches"), el("span", { class: "muted" }, `${entries.length} found on request or entered by hand`)),
     el("table", { class: "ports" },
-      el("thead", {}, el("tr", {}, ...["Name", "Model", "Address", "Seen on", "Found", "Status", ""].map((t) => el("th", {}, t)))),
+      el("thead", {}, el("tr", {}, ...["Name", "Model", "Address", "DNS name", "Seen on", "Found", "Status", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...entries.map((e) => el("tr", {},
         el("td", { class: "num", title: e.descr || "" }, e.name || "–"), el("td", {}, e.model || "–"), el("td", {}, e.host),
-        el("td", {}, `${e.seen_on.name}, port ${e.seen_on.port}`), el("td", {}, age(e.found_at)), el("td", {}, status(e)),
-        el("td", { class: "choices" }, ...(e.added && !e.switch_id ? [] : entryActions(e)),
-          e.added || !e.switch_id ? el("button", { class: "btn light", type: "button", onclick: () => forgetEntry(e) }, "Remove") : null))))));
+        el("td", { title: dnsText(e) }, e.ptr ? `${e.ptr}${e.ptr_ok ? "" : " ⚠"}` : "–"),
+        el("td", {}, e.seen_on ? `${e.seen_on.name}, port ${e.seen_on.port}` : "entered by hand"), el("td", {}, age(e.found_at)), el("td", {}, status(e)),
+        el("td", { class: "actions-cell" }, ...entryMenu(e, sites)))))));
 }
+
 
 function neighborActions(sw, port, found) {
   const n = port.lldp;
@@ -325,14 +390,14 @@ function renderSwitch(sites, sw) {
     rows.forEach((tr, port) => tr.classList.toggle("selected", port === n));
     const line = (k, v) => el("div", { class: "row" }, el("span", {}, k), el("span", {}, v || "–"));
     detail.replaceChildren(el("h4", {}, `Port ${p.port}`),
+      el("div", { class: "nbr" }, line("Neighbor", neighbor(p)),
+        line("Neighbor address", p.lldp ? p.lldp.address : ""),
+        line("Neighbor port", p.lldp ? p.lldp.port_desc || p.lldp.port_id || "" : "")),
       line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : ""}`),
       line("Description", p.alias),
       line("Untagged", p.untagged.map((v) => vlanName(v, names)).join(", ") || (p.pvid ? `PVID ${p.pvid}` : "")),
       line("Tagged", p.tagged.map((v) => vlanName(v, names)).join(", ")),
-      line("PoE", p.poe), line("Neighbor", neighbor(p)),
-      line("Neighbor address", p.lldp ? p.lldp.address : ""),
-      line("Neighbor port", p.lldp ? p.lldp.port_desc || p.lldp.port_id || "" : ""),
-      line("ifName", p.name), neighborActions(sw, p, found) || "");
+      line("PoE", p.poe), line("ifName", p.name), neighborActions(sw, p, found) || "");
   };
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber", up: p.oper === "up",
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged })), { onSelect: select });
@@ -452,7 +517,9 @@ async function render() {
     const sites = await api("/api/sites");
     if (nav !== navigation) return;
     if (!match) {
-      const discovered = me.can_discover ? (await api("/api/discovered")).entries : [];
+      const found = me.can_discover ? await api("/api/discovered") : { entries: [], snmp_sources: [] };
+      snmpSources = found.snmp_sources;
+      const discovered = found.entries;
       if (nav !== navigation) return;
       $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSites(sites, discovered); return;
     }

@@ -6,6 +6,7 @@ Meant to run on 127.0.0.1 behind Caddy (HTTPS). Every API call except
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import re
 import time
@@ -19,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from . import auth as authmod
-from . import config, demo, inventory, neighbors, netaccess, snmp
+from . import config, demo, dns as dnslib, inventory, neighbors, netaccess, snmp
 from .poller import Poller
 from .store import Store
 
@@ -124,7 +125,8 @@ class Colors(BaseModel):
 
 class Place(BaseModel):
     name: str = Field(min_length=1, max_length=64)
-    site: Literal["this", "new"]
+    site: Literal["this", "existing", "new"]
+    site_id: str = Field("", max_length=255)      # for "existing"
     site_name: str = Field("", max_length=64)
 
     model_config = {"extra": "forbid"}
@@ -135,6 +137,21 @@ class Place(BaseModel):
         return snmp.text(v)
 
 
+class Check(BaseModel):
+    address: str = Field(min_length=1, max_length=253)     # IP or host name
+    snmp_from: str = Field(inventory.DEFAULTS, max_length=255)
+
+    model_config = {"extra": "forbid"}
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
 def listed(user: dict[str, Any], names: tuple[str, ...]) -> bool:
     """Directory names are case-insensitive, local (htpasswd) names are not."""
     if user.get("source") == "ldap":
@@ -142,13 +159,14 @@ def listed(user: dict[str, Any], names: tuple[str, ...]) -> bool:
     return user["username"] in names
 
 
-def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None) -> FastAPI:
+def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dns=None) -> FastAPI:
     web = WebCfg(**cfg.web)
     auth_cfg = authmod.parse(cfg.auth)
     cookie = "__Host-session" if web.secure else "session"
     state: dict[str, Any] = {}
     identify = identify_fn or (demo.identify if cfg.demo else snmp.identify)
-    probe_lock = asyncio.Lock()           # one neighbour probe at a time
+    dns = dns or dnslib                   # needs resolve() and reverse()
+    probe_lock = asyncio.Lock()           # one probe at a time
     probed: dict[str, float] = {}
     inventory_lock = asyncio.Lock()       # one change to the added switches at a time
 
@@ -307,7 +325,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None) ->
         current = next((s for s in cfg.all_switches() if s.host == row["host"]), None)
         return {"host": row["host"], "name": row["found_name"], "model": row["model"],
                 "descr": row["descr"], "found_at": row["found_at"],
-                "seen_on": {"name": seen.name if seen else row["seen_on"], "port": row["seen_port"]},
+                "ptr": row["ptr"], "ptr_ok": bool(row["ptr_ok"]),
+                "seen_on": {"name": seen.name if seen else row["seen_on"], "port": row["seen_port"]}
+                           if row["seen_on"] else None,
                 "this_site": {"id": site.id, "name": site.name} if site else None,
                 "switch_id": current.id if current else None,    # shown and polled now
                 "added": bool(row["site_id"])}                   # added in the web UI
@@ -322,7 +342,54 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None) ->
     @app.get("/api/discovered")
     async def discovered(_user=Depends(discoverer)):
         rows = await asyncio.to_thread(state["store"].discovered_all)
-        return {"entries": [describe(r) for r in rows]}
+        return {"entries": [describe(r) for r in rows],
+                "snmp_sources": [{"id": inventory.DEFAULTS, "name": "Default SNMP settings"}] + [
+                    {"id": s.id, "name": f"Same as {s.name}"} for s in cfg.all_switches() if not s.snmp_from]}
+
+    async def probe(template: config.SwitchCfg, address: str, user: dict, seen_on: str, port: int):
+        """Ask one device for name and model and remember it. 'address' is already checked."""
+        if probe_lock.locked() or time.monotonic() - probed.get(address, -DISCOVER_MIN_S) < DISCOVER_MIN_S:
+            raise HTTPException(429, "discovery is busy, try again in a few seconds")
+        async with probe_lock:
+            probed[address] = time.monotonic()
+            log.warning("user %s probes %s (%s)", user["username"], address,
+                        f"seen on {seen_on} port {port}" if seen_on else "entered by hand")
+            try:
+                found = await asyncio.wait_for(identify(neighbors.target(template, address)), 20)
+            except (ConnectionError, OSError, TimeoutError) as exc:
+                return {"address": address, "ok": False, "error": str(exc) or "timeout"}
+            ptr = snmp.text(await dns.reverse(address))
+            ptr_ok = bool(ptr) and address in await dns.resolve(ptr)
+        await asyncio.to_thread(
+            state["store"].discovered_save, address, found.get("name", ""), found.get("model", ""),
+            found.get("descr", ""), seen_on, port, template.id if template.id == inventory.DEFAULTS
+            else template.snmp_from or template.id, time.time(), ptr, ptr_ok)
+        return {"ok": True, "address": address, "entry": describe(await entry(address))}
+
+    @app.post("/api/discovered/check", dependencies=[Depends(same_origin)])
+    async def check(body: Check, user=Depends(discoverer)):
+        """A switch entered by hand: look it up, ask it, put it on the list."""
+        wanted = body.address.strip().rstrip(".")
+        if not config._valid_host(wanted):
+            raise HTTPException(422, "not an IP address or host name")
+        template = inventory.template(cfg, body.snmp_from)
+        if not template:
+            raise HTTPException(422, "unknown SNMP settings")
+        addresses = [wanted] if _is_ip(wanted) else await dns.resolve(wanted)
+        if not addresses:
+            raise HTTPException(422, f"'{wanted}' has no IPv4 address in DNS")
+        address, reason = None, ""
+        for candidate in addresses:
+            try:      # SNMP credentials go there: same rules as for a neighbour
+                address = neighbors.probe_address(cfg, {"address": candidate})
+                break
+            except ValueError as exc:
+                reason = str(exc)
+        if not address:
+            raise HTTPException(422, reason)
+        if any(s.host.casefold() in (address, wanted.casefold()) for s in cfg.all_switches()):
+            raise HTTPException(409, "this switch is already in the overview")
+        return await probe(template, address, user, "", 0)
 
     @app.post("/api/discovered/{host}/add", dependencies=[Depends(same_origin)])
     async def add(host: str, body: Place, user=Depends(discoverer)):
@@ -330,24 +397,29 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None) ->
             row = await entry(host)
             if any(s.host == host for s in cfg.all_switches()):
                 raise HTTPException(409, "this address is already a switch")
-            seen, parent = cfg.switch(row["seen_on"]), cfg.switch(row["snmp_from"])
+            seen, parent = cfg.switch(row["seen_on"]), inventory.template(cfg, row["snmp_from"])
             try:       # it will be polled with credentials: same rules as for a probe
                 neighbors.probe_address(cfg, {"address": host})
             except ValueError as exc:
                 raise HTTPException(422, str(exc))
-            if not parent or parent.snmp_from:
-                raise HTTPException(422, "the switch that saw it is gone; discover it again")
+            if not parent:
+                raise HTTPException(422, "its SNMP settings are gone; discover it again")
             if body.site == "this":
                 if not seen:
                     raise HTTPException(422, "the switch that saw it is gone; use a new site")
                 site_name = cfg.site(seen.site_id).name
+            elif body.site == "existing":
+                chosen = cfg.site(body.site_id)
+                if not chosen:
+                    raise HTTPException(422, "this site does not exist any more")
+                site_name = chosen.name
             else:
                 site_name = body.site_name
             if not body.name or not site_name:
                 raise HTTPException(422, "a switch name and a site name are needed")
             switch_id, site_id, site_name = inventory.placement(cfg, body.name, site_name)
-            if body.site == "this":
-                site_id = seen.site_id          # two sites may have the same name
+            if body.site != "new":              # by id: two sites may have the same name
+                site_id = seen.site_id if body.site == "this" else chosen.id
             store = state["store"]
             await asyncio.to_thread(store.discovered_place, host, switch_id, body.name, site_id, site_name)
             state["poller"].forget(switch_id)
@@ -381,20 +453,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None) ->
             address = neighbors.probe_address(cfg, lldp)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
-        if probe_lock.locked() or time.monotonic() - probed.get(address, -DISCOVER_MIN_S) < DISCOVER_MIN_S:
-            raise HTTPException(429, "discovery is busy, try again in a few seconds")
-        async with probe_lock:
-            probed[address] = time.monotonic()
-            log.warning("user %s probes neighbour %s (seen on %s port %d)",
-                        user["username"], address, switch_id, port)
-            try:
-                found = await asyncio.wait_for(identify(neighbors.target(sw, address)), 20)
-            except (ConnectionError, OSError, TimeoutError) as exc:
-                return {"address": address, "ok": False, "error": str(exc) or "timeout"}
-        await asyncio.to_thread(
-            state["store"].discovered_save, address, found.get("name", ""), found.get("model", ""),
-            found.get("descr", ""), switch_id, port, sw.snmp_from or sw.id, time.time())
-        return {"ok": True, "address": address, "entry": describe(await entry(address))}
+        return await probe(sw, address, user, switch_id, port)
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc):

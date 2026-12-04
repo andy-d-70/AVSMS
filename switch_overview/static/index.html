@@ -23,8 +23,11 @@
 </div>
 <dialog id="import" class="dialog">
   <h2>Import VLAN colours</h2>
-  <p>Choose the configuration export of a switch. The file is read in your browser and is
-     <b>not uploaded</b>: only VLAN IDs and colours are sent. They apply to all sites.</p>
+  <p>Get the file from a switch: log in to its AV UI, go to <b>Maintenance</b> and select
+     <b>Download Configuration</b>. It contains user data, so keep only the lines starting
+     with <code>!vlan:</code> before copying it anywhere.</p>
+  <p>The file is read in your browser and is <b>not uploaded</b>: only VLAN IDs and colours
+     are sent. They apply to all sites.</p>
   <input id="import-file" type="file">
   <p id="import-msg" class="muted"></p>
   <div id="import-preview" class="preview"></div>
@@ -39,14 +42,30 @@
   <form>
     <h2 id="add-title">Add switch</h2>
     <p id="add-what" class="muted"></p>
+    <p id="add-dns" class="muted"></p>
     <label>Switch name <input id="add-name" required maxlength="64"></label>
+    <label id="add-choice-row">Site <select id="add-choice"></select></label>
     <label id="add-site-row">Name of the new site <input id="add-site" maxlength="64"></label>
-    <p>It will be polled with the same SNMP settings as the switch that saw it.</p>
+    <p>It will be polled with the SNMP settings that were just used to reach it.</p>
     <p id="add-msg" class="error"></p>
     <div class="buttons">
       <span class="spacer"></span>
       <button id="add-cancel" class="btn light" type="button">Cancel</button>
       <button class="btn primary" type="submit">Add</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="manual" class="dialog narrow">
+  <form>
+    <h2>Add switch</h2>
+    <label>IP address or host name <input id="manual-address" required maxlength="253" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>SNMP settings <select id="manual-snmp"></select></label>
+    <p>Only addresses inside <code>discovery.networks</code> are asked.</p>
+    <p id="manual-msg" class="error"></p>
+    <div class="buttons">
+      <span class="spacer"></span>
+      <button id="manual-cancel" class="btn light" type="button">Cancel</button>
+      <button id="manual-check" class="btn primary" type="submit">Look up</button>
     </div>
   </form>
 </dialog>

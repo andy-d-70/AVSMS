@@ -212,15 +212,37 @@ discovery:
   networks: [192.0.2.0/24]     # your switch management network
 ```
 
-- **Colours:** Sites page > *Import VLAN colours* > choose the switch's config export.
-  The browser reads it; only VLAN IDs and colours are sent. Same colours on all sites.
+- **Colours:** see *Get the VLAN colours from a switch* below. Same colours on all sites.
 - **Discovery:** click a port with a neighbour > *Discover this neighbour*. This sends
   the SNMP credentials to the neighbour's reported address, so list only your switch
   management network.
-- **Adding:** results are listed under *Discovered switches* on the Sites page. *Add to
-  this site* or *Add to new site* needs no `config.yaml` editing. Added switches are kept
+- **By hand:** *Add switch* on the Sites page takes an IP or host name, looks up the A and
+  PTR records, asks the switch (default SNMP settings, or those of a configured switch)
+  and then lets you pick the site. The address must be inside `discovery.networks`; the IP
+  address is stored, so a later DNS change is not followed.
+- **Adding:** results are listed under *Discovered switches* on the Sites page. The *☰*
+  menu adds one to any existing site or to a new one, without `config.yaml` editing. Added switches are kept
   in the database, use the SNMP settings of the switch that saw them, and become inactive
   if that switch leaves `config.yaml` or the address leaves `discovery.networks`.
+
+### Get the VLAN colours from a switch
+
+1. Log in to the switch's AV UI.
+2. Go to *Maintenance* and select *Download Configuration*.
+3. The file also contains user data. Before copying it anywhere, keep only the VLAN lines
+   (macOS / Linux terminal, `export.txt` = the downloaded file):
+
+   ```bash
+   grep -E '^!vlan:[0-9]+\{' export.txt > vlan-colors.txt
+   cat vlan-colors.txt
+   ```
+
+   Each line looks like `!vlan:10{"vlanId":10,"color":"#0099DB","profileName":"Example",...}`.
+   Delete the full download when you no longer need it.
+4. In Switch Overview: Sites page > *Import VLAN colours* > choose `vlan-colors.txt`,
+   check the preview, *Import*.
+
+The file is read in your browser; only VLAN IDs and colours are sent to the server.
 
 ## Switches
 

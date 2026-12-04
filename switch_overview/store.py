@@ -30,14 +30,16 @@ CREATE TABLE IF NOT EXISTS discovered (
     found_name  TEXT NOT NULL,      -- claims of the device (sysName, model, sysDescr)
     model       TEXT NOT NULL,
     descr       TEXT NOT NULL,
-    seen_on     TEXT NOT NULL,      -- switch id and port that reported the neighbour
+    seen_on     TEXT NOT NULL,      -- switch id and port that reported it; '' = entered by hand
     seen_port   INTEGER NOT NULL,
-    snmp_from   TEXT NOT NULL,      -- config switch whose SNMP settings are used
+    snmp_from   TEXT NOT NULL,      -- config switch id or @defaults: whose SNMP settings
     found_at    REAL NOT NULL,
     switch_id   TEXT,               -- the next four are set once it has been added
     switch_name TEXT,
     site_id     TEXT,
-    site_name   TEXT
+    site_name   TEXT,
+    ptr         TEXT NOT NULL DEFAULT '',    -- DNS name of the address
+    ptr_ok      INTEGER NOT NULL DEFAULT 0   -- that name resolves back to the address
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,    -- sha256 of the cookie value, never the token itself
@@ -80,6 +82,10 @@ class Store:
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(switch_state)")}
             if "summary" not in cols:  # upgrade from first schema
                 self._db.execute("ALTER TABLE switch_state ADD COLUMN summary TEXT")
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(discovered)")}
+            if "ptr" not in cols:
+                self._db.execute("ALTER TABLE discovered ADD COLUMN ptr TEXT NOT NULL DEFAULT ''")
+                self._db.execute("ALTER TABLE discovered ADD COLUMN ptr_ok INTEGER NOT NULL DEFAULT 0")
             self._upgrade_summaries()
 
     def _upgrade_summaries(self) -> None:
@@ -161,7 +167,7 @@ class Store:
 
     # --- discovered / added switches --------------------------------------------
     _DISCOVERED = ("host", "found_name", "model", "descr", "seen_on", "seen_port", "snmp_from",
-                   "found_at", "switch_id", "switch_name", "site_id", "site_name")
+                   "found_at", "switch_id", "switch_name", "site_id", "site_name", "ptr", "ptr_ok")
 
     def discovered_all(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -170,17 +176,22 @@ class Store:
         return [dict(zip(self._DISCOVERED, r)) for r in rows]
 
     def discovered_save(self, host: str, found_name: str, model: str, descr: str,
-                        seen_on: str, seen_port: int, snmp_from: str, when: float) -> None:
-        # an added switch keeps the SNMP settings it was added with
+                        seen_on: str, seen_port: int, snmp_from: str, when: float,
+                        ptr: str = "", ptr_ok: bool = False) -> None:
+        # an added switch keeps the SNMP settings it was added with; a check by hand
+        # ('' as seen_on) keeps what is known about where it was seen
         with self._lock:
             self._db.execute(
                 "INSERT INTO discovered (host, found_name, model, descr, seen_on, seen_port, "
-                "snmp_from, found_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(host) DO UPDATE SET "
-                "found_name=excluded.found_name, model=excluded.model, descr=excluded.descr, "
-                "seen_on=excluded.seen_on, seen_port=excluded.seen_port, found_at=excluded.found_at, "
+                "snmp_from, found_at, ptr, ptr_ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(host) DO UPDATE SET found_name=excluded.found_name, "
+                "model=excluded.model, descr=excluded.descr, found_at=excluded.found_at, "
+                "ptr=excluded.ptr, ptr_ok=excluded.ptr_ok, "
+                "seen_on=CASE WHEN excluded.seen_on='' THEN discovered.seen_on ELSE excluded.seen_on END, "
+                "seen_port=CASE WHEN excluded.seen_on='' THEN discovered.seen_port ELSE excluded.seen_port END, "
                 "snmp_from=CASE WHEN discovered.site_id IS NULL THEN excluded.snmp_from "
                 "ELSE discovered.snmp_from END",
-                (host, found_name, model, descr, seen_on, seen_port, snmp_from, when))
+                (host, found_name, model, descr, seen_on, seen_port, snmp_from, when, ptr, int(ptr_ok)))
 
     def discovered_place(self, host: str, switch_id: str, switch_name: str,
                          site_id: str, site_name: str) -> None:
