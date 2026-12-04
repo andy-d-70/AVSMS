@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from . import auth as authmod
-from . import config, demo, neighbors, netaccess, snmp
+from . import config, demo, inventory, neighbors, netaccess, snmp
 from .poller import Poller
 from .store import Store
 
@@ -122,6 +122,19 @@ class Colors(BaseModel):
         return {vid: color.lower() for vid, color in v.items()}
 
 
+class Place(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    site: Literal["this", "new"]
+    site_name: str = Field("", max_length=64)
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("name", "site_name")
+    @classmethod
+    def _clean(cls, v):
+        return snmp.text(v)
+
+
 def listed(user: dict[str, Any], names: tuple[str, ...]) -> bool:
     """Directory names are case-insensitive, local (htpasswd) names are not."""
     if user.get("source") == "ldap":
@@ -137,6 +150,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None) ->
     identify = identify_fn or (demo.identify if cfg.demo else snmp.identify)
     probe_lock = asyncio.Lock()           # one neighbour probe at a time
     probed: dict[str, float] = {}
+    inventory_lock = asyncio.Lock()       # one change to the added switches at a time
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -144,6 +158,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None) ->
         poller = Poller(cfg, store, poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_switch))
         state.update(store=store, poller=poller,
                      auth=authmod.Authenticator(auth_cfg, store, ldap))
+        inventory.apply(cfg, store.discovered_all())   # before start(): it prunes unknown ids
         await poller.start()
         try:
             yield
@@ -280,10 +295,82 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None) ->
         log.warning("user %s removed the imported VLAN colours", user["username"])
         return {"vlan_colors": await vlan_colors()}
 
-    @app.post("/api/switches/{switch_id}/ports/{port}/discover", dependencies=[Depends(same_origin)])
-    async def discover(switch_id: str, port: int, user=Depends(require_user)):
+    def discoverer(user=Depends(require_user)):
         if not listed(user, cfg.discovery_users):
             raise HTTPException(403, "you are not in discovery.users")
+        return user
+
+    def describe(row: dict[str, Any]) -> dict[str, Any]:
+        """One discovered entry as the UI needs it."""
+        seen = cfg.switch(row["seen_on"])
+        site = cfg.site(seen.site_id) if seen else None
+        current = next((s for s in cfg.all_switches() if s.host == row["host"]), None)
+        return {"host": row["host"], "name": row["found_name"], "model": row["model"],
+                "descr": row["descr"], "found_at": row["found_at"],
+                "seen_on": {"name": seen.name if seen else row["seen_on"], "port": row["seen_port"]},
+                "this_site": {"id": site.id, "name": site.name} if site else None,
+                "switch_id": current.id if current else None,    # shown and polled now
+                "added": bool(row["site_id"])}                   # added in the web UI
+
+    async def entry(host: str) -> dict[str, Any]:
+        rows = await asyncio.to_thread(state["store"].discovered_all)
+        row = next((r for r in rows if r["host"] == host), None)
+        if not row:
+            raise HTTPException(404, "not in the list of discovered switches")
+        return row
+
+    @app.get("/api/discovered")
+    async def discovered(_user=Depends(discoverer)):
+        rows = await asyncio.to_thread(state["store"].discovered_all)
+        return {"entries": [describe(r) for r in rows]}
+
+    @app.post("/api/discovered/{host}/add", dependencies=[Depends(same_origin)])
+    async def add(host: str, body: Place, user=Depends(discoverer)):
+        async with inventory_lock:
+            row = await entry(host)
+            if any(s.host == host for s in cfg.all_switches()):
+                raise HTTPException(409, "this address is already a switch")
+            seen, parent = cfg.switch(row["seen_on"]), cfg.switch(row["snmp_from"])
+            try:       # it will be polled with credentials: same rules as for a probe
+                neighbors.probe_address(cfg, {"address": host})
+            except ValueError as exc:
+                raise HTTPException(422, str(exc))
+            if not parent or parent.snmp_from:
+                raise HTTPException(422, "the switch that saw it is gone; discover it again")
+            if body.site == "this":
+                if not seen:
+                    raise HTTPException(422, "the switch that saw it is gone; use a new site")
+                site_name = cfg.site(seen.site_id).name
+            else:
+                site_name = body.site_name
+            if not body.name or not site_name:
+                raise HTTPException(422, "a switch name and a site name are needed")
+            switch_id, site_id, site_name = inventory.placement(cfg, body.name, site_name)
+            if body.site == "this":
+                site_id = seen.site_id          # two sites may have the same name
+            store = state["store"]
+            await asyncio.to_thread(store.discovered_place, host, switch_id, body.name, site_id, site_name)
+            state["poller"].forget(switch_id)
+            inventory.apply(cfg, await asyncio.to_thread(store.discovered_all))
+            log.warning("user %s added switch %s (%s) to site %s", user["username"], switch_id, host, site_id)
+        return {"switch_id": switch_id, "site_id": site_id}
+
+    @app.delete("/api/discovered/{host}", dependencies=[Depends(same_origin)])
+    async def forget(host: str, user=Depends(discoverer)):
+        async with inventory_lock:
+            row = await entry(host)
+            store = state["store"]
+            current = next((s for s in cfg.all_switches() if s.host == host and s.snmp_from), None)
+            await asyncio.to_thread(store.discovered_delete, host, current.id if current else None)
+            if current:
+                state["poller"].forget(current.id)
+            inventory.apply(cfg, await asyncio.to_thread(store.discovered_all))
+            log.warning("user %s removed discovered entry %s%s", user["username"], host,
+                        " and its added switch" if row["site_id"] else "")
+        return {"ok": True}
+
+    @app.post("/api/switches/{switch_id}/ports/{port}/discover", dependencies=[Depends(same_origin)])
+    async def discover(switch_id: str, port: int, user=Depends(discoverer)):
         sw = cfg.switch(switch_id)
         row = (await state["store"].aget(switch_id) if sw else None) or {}
         ports = (row.get("snapshot") or {}).get("ports") or []
@@ -304,8 +391,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None) ->
                 found = await asyncio.wait_for(identify(neighbors.target(sw, address)), 20)
             except (ConnectionError, OSError, TimeoutError) as exc:
                 return {"address": address, "ok": False, "error": str(exc) or "timeout"}
-        return {"address": address, "ok": True, **found,
-                "snippet": neighbors.config_snippet(found, address)}
+        await asyncio.to_thread(
+            state["store"].discovered_save, address, found.get("name", ""), found.get("model", ""),
+            found.get("descr", ""), switch_id, port, sw.snmp_from or sw.id, time.time())
+        return {"ok": True, "address": address, "entry": describe(await entry(address))}
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc):

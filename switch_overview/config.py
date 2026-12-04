@@ -1,7 +1,8 @@
 """Configuration loading and validation (YAML text file).
 
 All configuration lives in one file. The only thing changed through the web UI
-are imported VLAN colours (stored in the database).
+are imported VLAN colours and switches added from discovery (both stored in the
+database, see inventory.py).
 """
 from __future__ import annotations
 
@@ -76,6 +77,7 @@ class SwitchCfg:
     snmp: SnmpCreds
     model: str | None = None              # override auto-detected model
     fiber_ports: tuple[int, ...] | None = None  # override which ports are drawn as SFP
+    snmp_from: str | None = None          # added from discovery: config switch whose SNMP settings it uses
 
 
 @dataclass
@@ -84,6 +86,7 @@ class SiteCfg:
     name: str
     description: str = ""
     switches: list[SwitchCfg] = field(default_factory=list)
+    added: bool = False                   # site created in the web UI
 
 
 @dataclass

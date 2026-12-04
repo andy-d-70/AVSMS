@@ -3,8 +3,9 @@
 Read-only web overview of NETGEAR AV line switches (M4250, M4350):
 which port is patched to which VLAN (untagged and tagged), grouped into sites.
 
-- Configuration in one YAML text file; the UI only imports VLAN colours
-- Optional LLDP neighbour discovery on request (restricted to listed users and networks)
+- Configuration in one YAML text file; the UI can import VLAN colours
+- Optional LLDP neighbour discovery on request; found switches can be added to a site
+  in the UI (restricted to listed users and networks)
 - SNMP v2c or v3 (per switch, with or without auth/encryption), read-only, standard MIBs only
 - Data stored in SQLite, polled every 15 minutes and refreshed when a switch is opened
 - No Docker, never runs as root

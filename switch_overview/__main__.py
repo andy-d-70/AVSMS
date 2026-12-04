@@ -15,7 +15,7 @@ import os
 import sys
 import time
 
-from . import config, demo, snmp
+from . import config, demo, inventory, snmp
 from .poller import Poller
 from .store import Store
 
@@ -58,12 +58,19 @@ def cmd_check_config(cfg: config.AppCfg, _args) -> int:
     return 0
 
 
+def _open_store(cfg: config.AppCfg) -> Store:
+    """Opens the database and adds the switches that were added in the web UI."""
+    store = Store(cfg.database)
+    inventory.apply(cfg, store.discovered_all())
+    return store
+
+
 def cmd_poll(cfg: config.AppCfg, args) -> int:
+    store = _open_store(cfg)
     targets = [cfg.switch(i) for i in args.switch_ids] if args.switch_ids else cfg.all_switches()
     if None in targets:
         print("unknown switch id; see check-config", file=sys.stderr)
         return 2
-    store = Store(cfg.database)
 
     async def run() -> list[bool]:
         poller = Poller(cfg, store, _backend(cfg))
@@ -80,11 +87,11 @@ def cmd_poll(cfg: config.AppCfg, args) -> int:
 
 
 def cmd_show(cfg: config.AppCfg, args) -> int:
+    store = _open_store(cfg)
     sw = cfg.switch(args.switch_id)
     if not sw:
         print("unknown switch id; see check-config", file=sys.stderr)
         return 2
-    store = Store(cfg.database)
     row = store.get(sw.id)
     store.close()
     if not row or not row["snapshot"]:

@@ -78,7 +78,7 @@ auth:
 # color_editors: [admin]
 
 # "Discover this neighbour" on a switch port: asks the LLDP neighbour for its name
-# and model. This SENDS the SNMP community / v3 credentials of the switch that saw
+# and model. Listed users can then add it to a site in the web UI. This SENDS the SNMP community / v3 credentials of the switch that saw
 # it to the address the neighbour reports. Off unless both lines are set.
 # discovery:
 #   users: [admin]

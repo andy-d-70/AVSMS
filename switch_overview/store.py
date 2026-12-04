@@ -25,6 +25,20 @@ CREATE TABLE IF NOT EXISTS vlan_colors (
     vlan       INTEGER PRIMARY KEY, -- imported through the UI, same for all sites
     color      TEXT NOT NULL        -- #rrggbb
 );
+CREATE TABLE IF NOT EXISTS discovered (
+    host        TEXT PRIMARY KEY,   -- IPv4 address that answered a discovery probe
+    found_name  TEXT NOT NULL,      -- claims of the device (sysName, model, sysDescr)
+    model       TEXT NOT NULL,
+    descr       TEXT NOT NULL,
+    seen_on     TEXT NOT NULL,      -- switch id and port that reported the neighbour
+    seen_port   INTEGER NOT NULL,
+    snmp_from   TEXT NOT NULL,      -- config switch whose SNMP settings are used
+    found_at    REAL NOT NULL,
+    switch_id   TEXT,               -- the next four are set once it has been added
+    switch_name TEXT,
+    site_id     TEXT,
+    site_name   TEXT
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,    -- sha256 of the cookie value, never the token itself
     username   TEXT NOT NULL,
@@ -144,6 +158,43 @@ class Store:
     def colors_clear(self) -> None:
         with self._lock:
             self._db.execute("DELETE FROM vlan_colors")
+
+    # --- discovered / added switches --------------------------------------------
+    _DISCOVERED = ("host", "found_name", "model", "descr", "seen_on", "seen_port", "snmp_from",
+                   "found_at", "switch_id", "switch_name", "site_id", "site_name")
+
+    def discovered_all(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute(f"SELECT {', '.join(self._DISCOVERED)} FROM discovered "
+                                    "ORDER BY found_at, host").fetchall()
+        return [dict(zip(self._DISCOVERED, r)) for r in rows]
+
+    def discovered_save(self, host: str, found_name: str, model: str, descr: str,
+                        seen_on: str, seen_port: int, snmp_from: str, when: float) -> None:
+        # an added switch keeps the SNMP settings it was added with
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO discovered (host, found_name, model, descr, seen_on, seen_port, "
+                "snmp_from, found_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(host) DO UPDATE SET "
+                "found_name=excluded.found_name, model=excluded.model, descr=excluded.descr, "
+                "seen_on=excluded.seen_on, seen_port=excluded.seen_port, found_at=excluded.found_at, "
+                "snmp_from=CASE WHEN discovered.site_id IS NULL THEN excluded.snmp_from "
+                "ELSE discovered.snmp_from END",
+                (host, found_name, model, descr, seen_on, seen_port, snmp_from, when))
+
+    def discovered_place(self, host: str, switch_id: str, switch_name: str,
+                         site_id: str, site_name: str) -> None:
+        with self._lock:
+            self._db.execute("UPDATE discovered SET switch_id=?, switch_name=?, site_id=?, "
+                             "site_name=? WHERE host=?",
+                             (switch_id, switch_name, site_id, site_name, host))
+
+    def discovered_delete(self, host: str, switch_id: str | None) -> None:
+        """Forgets the entry and, for a switch that was added, its stored port data."""
+        with self._lock:
+            self._db.execute("DELETE FROM discovered WHERE host = ?", (host,))
+            if switch_id:
+                self._db.execute("DELETE FROM switch_state WHERE switch_id = ?", (switch_id,))
 
     # --- sessions -------------------------------------------------------------
     def session_create(self, token_hash: str, username: str, source: str,

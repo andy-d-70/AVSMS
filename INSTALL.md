@@ -216,7 +216,11 @@ discovery:
   The browser reads it; only VLAN IDs and colours are sent. Same colours on all sites.
 - **Discovery:** click a port with a neighbour > *Discover this neighbour*. This sends
   the SNMP credentials to the neighbour's reported address, so list only your switch
-  management network. Add found switches to `config.yaml` by hand.
+  management network.
+- **Adding:** results are listed under *Discovered switches* on the Sites page. *Add to
+  this site* or *Add to new site* needs no `config.yaml` editing. Added switches are kept
+  in the database, use the SNMP settings of the switch that saw them, and become inactive
+  if that switch leaves `config.yaml` or the address leaves `discovery.networks`.
 
 ## Switches
 

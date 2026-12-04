@@ -32,7 +32,7 @@ async function api(path, opts = {}) {
 
 function showLogin() {
   navigation++;                       // drop answers that are still on their way
-  if ($("#import").open) $("#import").close();
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
   $("#app").hidden = true;
   $("#sites").replaceChildren(); $("#switch").replaceChildren(); $("#crumb").replaceChildren();
   $("#login-page").hidden = false;
@@ -173,7 +173,7 @@ function tile(sw) {
       el("span", {}, sum.ports_total ? `${sum.ports_up}/${sum.ports_total} up` : "")));
 }
 
-function renderSites(data) {
+function renderSites(data, discovered = []) {
   colors = data.vlan_colors || {};
   const all = data.sites.flatMap((s) => s.switches);
   if (!sitesInitialised) { sitesInitialised = true; if (data.sites[0]) openSites.add(data.sites[0].id); }
@@ -191,7 +191,7 @@ function renderSites(data) {
           onclick: () => { if (openSites.has(site.id)) openSites.delete(site.id); else openSites.add(site.id); draw(); } },
           el("span", { class: "chev" }, open ? "▼" : "▶"),
           el("span", { class: "name" }, site.name), el("span", { class: "muted" }, site.description || ""),
-          el("span", { class: "stats" }, `${site.switches.length} switches`,
+          el("span", { class: "stats" }, `${site.switches.length} switch${site.switches.length === 1 ? "" : "es"}`,
             el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable"))),
         open ? el("div", { class: "tiles" }, ...shown.map(tile)) : null);
     }).filter(Boolean));
@@ -201,21 +201,71 @@ function renderSites(data) {
   draw();
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Sites"),
     el("span", { class: "muted" }, `${data.sites.length} sites · ${all.length} switches · ${all.filter((s) => s.error).length} unreachable`),
-    search, me.can_edit_colors ? el("button", { class: "btn light", type: "button", onclick: openImport }, "Import VLAN colours") : null), list);
+    search, me.can_edit_colors ? el("button", { class: "btn light", type: "button", onclick: openImport }, "Import VLAN colours") : null), list, discoveredCard(discovered) || "");
 }
 
 // --- LLDP neighbours ------------------------------------------------------------
 const switchLink = (id, label) => el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(id)}` }, label);
 
+// buttons for one discovered entry (port details and list on the sites page)
+function entryActions(e) {
+  if (e.switch_id) return [switchLink(e.switch_id, "Open this switch →")];
+  return [e.this_site ? el("button", { class: "btn act", type: "button", onclick: () => openAdd(e, "this") }, `Add to ${e.this_site.name}`) : null,
+    el("button", { class: "btn act", type: "button", onclick: () => openAdd(e, "new") }, "Add to new site")];
+}
+
 function discoveryResult(r) {
   if (!r.ok) return el("div", { class: "found" }, `${r.address} did not answer: ${r.error}`);
-  const copy = el("button", { class: "btn", type: "button", onclick: async () => {
-    try { await navigator.clipboard.writeText(r.snippet); copy.textContent = "Copied"; } catch { copy.textContent = "Select and copy by hand"; }
-  } }, "Copy");
-  return el("div", { class: "found" }, el("b", {}, r.name || r.address),
-    el("div", {}, `${r.model || "unknown model"} · ${r.address}`), el("div", { class: "faint" }, r.descr || ""),
-    el("div", { class: "faint" }, "To add it, put these lines under a site's \"switches:\" in config.yaml (plus an snmp block if it differs from the defaults):"),
-    el("pre", {}, r.snippet), copy);
+  const e = r.entry;
+  return el("div", { class: "found" }, el("b", {}, e.name || e.host),
+    el("div", {}, `${e.model || "unknown model"} · ${e.host}`), el("div", { class: "faint" }, e.descr || ""),
+    el("div", { class: "choices" }, ...entryActions(e)),
+    el("div", { class: "faint" }, "Also listed under “Discovered switches” on the Sites page."));
+}
+
+// --- adding discovered switches ---------------------------------------------------
+let adding = null;
+function openAdd(entry, where) {
+  adding = { entry, where };
+  $("#add-title").textContent = where === "this" ? `Add to ${entry.this_site.name}` : "Add to new site";
+  $("#add-what").textContent = `${entry.model || "unknown model"} · ${entry.host}`;
+  $("#add-name").value = (entry.name || entry.host).slice(0, 64);
+  $("#add-site").value = "";
+  $("#add-site-row").hidden = where !== "new";
+  $("#add-site").required = where === "new";
+  $("#add-msg").textContent = "";
+  $("#add").showModal();
+}
+$("#add form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    const r = await api(`/api/discovered/${encodeURIComponent(adding.entry.host)}/add`, { method: "POST",
+      body: JSON.stringify({ name: $("#add-name").value, site: adding.where, site_name: $("#add-site").value }) });
+    openSites.add(r.site_id);
+    $("#add").close(); await render();
+  } catch (e) { $("#add-msg").textContent = e.message; }
+});
+$("#add-cancel").addEventListener("click", () => $("#add").close());
+
+async function forgetEntry(e) {
+  const question = e.added ? `Remove ${e.host} from the overview and from this list?` : `Remove ${e.host} from this list?`;
+  if (!window.confirm(question)) return;
+  try { await api(`/api/discovered/${encodeURIComponent(e.host)}`, { method: "DELETE" }); await render(); }
+  catch (err) { window.alert(err.message); }
+}
+
+function discoveredCard(entries) {
+  if (!entries.length) return null;
+  const status = (e) => (e.switch_id ? (e.added ? "added here" : "in config.yaml") : e.added ? "added, inactive" : "not added");
+  return el("div", { class: "card discovered" },
+    el("div", { class: "card-head" }, el("h2", {}, "Discovered switches"), el("span", { class: "muted" }, `${entries.length} found on request`)),
+    el("table", { class: "ports" },
+      el("thead", {}, el("tr", {}, ...["Name", "Model", "Address", "Seen on", "Found", "Status", ""].map((t) => el("th", {}, t)))),
+      el("tbody", {}, ...entries.map((e) => el("tr", {},
+        el("td", { class: "num", title: e.descr || "" }, e.name || "–"), el("td", {}, e.model || "–"), el("td", {}, e.host),
+        el("td", {}, `${e.seen_on.name}, port ${e.seen_on.port}`), el("td", {}, age(e.found_at)), el("td", {}, status(e)),
+        el("td", { class: "choices" }, ...(e.added && !e.switch_id ? [] : entryActions(e)),
+          e.added || !e.switch_id ? el("button", { class: "btn light", type: "button", onclick: () => forgetEntry(e) }, "Remove") : null))))));
 }
 
 function neighborActions(sw, port, found) {
@@ -401,7 +451,11 @@ async function render() {
     $("#sites").hidden = !!match; $("#switch").hidden = !match;
     const sites = await api("/api/sites");
     if (nav !== navigation) return;
-    if (!match) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSites(sites); return; }
+    if (!match) {
+      const discovered = me.can_discover ? (await api("/api/discovered")).entries : [];
+      if (nav !== navigation) return;
+      $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSites(sites, discovered); return;
+    }
     if (!$("#switch").childElementCount) $("#switch").replaceChildren(el("p", { class: "content" }, "Loading ..."));
     const sw = await api(`/api/switches/${match[1]}`);       // already URL-encoded
     if (nav === navigation) renderSwitch(sites, sw);

@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 from fastapi.testclient import TestClient
 
-from switch_overview import config, demo, neighbors, snmp
+from switch_overview import config, demo, inventory, neighbors, snmp
 from switch_overview.web import create_app
 
 from .test_web import PW, make_cfg
@@ -39,10 +39,19 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(neighbors.known_switch(cfg, "one", {"sys_name": "Core"}, {"two": "core"}), "two")
         self.assertIsNone(neighbors.known_switch(cfg, "one", {"sys_name": "x"}, {"one": "x"}))
 
-    def test_snippet_escapes_device_text(self):
-        evil = "a: b\n- name: injected"
-        out = yaml.safe_load(neighbors.config_snippet({"name": evil}, "192.0.2.9"))
-        self.assertEqual(out, [{"name": evil, "host": "192.0.2.9"}])
+    def test_inventory(self):
+        cfg = config.parse({**BASE, "discovery": {"users": ["a"], "networks": ["192.0.2.0/24"]}})
+        row = {"host": "192.0.2.9", "snmp_from": "one", "switch_id": "one", "switch_name": "New",
+               "site_id": "b", "site_name": "B"}
+        for _ in range(2):                       # applying again must not duplicate
+            inventory.apply(cfg, [row])
+        self.assertEqual([s.id for s in cfg.sites], ["a", "b"])
+        added = cfg.switch("one-2")
+        self.assertEqual((added.host, added.snmp, added.snmp_from), ("192.0.2.9", cfg.switch("one").snmp, "one"))
+        for change in ({"host": "198.51.100.9"}, {"host": "192.0.2.2"}, {"snmp_from": "gone"}, {"site_id": None}):
+            inventory.apply(cfg, [{**row, **change}])
+            self.assertEqual(([s.id for s in cfg.sites], len(cfg.all_switches())), (["a"], 2), change)
+        self.assertEqual(inventory.placement(cfg, "One", "a"), ("one-2", "a", "A"))
 
 
 class BracketTest(unittest.TestCase):
@@ -94,6 +103,7 @@ class ApiTest(unittest.TestCase):
             self.probes.append(sw.host)
             return await demo.identify(sw)
 
+        self.cfg = cfg
         client = TestClient(create_app(cfg, poll_fn=demo.poll_switch, identify_fn=identify),
                             base_url="http://testserver", client=("192.0.2.50", 1))
         client.__enter__()
@@ -138,9 +148,55 @@ class ApiTest(unittest.TestCase):
         found = client.post(url).json()
         self.assertTrue(found["ok"])
         self.assertEqual(self.probes, [found["address"]])
+        self.assertEqual([e["host"] for e in client.get("/api/discovered").json()["entries"]],
+                         [found["address"]])
         self.assertNotIn("community", str(found))
         self.assertEqual(client.post(url).status_code, 429)
         self.assertEqual(client.post("/api/switches/sw-1/ports/999/discover").status_code, 404)
+
+    def discover(self, client):
+        url = f"/api/switches/sw-1/ports/{self.neighbor_port(client)}/discover"
+        return client.post(url).json()["address"]
+
+    def test_add_and_remove(self):
+        client = self.start()
+        self.login(client)
+        host = self.discover(client)
+        url = f"/api/discovered/{host}/add"
+        self.assertEqual(client.post(url, json={"name": "N", "site": "this"},
+                                     headers={"Origin": "https://evil.example"}).status_code, 403)
+        for bad in ({"name": "", "site": "this"}, {"name": "N", "site": "new"},
+                    {"name": "N", "site": "other"}, {"name": "N", "site": "this", "host": "192.0.2.1"}):
+            self.assertEqual(client.post(url, json=bad).status_code, 422, bad)
+        r = client.post(url, json={"name": "Added One", "site": "this"}).json()
+        self.assertEqual(r, {"switch_id": "added-one", "site_id": "site-a"})
+        self.assertEqual(client.post(url, json={"name": "Again", "site": "this"}).status_code, 409)
+        sw = client.get("/api/switches/added-one").json()
+        self.assertEqual((sw["host"], sw["site"]["id"]), (host, "site-a"))
+        self.assertTrue(sw["data"]["ports"])
+        self.assertEqual(client.get("/api/discovered").json()["entries"][0]["switch_id"], "added-one")
+        self.assertEqual(client.delete(f"/api/discovered/{host}").status_code, 200)
+        self.assertEqual(client.get("/api/switches/added-one").status_code, 404)
+        self.assertEqual(client.get("/api/discovered").json()["entries"], [])
+
+    def test_added_to_new_site_survives_restart(self):
+        client = self.start()
+        self.login(client)
+        host = self.discover(client)
+        client.post(f"/api/discovered/{host}/add", json={"name": "N", "site": "new", "site_name": "Roof"})
+        self.assertEqual([s["name"] for s in client.get("/api/sites").json()["sites"]], ["Site A", "Roof"])
+        client.__exit__(None, None, None)
+        inventory.apply(self.cfg, [])                    # as freshly loaded from config.yaml
+        client.__enter__()
+        self.assertEqual(client.get("/api/switches/n").json()["site"]["name"], "Roof")
+
+    def test_adding_needs_permission(self):
+        client = self.start(users=())
+        self.login(client)
+        self.assertEqual(client.get("/api/discovered").status_code, 403)
+        self.assertEqual(client.post("/api/discovered/203.0.113.1/add",
+                                     json={"name": "N", "site": "this"}).status_code, 403)
+        self.assertEqual(client.delete("/api/discovered/203.0.113.1").status_code, 403)
 
     def test_discover_refused(self):
         for kwargs, status in (({"users": ()}, 403), ({"networks": ("192.0.2.0/24",)}, 422),

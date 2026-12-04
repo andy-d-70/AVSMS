@@ -9,9 +9,6 @@ from __future__ import annotations
 
 import ipaddress
 from dataclasses import replace
-from typing import Any
-
-import yaml
 
 from .config import AppCfg, SwitchCfg, slug
 
@@ -49,8 +46,3 @@ def target(parent: SwitchCfg, address: str) -> SwitchCfg:
                    snmp=replace(parent.snmp, timeout=min(parent.snmp.timeout, 3.0), retries=1),
                    model=None, fiber_ports=None)
 
-
-def config_snippet(found: dict[str, Any], address: str) -> str:
-    """YAML lines to add under a site. Never contains credentials."""
-    return yaml.safe_dump([{"name": found.get("name") or address, "host": address}],
-                          sort_keys=False, allow_unicode=True)

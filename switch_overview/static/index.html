@@ -35,6 +35,21 @@
     <button id="import-apply" class="btn primary" type="button" disabled>Import</button>
   </div>
 </dialog>
+<dialog id="add" class="dialog narrow">
+  <form>
+    <h2 id="add-title">Add switch</h2>
+    <p id="add-what" class="muted"></p>
+    <label>Switch name <input id="add-name" required maxlength="64"></label>
+    <label id="add-site-row">Name of the new site <input id="add-site" maxlength="64"></label>
+    <p>It will be polled with the same SNMP settings as the switch that saw it.</p>
+    <p id="add-msg" class="error"></p>
+    <div class="buttons">
+      <span class="spacer"></span>
+      <button id="add-cancel" class="btn light" type="button">Cancel</button>
+      <button class="btn primary" type="submit">Add</button>
+    </div>
+  </form>
+</dialog>
 <main id="login-page" class="login-page" hidden>
   <form id="login" class="login">
     <div class="brand"><span class="logo"></span>Switch Overview</div>

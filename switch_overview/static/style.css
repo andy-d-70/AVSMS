@@ -118,3 +118,12 @@ td.descr { max-width:280px; overflow:hidden; text-overflow:ellipsis; }
 .detail .faint { color:#9ca3af; font-size:12px; }
 .found { margin-top:8px; }
 .found pre { background:#0b0f19; padding:8px; border-radius:6px; overflow:auto; user-select:all; }
+.dialog.narrow { width:min(440px, 94vw); }
+.dialog label { display:block; font-size:13px; font-weight:700; margin-bottom:12px; }
+.dialog label input { display:block; width:100%; margin-top:6px; border:1px solid #cfd4da; border-radius:6px; padding:9px 12px; font:inherit; }
+.choices .btn, .choices .nlink { margin:0 8px 6px 0; }
+.detail .choices { margin-top:10px; }
+.card.discovered { margin-top:20px; overflow:auto; }
+.card.discovered table.ports tr { cursor:default; }
+.card.discovered .choices .btn { margin-bottom:0; }
+.card.discovered .btn.act { border-color:var(--accent); color:var(--accent); }

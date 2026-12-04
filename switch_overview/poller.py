@@ -59,6 +59,10 @@ class Poller:
         self.next_due[sw.id] = when + self.cfg.poll_interval_s
         return ok
 
+    def forget(self, switch_id: str) -> None:
+        """A switch was removed: its id may be used again later."""
+        self.next_due.pop(switch_id, None)
+
     # --- on view -------------------------------------------------------------
     async def refresh(self, switch_id: str) -> dict[str, Any] | None:
         """Returns stored data, polling first if it is older than refresh_on_view."""
@@ -104,7 +108,7 @@ class Poller:
         while True:
             now = time.time()
             for sw in self.cfg.all_switches():
-                if self.next_due.get(sw.id, 0) <= now and not self.locks[sw.id].locked():
+                if self.next_due.get(sw.id, 0) <= now and not self.locks.setdefault(sw.id, asyncio.Lock()).locked():
                     self.next_due[sw.id] = now + self.cfg.poll_interval_s  # no re-trigger
                     t = asyncio.create_task(self.poll(sw))
                     self._running.add(t)
