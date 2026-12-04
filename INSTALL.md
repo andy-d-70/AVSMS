@@ -201,7 +201,9 @@ Firewall: only the clients and the proxy need TCP 8443.
 
 ## VLAN colours and neighbour discovery (optional)
 
-Add to `config.yaml` (web user names), then run `install.sh` again:
+Add to `config.yaml` (web user names), then run `install.sh` again. **Keep the square
+brackets, also for a single entry**; if they are missing, `install.sh` offers to add them
+(a backup `config.yaml.bak-<date>` is kept; it contains the SNMP credentials too).
 
 ```yaml
 color_editors: [admin]

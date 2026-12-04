@@ -1,7 +1,10 @@
 """VLAN colour import and neighbour discovery (no network)."""
+import importlib.util
 import tempfile
 import unittest
+from pathlib import Path
 
+import yaml
 from fastapi.testclient import TestClient
 
 from switch_overview import config, demo, neighbors, snmp
@@ -37,10 +40,45 @@ class ParseTest(unittest.TestCase):
         self.assertIsNone(neighbors.known_switch(cfg, "one", {"sys_name": "x"}, {"one": "x"}))
 
     def test_snippet_escapes_device_text(self):
-        import yaml
         evil = "a: b\n- name: injected"
         out = yaml.safe_load(neighbors.config_snippet({"name": evil}, "192.0.2.9"))
         self.assertEqual(out, [{"name": evil, "host": "192.0.2.9"}])
+
+
+class BracketTest(unittest.TestCase):
+    def setUp(self):
+        path = Path(__file__).resolve().parents[1] / "deploy" / "setup_helper.py"
+        spec = importlib.util.spec_from_file_location("setup_helper", path)
+        self.helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.helper)
+
+    def test_repair(self):
+        old = ('title: "x"  # keep me\n'
+               "color_editors: alice\n"
+               "discovery:\n"
+               "  users: alice, bob   # two\n"
+               "  networks: 192.0.2.0/24\n"
+               "web:\n"
+               '  trusted_proxies: "::1"\n'
+               "  allowed_clients: [192.0.2.0/24]\n")
+        new, lines = self.helper.add_brackets(old)
+        self.assertEqual(lines, [1, 3, 4, 6])
+        self.assertIn("# keep me", new)
+        self.assertIn("# two", new)
+        data = yaml.safe_load(new)
+        self.assertEqual(data["color_editors"], ["alice"])
+        self.assertEqual(data["discovery"], {"users": ["alice", "bob"], "networks": ["192.0.2.0/24"]})
+        self.assertEqual(data["web"], {"trusted_proxies": ["::1"], "allowed_clients": ["192.0.2.0/24"]})
+        self.assertEqual(self.helper.add_brackets(new), (new, []))
+
+    def test_leaves_other_things_alone(self):
+        for text in ("color_editors: [a]\n", "color_editors:\n", "a: [\n", "", "title: abc\n"):
+            self.assertEqual(self.helper.add_brackets(text), (text, []), text)
+
+    def test_hint(self):
+        for raw in ({"color_editors": "a"}, {"discovery": {"users": "a"}}, {"discovery": {"networks": "x"}}):
+            with self.assertRaisesRegex(config.ConfigError, "square brackets"):
+                config.parse(raw)
 
 
 class ApiTest(unittest.TestCase):

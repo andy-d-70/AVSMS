@@ -51,6 +51,13 @@ class TlsCfg(BaseModel):
     def _yaml_off(cls, v):
         return "off" if v is False else v    # YAML reads unquoted `off` as false
 
+    @field_validator("hostnames", mode="before")
+    @classmethod
+    def _list(cls, v):
+        if isinstance(v, str):
+            raise ValueError(config.bracket_hint("web.tls.hostnames"))
+        return v
+
 
 class WebCfg(BaseModel):
     listen: str = "127.0.0.1"
@@ -63,6 +70,13 @@ class WebCfg(BaseModel):
     allowed_clients: list[str] = []
 
     model_config = {"extra": "forbid"}
+
+    @field_validator("trusted_proxies", "allowed_clients", mode="before")
+    @classmethod
+    def _list(cls, v, info):
+        if isinstance(v, str):
+            raise ValueError(config.bracket_hint(f"web.{info.field_name}"))
+        return v
 
     @field_validator("trusted_proxies", "allowed_clients")
     @classmethod

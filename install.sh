@@ -57,6 +57,38 @@ confirm_delete() {   # default no; --purge means yes, without a terminal means n
 }
 
 helper() { venv/bin/python -I deploy/setup_helper.py "$@"; }
+
+is_running() {
+    if [[ $mode == systemd ]]; then
+        systemctl is-active --quiet "$UNIT"
+    else
+        command -v pm2 >/dev/null && [[ $(as_pm2 pid "$UNIT" | tail -n 1) =~ ^[1-9][0-9]*$ ]]
+    fi
+}
+
+# the config check failed: say whether an earlier version is still serving
+config_failed() {
+    is_running || die "NOT RUNNING: fix $CONFIG, then run install.sh again"
+    die "NOT UPDATED: the service was not restarted and is still running. Fix $CONFIG and run
+       install.sh again soon: with this config it cannot start again (e.g. after a reboot)."
+}
+
+# offer to add missing [ ] around list settings; keeps a backup of the config
+repair_config() {
+    local backup
+    ((interactive)) || return 1
+    tmp_config=$(mktemp "$ETC_DIR/.config.XXXXXX")
+    echo
+    echo "Some settings are lists and need square brackets, also for a single entry."
+    helper brackets "$CONFIG" "$tmp_config" || return 1
+    yes_no "Repair $CONFIG like this?" || return 1
+    backup=$CONFIG.bak-$(date +%Y%m%d-%H%M%S)
+    cp -p -- "$CONFIG" "$backup"
+    cat -- "$tmp_config" >"$CONFIG"      # keeps owner and permissions
+    rm -f -- "$tmp_config"
+    tmp_config=
+    echo "repaired; the old file is $backup"
+}
 as_user() { runuser -u "$SVC_USER" -- "$@"; }
 app() { (umask 077; as_user venv/bin/python -m switch_overview --config "$1" "${@:2}"); }
 # pm2 always runs as the service user, with its own home directory
@@ -307,7 +339,9 @@ else
     echo "written: $CONFIG"
 fi
 as_user test -r "$CONFIG" || die "user $SVC_USER cannot read $CONFIG; run: sudo chgrp $SVC_GROUP $CONFIG"
-app "$CONFIG" check-config || die "NOT RUNNING: fix $CONFIG, then run install.sh again"
+if ! app "$CONFIG" check-config; then
+    { repair_config && app "$CONFIG" check-config; } || config_failed
+fi
 settings=$(helper web "$CONFIG")
 read -r scheme probe_host port loopback has_clients <<<"$settings"
 
@@ -335,11 +369,7 @@ fi
 
 # --- start and verify --------------------------------------------------------
 running=0
-if [[ $mode == systemd ]]; then
-    systemctl is-active --quiet "$UNIT" && running=1
-else
-    [[ $(as_pm2 pid "$UNIT" | tail -n 1) =~ ^[1-9][0-9]*$ ]] && running=1
-fi
+is_running && running=1
 
 if ((!running)); then
     helper portfree "$probe_host" "$port" || die "NOT RUNNING: port $port is already in use"

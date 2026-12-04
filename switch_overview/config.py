@@ -30,6 +30,10 @@ class ConfigError(ValueError):
     pass
 
 
+def bracket_hint(key: str) -> str:
+    return f"{key} must be a list - use square brackets, also for one entry: {key.rsplit('.', 1)[-1]}: [value]"
+
+
 AUTH_PROTOCOLS = ("none", "MD5", "SHA", "SHA224", "SHA256", "SHA384", "SHA512")
 # AES192/AES256: key extension after Blumenthal (net-snmp style);
 # AES192C/AES256C: after Reeder (Cisco style). Which one a switch uses: see its docs.
@@ -138,7 +142,7 @@ def _names(value: Any, what: str) -> tuple[str, ...]:
     if value is None:
         return ()
     if not isinstance(value, list) or not all(isinstance(x, str) and x for x in value):
-        raise ConfigError(f"{what} must be a list of user names")
+        raise ConfigError(bracket_hint(what))
     return tuple(value)
 
 
@@ -149,7 +153,7 @@ def _discovery(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
         raise ConfigError("discovery: only 'users' and 'networks' are allowed")
     networks = raw.get("networks") or []
     if not isinstance(networks, list):
-        raise ConfigError("discovery.networks must be a list")
+        raise ConfigError(bracket_hint("discovery.networks"))
     for n in networks:
         try:
             net = ipaddress.ip_network(str(n), strict=False)

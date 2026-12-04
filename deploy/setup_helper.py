@@ -48,6 +48,48 @@ def write(path):
         yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
 
 
+# settings that are lists; a single value without [ ] is a common mistake
+LIST_KEYS = (("color_editors",), ("discovery", "users"), ("discovery", "networks"),
+             ("web", "allowed_clients"), ("web", "trusted_proxies"), ("web", "tls", "hostnames"))
+
+
+def add_brackets(text):
+    """-> (repaired text, [changed line numbers]). Only touches LIST_KEYS that hold a
+    single value; "a, b" becomes two entries. Everything else, comments too, is kept."""
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return text, []
+    found = []
+    for keys in LIST_KEYS:
+        node = root
+        for key in keys:
+            pairs = node.value if isinstance(node, yaml.MappingNode) else []
+            node = next((v for k, v in pairs if k.value == key), None)
+        if (isinstance(node, yaml.ScalarNode) and node.tag == "tag:yaml.org,2002:str"
+                and node.value.strip() and node.start_mark.line == node.end_mark.line):
+            found.append(node)
+    for node in sorted(found, key=lambda n: n.start_mark.index, reverse=True):
+        items = [x.strip() for x in node.value.split(",") if x.strip()]
+        new = yaml.safe_dump(items, default_flow_style=True, allow_unicode=True, width=10**6).strip()
+        text = text[:node.start_mark.index] + new + text[node.end_mark.index:]
+    return text, sorted(n.start_mark.line for n in found)
+
+
+def brackets(path, out):
+    """Write a repaired copy to the existing file 'out' and show the changes.
+    Exit status 1: nothing to repair."""
+    with open(path, encoding="utf-8", newline="") as f:
+        old = f.read()
+    new, lines = add_brackets(old)
+    if not lines:
+        sys.exit(1)
+    for n in lines:
+        print(f"  line {n + 1}:  {old.splitlines()[n].strip()}\n      ->  {new.splitlines()[n].strip()}")
+    with open(out, "w", encoding="utf-8", newline="") as f:
+        f.write(new)
+
+
 def web(path):
     """Print: scheme, address to probe, port, listens-on-loopback (0/1), has-clients (0/1)."""
     with open(path, encoding="utf-8") as f:
@@ -97,5 +139,6 @@ def network(cidr):
 
 
 if __name__ == "__main__":
-    commands = {"write": write, "web": web, "portfree": portfree, "probe": probe, "network": network}
+    commands = {"write": write, "web": web, "portfree": portfree, "probe": probe, "network": network,
+                "brackets": brackets}
     commands[sys.argv[1]](*sys.argv[2:])

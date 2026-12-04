@@ -1,4 +1,5 @@
 # Switch Overview configuration
+# Lists need square brackets, also with one entry:  color_editors: [admin]
 # Copy to /etc/switch-overview/config.yaml and chmod 640 (contains SNMP communities).
 title: "AV Switch Overview"
 
