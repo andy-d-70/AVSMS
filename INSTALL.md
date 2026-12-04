@@ -265,7 +265,8 @@ discovery:
   and then lets you pick the site. The address must be inside `discovery.networks`; the IP
   address is stored, so a later DNS change is not followed.
 - **Adding:** results are listed under *Discovered switches* on the Sites page. The *☰*
-  menu adds one to any existing site or to a new one, without `config.yaml` editing. Added switches are kept
+  menu adds one to any existing site or to a new one, without `config.yaml` editing, and
+  moves an added switch to another site. Switches from `config.yaml` are moved there. Added switches are kept
   in the database, use the SNMP settings of the switch that saw them, and become inactive
   if that switch leaves `config.yaml` or the address leaves `discovery.networks`.
 

@@ -305,10 +305,16 @@ function discoveryResult(r) {
 
 // --- adding discovered switches ---------------------------------------------------
 let adding = null, snmpSources = [];
-// where: this | existing | new | choose (then the dialog offers the list of sites)
+// where: this | existing | new | choose (the dialog offers the list of sites)
+//        | move (an added switch to a new site; only the site name is asked)
 function openAdd(entry, where, site = null, sites = []) {
   adding = { entry, where, site };
-  $("#add-title").textContent = where === "choose" ? "Add switch" : where === "new" ? "Add to new site" : `Add to ${(site || entry.this_site).name}`;
+  $("#add-title").textContent = where === "move" ? "Move to new site" : where === "choose" ? "Add switch"
+    : where === "new" ? "Add to new site" : `Add to ${(site || entry.this_site).name}`;
+  const moving = where === "move";
+  $("#add-name-row").hidden = $("#add-dns").hidden = $("#add-snmp-note").hidden = moving;
+  $("#add-name").required = !moving;
+  $("#add-ok").textContent = moving ? "Move" : "Add";
   $("#add-what").textContent = [entry.model || "unknown model", entry.host, entry.ptr].filter(Boolean).join(" · ");
   $("#add-dns").textContent = dnsText(entry);
   $("#add-name").value = (entry.name || entry.ptr.split(".")[0] || entry.host).slice(0, 64);
@@ -320,7 +326,7 @@ function openAdd(entry, where, site = null, sites = []) {
   $("#add").showModal();
 }
 function siteFields() {
-  const isNew = adding.where === "new" || (adding.where === "choose" && !$("#add-choice").value);
+  const isNew = adding.where === "new" || adding.where === "move" || (adding.where === "choose" && !$("#add-choice").value);
   $("#add-site-row").hidden = !isNew;
   $("#add-site").required = isNew;
 }
@@ -334,8 +340,11 @@ $("#add form").addEventListener("submit", async (ev) => {
   const where = adding.where !== "choose" ? adding.where : chosen ? "existing" : "new";
   const siteId = adding.where === "choose" ? chosen : adding.site ? adding.site.id : "";
   try {
-    const r = await api(`/api/discovered/${encodeURIComponent(adding.entry.host)}/add`, { method: "POST",
-      body: JSON.stringify({ name: $("#add-name").value, site: where, site_id: siteId, site_name: $("#add-site").value }) });
+    const base = `/api/discovered/${encodeURIComponent(adding.entry.host)}`, siteName = $("#add-site").value;
+    const r = where === "move"
+      ? await api(`${base}/move`, { method: "POST", body: JSON.stringify({ site: "new", site_name: siteName }) })
+      : await api(`${base}/add`, { method: "POST",
+        body: JSON.stringify({ name: $("#add-name").value, site: where, site_id: siteId, site_name: siteName }) });
     openSites.add(r.site_id);
     $("#add").close(); await render();
   } catch (e) { $("#add-msg").textContent = e.message; }
@@ -366,6 +375,15 @@ $("#manual form").addEventListener("submit", async (ev) => {
 });
 $("#manual-cancel").addEventListener("click", () => $("#manual").close());
 
+async function moveTo(e, site) {
+  if (!window.confirm(`Move this switch from ${e.site.name} to ${site.name}?`)) return;
+  try {
+    await api(`/api/discovered/${encodeURIComponent(e.host)}/move`, { method: "POST",
+      body: JSON.stringify({ site: "existing", site_id: site.id }) });
+    openSites.add(site.id); await render();
+  } catch (err) { window.alert(err.message); }
+}
+
 async function forgetEntry(e) {
   const question = e.added ? `Remove ${e.host} from the overview and from this list?` : `Remove ${e.host} from this list?`;
   if (!window.confirm(question)) return;
@@ -377,8 +395,13 @@ async function forgetEntry(e) {
 function entryMenu(e, sites) {
   const menu = el("div", { class: "menu", popover: "auto" });
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
-  if (e.switch_id) menu.append(item("Open this switch", () => { location.hash = `#/switch/${encodeURIComponent(e.switch_id)}`; }));
-  else if (!e.added) {
+  if (e.switch_id) {
+    menu.append(item("Open this switch", () => { location.hash = `#/switch/${encodeURIComponent(e.switch_id)}`; }), el("hr"));
+    if (e.added) {
+      menu.append(el("h4", {}, "Move to site"), ...sites.filter((s) => s.id !== e.site.id).map((s) => item(s.name, () => moveTo(e, s))),
+        item("New site …", () => openAdd(e, "move")), el("hr"));
+    } else menu.append(el("p", {}, `In ${e.site.name}, set in config.yaml: move it there.`));
+  } else if (!e.added) {
     menu.append(el("h4", {}, "Add to site"), ...sites.map((s) =>
       item(e.this_site && e.this_site.id === s.id ? `${s.name} (seen here)` : s.name, () => openAdd(e, "existing", s))),
       item("New site …", () => openAdd(e, "new")), el("hr"));

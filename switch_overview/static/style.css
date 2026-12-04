@@ -204,3 +204,5 @@ svg.map { display:block; width:100%; height:calc(100vh - 210px); min-height:420p
 .vlan .how.u { color:#3ddc84; font-weight:700; }
 .chip.rest { background:#eef0f3; color:#374151; }
 .legend .btn { padding:2px 10px; }
+.dialog label[hidden], .dialog p[hidden] { display:none; }
+.menu p { margin:4px 14px 8px; max-width:240px; font-size:12px; color:var(--muted); }

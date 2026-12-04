@@ -258,6 +258,24 @@ class ApiTest(unittest.TestCase):
         client.__enter__()
         self.assertEqual(client.get("/api/switches/n").json()["site"]["name"], "Roof")
 
+    def test_move_added_switch(self):
+        client = self.start()
+        self.login(client)
+        host = self.discover(client)
+        url = f"/api/discovered/{host}/move"
+        new = {"site": "new", "site_name": "Roof"}
+        self.assertEqual(client.post(url, json=new).status_code, 422)        # not added yet
+        client.post(f"/api/discovered/{host}/add", json={"name": "N", "site": "this"})
+        self.assertEqual(client.post(url, json=new, headers={"Origin": "https://evil.example"}).status_code, 403)
+        for bad in ({"site": "new"}, {"site": "existing", "site_id": "nope"}, {"site": "this"}):
+            self.assertEqual(client.post(url, json=bad).status_code, 422, bad)
+        self.assertEqual(client.post(url, json=new).json(), {"switch_id": "n", "site_id": "roof"})
+        self.assertEqual(client.get("/api/switches/n").json()["site"]["name"], "Roof")
+        entry = client.get("/api/discovered").json()["entries"][0]
+        self.assertEqual(entry["site"], {"id": "roof", "name": "Roof"})
+        client.post(url, json={"site": "existing", "site_id": "site-a"})
+        self.assertEqual([s["id"] for s in client.get("/api/sites").json()["sites"]], ["site-a"])  # Roof is empty
+
     def test_add_to_chosen_site(self):
         client = self.start()
         self.login(client)

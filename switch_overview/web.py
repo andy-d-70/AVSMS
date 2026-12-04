@@ -144,6 +144,19 @@ class Place(BaseModel):
         return snmp.text(v)
 
 
+class Move(BaseModel):
+    site: Literal["existing", "new"]
+    site_id: str = Field("", max_length=255)
+    site_name: str = Field("", max_length=64)
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("site_name")
+    @classmethod
+    def _clean(cls, v):
+        return snmp.text(v)
+
+
 class Check(BaseModel):
     address: str = Field(min_length=1, max_length=253)     # IP or host name
     snmp_from: str = Field(inventory.DEFAULTS, max_length=255)
@@ -354,6 +367,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                            if row["seen_on"] else None,
                 "this_site": {"id": site.id, "name": site.name} if site else None,
                 "switch_id": current.id if current else None,    # shown and polled now
+                "site": {"id": current.site_id, "name": cfg.site(current.site_id).name} if current else None,
                 "added": bool(row["site_id"])}                   # added in the web UI
 
     async def entry(host: str) -> dict[str, Any]:
@@ -450,6 +464,31 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             inventory.apply(cfg, await asyncio.to_thread(store.discovered_all))
             log.warning("user %s added switch %s (%s) to site %s", user["username"], switch_id, host, site_id)
         return {"switch_id": switch_id, "site_id": site_id}
+
+    @app.post("/api/discovered/{host}/move", dependencies=[Depends(same_origin)])
+    async def move(host: str, body: Move, user=Depends(discoverer)):
+        """Another site for a switch added in the UI; its name, id and data stay."""
+        async with inventory_lock:
+            row = await entry(host)
+            current = next((s for s in cfg.all_switches() if s.host == host), None)
+            if not current or not current.snmp_from:
+                raise HTTPException(422, "only switches added here can be moved; "
+                                         "others are changed in config.yaml")
+            if body.site == "existing":
+                chosen = cfg.site(body.site_id)
+                if not chosen:
+                    raise HTTPException(422, "this site does not exist any more")
+                site_id, site_name = chosen.id, chosen.name
+            else:
+                if not body.site_name:
+                    raise HTTPException(422, "a site name is needed")
+                _sid, site_id, site_name = inventory.placement(cfg, current.name, body.site_name)
+            store = state["store"]
+            await asyncio.to_thread(store.discovered_place, host, row["switch_id"], row["switch_name"],
+                                    site_id, site_name)
+            inventory.apply(cfg, await asyncio.to_thread(store.discovered_all))
+            log.warning("user %s moved switch %s to site %s", user["username"], current.id, site_id)
+        return {"switch_id": current.id, "site_id": site_id}
 
     @app.delete("/api/discovered/{host}", dependencies=[Depends(same_origin)])
     async def forget(host: str, user=Depends(discoverer)):
