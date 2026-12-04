@@ -27,7 +27,7 @@ hatched = tagged only. Sources in [`docs/mockups/`](docs/mockups/).
 
 ## Requirements
 
-- Linux (developed for Ubuntu Server), Python 3.11+, `python3-venv`
+- Linux (Debian / Ubuntu Server), Python 3.11+, `python3-venv`
 - SNMP v2c read access from the server to the switches
 
 ## Quick start with demo data

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install or update Switch Overview on Ubuntu. Safe to run again:
+# Install or update Switch Overview on Debian or Ubuntu. Safe to run again:
 # an existing config, user file and database are kept.
 #   sudo ./install.sh         run with systemd (default)
 #   sudo ./install.sh --pm2   run with pm2 (pm2 must be installed system-wide)
