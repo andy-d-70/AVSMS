@@ -93,8 +93,30 @@ sites:
     switches:
       - name: "Floor 2"
         host: 198.51.100.21
-        snmp:
+        snmp:                          # this switch has its own v2c community
           community: "other-community"
+      # More per-switch overrides. Remove the "# " to use one; list only what
+      # differs from snmp_defaults.
+      # - name: "v2c while the defaults use v3"
+      #   host: 198.51.100.31
+      #   snmp:
+      #     version: 2c
+      #     community: "other-community"
+      # - name: "other SNMP port, slow link"
+      #   host: 198.51.100.32
+      #   snmp:
+      #     port: 1161
+      #     timeout: 5
+      #     retries: 2
+      # - name: "v3, authentication without encryption"
+      #   host: 198.51.100.33
+      #   snmp:
+      #     version: 3
+      #     user: "monitor"
+      #     auth_protocol: SHA
+      #     auth_key: "change-me-auth"
+      #     priv_protocol: none        # needed if the defaults set encryption
+      #     priv_key: null             # (both lines)
       - name: "Floor 3"
         host: 198.51.100.22
         snmp:                          # this switch uses SNMPv3 with encryption
