@@ -55,7 +55,7 @@ class LayoutTest(unittest.TestCase):
         self.addCleanup(client.__exit__, None, None, None)
         self.assertEqual(client.get("/api/topology").status_code, 401)
         client.post("/api/login", json={"username": "alice", "password": PW})
-        body = {"site": "", "positions": {"sw-1": [10, 20]}, "view": [0, 0, 900, 500], "devices": True, "vlan": 10}
+        body = {"site": "", "positions": {"sw-1": [10, 20]}, "view": [0, 0, 900, 500], "devices": True, "speed": True, "vlan": 10}
         self.assertEqual(client.post("/api/layout", json=body).status_code, 403)       # viewer
         cfg.admins = ("alice",)
         for bad in ({**body, "view": [0, 0, 1]}, {**body, "positions": {"x": [1e9, 0]}}, {**body, "vlan": 5000}):
@@ -65,6 +65,7 @@ class LayoutTest(unittest.TestCase):
         data = client.get("/api/topology").json()
         self.assertEqual((data["layout"]["positions"], data["layout"]["vlan"]), ({"sw-1": [10.0, 20.0]}, 10))
         self.assertIsNone(client.get("/api/topology?site=site-a").json()["layout"])
+        self.assertTrue(data["layout"]["speed"])
         self.assertNotIn("community", str(data))
         client.delete("/api/layout")
         self.assertIsNone(client.get("/api/topology").json()["layout"])

@@ -229,6 +229,7 @@ async function resetOrder() {
 
 function renderSites(data, discovered = []) {
   colors = data.vlan_colors || {};
+  knownTypes = data.vlan_types || {};
   const all = data.sites.flatMap((s) => s.switches);
   if (!sitesInitialised) { sitesInitialised = true; if (data.sites[0]) openSites.add(data.sites[0].id); }
   const list = el("div");
@@ -428,8 +429,9 @@ function neighborActions(sw, port, found) {
 
 // --- switch view ----------------------------------------------------------------
 // what stays when the same switch is drawn again: clicked port and discovery results
-const newView = (id) => ({ id, pinned: null, found: new Map(), expanded: new Set(), bulk: null });
+const newView = (id) => ({ id, pinned: null, found: new Map(), page: { port: null, n: 0 }, bulk: null, legend: false });
 let viewed = newView(null);
+let vlanPageSize = 10;                // VLAN list in the port details: 10, 25, 50 or 0 = all
 
 
 // --- discover all neighbours of one switch ----------------------------------------
@@ -506,7 +508,7 @@ function renderSwitch(sites, sw) {
   if (sw.error) content.append(el("p", { class: "alert" }, `Switch did not answer: ${sw.error}`));
   if (!d) { content.append(el("p", {}, "No data from this switch yet.")); return; }
 
-  const names = d.vlans || {};
+  const names = d.vlans || {}, types = sw.vlan_types || {};
   const detail = el("div", { class: "detail" });
   const rows = new Map();
   let front;
@@ -525,31 +527,60 @@ function renderSwitch(sites, sw) {
         line("Neighbor port", p.lldp ? p.lldp.port_desc || p.lldp.port_id || "" : "")),
       line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : ""}`),
       line("Description", p.alias),
-      line("Untagged", p.untagged.map((v) => vlanName(v, names)).join(", ") || (p.pvid ? `PVID ${p.pvid}` : "")),
-      taggedLine(p, line),
-      line("PoE", p.poe), line("ifName", p.name), neighborActions(sw, p, found) || "");
+      line("PoE", p.poe), line("ifName", p.name), vlanList(p), neighborActions(sw, p, found) || "");
   };
-  // many tagged VLANs are folded; opening the list also keeps this port selected
-  const taggedLine = (p, line) => {
-    const all = p.tagged.map((v) => vlanName(v, names));
-    if (all.length <= VLANS_SHOWN) return line("Tagged", all.join(", "));
-    const open = viewed.expanded.has(p.port);
-    const toggle = el("button", { class: "more", type: "button", "aria-expanded": String(open), onclick: () => {
-      if (open) viewed.expanded.delete(p.port); else viewed.expanded.add(p.port);
-      select(p.port, true);
-    } }, open ? "show less ▴" : `+${all.length - VLANS_SHOWN} more ▾`);
-    return line("Tagged", el("span", {}, (open ? all : all.slice(0, VLANS_SHOWN)).join(", "), " ", toggle));
+  // all VLANs of a port, by ID, paged; using the controls also keeps this port selected
+  const vlanList = (p) => {
+    const all = [...p.untagged.map((v) => [v, "untagged"]), ...p.tagged.map((v) => [v, "tagged"])].sort((a, b) => a[0] - b[0]);
+    if (!all.length) return el("div", { class: "vlans" }, el("div", { class: "row" }, el("span", {}, "VLANs"), el("span", {}, p.pvid ? `PVID ${p.pvid}` : "–")));
+    if (viewed.page.port !== p.port) viewed.page = { port: p.port, n: 0 };
+    const size = vlanPageSize || all.length, pages = Math.ceil(all.length / size);
+    const n = Math.min(viewed.page.n, pages - 1), from = n * size, part = all.slice(from, from + size);
+    const go = (to) => { viewed.page = { port: p.port, n: to }; select(p.port, true); };
+    const arrow = (label, text, to, off) => {
+      const b = el("button", { type: "button", class: "pg", "aria-label": label, onclick: () => go(to) }, text);
+      b.disabled = off;
+      return b;
+    };
+    const sizes = el("select", { "aria-label": "VLANs per page", onchange: (e) => { vlanPageSize = Number(e.target.value); go(0); } },
+      ...[10, 25, 50, 0].map((s) => el("option", { value: String(s) }, s ? String(s) : "All")));
+    sizes.value = String(vlanPageSize);
+    return el("div", { class: "vlans" },
+      el("div", { class: "pager" }, el("b", {}, `VLANs (${all.length})`), el("span", { class: "spacer" }),
+        arrow("Previous VLANs", "<", n - 1, n === 0),
+        el("span", { class: "range" }, `${from + 1}–${from + part.length}`),
+        arrow("Next VLANs", ">", n + 1, n >= pages - 1), sizes),
+      el("div", { class: all.length > 10 ? "vlan-box full" : "vlan-box" }, ...part.map(([vid, how]) => {
+        const box = el("span", { class: "box" });
+        box.style.background = color(vid);
+        const name = (names[vid] || "").replace(new RegExp(`^${vid}\\s+`), "");   // the ID has its own column
+        return el("div", { class: "vlan" }, box, el("span", { class: "vid" }, String(vid)),
+          el("span", { class: "vname" }, name || "–", types[vid] ? el("small", {}, types[vid]) : null),
+          el("span", { class: how === "untagged" ? "how u" : "how", title: how }, how === "untagged" ? "U" : "T"));
+      })));
   };
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber", up: p.oper === "up",
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged })), { onSelect: select });
 
   const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
-  const legend = el("div", { class: "legend" }, ...used.map((v) => {
+  const LEGEND_SHOWN = 12;
+  const items = used.map((v) => {
     const u = d.ports.filter((p) => p.untagged.includes(v)).length, t = d.ports.filter((p) => p.tagged.includes(v)).length;
     const box = el("span", { class: "box" }); box.style.background = color(v);
     return el("span", { class: "item" }, box, el("b", {}, vlanName(v, names)),
       el("span", { class: "muted" }, [u ? `${u} untagged` : "", t ? `${t} tagged` : ""].filter(Boolean).join(" · ")));
-  }), el("span", { class: "hint" }, "strip = tagged VLANs · T = trunk (more than 5) · hatched = tagged only · faded = no link · ✕ = disabled"));
+  });
+  // many VLANs: only the first ones until asked for the rest
+  const legend = el("div", { class: "legend" });
+  const drawLegend = () => {
+    const folds = items.length > LEGEND_SHOWN;
+    legend.replaceChildren(...(folds && !viewed.legend ? items.slice(0, LEGEND_SHOWN) : items),
+      folds ? el("button", { type: "button", class: "btn light", "aria-expanded": String(viewed.legend),
+        onclick: () => { viewed.legend = !viewed.legend; drawLegend(); } },
+        viewed.legend ? "Show fewer VLANs ▴" : `+${items.length - LEGEND_SHOWN} more VLANs ▾`) : "",
+      el("span", { class: "hint" }, "strip = tagged VLANs · T = trunk (more than 5) · hatched = tagged only · faded = no link · ✕ = disabled"));
+  };
+  drawLegend();
 
   content.append(el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN")),
@@ -561,7 +592,9 @@ function renderSwitch(sites, sw) {
       el("td", {}, dot(p.oper === "up" ? "ok" : "none"), ` ${speed(p)}`),
       el("td", { class: "descr", title: p.alias || "" }, p.alias || ""),
       el("td", {}, ...(p.untagged.length ? p.untagged.map((v) => chip(v, names)) : [p.pvid && !p.tagged.length ? `PVID ${p.pvid}` : "–"])),
-      el("td", {}, ...p.tagged.map((v) => chip(v, names, true))),
+      el("td", {}, ...p.tagged.slice(0, VLANS_SHOWN).map((v) => chip(v, names, true)),
+        p.tagged.length > VLANS_SHOWN ? el("span", { class: "chip rest", title: "Click the row: all VLANs are listed in the port details" },
+          `+${p.tagged.length - VLANS_SHOWN}`) : null),
       el("td", { class: p.poe === "delivering" ? "poe" : "muted" }, p.poe === "delivering" ? "on" : p.poe === "fault" ? "fault" : ""),
       el("td", {}, p.lldp && p.lldp.switch_id ? switchLink(p.lldp.switch_id, neighbor(p) || "known switch") : neighbor(p)));
     rows.set(p.port, tr);
@@ -587,7 +620,7 @@ function renderSwitch(sites, sw) {
 
 // --- VLAN colour import ------------------------------------------------------------
 // The switch export is read HERE, in the browser. It can contain passwords, so it is
-// never uploaded: only VLAN IDs and colours from the "!vlan:<id>{json}" lines are sent.
+// never uploaded: only VLAN IDs, colours and types from the "!vlan:<id>{json}" lines are sent.
 function parseExport(text) {
   const out = new Map();
   for (const raw of text.split(/\r?\n/)) {
@@ -597,12 +630,13 @@ function parseExport(text) {
     try { o = JSON.parse(m[2]); } catch { continue; }
     const vid = Number(m[1]);
     if (vid < 1 || vid > 4094 || typeof o.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(o.color)) continue;
-    out.set(vid, { color: o.color.toLowerCase(), name: typeof o.profileName === "string" ? o.profileName.slice(0, 64) : "" });
+    out.set(vid, { color: o.color.toLowerCase(), name: typeof o.profileName === "string" ? o.profileName.slice(0, 64) : "",
+      type: typeof o.profileType === "string" ? o.profileType.slice(0, 64) : "" });
   }
   return out;
 }
 
-let imported = new Map();
+let imported = new Map(), knownTypes = {};
 const swatch = (c) => { const s = el("span", { class: "box" }); if (c) s.style.background = c; return s; };
 
 function openImport() {
@@ -622,14 +656,14 @@ $("#import-file").addEventListener("change", async (ev) => {
   if (!imported.size) { $("#import-msg").textContent = "No VLAN colour lines found. Is this the text export of the switch?"; return; }
   let changes = 0;
   const rows = [...imported].sort((a, b) => a[0] - b[0]).map(([vid, v]) => {
-    const old = colors[vid], changed = old !== v.color;
+    const old = colors[vid], changed = old !== v.color || (knownTypes[vid] || "") !== v.type;
     changes += changed ? 1 : 0;
-    return el("tr", {}, el("td", { class: "num" }, String(vid)), el("td", {}, v.name),
+    return el("tr", {}, el("td", { class: "num" }, String(vid)), el("td", {}, v.name), el("td", {}, v.type),
       el("td", {}, swatch(color(vid)), old ? ` ${old}` : " automatic"),
       el("td", {}, swatch(v.color), ` ${v.color}`), el("td", {}, changed ? "new" : "same"));
   });
   $("#import-preview").replaceChildren(el("table", { class: "ports" },
-    el("thead", {}, el("tr", {}, ...["VLAN", "Name in export", "Now", "Import", ""].map((t) => el("th", {}, t)))),
+    el("thead", {}, el("tr", {}, ...["VLAN", "Name in export", "Type", "Now", "Import", ""].map((t) => el("th", {}, t)))),
     el("tbody", {}, ...rows)));
   $("#import-msg").textContent = `${imported.size} VLANs found, ${changes} change(s).`;
   $("#import-apply").disabled = !changes;
@@ -642,7 +676,8 @@ async function sendColors(options) {
   } catch (e) { $("#import-msg").textContent = e.message; }
 }
 $("#import-apply").addEventListener("click", () => sendColors({ method: "POST",
-  body: JSON.stringify({ colors: Object.fromEntries([...imported].map(([vid, v]) => [vid, v.color])) }) }));
+  body: JSON.stringify({ colors: Object.fromEntries([...imported].map(([vid, v]) => [vid, v.color])),
+    types: Object.fromEntries([...imported].map(([vid, v]) => [vid, v.type])) }) }));
 $("#import-reset").addEventListener("click", () => {
   if (window.confirm("Remove all imported colours for all users?")) sendColors({ method: "DELETE" });
 });

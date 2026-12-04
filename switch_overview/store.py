@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS switch_state (
 );
 CREATE TABLE IF NOT EXISTS vlan_colors (
     vlan       INTEGER PRIMARY KEY, -- imported through the UI, same for all sites
-    color      TEXT NOT NULL        -- #rrggbb
+    color      TEXT NOT NULL,       -- #rrggbb
+    type       TEXT NOT NULL DEFAULT ''  -- profile type from the switch export, e.g. "Audio Dante"
 );
 CREATE TABLE IF NOT EXISTS discovered (
     host        TEXT PRIMARY KEY,   -- IPv4 address that answered a discovery probe
@@ -99,6 +100,9 @@ class Store:
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(switch_state)")}
             if "summary" not in cols:  # upgrade from first schema
                 self._db.execute("ALTER TABLE switch_state ADD COLUMN summary TEXT")
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(vlan_colors)")}
+            if "type" not in cols:
+                self._db.execute("ALTER TABLE vlan_colors ADD COLUMN type TEXT NOT NULL DEFAULT ''")
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(discovered)")}
             if "ptr" not in cols:
                 self._db.execute("ALTER TABLE discovered ADD COLUMN ptr TEXT NOT NULL DEFAULT ''")
@@ -171,12 +175,17 @@ class Store:
         with self._lock:
             return dict(self._db.execute("SELECT vlan, color FROM vlan_colors").fetchall())
 
-    def colors_set(self, colors: dict[int, str]) -> None:
+    def types_get(self) -> dict[int, str]:
+        with self._lock:
+            return dict(self._db.execute("SELECT vlan, type FROM vlan_colors WHERE type != ''").fetchall())
+
+    def colors_set(self, colors: dict[int, str], types: dict[int, str] | None = None) -> None:
         """Adds or updates the given VLANs; others stay."""
         with self._lock:
             self._db.executemany(
-                "INSERT INTO vlan_colors (vlan, color) VALUES (?, ?) "
-                "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color", list(colors.items()))
+                "INSERT INTO vlan_colors (vlan, color, type) VALUES (?, ?, ?) "
+                "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color, type=excluded.type",
+                [(vid, color, (types or {}).get(vid, "")) for vid, color in colors.items()])
 
     def colors_clear(self) -> None:
         with self._lock:

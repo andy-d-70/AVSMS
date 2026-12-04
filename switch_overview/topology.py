@@ -102,6 +102,7 @@ class Layout(BaseModel):
     positions: dict[str, tuple[float, float]] = Field(max_length=5000)
     view: tuple[float, float, float, float]
     devices: bool = False
+    speed: bool = False                  # link speed labels
     vlan: int | None = Field(None, ge=1, le=4094)
 
     model_config = {"extra": "forbid", "allow_inf_nan": False}

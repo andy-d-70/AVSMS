@@ -144,7 +144,6 @@ a.btn { text-decoration:none; display:inline-block; }
 .card.discovered .choices .btn { margin-bottom:0; }
 .card-head .spacer { flex:1; }
 .detail .row > span:last-child { min-width:0; }
-.more { border:0; background:transparent; color:#c4b5fd; font:inherit; padding:0 2px; cursor:pointer; text-decoration:underline; white-space:nowrap; }
 .bulk { padding:12px 20px; border-bottom:1px solid var(--line); font-size:13px; }
 .bulk-head, .found-row { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:4px 0; }
 .found-row .num { min-width:62px; font-weight:700; }
@@ -164,6 +163,8 @@ svg.map { display:block; width:100%; height:calc(100vh - 210px); min-height:420p
 .map .down .wire, .map .down .stub { stroke-dasharray:3 6; }
 .map .port-dot { fill:#0d1220; stroke:#6f7f9f; }
 .map .port-no { fill:#e6eaf2; font-size:11px; text-anchor:middle; }
+.map .speed-box { fill:#0d1220; stroke:#59647c; }
+.map .speed-text { fill:#e6eaf2; font-size:12px; font-weight:700; text-anchor:middle; }
 .map .warn { fill:#ffcc4d; font-size:22px; text-anchor:middle; }
 .map .switch-node { cursor:pointer; }
 .map .switch-node .body { fill:#262d3d; stroke:#59647c; stroke-width:2; filter:drop-shadow(0 6px 10px rgba(0,0,0,.5)); }
@@ -180,3 +181,26 @@ svg.map { display:block; width:100%; height:calc(100vh - 210px); min-height:420p
 .map .stub { stroke:#3d4963; stroke-width:1.5; }
 .map .faded { opacity:.18; }
 .map-info { position:absolute; left:14px; bottom:14px; max-width:min(460px, 80%); background:rgba(13,18,32,.94); color:#e6eaf2; border:1px solid #3d4963; border-radius:8px; padding:10px 14px; font-size:13px; pointer-events:none; }
+.map-info.pinned { pointer-events:auto; padding-right:36px; }
+.map-info button { border:1px solid #3d4963; border-radius:5px; background:transparent; color:inherit; font:inherit; padding:2px 9px; margin-top:6px; cursor:pointer; }
+.map-info .close { position:absolute; top:4px; right:6px; margin:0; border:0; font-size:18px; }
+.map-vlans { max-height:240px; overflow-y:auto; margin-top:8px; min-width:240px; }
+.map-vlans .box { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:8px; }
+.vlans { margin-top:10px; padding-top:8px; border-top:1px solid #2d3548; }
+.pager { display:flex; align-items:center; gap:6px; margin-bottom:6px; }
+.pager .spacer { flex:1; }
+.pager .range { min-width:56px; text-align:center; font-size:12px; color:#9ca3af; }
+.pager .pg, .pager select { border:1px solid #3d4963; border-radius:5px; background:transparent; color:inherit; font:inherit; padding:2px 9px; cursor:pointer; }
+.pager select option { color:#111827; }
+.pager .pg:disabled { opacity:.35; cursor:default; }
+.vlan-box { border:1px solid #2d3548; border-radius:6px; background:#0b0f19; max-height:290px; overflow-y:auto; scrollbar-color:#59647c transparent; }
+.vlan-box.full { height:290px; }
+.vlan { display:flex; align-items:center; gap:8px; min-height:29px; padding:2px 8px; border-bottom:1px solid #1b2234; font-size:13px; }
+.vlan .box { flex:none; width:11px; height:11px; border-radius:3px; border:1px solid #59647c; }
+.vlan .vid { flex:none; width:34px; font-weight:700; }
+.vlan .vname { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.vlan small { margin-left:6px; color:#9ca3af; }
+.vlan .how { flex:none; font-size:11px; color:#9ca3af; }
+.vlan .how.u { color:#3ddc84; font-weight:700; }
+.chip.rest { background:#eef0f3; color:#374151; }
+.legend .btn { padding:2px 10px; }

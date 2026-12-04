@@ -194,8 +194,13 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(client.post("/api/vlan-colors", json=body).status_code, 200)
         self.assertEqual(client.get("/api/sites").json()["vlan_colors"]["10"], "#aabbcc")
         self.assertEqual(client.get("/api/switches/sw-1").json()["vlan_colors"]["10"], "#aabbcc")
+        typed = {"colors": {"10": "#aabbcc"}, "types": {"10": "Audio Dante\u001b[31m" + "x" * 200}}
+        self.assertEqual(client.post("/api/vlan-colors", json=typed).status_code, 200)
+        shown = client.get("/api/switches/sw-1").json()["vlan_types"]["10"]
+        self.assertEqual((shown[:11], len(shown), "\u001b" in shown), ("Audio Dante", 64, False))
         client.delete("/api/vlan-colors")
         self.assertNotIn("10", client.get("/api/sites").json()["vlan_colors"])
+        self.assertEqual(client.get("/api/sites").json()["vlan_types"], {})
 
     def test_color_import_needs_permission(self):
         client = self.start(editors=())

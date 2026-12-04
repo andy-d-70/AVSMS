@@ -112,6 +112,7 @@ DISCOVER_MIN_S = 10          # same neighbour address at most every 10 s
 
 class Colors(BaseModel):
     colors: dict[int, str] = Field(min_length=1, max_length=4094)
+    types: dict[int, str] = Field(default_factory=dict, max_length=4094)
 
     model_config = {"extra": "forbid"}
 
@@ -122,6 +123,11 @@ class Colors(BaseModel):
             if not 1 <= vid <= 4094 or not _COLOR_RE.match(color):
                 raise ValueError("every entry needs a VLAN ID 1-4094 and a color #rrggbb")
         return {vid: color.lower() for vid, color in v.items()}
+
+    @field_validator("types")
+    @classmethod
+    def _types(cls, v):
+        return {vid: snmp.text(t)[:64] for vid, t in v.items()}     # shown as text only
 
 
 class Place(BaseModel):
@@ -269,6 +275,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         imported = await asyncio.to_thread(state["store"].colors_get)
         return {str(k): v for k, v in {**cfg.vlan_colors, **imported}.items()}
 
+    async def vlan_types() -> dict[str, str]:
+        return {str(k): v for k, v in (await asyncio.to_thread(state["store"].types_get)).items()}
+
     # --- data (read-only) ----------------------------------------------------
     @app.get("/api/sites")
     async def sites(_user=Depends(require_user)):
@@ -281,7 +290,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return {
             "title": cfg.title,
             "poll_interval_s": cfg.poll_interval_s,
-            "vlan_colors": await vlan_colors(),
+            "vlan_colors": await vlan_colors(), "vlan_types": await vlan_types(),
             "sites": [{
                 "id": site.id, "name": site.name, "description": site.description,
                 "switches": [{"id": sw.id, "name": sw.name, "host": sw.host,
@@ -306,7 +315,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                     port["lldp"]["switch_id"] = neighbors.known_switch(cfg, sw.id, port["lldp"], sys_names)
         return {"id": sw.id, "name": sw.name, "host": sw.host,
                 "site": {"id": site.id, "name": site.name},
-                "vlan_colors": await vlan_colors(),
+                "vlan_colors": await vlan_colors(), "vlan_types": await vlan_types(),
                 "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
                 "error": row.get("error"), "data": snapshot, "refreshing": refreshing}
 
@@ -318,7 +327,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
 
     @app.post("/api/vlan-colors", dependencies=[Depends(same_origin)])
     async def import_colors(body: Colors, user=Depends(color_editor)):
-        await asyncio.to_thread(state["store"].colors_set, body.colors)
+        await asyncio.to_thread(state["store"].colors_set, body.colors, body.types)
         log.warning("user %s imported %d VLAN colour(s)", user["username"], len(body.colors))
         return {"vlan_colors": await vlan_colors()}
 

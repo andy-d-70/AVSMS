@@ -211,7 +211,7 @@ Firewall: only the clients and the proxy need TCP 8443.
 - Import VLAN colours and use discovery (see below; discovery still needs `networks`).
 
 **Map** (top bar): switches and their links, from LLDP, for all sites or one. Highlight a
-VLAN, show end devices, drag to arrange. Administrators can *Save view* for everyone.
+VLAN, show end devices or link speeds, drag to arrange. Administrators can *Save view* for everyone.
 
 Viewers see all sites. Users created in the UI can change their own password there.
 
@@ -236,7 +236,8 @@ all sites use the same VLANs; the colours apply everywhere.
 4. In Switch Overview: Sites page > *Import VLAN colours* > choose `vlan-colors.txt`,
    check the preview, *Import*.
 
-The file is read in your browser; only VLAN IDs and colours are sent to the server.
+The file is read in your browser; only VLAN IDs, colours and types (e.g. "Audio Dante")
+are sent to the server. The types are shown in the VLAN list of the port details.
 
 ## VLAN colours and neighbour discovery (optional)
 
