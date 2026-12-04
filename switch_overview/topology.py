@@ -1,0 +1,151 @@
+"""Topology map: switches and their links from the stored LLDP data, and saved layouts.
+
+Nothing is polled or probed here. LLDP names and port IDs are claims of the devices.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException
+from pydantic import BaseModel, Field, field_validator
+
+from . import neighbors
+from .config import AppCfg
+
+log = logging.getLogger("switch_overview.topology")
+
+
+def _vlans(port: dict[str, Any]) -> set[int]:
+    return set(port.get("untagged") or []) | set(port.get("tagged") or [])
+
+
+def _pair(x_ports: list[dict], y_ports: list[dict]) -> list[tuple[dict | None, dict | None]]:
+    """Matches the ports of two switches that see each other (several links possible):
+    first by the port ID one reports about the other, the rest in port order."""
+    rest, pairs, open_x = list(y_ports), [], []
+    for x in x_ports:
+        y = next((y for y in rest if x["lldp"].get("port_id") == y.get("name")
+                  or y["lldp"].get("port_id") == x.get("name")), None)
+        if y:
+            rest.remove(y)
+            pairs.append((x, y))
+        else:
+            open_x.append(x)
+    pairs += zip(open_x, rest)
+    pairs += [(x, None) for x in open_x[len(rest):]]
+    pairs += [(None, y) for y in rest[len(open_x):]]
+    return pairs
+
+
+def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> dict[str, Any]:
+    """rows: switch id -> {"snapshot", "error"}. With a site: its switches, plus the
+    switches of other sites they are linked to (marked external)."""
+    sys_names = {sid: ((r.get("snapshot") or {}).get("sys") or {}).get("name") for sid, r in rows.items()}
+    seen: dict[tuple[str, str], dict[str, list]] = {}
+    devices, names, carried = [], {}, {}
+    for sw in cfg.all_switches():
+        snap = (rows.get(sw.id) or {}).get("snapshot") or {}
+        names.update({k: v for k, v in (snap.get("vlans") or {}).items() if v})
+        carried[sw.id] = set()
+        for port in snap.get("ports") or []:
+            carried[sw.id] |= _vlans(port)
+            lldp = port.get("lldp")
+            if not lldp:
+                continue
+            other = neighbors.known_switch(cfg, sw.id, lldp, sys_names)
+            if other:
+                pair = tuple(sorted((sw.id, other)))
+                seen.setdefault(pair, {pair[0]: [], pair[1]: []})[sw.id].append(port)
+            else:
+                devices.append({"id": f"dev:{sw.id}:{port['port']}", "switch": sw.id, "port": port["port"],
+                                "name": lldp.get("sys_name") or lldp.get("port_id") or "unknown",
+                                "address": lldp.get("address") or "", "vlans": sorted(_vlans(port)),
+                                "up": port.get("oper") == "up"})
+    inside = {s.id for s in cfg.all_switches() if not site_id or s.site_id == site_id}
+    links = []
+    for (a, b), ports in seen.items():
+        if a not in inside and b not in inside:
+            continue
+        for pa, pb in _pair(ports[a], ports[b]):
+            known = pa or pb
+            vlans = (_vlans(pa) if pa else set()) | (_vlans(pb) if pb else set())
+            links.append({
+                "a": a, "b": b,
+                "a_port": pa["port"] if pa else None, "b_port": pb["port"] if pb else None,
+                "speed": known.get("speed") or 0, "up": known.get("oper") == "up",
+                "vlans": sorted(vlans),
+                # the two ends do not carry the same VLANs the same way
+                "mismatch": bool(pa and pb) and (set(pa.get("untagged") or []) != set(pb.get("untagged") or [])
+                                                 or set(pa.get("tagged") or []) != set(pb.get("tagged") or [])),
+            })
+    shown = inside | {x for link in links for x in (link["a"], link["b"])}
+    nodes = []
+    for sw in cfg.all_switches():
+        if sw.id not in shown:
+            continue
+        row = rows.get(sw.id) or {}
+        site = cfg.site(sw.site_id)
+        nodes.append({"id": sw.id, "name": sw.name, "host": sw.host, "site_id": site.id,
+                      "site_name": site.name, "external": sw.id not in inside,
+                      "model": (row.get("snapshot") or {}).get("model") or "",
+                      "state": "bad" if row.get("error") else "ok" if row.get("snapshot") else "none",
+                      "vlans": sorted(carried.get(sw.id, ()))})
+    return {"nodes": nodes, "links": links, "vlan_names": names,
+            "devices": [d for d in devices if d["switch"] in inside]}
+
+
+class Layout(BaseModel):
+    """A saved view: node positions, visible area and filters."""
+    site: str = Field("", max_length=255)
+    positions: dict[str, tuple[float, float]] = Field(max_length=5000)
+    view: tuple[float, float, float, float]
+    devices: bool = False
+    vlan: int | None = Field(None, ge=1, le=4094)
+
+    model_config = {"extra": "forbid", "allow_inf_nan": False}
+
+    @field_validator("positions")
+    @classmethod
+    def _bounded(cls, v):
+        if any(len(k) > 300 or max(abs(x), abs(y)) > 1e6 for k, (x, y) in v.items()):
+            raise ValueError("positions out of range")
+        return v
+
+
+def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, same_origin,
+             vlan_colors) -> None:
+    def admin(user=Depends(require_user)):
+        if not user["admin"]:
+            raise HTTPException(403, "only administrators may save the map for everyone")
+        return user
+
+    def scope(site: str) -> str:
+        if site and not cfg.site(site):
+            raise HTTPException(404, "unknown site")
+        return site
+
+    @app.get("/api/topology")
+    async def topology(site: str = "", _user=Depends(require_user)):
+        scope(site)
+        store = state["store"]
+        rows = await asyncio.to_thread(store.snapshots_all)
+        data = build(cfg, rows, site)
+        data["sites"] = [{"id": s.id, "name": s.name} for s in cfg.sites]
+        data["vlan_colors"] = await vlan_colors()
+        data["layout"] = await asyncio.to_thread(store.layout_get, site)
+        return data
+
+    @app.post("/api/layout", dependencies=[Depends(same_origin)])
+    async def save(body: Layout, user=Depends(admin)):
+        await asyncio.to_thread(state["store"].layout_set, scope(body.site),
+                                body.model_dump(exclude={"site"}))
+        log.info("user %s saved the map '%s'", user["username"], body.site or "all sites")
+        return {"ok": True}
+
+    @app.delete("/api/layout", dependencies=[Depends(same_origin)])
+    async def remove(site: str = "", user=Depends(admin)):
+        await asyncio.to_thread(state["store"].layout_set, scope(site), None)
+        log.info("user %s reset the map '%s'", user["username"], site or "all sites")
+        return {"ok": True}

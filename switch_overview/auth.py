@@ -1,4 +1,5 @@
-"""Authentication: local htpasswd users (bcrypt) and optional LDAP / Active Directory.
+"""Authentication: htpasswd users (bcrypt), users created in the web UI (bcrypt, in the
+database) and optional LDAP / Active Directory. Roles: admin or viewer.
 
 Sessions are server-side: the browser gets a random token, the database stores
 only its SHA-256 hash. Logout and expiry therefore really end a session.
@@ -46,6 +47,23 @@ def _pw_bytes(password: str) -> bytes:
     return password.encode("utf-8")[:BCRYPT_MAX]
 
 
+MIN_PASSWORD = 10               # for passwords set by us
+
+
+def hash_password(password: str) -> str:
+    """For new passwords. ValueError with a text for the user."""
+    if len(password) < MIN_PASSWORD:
+        raise ValueError(f"the password needs at least {MIN_PASSWORD} characters")
+    if len(password.encode("utf-8")) > BCRYPT_MAX:
+        raise ValueError(f"the password is too long (at most {BCRYPT_MAX} bytes)")
+    return bcrypt.hashpw(_pw_bytes(password), bcrypt.gensalt(DEFAULT_ROUNDS)).decode()
+
+
+def name_key(source: str, username: str) -> str:
+    """Directory names are case-insensitive, local names are not."""
+    return username.casefold() if source == "ldap" else username
+
+
 # --- htpasswd ----------------------------------------------------------------
 class Htpasswd:
     """Reads an Apache-style htpasswd file; only bcrypt entries are accepted.
@@ -87,6 +105,9 @@ class Htpasswd:
 
     def has_user(self, username: str) -> bool:
         return username in self._load()
+
+    def names(self) -> list[str]:
+        return list(self._load())
 
     def verify(self, username: str, password: str) -> bool:
         hashed = self._load().get(username)
@@ -312,8 +333,9 @@ class Authenticator:
             raise PermissionError("too many failed logins, try again later")
         source = None
         if USERNAME_RE.match(username) and 0 < len(password) <= MAX_PASSWORD:
-            if self.cfg.htpasswd and await asyncio.to_thread(self.htpasswd.verify, username, password):
-                source = "htpasswd"
+            source = await asyncio.to_thread(self._verify_local, username, password)
+            if source:
+                pass
             elif self.ldap and await asyncio.to_thread(self.ldap.verify, username, password):
                 source = "ldap"
         if not source:
@@ -329,19 +351,60 @@ class Authenticator:
         log.info("login %s (%s) from %s", username, source, client_ip)
         return token
 
+    def _verify_local(self, username: str, password: str) -> str | None:
+        """htpasswd file first (it wins), then users created in the UI. Exactly one
+        bcrypt check, also for unknown names (no user enumeration by timing)."""
+        if self.htpasswd.has_user(username):
+            return "htpasswd" if self.htpasswd.verify(username, password) else None
+        row = self.store.user_get("local", username)
+        hashed = row["hash"].encode() if row and row["hash"] else _dummy()
+        ok = bcrypt.checkpw(_pw_bytes(password), hashed)
+        return "local" if ok and row else None
+
+    async def reauth(self, user: dict[str, Any], password: str) -> bool:
+        """The logged-in user's own password, asked again before changing users.
+        Raises PermissionError if rate limited."""
+        key = f"reauth:{user['source']}:{user['username']}"
+        if self.limiter.blocked(key):
+            raise PermissionError("too many wrong passwords, try again later")
+        ok = False
+        if 0 < len(password) <= MAX_PASSWORD:
+            if user["source"] == "ldap":
+                ok = bool(self.ldap) and await asyncio.to_thread(self.ldap.verify, user["username"], password)
+            else:
+                ok = await asyncio.to_thread(self._verify_local, user["username"], password) == user["source"]
+        if ok:
+            self.limiter.reset(key)
+        else:
+            self.limiter.fail(key)
+        return ok
+
+    async def has_admin_role(self, user: dict[str, Any]) -> bool:
+        row = await asyncio.to_thread(self.store.user_get, user["source"],
+                                      name_key(user["source"], user["username"]))
+        return bool(row) and row["role"] == "admin"
+
     async def session(self, token: str | None) -> dict[str, Any] | None:
         if not token or len(token) > 100:
             return None
         s = await asyncio.to_thread(self.store.session_get, _hash(token), time.time())
         # local user removed from htpasswd -> session ends immediately
         if s and s["source"] == "htpasswd" and not self.htpasswd.has_user(s["username"]):
-            await asyncio.to_thread(self.store.session_delete, None, s["username"])
+            await asyncio.to_thread(self.store.session_delete_user, "htpasswd", s["username"])
+            return None
+        if s and s["source"] == "local" and not await asyncio.to_thread(
+                self.store.user_get, "local", s["username"]):
+            await asyncio.to_thread(self.store.session_delete_user, "local", s["username"])
             return None
         return s
 
     async def logout(self, token: str | None) -> None:
         if token:
             await asyncio.to_thread(self.store.session_delete, _hash(token))
+
+
+def token_hash(token: str) -> str:
+    return _hash(token)
 
 
 def _hash(token: str) -> str:

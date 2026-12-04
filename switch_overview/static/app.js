@@ -26,12 +26,16 @@ async function api(path, opts = {}) {
   const r = await fetch(path, { credentials: "same-origin", ...opts,
     headers: { "Content-Type": "application/json", ...(opts.headers || {}) } });
   if (r.status === 401 && path !== "/api/login") { showLogin(); throw new LoginRequired("login required"); }
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  if (!r.ok) {
+    const detail = (await r.json().catch(() => ({}))).detail;
+    throw new Error(typeof detail === "string" ? detail : Array.isArray(detail) ? "Please check the entries." : r.statusText);
+  }
   return r.json();
 }
 
 function showLogin() {
   navigation++;                       // drop answers that are still on their way
+  viewed = newView(null);
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
   for (const m of document.querySelectorAll(".menu:popover-open")) m.hidePopover();
   $("#app").hidden = true;
@@ -79,6 +83,7 @@ function chip(vid, names, tagged) {
 // ports: [{port, fiber, up, disabled, vid (untagged or null), tagged: []}]
 // Models whose front panel has all ports in one row (add only after checking the hardware).
 const SINGLE_ROW = new Set(["M4250-10G2XF-PoE+"]);
+const VLANS_SHOWN = 5;                // more tagged VLANs than this: "T" on the panel, folded list
 let panelCount = 0;
 function panel(model, ports, { mini = false, onSelect = null } = {}) {
   // consecutive ports of the same media form one block; odd above, even below
@@ -136,7 +141,10 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
         fill: p.vid !== null ? textOn(color(p.vid)) : p.tagged.length ? "#222" : "#fff" }, body).textContent = p.port;
     }
     if (p.disabled) svg("path", { d: `M${px + 6},${py + 5} l${w - 12},${h - 10} M${px + w - 6},${py + 5} l-${w - 12},${h - 10}`, stroke: "#fff", "stroke-width": 2.5 }, g);
-    if (p.tagged.length) {            // colour strip: above the top row, below the bottom row
+    if (p.tagged.length > VLANS_SHOWN) {          // trunk: one letter instead of many colours
+      svg("text", { x: px + w / 2, y: isTop ? y - 3 : y + h + (p.fiber ? 12 : 13), "text-anchor": "middle",
+        "font-size": 11, "font-weight": 700, fill: "#e6eaf2" }, g).textContent = "T";
+    } else if (p.tagged.length) {     // colour strip: above the top row, below the bottom row
       const seg = w / p.tagged.length, sy = isTop ? y - 9 : y + h + (p.fiber ? 6 : 7);
       p.tagged.forEach((v, i) => svg("rect", { x: px + i * seg, y: sy, width: Math.max(seg - 1, 1), height: 5, fill: color(v),
         ...(isDark(color(v)) ? { stroke: "#aeb4bd", "stroke-width": 1 } : {}) }, g));
@@ -174,35 +182,103 @@ function tile(sw) {
       el("span", {}, sum.ports_total ? `${sum.ports_up}/${sum.ports_total} up` : "")));
 }
 
+// --- arranging (admins): drag with mouse or finger ---------------------------------
+let arranging = false;
+
+// makes 'handle' drag 'node' among the children of its parent that match 'selector'
+function draggable(node, handle, selector, done) {
+  handle.addEventListener("pointerdown", (ev) => {
+    if (ev.button) return;
+    ev.preventDefault();
+    const box = node.parentNode;
+    node.classList.add("dragging");
+    const move = (e) => {
+      if (e.clientY < 70) window.scrollBy(0, -14);
+      else if (e.clientY > window.innerHeight - 50) window.scrollBy(0, 14);
+      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest(selector);
+      if (!over || over === node || over.parentNode !== box) return;
+      const all = [...box.children];
+      box.insertBefore(node, all.indexOf(over) > all.indexOf(node) ? over.nextSibling : over);
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      node.classList.remove("dragging");
+      done([...box.children].map((c) => c.dataset.id));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  });
+}
+const sortLike = (items, ids) => items.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+
+async function saveOrder(sites) {
+  try {
+    await api("/api/order", { method: "POST", body: JSON.stringify({ sites: sites.map((s) => s.id),
+      switches: sites.flatMap((s) => s.switches.map((w) => w.id)) }) });
+    arranging = false; await render();
+  } catch (e) { window.alert(e.message); }
+}
+async function resetOrder() {
+  if (!window.confirm("Go back to the order of the configuration, for all users?")) return;
+  try { await api("/api/order", { method: "DELETE" }); arranging = false; await render(); }
+  catch (e) { window.alert(e.message); }
+}
+
 function renderSites(data, discovered = []) {
   colors = data.vlan_colors || {};
   const all = data.sites.flatMap((s) => s.switches);
   if (!sitesInitialised) { sitesInitialised = true; if (data.sites[0]) openSites.add(data.sites[0].id); }
   const list = el("div");
   const draw = () => {
-    const q = filterText.trim().toLowerCase();
+    const q = arranging ? "" : filterText.trim().toLowerCase();
     list.replaceChildren(...data.sites.map((site) => {
       const hit = (sw) => !q || [site.name, sw.name, sw.host, (sw.summary || {}).model || ""].join(" ").toLowerCase().includes(q);
       const shown = site.switches.filter(hit);
       if (q && !shown.length) return null;
       const open = q ? true : openSites.has(site.id);
       const bad = site.switches.filter((s) => s.error).length;
-      return el("section", { class: open ? "site-row open" : "site-row" },
-        el("button", { class: "head", type: "button", "aria-expanded": String(open),
+      const tiles = open ? el("div", { class: "tiles" }, ...shown.map((sw) => {
+        const node = tile(sw);
+        node.dataset.id = sw.id;
+        if (arranging) {
+          node.setAttribute("draggable", "false");        // no native link drag
+          node.addEventListener("click", (e) => e.preventDefault());
+          draggable(node, node, ".tile", (ids) => sortLike(site.switches, ids));
+        }
+        return node;
+      })) : null;
+      const handle = arranging ? el("span", { class: "handle", title: "Drag to move this site" }, "⠿") : null;
+      const section = el("section", { class: open ? "site-row open" : "site-row", "data-id": site.id },
+        handle, el("button", { class: "head", type: "button", "aria-expanded": String(open),
           onclick: () => { if (openSites.has(site.id)) openSites.delete(site.id); else openSites.add(site.id); draw(); } },
           el("span", { class: "chev" }, open ? "▼" : "▶"),
           el("span", { class: "name" }, site.name), el("span", { class: "muted" }, site.description || ""),
           el("span", { class: "stats" }, `${site.switches.length} switch${site.switches.length === 1 ? "" : "es"}`,
             el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable"))),
-        open ? el("div", { class: "tiles" }, ...shown.map(tile)) : null);
+        tiles);
+      if (handle) draggable(section, handle, ".site-row", (ids) => sortLike(data.sites, ids));
+      return section;
     }).filter(Boolean));
+    list.className = arranging ? "arranging" : "";
   };
   const search = el("input", { class: "search", type: "search", placeholder: "Search site, switch, IP, model", value: filterText,
     oninput: (e) => { filterText = e.target.value; draw(); } });
   draw();
+  const button = (label, onclick, primary) => el("button", { class: primary ? "btn primary" : "btn light", type: "button", onclick }, label);
+  if (arranging) {
+    $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Arrange"),
+      el("span", { class: "muted" }, "Drag ⠿ to move a site, drag a tile to move a switch inside its site. Applies to all users."),
+      el("span", { class: "spacer" }), button("Reset order", resetOrder), button("Cancel", () => { arranging = false; render(); }),
+      button("Save order", () => saveOrder(data.sites), true)), list);
+    return;
+  }
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Sites"),
     el("span", { class: "muted" }, `${data.sites.length} sites · ${all.length} switches · ${all.filter((s) => s.error).length} unreachable`),
     search, me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => openManual(data.sites) }, "Add switch") : null,
+    me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
     me.can_edit_colors ? el("button", { class: "btn light", type: "button", onclick: openImport }, "Import VLAN colours") : null), list, discoveredCard(discovered, data.sites) || "");
 }
 
@@ -352,7 +428,57 @@ function neighborActions(sw, port, found) {
 
 // --- switch view ----------------------------------------------------------------
 // what stays when the same switch is drawn again: clicked port and discovery results
-let viewed = { id: null, pinned: null, found: new Map() };
+const newView = (id) => ({ id, pinned: null, found: new Map(), expanded: new Set(), bulk: null });
+let viewed = newView(null);
+
+
+// --- discover all neighbours of one switch ----------------------------------------
+// One probe after the other through the same endpoint as a single one, so the server
+// applies the same permission and address checks to each.
+async function discoverAll(sw) {
+  const mine = viewed;
+  const targets = new Map();                       // address -> port (each address once)
+  for (const p of sw.data.ports) {
+    if (p.lldp && !p.lldp.switch_id && p.lldp.address && !targets.has(p.lldp.address)) targets.set(p.lldp.address, p.port);
+  }
+  if (!targets.size) { mine.bulk = { done: true, total: 0, results: [], skipped: [] }; drawBulk(); return; }
+  const list = [...targets.keys()];
+  if (!window.confirm(`Ask ${list.length} neighbour(s)?\n\nThe SNMP credentials of this switch are sent to each of these addresses that is inside discovery.networks, whatever kind of device it is:\n\n${list.slice(0, 20).join("\n")}${list.length > 20 ? "\n…" : ""}`)) return;
+  const bulk = mine.bulk = { done: false, stop: false, total: list.length, results: [], skipped: [] };
+  const here = () => viewed === mine && !bulk.stop && location.hash === `#/switch/${encodeURIComponent(sw.id)}`;
+  drawBulk();
+  for (const [address, port] of targets) {
+    if (!here()) break;
+    try {
+      const r = await api(`/api/switches/${encodeURIComponent(sw.id)}/ports/${port}/discover`, { method: "POST" });
+      mine.found.set(port, r); bulk.results.push({ port, ...r });
+    } catch (e) {
+      if (e instanceof LoginRequired) return;
+      bulk.skipped.push({ port, address, reason: e.message });
+    }
+    drawBulk();
+  }
+  bulk.done = true; drawBulk();
+}
+
+function drawBulk() {
+  const box = $("#bulk"), b = viewed.bulk;
+  if (!box) return;
+  if (!b) { box.replaceChildren(); return; }
+  const answered = b.results.filter((r) => r.ok), silent = b.results.filter((r) => !r.ok);
+  const asked = b.results.length + b.skipped.length;
+  const head = !b.total ? "No neighbour with an address to ask (known switches are left out)."
+    : `${b.done ? (asked < b.total ? "Stopped" : "Done") : "Asking"}: ${asked} of ${b.total} · ${answered.length} answered · ${silent.length} silent · ${b.skipped.length} not asked`;
+  const line = (port, ...rest) => el("div", { class: "found-row" }, el("span", { class: "num" }, `Port ${port}`), ...rest);
+  box.replaceChildren(el("div", { class: "bulk" },
+    el("div", { class: "bulk-head" }, el("b", {}, head),
+      b.done ? null : el("button", { class: "btn light", type: "button", onclick: () => { b.stop = true; } }, "Stop")),
+    ...answered.map((r) => line(r.port, el("b", {}, r.entry.name || r.address), el("span", {}, `${r.entry.model || "unknown model"} · ${r.address}`),
+      el("span", { class: "choices" }, ...entryActions(r.entry)))),
+    ...silent.map((r) => line(r.port, el("span", { class: "muted" }, `${r.address} did not answer`))),
+    ...b.skipped.map((r) => line(r.port, el("span", { class: "muted" }, `${r.address}: ${r.reason}`))),
+    answered.length ? el("p", { class: "muted" }, "Also listed under “Discovered switches” on the Sites page.") : null));
+}
 function speed(p) {
   if (p.admin === "down") return "disabled";
   if (p.oper !== "up") return p.oper;
@@ -384,7 +510,7 @@ function renderSwitch(sites, sw) {
   const detail = el("div", { class: "detail" });
   const rows = new Map();
   let front;
-  if (viewed.id !== sw.id) viewed = { id: sw.id, pinned: null, found: new Map() };
+  if (viewed.id !== sw.id) viewed = newView(sw.id);
   const found = viewed.found;         // discovery results by port
   const select = (n, click) => {
     const p = d.ports.find((q) => q.port === n);
@@ -400,8 +526,19 @@ function renderSwitch(sites, sw) {
       line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : ""}`),
       line("Description", p.alias),
       line("Untagged", p.untagged.map((v) => vlanName(v, names)).join(", ") || (p.pvid ? `PVID ${p.pvid}` : "")),
-      line("Tagged", p.tagged.map((v) => vlanName(v, names)).join(", ")),
+      taggedLine(p, line),
       line("PoE", p.poe), line("ifName", p.name), neighborActions(sw, p, found) || "");
+  };
+  // many tagged VLANs are folded; opening the list also keeps this port selected
+  const taggedLine = (p, line) => {
+    const all = p.tagged.map((v) => vlanName(v, names));
+    if (all.length <= VLANS_SHOWN) return line("Tagged", all.join(", "));
+    const open = viewed.expanded.has(p.port);
+    const toggle = el("button", { class: "more", type: "button", "aria-expanded": String(open), onclick: () => {
+      if (open) viewed.expanded.delete(p.port); else viewed.expanded.add(p.port);
+      select(p.port, true);
+    } }, open ? "show less ▴" : `+${all.length - VLANS_SHOWN} more ▾`);
+    return line("Tagged", el("span", {}, (open ? all : all.slice(0, VLANS_SHOWN)).join(", "), " ", toggle));
   };
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber", up: p.oper === "up",
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged })), { onSelect: select });
@@ -412,7 +549,7 @@ function renderSwitch(sites, sw) {
     const box = el("span", { class: "box" }); box.style.background = color(v);
     return el("span", { class: "item" }, box, el("b", {}, vlanName(v, names)),
       el("span", { class: "muted" }, [u ? `${u} untagged` : "", t ? `${t} tagged` : ""].filter(Boolean).join(" · ")));
-  }), el("span", { class: "hint" }, "strip = tagged VLANs · hatched = tagged only · faded = no link · ✕ = disabled"));
+  }), el("span", { class: "hint" }, "strip = tagged VLANs · T = trunk (more than 5) · hatched = tagged only · faded = no link · ✕ = disabled"));
 
   content.append(el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN")),
@@ -437,9 +574,13 @@ function renderSwitch(sites, sw) {
   const half = d.ports.length > 16 && window.matchMedia("(min-width:2200px)").matches ? Math.ceil(d.ports.length / 2) : d.ports.length;
   content.append(el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Ports"), el("span", { class: "muted" },
-      `${d.ports.length} ports · ${d.ports.filter((p) => p.oper === "up").length} up · ${d.ports.filter((p) => p.tagged.length).length} with tagged VLANs`)),
+      `${d.ports.length} ports · ${d.ports.filter((p) => p.oper === "up").length} up · ${d.ports.filter((p) => p.tagged.length).length} with tagged VLANs`),
+      el("span", { class: "spacer" }),
+      me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => { if (!viewed.bulk || viewed.bulk.done) discoverAll(sw); } }, "Discover all neighbours") : null),
+    el("div", { id: "bulk" }),
     el("div", { class: half < d.ports.length ? "tables split" : "tables" },
       table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null)));
+  drawBulk();
   const first = d.ports.find((p) => p.port === viewed.pinned) || d.ports.find((p) => p.oper === "up") || d.ports[0];
   if (first) select(first.port, first.port === viewed.pinned);
 }
@@ -507,17 +648,94 @@ $("#import-reset").addEventListener("click", () => {
 });
 $("#import-cancel").addEventListener("click", () => $("#import").close());
 
+// --- users (admins) and own password ------------------------------------------------
+const SOURCE = { local: "created here", htpasswd: "server file (htpasswd)", ldap: "directory (LDAP)" };
+let userTask = null;
+
+// mode: add | edit | delete | mine
+function openUser(mode, user = null, ldap = false) {
+  userTask = { mode, user };
+  $("#user form").reset();
+  $("#user-title").textContent = mode === "add" ? "Add user" : mode === "mine" ? "Change my password"
+    : mode === "delete" ? `Delete ${user.username}` : `Edit ${user.username}`;
+  const local = mode === "add" || mode === "mine" || (user && user.source === "local");
+  $("#user-name-row").hidden = mode !== "add";
+  $("#user-type-row").hidden = mode !== "add" || !ldap;
+  $("#user-role-row").hidden = mode === "delete" || mode === "mine";
+  $("#user-role").value = user ? user.role : "viewer";
+  $("#user-role").disabled = !!(user && user.from_config);
+  if (user && user.from_config) $("#user-role").value = "admin";
+  $("#user-pass-rows").hidden = mode === "delete" || !local;
+  $("#user-pass-label").textContent = mode === "edit" ? "New password (leave empty to keep it)" : "New password, 10+ characters";
+  $("#user-msg").textContent = "";
+  userFields();
+  $("#user").showModal();
+}
+function userFields() {
+  const ldapUser = userTask.mode === "add" && $("#user-type").value === "ldap";
+  if (userTask.mode === "add") $("#user-pass-rows").hidden = ldapUser;
+  $("#user-name").required = userTask.mode === "add";
+  $("#user-pass").required = (userTask.mode === "add" && !ldapUser) || userTask.mode === "mine";
+}
+$("#user-type").addEventListener("change", userFields);
+$("#user form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const { mode, user } = userTask;
+  const password = $("#user-pass-rows").hidden ? "" : $("#user-pass").value;
+  if (password !== ($("#user-pass-rows").hidden ? "" : $("#user-pass2").value)) { $("#user-msg").textContent = "The two new passwords differ."; return; }
+  const own = $("#user-own").value, role = $("#user-role").value;
+  const path = user ? `/api/users/${user.source}/${encodeURIComponent(user.username)}` : "/api/users";
+  const [url, body] = mode === "add" ? [path, { username: $("#user-name").value.trim(), source: $("#user-type").value, role, password, own_password: own }]
+    : mode === "edit" ? [path, { role, password, own_password: own }]
+      : mode === "delete" ? [`${path}/delete`, { own_password: own }]
+        : ["/api/me/password", { password, own_password: own }];
+  try {
+    await api(url, { method: "POST", body: JSON.stringify(body) });
+    $("#user").close(); await render();
+  } catch (e) { $("#user-msg").textContent = e.message; }
+});
+$("#user-cancel").addEventListener("click", () => $("#user").close());
+$("#my-password").addEventListener("click", () => openUser("mine"));
+
+function renderUsers(data) {
+  const row = (u) => el("tr", {}, el("td", { class: "num" }, u.username, u.me ? " (you)" : ""), el("td", {}, SOURCE[u.source]),
+    el("td", {}, u.from_config ? "admin (config.yaml)" : u.role),
+    el("td", { class: "choices" },
+      u.me || (u.from_config && u.source !== "local") ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("edit", u) }, "Edit"),
+      u.me || u.source === "htpasswd" ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("delete", u) }, "Delete")));
+  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Users"),
+    el("a", { class: "nlink", href: "#/" }, "← Sites"), el("span", { class: "spacer" }),
+    el("button", { class: "btn primary", type: "button", onclick: () => openUser("add", null, data.ldap) }, "Add user")),
+    el("div", { class: "card discovered" }, el("table", { class: "ports" },
+      el("thead", {}, el("tr", {}, ...["User", "Type", "Role", ""].map((t) => el("th", {}, t)))),
+      el("tbody", {}, ...data.users.map(row)))),
+    el("p", { class: "muted" }, "Admins can change everything shown here; viewers can look. Users from the server file are added and removed on the server. Directory users can log in without an entry here, as viewers."));
+}
+
 // --- navigation ------------------------------------------------------------------
 let navigation = 0;
 async function render() {
   const nav = ++navigation;
   const match = /^#\/switch\/(.+)$/.exec(location.hash);
+  const map = /^#\/map(?:\/(.+))?$/.exec(location.hash);
   try {
     me = await api("/api/me");
     if (nav !== navigation) return;
     document.title = me.title; $("#title").textContent = me.title; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
     $("#sites").hidden = !!match; $("#switch").hidden = !match;
+    $("#users-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password;
+    if (map) {
+      const site = map[1] ? decodeURIComponent(map[1]) : "";
+      const data = await api(`/api/topology?site=${encodeURIComponent(site)}`);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderMap(data, site); }
+      return;
+    }
+    if (location.hash === "#/users" && me.admin) {
+      const users = await api("/api/users");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users); }
+      return;
+    }
     if (match && !$("#switch").childElementCount) $("#switch").replaceChildren(el("p", { class: "content" }, "Loading ..."));
     // fetched side by side: each waits for the network only once
     const [sites, second] = await Promise.all([api("/api/sites"),
@@ -562,10 +780,10 @@ $("#login").addEventListener("submit", async (ev) => {
 });
 $("#logout").addEventListener("click", async () => {
   await api("/api/logout", { method: "POST" }).catch(() => {});
-  openSites.clear(); sitesInitialised = false; filterText = "";
+  openSites.clear(); sitesInitialised = false; filterText = ""; arranging = false;
   history.replaceState(null, "", "#/");
   showLogin();
 });
 $("#refresh").addEventListener("click", render);
-window.addEventListener("hashchange", () => { window.scrollTo(0, 0); render(); });
+window.addEventListener("hashchange", () => { arranging = false; window.scrollTo(0, 0); render(); });
 render();

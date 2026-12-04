@@ -367,6 +367,22 @@ if [[ -e $USERS ]]; then
     chmod 640 "$USERS"
 fi
 
+# --- administrator -------------------------------------------------------------
+if ((interactive)) && ! grep -qE '^admins:' "$CONFIG"; then
+    step "Administrator"
+    echo "An administrator may manage web users, add switches, import colors and arrange sites."
+    first_user=$(head -n 1 "$USERS" 2>/dev/null | cut -d: -f1) || first_user=
+    read -r -p "Web user who is administrator (empty = none)${first_user:+ [$first_user]}: " admin_user || admin_user=
+    admin_user=${admin_user:-$first_user}
+    if [[ $admin_user =~ ^[A-Za-z0-9_][A-Za-z0-9._@-]{0,63}$ ]]; then
+        printf '\n# may do everything in the web UI\nadmins: ["%s"]\n' "$admin_user" >>"$CONFIG"
+        app "$CONFIG" check-config >/dev/null || die "NOT RUNNING: check the 'admins' line in $CONFIG"
+        echo "added to $CONFIG: admins: [\"$admin_user\"]"
+    elif [[ -n $admin_user ]]; then
+        echo "WARNING: not a valid user name; no administrator set"
+    fi
+fi
+
 # --- start and verify --------------------------------------------------------
 running=0
 is_running && running=1

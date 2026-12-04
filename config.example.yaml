@@ -73,6 +73,11 @@ auth:
   #   # Optional: only members of this group (nested groups work in AD):
   #   required_group: "CN=AV-Viewers,OU=Groups,DC=example,DC=org"
 
+# Administrators (web user names): manage users, arrange sites and switches, and do
+# everything below. install.sh asks for the first one. More users and roles are then
+# managed in the web UI (Users).
+# admins: [admin]
+
 # Web users who may import VLAN colours from a switch config export (web UI,
 # "Import VLAN colours"). Empty = nobody. Imported colours override vlan_colors.
 # color_editors: [admin]

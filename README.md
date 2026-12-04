@@ -3,7 +3,8 @@
 Read-only web overview of NETGEAR AV line switches (M4250, M4350):
 which port is patched to which VLAN (untagged and tagged), grouped into sites.
 
-- Configuration in one YAML text file; the UI can import VLAN colours
+- Configuration in one YAML text file; in the UI admins manage users, arrange sites by
+  drag and drop and import VLAN colours
 - Optional LLDP neighbour discovery on request; found switches, or ones entered by IP or
   host name, can be added to a site in the UI (restricted to listed users and networks)
 - SNMP v2c or v3 (per switch, with or without auth/encryption), read-only, standard MIBs only
@@ -11,7 +12,9 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - No Docker, never runs as root
 
 - HTTPS via reverse proxy or built in (self-signed or own certificate)
-- Login required (local htpasswd users with bcrypt, optional LDAP / Active Directory)
+- Topology map from LLDP, per site or all switches, with VLAN highlighting
+- Login required (htpasswd or UI-managed users with bcrypt, optional LDAP / Active
+  Directory), roles admin and viewer
 
 > **Status: ALPHA - not yet tested on real switch hardware, not for production use.**
 > Backend, login and a basic web UI work; the full UI with switch front panels is in progress.

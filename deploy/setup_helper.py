@@ -49,7 +49,7 @@ def write(path):
 
 
 # settings that are lists; a single value without [ ] is a common mistake
-LIST_KEYS = (("color_editors",), ("discovery", "users"), ("discovery", "networks"),
+LIST_KEYS = (("admins",), ("color_editors",), ("discovery", "users"), ("discovery", "networks"),
              ("web", "allowed_clients"), ("web", "trusted_proxies"), ("web", "tls", "hostnames"))
 
 

@@ -199,33 +199,27 @@ switches.example.org {
 
 Firewall: only the clients and the proxy need TCP 8443.
 
-## VLAN colours and neighbour discovery (optional)
+## Administrator and users
 
-Add to `config.yaml` (web user names), then run `install.sh` again. **Keep the square
-brackets, also for a single entry**; if they are missing, `install.sh` offers to add them
-(a backup `config.yaml.bak-<date>` is kept; it contains the SNMP credentials too).
+`install.sh` asks which web user is administrator and writes `admins: ["name"]` to
+`config.yaml`. An administrator can:
 
-```yaml
-color_editors: [admin]
-discovery:
-  users: [admin]
-  networks: [192.0.2.0/24]     # your switch management network
-```
+- **Users** (button in the top bar): add and delete users, reset passwords, set the role
+  *admin* or *viewer*. These users are stored in the database. Users in the `htpasswd`
+  file stay there (your way in if the database is lost); LDAP users only get a role.
+- **Arrange** (Sites page): drag sites and switches into order, for all users.
+- Import VLAN colours and use discovery (see below; discovery still needs `networks`).
 
-- **Colours:** see *Get the VLAN colours from a switch* below. Same colours on all sites.
-- **Discovery:** click a port with a neighbour > *Discover this neighbour*. This sends
-  the SNMP credentials to the neighbour's reported address, so list only your switch
-  management network.
-- **By hand:** *Add switch* on the Sites page takes an IP or host name, looks up the A and
-  PTR records, asks the switch (default SNMP settings, or those of a configured switch)
-  and then lets you pick the site. The address must be inside `discovery.networks`; the IP
-  address is stored, so a later DNS change is not followed.
-- **Adding:** results are listed under *Discovered switches* on the Sites page. The *☰*
-  menu adds one to any existing site or to a new one, without `config.yaml` editing. Added switches are kept
-  in the database, use the SNMP settings of the switch that saw them, and become inactive
-  if that switch leaves `config.yaml` or the address leaves `discovery.networks`.
+**Map** (top bar): switches and their links, from LLDP, for all sites or one. Highlight a
+VLAN, show end devices, drag to arrange. Administrators can *Save view* for everyone.
 
-### Get the VLAN colours from a switch
+Viewers see all sites. Users created in the UI can change their own password there.
+
+## Get the VLAN colours from a switch
+
+VLAN colours cannot be read by SNMP; they come from the switch's configuration download.
+Importing needs an administrator (or a user in `color_editors`). One switch is enough if
+all sites use the same VLANs; the colours apply everywhere.
 
 1. Log in to the switch's AV UI.
 2. Go to *Maintenance* and select *Download Configuration*.
@@ -243,6 +237,36 @@ discovery:
    check the preview, *Import*.
 
 The file is read in your browser; only VLAN IDs and colours are sent to the server.
+
+## VLAN colours and neighbour discovery (optional)
+
+Administrators have both already; only `discovery.networks` is needed. For other users,
+add to `config.yaml` (web user names), then run `install.sh` again. **Keep the square
+brackets, also for a single entry**; if they are missing, `install.sh` offers to add them
+(a backup `config.yaml.bak-<date>` is kept; it contains the SNMP credentials too).
+
+```yaml
+color_editors: [admin]
+discovery:
+  users: [admin]
+  networks: [192.0.2.0/24]     # your switch management network
+```
+
+- **Colours:** see *Get the VLAN colours from a switch* above.
+- **Discovery:** click a port with a neighbour > *Discover this neighbour*. This sends
+  the SNMP credentials to the neighbour's reported address, so list only your switch
+  management network.
+- **All neighbours:** *Discover all neighbours* on a switch page asks them one after the
+  other, after you confirm the list of addresses. Every listed device receives the SNMP
+  credentials, not only switches.
+- **By hand:** *Add switch* on the Sites page takes an IP or host name, looks up the A and
+  PTR records, asks the switch (default SNMP settings, or those of a configured switch)
+  and then lets you pick the site. The address must be inside `discovery.networks`; the IP
+  address is stored, so a later DNS change is not followed.
+- **Adding:** results are listed under *Discovered switches* on the Sites page. The *☰*
+  menu adds one to any existing site or to a new one, without `config.yaml` editing. Added switches are kept
+  in the database, use the SNMP settings of the switch that saw them, and become inactive
+  if that switch leaves `config.yaml` or the address leaves `discovery.networks`.
 
 ## Switches
 

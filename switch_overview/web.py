@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from . import auth as authmod
-from . import config, demo, dns as dnslib, inventory, neighbors, netaccess, snmp
+from . import admin, config, demo, dns as dnslib, inventory, neighbors, netaccess, snmp, topology
 from .worker import Worker
 from .poller import Poller
 from .store import Store
@@ -227,6 +227,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         s = await state["auth"].session(request.cookies.get(cookie))
         if not s:
             raise HTTPException(401, "login required")
+        s["admin"] = listed(s, cfg.admins) or await state["auth"].has_admin_role(s)
         return s
 
     def same_origin(request: Request) -> None:
@@ -258,8 +259,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     @app.get("/api/me")
     async def me(user=Depends(require_user)):
         return {"user": user["username"], "title": cfg.title, "demo": cfg.demo,
-                "can_edit_colors": listed(user, cfg.color_editors),
-                "can_discover": listed(user, cfg.discovery_users) and bool(cfg.discovery_networks)}
+                "admin": user["admin"], "can_change_password": user["source"] == "local",
+                "can_edit_colors": user["admin"] or listed(user, cfg.color_editors),
+                "can_discover": (user["admin"] or listed(user, cfg.discovery_users))
+                                and bool(cfg.discovery_networks)}
 
     async def vlan_colors() -> dict[str, str]:
         """config.yaml colours, overridden by imported ones."""
@@ -270,6 +273,11 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     @app.get("/api/sites")
     async def sites(_user=Depends(require_user)):
         status = await state["store"].astatus_all()
+        pos = await asyncio.to_thread(state["store"].order_get)
+
+        def ordered(kind: str, items: list) -> list:      # unknown ones keep the config order, last
+            return sorted(items, key=lambda x: pos.get((kind, x.id), len(pos) + 10**6))
+
         return {
             "title": cfg.title,
             "poll_interval_s": cfg.poll_interval_s,
@@ -277,8 +285,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             "sites": [{
                 "id": site.id, "name": site.name, "description": site.description,
                 "switches": [{"id": sw.id, "name": sw.name, "host": sw.host,
-                              **(status.get(sw.id) or {})} for sw in site.switches],
-            } for site in cfg.sites],
+                              **(status.get(sw.id) or {})} for sw in ordered("switch", site.switches)],
+            } for site in ordered("site", cfg.sites)],
         }
 
     @app.get("/api/switches/{switch_id}")
@@ -304,7 +312,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
 
     # --- changes (permitted users only) ----------------------------------------
     def color_editor(user=Depends(require_user)):
-        if not listed(user, cfg.color_editors):
+        if not (user["admin"] or listed(user, cfg.color_editors)):
             raise HTTPException(403, "you are not in color_editors")
         return user
 
@@ -321,7 +329,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return {"vlan_colors": await vlan_colors()}
 
     def discoverer(user=Depends(require_user)):
-        if not listed(user, cfg.discovery_users):
+        if not (user["admin"] or listed(user, cfg.discovery_users)):
             raise HTTPException(403, "you are not in discovery.users")
         return user
 
@@ -461,6 +469,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         except ValueError as exc:
             raise HTTPException(422, str(exc))
         return await probe(sw, address, user, switch_id, port)
+
+    admin.register(app, state, cfg, cookie, require_user, same_origin, listed)
+    topology.register(app, state, cfg, require_user, same_origin, vlan_colors)
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc):

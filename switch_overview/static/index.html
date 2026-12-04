@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Switch Overview</title>
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/map.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -14,8 +15,11 @@
     <nav id="crumb" class="crumb"></nav>
     <span class="spacer"></span>
     <span id="fresh" class="fresh"></span>
+    <a class="btn" href="#/map">Map</a>
     <button id="refresh" class="btn" type="button">&#8635; Refresh</button>
+    <a id="users-link" class="btn" href="#/users" hidden>Users</a>
     <span id="who" class="user"></span>
+    <button id="my-password" class="btn" type="button" hidden>Password</button>
     <button id="logout" class="btn" type="button">Log out</button>
   </header>
   <main id="sites" class="page" hidden></main>
@@ -66,6 +70,25 @@
       <span class="spacer"></span>
       <button id="manual-cancel" class="btn light" type="button">Cancel</button>
       <button id="manual-check" class="btn primary" type="submit">Look up</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="user" class="dialog narrow">
+  <form>
+    <h2 id="user-title">User</h2>
+    <label id="user-name-row">User name <input id="user-name" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label id="user-type-row">Type <select id="user-type"><option value="local">Password stored here</option><option value="ldap">Directory (LDAP) user: role only</option></select></label>
+    <label id="user-role-row">Role <select id="user-role"><option value="viewer">viewer: look only</option><option value="admin">admin: everything</option></select></label>
+    <div id="user-pass-rows">
+      <label><span id="user-pass-label">New password</span> <input id="user-pass" type="password" maxlength="72" autocomplete="new-password"></label>
+      <label>New password again <input id="user-pass2" type="password" maxlength="72" autocomplete="new-password"></label>
+    </div>
+    <label>Your own password, to confirm <input id="user-own" type="password" required maxlength="256" autocomplete="current-password"></label>
+    <p id="user-msg" class="error"></p>
+    <div class="buttons">
+      <span class="spacer"></span>
+      <button id="user-cancel" class="btn light" type="button">Cancel</button>
+      <button class="btn primary" type="submit">OK</button>
     </div>
   </form>
 </dialog>

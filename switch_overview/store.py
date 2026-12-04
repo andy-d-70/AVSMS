@@ -41,6 +41,23 @@ CREATE TABLE IF NOT EXISTS discovered (
     ptr         TEXT NOT NULL DEFAULT '',    -- DNS name of the address
     ptr_ok      INTEGER NOT NULL DEFAULT 0   -- that name resolves back to the address
 );
+CREATE TABLE IF NOT EXISTS users (
+    source     TEXT NOT NULL,       -- local (created in the UI) | htpasswd | ldap
+    username   TEXT NOT NULL,       -- ldap: lower case
+    hash       TEXT,                -- bcrypt, only for local users
+    role       TEXT NOT NULL,       -- admin | viewer
+    PRIMARY KEY (source, username)
+);
+CREATE TABLE IF NOT EXISTS ordering (
+    kind       TEXT NOT NULL,       -- site | switch
+    id         TEXT NOT NULL,
+    pos        INTEGER NOT NULL,
+    PRIMARY KEY (kind, id)
+);
+CREATE TABLE IF NOT EXISTS layouts (
+    site       TEXT PRIMARY KEY,    -- '' = all sites
+    data       TEXT NOT NULL        -- JSON: positions, view, filters of the topology map
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,    -- sha256 of the cookie value, never the token itself
     username   TEXT NOT NULL,
@@ -207,6 +224,63 @@ class Store:
             if switch_id:
                 self._db.execute("DELETE FROM switch_state WHERE switch_id = ?", (switch_id,))
 
+    # --- users and roles --------------------------------------------------------
+    def user_get(self, source: str, username: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._db.execute("SELECT hash, role FROM users WHERE source=? AND username=?",
+                                   (source, username)).fetchone()
+        return {"hash": row[0], "role": row[1]} if row else None
+
+    def user_all(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT source, username, role FROM users "
+                                    "ORDER BY username COLLATE NOCASE").fetchall()
+        return [{"source": r[0], "username": r[1], "role": r[2]} for r in rows]
+
+    def user_put(self, source: str, username: str, role: str, hashed: str | None = None) -> None:
+        """Creates or updates; a missing hash keeps the stored one."""
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO users (source, username, hash, role) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(source, username) DO UPDATE SET role=excluded.role, "
+                "hash=COALESCE(excluded.hash, users.hash)", (source, username, hashed, role))
+
+    def user_delete(self, source: str, username: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM users WHERE source=? AND username=?", (source, username))
+
+    # --- order of sites and switches --------------------------------------------
+    def order_get(self) -> dict[tuple[str, str], int]:
+        with self._lock:
+            return {(k, i): p for k, i, p in self._db.execute("SELECT kind, id, pos FROM ordering")}
+
+    def order_set(self, rows: list[tuple[str, str, int]]) -> None:
+        """Replaces the whole order; [] = order of the configuration again."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            self._db.execute("DELETE FROM ordering")
+            self._db.executemany("INSERT OR REPLACE INTO ordering VALUES (?, ?, ?)", rows)
+            self._db.execute("COMMIT")
+
+    # --- topology map -------------------------------------------------------------
+    def snapshots_all(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT switch_id, error, snapshot FROM switch_state").fetchall()
+        return {r[0]: {"error": r[1], "snapshot": json.loads(r[2]) if r[2] else None} for r in rows}
+
+    def layout_get(self, site: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._db.execute("SELECT data FROM layouts WHERE site = ?", (site,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def layout_set(self, site: str, data: dict[str, Any] | None) -> None:
+        with self._lock:
+            if data is None:
+                self._db.execute("DELETE FROM layouts WHERE site = ?", (site,))
+            else:
+                self._db.execute("INSERT OR REPLACE INTO layouts VALUES (?, ?)",
+                                 (site, json.dumps(data, separators=(",", ":"))))
+
     # --- sessions -------------------------------------------------------------
     def session_create(self, token_hash: str, username: str, source: str,
                        now: float, expires: float) -> None:
@@ -221,6 +295,13 @@ class Store:
                 "SELECT username, source, expires FROM sessions "
                 "WHERE token_hash = ? AND expires > ?", (token_hash, now)).fetchone()
         return {"username": row[0], "source": row[1], "expires": row[2]} if row else None
+
+    def session_delete_user(self, source: str, username: str, keep: str = "") -> None:
+        """Ends the sessions of one user, optionally except one (token hash)."""
+        name = "lower(username)" if source == "ldap" else "username"
+        with self._lock:
+            self._db.execute(f"DELETE FROM sessions WHERE source=? AND {name}=? AND token_hash != ?",
+                             (source, username, keep))
 
     def session_delete(self, token_hash: str | None = None, username: str | None = None) -> None:
         with self._lock:

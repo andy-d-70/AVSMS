@@ -1,8 +1,8 @@
 """Configuration loading and validation (YAML text file).
 
-All configuration lives in one file. The only thing changed through the web UI
-are imported VLAN colours and switches added from discovery (both stored in the
-database, see inventory.py).
+Configuration lives in one file. What is changed through the web UI is stored in the
+database: imported VLAN colours, added switches (inventory.py), users and roles
+created there, and the order of sites and switches.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ _COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 TOP_LEVEL_KEYS = {"title", "poll_interval_minutes", "refresh_on_view_seconds", "max_parallel_polls",
                   "database", "demo", "snmp_defaults", "vlan_colors", "auth", "web", "sites",
-                  "color_editors", "discovery"}
+                  "color_editors", "discovery", "admins"}
 
 
 class ConfigError(ValueError):
@@ -98,6 +98,7 @@ class AppCfg:
     database: str = "/var/lib/switch-overview/data.db"
     demo: bool = False
     vlan_colors: dict[int, str] = field(default_factory=dict)
+    admins: tuple[str, ...] = ()              # web users who may do everything
     color_editors: tuple[str, ...] = ()       # web users who may import VLAN colours
     discovery_users: tuple[str, ...] = ()     # web users who may probe LLDP neighbours
     discovery_networks: tuple[str, ...] = ()  # only addresses in these are ever probed
@@ -276,6 +277,7 @@ def parse(raw: dict[str, Any]) -> AppCfg:
         demo=bool(raw.get("demo", False)),
         auth=dict(raw.get("auth") or {}),
         web=dict(raw.get("web") or {}),
+        admins=_names(raw.get("admins"), "admins"),
         color_editors=_names(raw.get("color_editors"), "color_editors"),
     )
     cfg.discovery_users, cfg.discovery_networks = _discovery(raw.get("discovery"))
