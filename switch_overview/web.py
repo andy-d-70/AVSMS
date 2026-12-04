@@ -130,6 +130,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
         response.headers.update(SECURITY_HEADERS)
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        else:   # UI files: browser must revalidate, so updates are used at once
+            response.headers["Cache-Control"] = "no-cache"
         if web.secure:  # served via HTTPS (built-in or Caddy)
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
@@ -180,6 +182,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
         return {
             "title": cfg.title,
             "poll_interval_s": cfg.poll_interval_s,
+            "vlan_colors": {str(k): v for k, v in cfg.vlan_colors.items()},
             "sites": [{
                 "id": site.id, "name": site.name, "description": site.description,
                 "switches": [{"id": sw.id, "name": sw.name, "host": sw.host,

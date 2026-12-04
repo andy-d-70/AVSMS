@@ -8,18 +8,28 @@
 <script src="/static/app.js" defer></script>
 </head>
 <body>
-<header><h1 id="title">Switch Overview</h1><span id="who"></span>
-  <button id="logout" hidden>Logout</button></header>
-<main>
-  <form id="login" hidden>
-    <h2>Login</h2>
+<div id="app" hidden>
+  <header class="topbar">
+    <a class="brand" href="#/"><span class="logo"></span><span id="title">Switch Overview</span></a>
+    <nav id="crumb" class="crumb"></nav>
+    <span class="spacer"></span>
+    <span id="fresh" class="fresh"></span>
+    <button id="refresh" class="btn" type="button">&#8635; Refresh</button>
+    <span id="who" class="user"></span>
+    <button id="logout" class="btn" type="button">Log out</button>
+  </header>
+  <main id="sites" class="page" hidden></main>
+  <div id="switch" class="layout" hidden></div>
+</div>
+<main id="login-page" class="login-page" hidden>
+  <form id="login" class="login">
+    <div class="brand"><span class="logo"></span>Switch Overview</div>
+    <p class="sub">Read-only VLAN and port overview</p>
     <label>Username <input name="username" autocomplete="username" required maxlength="64"></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
-    <button type="submit">Login</button>
+    <button type="submit" class="submit">Log in</button>
     <p id="login-error" class="error"></p>
   </form>
-  <section id="sites" hidden></section>
-  <section id="switch" hidden></section>
 </main>
 </body>
 </html>

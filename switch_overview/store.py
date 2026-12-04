@@ -36,7 +36,13 @@ def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
     return {"model": snapshot.get("model"),
             "sys_name": (snapshot.get("sys") or {}).get("name"),
             "ports_total": len(ports),
-            "ports_up": sum(1 for p in ports if p.get("oper") == "up")}
+            "ports_up": sum(1 for p in ports if p.get("oper") == "up"),
+            # compact per-port data for the small front panel in the site list:
+            # [port, fiber 0/1, 2 up | 1 down | 0 disabled, untagged VLAN, tagged VLANs (max 8)]
+            "panel": [[p.get("port"), int(p.get("media") == "fiber"),
+                       0 if p.get("admin") == "down" else 2 if p.get("oper") == "up" else 1,
+                       (p.get("untagged") or [None])[0], (p.get("tagged") or [])[:8]]
+                      for p in ports]}
 
 
 class Store:
@@ -56,6 +62,17 @@ class Store:
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(switch_state)")}
             if "summary" not in cols:  # upgrade from first schema
                 self._db.execute("ALTER TABLE switch_state ADD COLUMN summary TEXT")
+            self._upgrade_summaries()
+
+    def _upgrade_summaries(self) -> None:
+        """Rebuild summaries stored by older versions, so the site list has pictures."""
+        old = self._db.execute(
+            "SELECT switch_id, snapshot FROM switch_state WHERE snapshot IS NOT NULL "
+            "AND (summary IS NULL OR instr(summary, '\"panel\":') = 0)").fetchall()
+        for switch_id, snapshot in old:
+            self._db.execute("UPDATE switch_state SET summary = ? WHERE switch_id = ?",
+                             (json.dumps(summarize(json.loads(snapshot)), separators=(",", ":")),
+                              switch_id))
 
     def close(self) -> None:
         with self._lock:

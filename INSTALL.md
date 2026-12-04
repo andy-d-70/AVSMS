@@ -1,6 +1,7 @@
 # Installation (Debian / Ubuntu Server)
 
-Tested on: _not yet tested on a real install (update after first test run)_.
+Tested on: Debian 13 with the guided install and systemd. **Not yet tested:** Ubuntu,
+pm2, `--user`, `--uninstall`.
 All commands as an admin user with `sudo`. The app itself never runs as root.
 
 ## Before you start
