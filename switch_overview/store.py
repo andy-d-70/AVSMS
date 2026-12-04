@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS vlan_colors (
     color      TEXT NOT NULL,       -- #rrggbb
     type       TEXT NOT NULL DEFAULT ''  -- profile type from the switch export, e.g. "Audio Dante"
 );
+CREATE TABLE IF NOT EXISTS site_names (
+    id   TEXT PRIMARY KEY,          -- a config.yaml site renamed in the web UI
+    name TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS discovered (
     host        TEXT PRIMARY KEY,   -- IPv4 address that answered a discovery probe
     found_name  TEXT NOT NULL,      -- claims of the device (sysName, model, sysDescr)
@@ -219,6 +223,10 @@ class Store:
                 "ELSE discovered.snmp_from END",
                 (host, found_name, model, descr, seen_on, seen_port, snmp_from, when, ptr, int(ptr_ok)))
 
+    def discovered_dns(self, host: str, ptr: str, ptr_ok: bool) -> None:
+        with self._lock:
+            self._db.execute("UPDATE discovered SET ptr=?, ptr_ok=? WHERE host=?", (ptr, int(ptr_ok), host))
+
     def discovered_place(self, host: str, switch_id: str, switch_name: str,
                          site_id: str, site_name: str) -> None:
         with self._lock:
@@ -232,6 +240,28 @@ class Store:
             self._db.execute("DELETE FROM discovered WHERE host = ?", (host,))
             if switch_id:
                 self._db.execute("DELETE FROM switch_state WHERE switch_id = ?", (switch_id,))
+
+    # --- sites -----------------------------------------------------------------
+    def site_names(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._db.execute("SELECT id, name FROM site_names"))
+
+    def site_rename(self, site_id: str, name: str, from_config: bool) -> None:
+        with self._lock:
+            if from_config:
+                self._db.execute("INSERT OR REPLACE INTO site_names VALUES (?, ?)", (site_id, name))
+            else:                       # created in the web UI: the name lives with its switches
+                self._db.execute("UPDATE discovered SET site_name=? WHERE site_id=?", (name, site_id))
+
+    def site_delete(self, site_id: str, switch_ids: list[str]) -> None:
+        """Its switches go back to 'not added' in the list; their port data is dropped."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            self._db.execute("UPDATE discovered SET switch_id=NULL, switch_name=NULL, site_id=NULL, "
+                             "site_name=NULL WHERE site_id=?", (site_id,))
+            self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.execute("DELETE FROM layouts WHERE site=?", (site_id,))
+            self._db.execute("COMMIT")
 
     # --- users and roles --------------------------------------------------------
     def user_get(self, source: str, username: str) -> dict[str, Any] | None:

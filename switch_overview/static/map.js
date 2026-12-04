@@ -1,54 +1,219 @@
 // Topology map. Same rules as app.js: device text only as text nodes, no inline styles.
 "use strict";
 
-const MAP = { w: 180, h: 56, dx: 240, dy: 150 };
+const MAP = { w: 180, h: 56, dx: 240, dy: 150, rx: 340, ry: 190 };
 
-// switches level by level from the best connected one, sites side by side
-function autoLayout(data, withDevices) {
+// pack boxes {w, h, pos} left to right, wrapping into rows; returns them merged into one box
+function packBoxes(boxes, gapX, gapY) {
   const pos = {};
+  let left = 0, top = 0, row = 0, width = 0;
+  for (const b of boxes) {
+    if (left && left + b.w > 2600) { left = 0; top += row + gapY; row = 0; }
+    for (const [id, [x, y]] of Object.entries(b.pos)) pos[id] = [x + left, y + top];
+    left += b.w; width = Math.max(width, left); left += gapX; row = Math.max(row, b.h);
+  }
+  return { w: width, h: top + row, pos };
+}
+
+// One connected group of switches. A star (3 or more neighbours at the centre) is spread
+// around its centre, further levels outwards; chains, pairs and rings go top down.
+// End devices of a switch form one block that gets its own place, clear of the links.
+// "ghost:" entries stand for links to other sites and keep a lane free for them; facing =
+// { id, angle } turns the group so that this ghost points towards the site it stands for.
+function layoutGroup(root, tree, perSwitch, facing) {
+  const size = {}, kids = {}, at = {};
+  const add = (id) => {
+    size[id] = [MAP.w, MAP.h];
+    kids[id] = [...(tree.get(id) || [])];
+    kids[id].forEach(add);
+    const n = (perSwitch.get(id) || []).length;
+    if (n) { const b = `block:${id}`; size[b] = [232, 28 + (Math.ceil(n / 2) - 1) * 36]; kids[b] = []; kids[id].push(b); }
+  };
+  add(root);
+  const ids = Object.keys(size);
+  if ((tree.get(root) || []).length >= 3) {
+    const weight = (id) => kids[id].reduce((s, k) => s + weight(k), 0) || 1;
+    const polar = {};
+    const spread = (id, from, to, depth) => {
+      polar[id] = [depth, (from + to) / 2];
+      const total = kids[id].reduce((s, k) => s + weight(k), 0);
+      for (const k of kids[id]) { const part = (to - from) * weight(k) / total; spread(k, from, from + part, depth + 1); from += part; }
+    };
+    const first = Math.PI * weight(kids[root][0]) / weight(root);      // first member straight up
+    spread(root, -Math.PI / 2 - first, 1.5 * Math.PI - first, 0);
+    if (facing && polar[facing.id]) {
+      const turn = facing.angle - polar[facing.id][1];
+      for (const id of ids) polar[id][1] += turn;
+    }
+    // ring by ring, each only as wide as needed; big rings alternate between two radii.
+    // The flatter shape suits wide screens.
+    const rings = [];
+    for (const id of ids) (rings[polar[id][0]] = rings[polar[id][0]] || []).push(id);
+    const hits = (a, b) => Math.abs(at[a][0] - at[b][0]) < (size[a][0] + size[b][0]) / 2 + 30 &&
+      Math.abs(at[a][1] - at[b][1]) < (size[a][1] + size[b][1]) / 2 + 30;
+    at[root] = [0, 0];
+    const done = [root];
+    let inner = 0;
+    for (const ring of rings.slice(1)) {
+      ring.sort((a, b) => polar[a][1] - polar[b][1]);
+      const stagger = ring.length > 9 ? 1.6 : 1;
+      let r = inner ? inner + 0.6 : 1;
+      for (let tries = 0; tries < 80; tries++, r *= 1.07) {
+        ring.forEach((id, i) => {
+          const far = r * (i % 2 ? stagger : 1), angle = polar[id][1];
+          at[id] = [Math.cos(angle) * far * MAP.rx, Math.sin(angle) * far * MAP.ry];
+        });
+        if (!ring.some((a, i) => done.some((b) => hits(a, b)) || ring.slice(i + 1).some((b) => hits(a, b)))) break;
+      }
+      done.push(...ring);
+      inner = r * stagger;
+    }
+  } else {
+    const levels = [];
+    const level = (id, depth, side) => {
+      (levels[depth] = levels[depth] || []).push([id, side]);
+      (tree.get(id) || []).forEach((k, i) => level(k, depth + 1, depth ? side : i ? 1 : -1));
+    };
+    level(root, 0, 1);
+    let y = 0;
+    for (const row of levels) {
+      let tall = 0;
+      row.forEach(([id, side], i) => {
+        const x = (i - (row.length - 1) / 2) * MAP.dx * (size[`block:${id}`] ? 2.4 : 1);
+        const block = size[`block:${id}`];
+        const drop = block ? Math.max(0, block[1] - MAP.h) / 2 : 0;
+        at[id] = [x, y + drop];
+        if (block) at[`block:${id}`] = [x + (row.length > 1 ? side : 1) * 270, y + drop];     // beside, not on the link
+        tall = Math.max(tall, drop * 2);
+      });
+      y += MAP.dy + tall;
+    }
+  }
+  if ((tree.get(root) || []).length < 3 && facing && Math.sin(facing.angle) > 0.3) {
+    for (const id of ids) at[id][1] = -at[id][1];       // the other site is below: grow upwards
+  }
+  const x0 = Math.min(...ids.map((id) => at[id][0] - size[id][0] / 2)), y0 = Math.min(...ids.map((id) => at[id][1] - size[id][1] / 2));
+  const pos = {};
+  for (const id of ids) {
+    const x = at[id][0] - x0, y = at[id][1] - y0;
+    if (!id.startsWith("block:")) { pos[id] = [x, y]; continue; }
+    const list = perSwitch.get(id.slice(6)), top = y - (Math.ceil(list.length / 2) - 1) * 18;
+    list.forEach((d, i) => { pos[d.id] = [x + (i % 2 ? 58 : -58), top + Math.floor(i / 2) * 36]; });
+  }
+  return { w: Math.max(...ids.map((id) => at[id][0] + size[id][0] / 2)) - x0,
+    h: Math.max(...ids.map((id) => at[id][1] + size[id][1] / 2)) - y0, pos };
+}
+
+// One site: its connected groups, each around its best connected switch. out = links leaving
+// the site as [switch, ghost id]; back = { id, angle } for the link to the site it hangs off.
+function layoutSite(ids, links, perSwitch, out, back) {
+  const mine = new Set(ids), todo = new Set(ids), groups = [];
+  const degree = (id) => links.get(id).size;
+  for (const root of [...ids].sort((a, b) => degree(b) - degree(a))) {
+    if (!todo.delete(root)) continue;
+    const tree = new Map(), queue = [root];
+    const child = (id, other) => tree.set(id, [...(tree.get(id) || []), other]);
+    for (const id of queue) {
+      for (const other of links.get(id)) if (mine.has(other) && todo.delete(other)) { child(id, other); queue.push(other); }
+      for (const [from, ghost] of out) if (from === id) child(id, ghost);
+    }
+    groups.push(layoutGroup(root, tree, perSwitch, back));
+  }
+  return packBoxes(groups, 90, 100);
+}
+
+// does the line a-b run behind the switch box at p?
+function behind(a, b, p) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  let from = 0, to = 1;
+  for (const [start, d, mid, half] of [[a[0], dx, p[0], MAP.w / 2 + 8], [a[1], dy, p[1], MAP.h / 2 + 8]]) {
+    if (!d) { if (Math.abs(start - mid) > half) return false; continue; }
+    const t1 = (mid - half - start) / d, t2 = (mid + half - start) / d;
+    from = Math.max(from, Math.min(t1, t2)); to = Math.min(to, Math.max(t1, t2));
+  }
+  return from < to;
+}
+
+// Sites linked to each other spread around the best connected one; unrelated ones side by side.
+function autoLayout(data, withDevices) {
   const links = new Map(data.nodes.map((n) => [n.id, new Set()]));
-  for (const l of data.links) { links.get(l.a)?.add(l.b); links.get(l.b)?.add(l.a); }
+  for (const l of data.links) if (links.has(l.a) && links.has(l.b)) { links.get(l.a).add(l.b); links.get(l.b).add(l.a); }
   const perSwitch = new Map();
   if (withDevices) for (const d of data.devices) perSwitch.set(d.switch, [...(perSwitch.get(d.switch) || []), d]);
-  const sites = new Map();
+  const sites = new Map(), siteOf = new Map(data.nodes.map((n) => [n.id, n.site_id]));
   for (const n of data.nodes) sites.set(n.site_id, [...(sites.get(n.site_id) || []), n.id]);
-  let left = 0, top = 0, rowHeight = 0;
-  for (const ids of sites.values()) {
-    const todo = new Set(ids), levels = [];
-    while (todo.size) {
-      let level = [[...todo].sort((a, b) => links.get(b).size - links.get(a).size)[0]], depth = 0;
-      todo.delete(level[0]);
-      while (level.length) {
-        (levels[depth] = levels[depth] || []).push(...level);
-        const next = [];
-        for (const id of level) for (const other of links.get(id)) if (todo.delete(other)) next.push(other);
-        level = next; depth++;
+  const busiest = (ids) => Math.max(...ids.map((id) => links.get(id).size));
+  const placed = new Set(), clusters = [];
+  for (const first of [...sites.keys()].sort((a, b) => busiest(sites.get(b)) - busiest(sites.get(a)))) {
+    if (placed.has(first)) continue;
+    placed.add(first);
+    // which site hangs off which, through which two switches
+    const queue = [{ site: first }];
+    for (const entry of queue) {
+      entry.out = [];
+      for (const id of sites.get(entry.site)) for (const other of links.get(id)) {
+        const site = siteOf.get(other);
+        if (site === entry.site || placed.has(site)) continue;
+        placed.add(site);
+        const next = { site, parent: entry, from: id, to: other };
+        entry.out.push([id, `ghost:${site}`]);
+        queue.push(next);
       }
     }
-    const width = Math.max(...levels.map((l) => l.length)) * MAP.dx;
-    if (left && left + width > 2600) { left = 0; top += rowHeight + 140; rowHeight = 0; }
-    let y = top;
-    for (const level of levels) {
-      let x = left + (width - level.length * MAP.dx) / 2 + MAP.dx / 2;
-      let extra = 0;
-      for (const id of level) {
-        pos[id] = [x, y];
-        (perSwitch.get(id) || []).forEach((d, i) => { pos[d.id] = [x + (i % 2 ? 58 : -58), y + 66 + Math.floor(i / 2) * 36]; });
-        extra = Math.max(extra, Math.ceil((perSwitch.get(id) || []).length / 2) * 36);
-        x += MAP.dx;
+    const pos = {}, frames = [];
+    const frame = (p) => {                    // as drawn around a site, plus some air
+      const real = Object.keys(p).filter((id) => !id.startsWith("ghost:"));
+      const xs = real.map((id) => p[id][0]), ys = real.map((id) => p[id][1]);
+      return [Math.min(...xs) - 145, Math.min(...ys) - 92, Math.max(...xs) + 145, Math.max(...ys) + 78];
+    };
+    for (const entry of queue) {
+      const out = [...entry.out];
+      let back = null, dir = null;
+      if (entry.parent) {
+        const a = entry.parent.pos[entry.from], g = entry.parent.pos[`ghost:${entry.site}`];
+        const len = Math.hypot(g[0] - a[0], g[1] - a[1]) || 1;
+        dir = [(g[0] - a[0]) / len, (g[1] - a[1]) / len];
+        back = { id: "ghost:back", angle: Math.atan2(-dir[1], -dir[0]) };
+        out.push([entry.to, back.id]);
       }
-      y += MAP.dy + extra;
+      const box = layoutSite(sites.get(entry.site), links, perSwitch, out, back);
+      let shift = [0, 0];
+      if (entry.parent) {
+        // away from the parent until the frame is free; turned a little if the link would run behind a box
+        const a = entry.parent.pos[entry.from], aim = Math.atan2(dir[1], dir[0]);
+        let free = null;
+        search: for (let d = 300; d < 6000; d += 60) {
+          for (const turn of [0, 0.12, -0.12, 0.25, -0.25, 0.4, -0.4]) {
+            const to = [a[0] + Math.cos(aim + turn) * d, a[1] + Math.sin(aim + turn) * d];
+            shift = [to[0] - box.pos[entry.to][0], to[1] - box.pos[entry.to][1]];
+            const f = frame(box.pos).map((v, i) => v + shift[i % 2]);
+            if (frames.some((o) => f[0] < o[2] && o[0] < f[2] && f[1] < o[3] && o[1] < f[3])) continue;
+            free = free || shift;
+            const own = Object.entries(box.pos).filter(([id]) => id !== entry.to && !id.startsWith("ghost:"))
+              .map(([, [x, y]]) => [x + shift[0], y + shift[1]]);
+            const others = Object.entries(pos).filter(([id]) => id !== entry.from).map(([, p]) => p);
+            if (![...own, ...others].some((p) => behind(a, to, p))) { free = shift; break search; }
+          }
+          if (free && d > 3000) break;
+        }
+        shift = free || shift;
+      }
+      entry.pos = Object.fromEntries(Object.entries(box.pos).map(([id, [x, y]]) => [id, [x + shift[0], y + shift[1]]]));
+      frames.push(frame(entry.pos));
+      for (const [id, p] of Object.entries(entry.pos)) if (!id.startsWith("ghost:")) pos[id] = p;
     }
-    rowHeight = Math.max(rowHeight, y - top - MAP.dy);
-    left += width + 120;
+    const x0 = Math.min(...Object.values(pos).map((p) => p[0])), y0 = Math.min(...Object.values(pos).map((p) => p[1]));
+    for (const id of Object.keys(pos)) pos[id] = [Math.round(pos[id][0] - x0), Math.round(pos[id][1] - y0)];
+    clusters.push({ w: Math.max(...Object.values(pos).map((p) => p[0])), h: Math.max(...Object.values(pos).map((p) => p[1])), pos });
   }
-  return pos;
+  return packBoxes(clusters, 260, 200).pos;
 }
 
 function renderMap(data, site) {
   colors = data.vlan_colors || {};
   const saved = data.layout || {};
-  const st = { devices: !!saved.devices, speed: !!saved.speed, vlan: saved.vlan || null, pos: {}, view: saved.view || null };
+  const st = { devices: !!saved.devices, speed: !!saved.speed, vlan: mapVlan || saved.vlan || null, pos: {}, view: saved.view || null };
+  mapVlan = null;
   const root = svg("svg", { class: "map", role: "img", "aria-label": "Topology map" });
   const info = el("div", { class: "map-info", hidden: "" });
   const speedText = (s) => (!s ? "" : s >= 1000 ? `${s / 1000}G` : `${s}M`);
@@ -59,7 +224,12 @@ function renderMap(data, site) {
   const devices = () => (st.devices ? data.devices : []);
   const place = () => {                       // saved positions first, the rest automatically
     const auto = autoLayout(data, st.devices);
-    for (const n of [...data.nodes, ...devices()]) st.pos[n.id] = st.pos[n.id] || (saved.positions || {})[n.id] || auto[n.id];
+    for (const n of data.nodes) st.pos[n.id] = st.pos[n.id] || (saved.positions || {})[n.id] || auto[n.id];
+    for (const d of devices()) {              // devices follow their switch, also if it was moved
+      const sw = st.pos[d.switch], was = auto[d.switch];
+      if (sw && was) st.pos[d.id] = st.pos[d.id] || (saved.positions || {})[d.id]
+        || [auto[d.id][0] + sw[0] - was[0], auto[d.id][1] + sw[1] - was[1]];
+    }
   };
   const applyView = () => root.setAttribute("viewBox", st.view.join(" "));
   const fit = () => {
@@ -144,7 +314,7 @@ function renderMap(data, site) {
       const key = `${l.a} ${l.b}`, n = count.get(key) || 0;
       count.set(key, n + 1);
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      const off = (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 12;
+      const off = (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 24;
       const ox = -(b[1] - a[1]) / len * off, oy = (b[0] - a[0]) / len * off;
       const x1 = a[0] + ox, y1 = a[1] + oy, x2 = b[0] + ox, y2 = b[1] + oy;
       const g = svg("g", { class: `link${on(l.vlans) ? "" : " faded"}${l.up ? "" : " down"}` }, root);
@@ -160,13 +330,15 @@ function renderMap(data, site) {
         svg("circle", { cx: px, cy: py, r: 10, class: "port-dot" }, g);
         svg("text", { x: px, y: py + 4, class: "port-no" }, g).textContent = port;
       }
+      const k = 0.5 + Math.sign(off) * 0.1;       // staggered for parallel links
+      const cx = x1 + (x2 - x1) * k, cy = y1 + (y2 - y1) * k;
       if (st.speed) {                  // label in the middle, beside a warning sign
         const label = l.up ? speedText(l.speed) || "up" : "down";
-        const w = label.length * 8 + 12, mx = (x1 + x2) / 2 + (l.mismatch ? 14 + w / 2 : 0), my = (y1 + y2) / 2;
+        const w = label.length * 8 + 12, mx = cx + (l.mismatch ? 14 + w / 2 : 0), my = cy;
         svg("rect", { x: mx - w / 2, y: my - 10, width: w, height: 20, rx: 10, class: "speed-box" }, g);
         svg("text", { x: mx, y: my + 4, class: "speed-text" }, g).textContent = label;
       }
-      if (l.mismatch) svg("text", { x: (x1 + x2) / 2, y: (y1 + y2) / 2 + 6, class: "warn" }, g).textContent = "⚠";
+      if (l.mismatch) svg("text", { x: cx, y: cy + 6, class: "warn" }, g).textContent = "⚠";
       const about = () => [
         `${nameOf(l.a)}${l.a_port !== null ? ` port ${l.a_port}` : ""} ↔ ${nameOf(l.b)}${l.b_port !== null ? ` port ${l.b_port}` : ""}`,
         `${l.up ? speedText(l.speed) || "up" : "down"}`,

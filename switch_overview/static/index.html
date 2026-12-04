@@ -6,15 +6,22 @@
 <title>Switch Overview</title>
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/map.js" defer></script>
+<script src="/static/vlans.js" defer></script>
 <script src="/static/app.js" defer></script>
+<script src="/static/find.js" defer></script>
 </head>
 <body>
 <div id="app" hidden>
   <header class="topbar">
-    <a class="brand" href="#/"><span class="logo"></span><span id="title">Switch Overview</span></a>
+    <a class="brand" href="#/"><span class="logo"></span><span id="title">Switch Overview</span><small id="version" class="version"></small></a>
     <nav id="crumb" class="crumb"></nav>
     <span class="spacer"></span>
     <span id="fresh" class="fresh"></span>
+    <div class="find">
+      <input id="find" type="search" placeholder="Find a device  ( / )" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Find a device">
+      <div id="find-results" class="find-results" hidden></div>
+    </div>
+    <a class="btn" href="#/vlans">VLANs</a>
     <a class="btn" href="#/map">Map</a>
     <button id="refresh" class="btn" type="button">&#8635; Refresh</button>
     <a id="users-link" class="btn" href="#/users" hidden>Users</a>
@@ -42,6 +49,32 @@
     <button id="import-apply" class="btn primary" type="button" disabled>Import</button>
   </div>
 </dialog>
+<dialog id="rename" class="dialog narrow">
+  <form>
+    <h2>Rename site</h2>
+    <label>Name <input id="rename-name" required maxlength="64"></label>
+    <p id="rename-msg" class="error"></p>
+    <div class="buttons">
+      <span class="spacer"></span>
+      <button id="rename-cancel" class="btn light" type="button">Cancel</button>
+      <button id="rename-ok" class="btn primary" type="submit">Rename</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="pick" class="dialog">
+  <form>
+    <h2 id="pick-title">Add switches</h2>
+    <div id="pick-list" class="pick-list"></div>
+    <p id="pick-msg" class="error"></p>
+    <div class="buttons">
+      <span class="spacer"></span>
+      <button id="pick-cancel" class="btn light" type="button">Close</button>
+      <button id="pick-ok" class="btn primary" type="submit">Add selected</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="add" class="dialog narrow">
   <form>
     <h2 id="add-title">Add switch</h2>

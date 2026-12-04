@@ -13,11 +13,14 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 
 - HTTPS via reverse proxy or built in (self-signed or own certificate)
 - Topology map from LLDP, per site or all switches, with VLAN highlighting
+- VLAN list and tracer: which sites, switches and ports a VLAN is on
+- Find a device by name, IP address or port description as you type
 - Login required (htpasswd or UI-managed users with bcrypt, optional LDAP / Active
   Directory), roles admin and viewer
 
-> **Status: ALPHA - not yet tested on real switch hardware, not for production use.**
-> Backend, login and a basic web UI work; the full UI with switch front panels is in progress.
+> **Status: BETA 0.1.** Port, VLAN and neighbor data was checked on one NETGEAR
+> M4250-10G2XF-PoE+ with SNMP v2c on Debian 13. Not yet verified: other models including
+> M4350, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad.
 
 ## Screenshots (design mockups)
 
@@ -33,7 +36,7 @@ hatched = tagged only. Sources in [`docs/mockups/`](docs/mockups/).
 ## Requirements
 
 - Linux (Debian / Ubuntu Server), Python 3.11+, `python3-venv`
-- SNMP v2c read access from the server to the switches
+- SNMP v2c or v3 read access from the server to the switches
 
 ## Quick start with demo data
 
@@ -94,7 +97,7 @@ communities.
 | Ports | `ifName`, `ifAlias`, `ifType`, `ifAdminStatus`, `ifOperStatus`, `ifHighSpeed` |
 | VLANs | `dot1qPvid`, `dot1qVlanStaticName`, `dot1qVlanCurrentEgressPorts`, `dot1qVlanCurrentUntaggedPorts` (static tables as fallback), `dot1dBasePortIfIndex` |
 | PoE | `pethPsePortDetectionStatus` |
-| Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId` |
+| Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemManAddrTable` |
 
 ## Tests
 

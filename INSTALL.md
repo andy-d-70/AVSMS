@@ -1,6 +1,6 @@
 # Installation (Debian / Ubuntu Server)
 
-Tested on: Debian 13 with the guided install and systemd. **Not yet tested:** Ubuntu,
+Version 0.1 beta. Tested on: Debian 13 with the guided install and systemd. **Not yet tested:** Ubuntu,
 pm2, `--user`, `--uninstall`.
 All commands as an admin user with `sudo`. The app itself never runs as root.
 
@@ -215,6 +215,21 @@ VLAN, show end devices or link speeds, drag to arrange. Administrators can *Save
 
 Viewers see all sites. Users created in the UI can change their own password there.
 
+## VLANs
+
+**VLANs** (top bar) lists every VLAN with the sites it is on; pick all, one or several sites.
+Click a VLAN to trace it: which switches have it, and on which ports. From the stored poll data.
+
+## Finding things
+
+- Double-click the logo (top left) to fold all sites again.
+- **Find a device** (top bar, or press `/`): switch, neighbor name, IP address or port
+  description. Enter opens the switch with that port selected.
+- **DNS names** are looked up with the server's resolver. Missing ones are retried at every
+  start, or use *Look up DNS again* in a ☰ menu. Check on the server: `getent hosts <ip>`.
+- **Discovered switches:** filter, sort by any column, tick several and use the ☰ above the
+  list to add, move or remove them together.
+
 ## Get the VLAN colours from a switch
 
 VLAN colours cannot be read by SNMP; they come from the switch's configuration download.
@@ -266,7 +281,9 @@ discovery:
   address is stored, so a later DNS change is not followed.
 - **Adding:** results are listed under *Discovered switches* on the Sites page. The *☰*
   menu adds one to any existing site or to a new one, without `config.yaml` editing, and
-  moves an added switch to another site. Switches from `config.yaml` are moved there. Added switches are kept
+  moves an added switch to another site. Switches from `config.yaml` are moved there.
+- **Sites:** the ☰ next to a site name renames it, adds several discovered switches at once,
+  or deletes it (sites created in the web UI only; their switches stay in the list). Added switches are kept
   in the database, use the SNMP settings of the switch that saw them, and become inactive
   if that switch leaves `config.yaml` or the address leaves `discovery.networks`.
 

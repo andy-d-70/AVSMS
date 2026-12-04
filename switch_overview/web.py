@@ -19,8 +19,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from . import __version__
 from . import auth as authmod
-from . import admin, config, demo, dns as dnslib, inventory, neighbors, netaccess, snmp, topology
+from . import admin, config, demo, dns as dnslib, find, inventory, neighbors, netaccess, snmp, topology, vlans
 from .worker import Worker
 from .poller import Poller
 from .store import Store
@@ -157,6 +158,17 @@ class Move(BaseModel):
         return snmp.text(v)
 
 
+class SiteName(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("name")
+    @classmethod
+    def _clean(cls, v):
+        return snmp.text(v)
+
+
 class Check(BaseModel):
     address: str = Field(min_length=1, max_length=253)     # IP or host name
     snmp_from: str = Field(inventory.DEFAULTS, max_length=255)
@@ -201,13 +213,35 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         state.update(store=store, poller=poller,
                      auth=authmod.Authenticator(auth_cfg, store, ldap))
         inventory.apply(cfg, store.discovered_all())   # before start(): it prunes unknown ids
+        for site_id, name in store.site_names().items():      # renamed in the web UI
+            if (site := cfg.site(site_id)) and not site.added:
+                site.name = name
         await poller.start()
+
+        async def fill_names() -> None:        # entries without a DNS name, e.g. from before there was one
+            for row in await asyncio.to_thread(store.discovered_all):
+                if not row["ptr"]:
+                    await look_up(row["host"])
+
+        names = asyncio.create_task(fill_names())
         try:
             yield
         finally:
+            names.cancel()
+            await asyncio.gather(names, return_exceptions=True)
             await poller.stop()
             await asyncio.to_thread(worker.stop)
             store.close()
+
+    async def reverse_checked(address: str) -> tuple[str, bool]:
+        """PTR name, and whether its A record points back to the address."""
+        ptr = snmp.text(await dns.reverse(address))
+        return ptr, bool(ptr) and address in await dns.resolve(ptr)
+
+    async def look_up(host: str) -> None:
+        ptr, ptr_ok = await reverse_checked(host)
+        if ptr:                                 # a failed lookup keeps what was known
+            await asyncio.to_thread(state["store"].discovered_dns, host, ptr, ptr_ok)
 
     app = FastAPI(title="Switch Overview", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -277,7 +311,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
 
     @app.get("/api/me")
     async def me(user=Depends(require_user)):
-        return {"user": user["username"], "title": cfg.title, "demo": cfg.demo,
+        return {"user": user["username"], "title": cfg.title, "demo": cfg.demo, "version": __version__,
                 "admin": user["admin"], "can_change_password": user["source"] == "local",
                 "can_edit_colors": user["admin"] or listed(user, cfg.color_editors),
                 "can_discover": (user["admin"] or listed(user, cfg.discovery_users))
@@ -306,6 +340,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             "vlan_colors": await vlan_colors(), "vlan_types": await vlan_types(),
             "sites": [{
                 "id": site.id, "name": site.name, "description": site.description,
+                "added": site.added,                       # only these can be deleted
                 "switches": [{"id": sw.id, "name": sw.name, "host": sw.host,
                               **(status.get(sw.id) or {})} for sw in ordered("switch", site.switches)],
             } for site in ordered("site", cfg.sites)],
@@ -396,8 +431,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 found = await asyncio.wait_for(state["identify"](neighbors.target(template, address)), 20)
             except (ConnectionError, OSError, TimeoutError) as exc:
                 return {"address": address, "ok": False, "error": str(exc) or "timeout"}
-            ptr = snmp.text(await dns.reverse(address))
-            ptr_ok = bool(ptr) and address in await dns.resolve(ptr)
+            ptr, ptr_ok = await reverse_checked(address)
         await asyncio.to_thread(
             state["store"].discovered_save, address, found.get("name", ""), found.get("model", ""),
             found.get("descr", ""), seen_on, port, template.id if template.id == inventory.DEFAULTS
@@ -428,6 +462,12 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if any(s.host.casefold() in (address, wanted.casefold()) for s in cfg.all_switches()):
             raise HTTPException(409, "this switch is already in the overview")
         return await probe(template, address, user, "", 0)
+
+    @app.post("/api/discovered/{host}/dns", dependencies=[Depends(same_origin)])
+    async def look_up_again(host: str, _user=Depends(discoverer)):
+        await entry(host)                       # DNS only, and only for listed addresses
+        await look_up(host)
+        return {"entry": describe(await entry(host))}
 
     @app.post("/api/discovered/{host}/add", dependencies=[Depends(same_origin)])
     async def add(host: str, body: Place, user=Depends(discoverer)):
@@ -504,6 +544,38 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                         " and its added switch" if row["site_id"] else "")
         return {"ok": True}
 
+    @app.post("/api/sites/{site_id}", dependencies=[Depends(same_origin)])
+    async def rename_site(site_id: str, body: SiteName, user=Depends(discoverer)):
+        async with inventory_lock:
+            site = cfg.site(site_id)
+            if not site:
+                raise HTTPException(404, "unknown site")
+            if not body.name:
+                raise HTTPException(422, "a site name is needed")
+            if any(s is not site and s.name.casefold() == body.name.casefold() for s in cfg.sites):
+                raise HTTPException(409, "there is already a site with this name")
+            await asyncio.to_thread(state["store"].site_rename, site_id, body.name, not site.added)
+            site.name = body.name
+            log.warning("user %s renamed site %s", user["username"], site_id)
+        return {"ok": True}
+
+    @app.delete("/api/sites/{site_id}", dependencies=[Depends(same_origin)])
+    async def delete_site(site_id: str, user=Depends(discoverer)):
+        async with inventory_lock:
+            site = cfg.site(site_id)
+            if not site:
+                raise HTTPException(404, "unknown site")
+            if not site.added:
+                raise HTTPException(422, "this site is set in config.yaml: remove it there")
+            ids = [sw.id for sw in site.switches]
+            store = state["store"]
+            await asyncio.to_thread(store.site_delete, site_id, ids)
+            for switch_id in ids:
+                state["poller"].forget(switch_id)
+            inventory.apply(cfg, await asyncio.to_thread(store.discovered_all))
+            log.warning("user %s deleted site %s (%d switches back to the list)", user["username"], site_id, len(ids))
+        return {"ok": True}
+
     @app.post("/api/switches/{switch_id}/ports/{port}/discover", dependencies=[Depends(same_origin)])
     async def discover(switch_id: str, port: int, user=Depends(discoverer)):
         sw = cfg.switch(switch_id)
@@ -520,6 +592,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
 
     admin.register(app, state, cfg, cookie, require_user, same_origin, listed)
     topology.register(app, state, cfg, require_user, same_origin, vlan_colors)
+    vlans.register(app, state, cfg, require_user, vlan_colors, vlan_types)
+    find.register(app, state, cfg, require_user)
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc):

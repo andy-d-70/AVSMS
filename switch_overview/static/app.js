@@ -252,13 +252,15 @@ function renderSites(data, discovered = []) {
         return node;
       })) : null;
       const handle = arranging ? el("span", { class: "handle", title: "Drag to move this site" }, "⠿") : null;
+      const toggle = () => { if (openSites.has(site.id)) openSites.delete(site.id); else openSites.add(site.id); draw(); };
+      const head = (cls, ...content) => el("button", { class: `head ${cls}`, type: "button", "aria-expanded": String(open), onclick: toggle }, ...content);
       const section = el("section", { class: open ? "site-row open" : "site-row", "data-id": site.id },
-        handle, el("button", { class: "head", type: "button", "aria-expanded": String(open),
-          onclick: () => { if (openSites.has(site.id)) openSites.delete(site.id); else openSites.add(site.id); draw(); } },
-          el("span", { class: "chev" }, open ? "▼" : "▶"),
-          el("span", { class: "name" }, site.name), el("span", { class: "muted" }, site.description || ""),
-          el("span", { class: "stats" }, `${site.switches.length} switch${site.switches.length === 1 ? "" : "es"}`,
-            el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable"))),
+        handle, el("div", { class: "headline" },
+          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name" }, site.name)),
+          ...(me.can_discover && !arranging ? siteMenu(site, discovered) : []),
+          head("rest", el("span", { class: "muted" }, site.description || ""),
+            el("span", { class: "stats" }, `${site.switches.length} switch${site.switches.length === 1 ? "" : "es"}`,
+              el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
         tiles);
       if (handle) draggable(section, handle, ".site-row", (ids) => sortLike(data.sites, ids));
       return section;
@@ -317,7 +319,7 @@ function openAdd(entry, where, site = null, sites = []) {
   $("#add-ok").textContent = moving ? "Move" : "Add";
   $("#add-what").textContent = [entry.model || "unknown model", entry.host, entry.ptr].filter(Boolean).join(" · ");
   $("#add-dns").textContent = dnsText(entry);
-  $("#add-name").value = (entry.name || entry.ptr.split(".")[0] || entry.host).slice(0, 64);
+  $("#add-name").value = defaultName(entry);
   $("#add-choice").replaceChildren(...sites.map((s) => el("option", { value: s.id }, s.name)), el("option", { value: "" }, "New site …"));
   $("#add-choice-row").hidden = where !== "choose";
   $("#add-site").value = "";
@@ -330,7 +332,7 @@ function siteFields() {
   $("#add-site-row").hidden = !isNew;
   $("#add-site").required = isNew;
 }
-const dnsText = (e) => (!e.ptr ? "DNS: no PTR record for this address."
+const dnsText = (e) => (!e.ptr ? "DNS: no PTR name found for this address."
   : e.ptr_ok ? `DNS: PTR ${e.ptr}, and its A record points back to ${e.host}.`
     : `DNS warning: PTR says ${e.ptr}, but that name does not point back to ${e.host}.`);
 $("#add-choice").addEventListener("change", siteFields);
@@ -406,32 +408,212 @@ function entryMenu(e, sites) {
       item(e.this_site && e.this_site.id === s.id ? `${s.name} (seen here)` : s.name, () => openAdd(e, "existing", s))),
       item("New site …", () => openAdd(e, "new")), el("hr"));
   }
+  menu.append(item("Look up DNS again", () => lookUp(e).then(render, (err) => window.alert(err.message))));
   if (e.added || !e.switch_id) menu.append(item("Remove", () => forgetEntry(e)));
-  const button = el("button", { class: "btn light burger", type: "button", "aria-label": `Actions for ${e.name || e.host}` }, "☰");
+  return burger(menu, e.name || e.host);
+}
+
+function burger(menu, what) {
+  const button = el("button", { class: "btn light burger", type: "button", "aria-label": `Actions for ${what}` }, "☰");
   button.popoverTargetElement = menu;
   menu.addEventListener("toggle", (ev) => {
     if (ev.newState !== "open") return;
     const b = button.getBoundingClientRect(), h = menu.offsetHeight;
-    menu.style.left = `${Math.max(8, b.right - menu.offsetWidth)}px`;
+    const w = menu.offsetWidth;          // opens to the right where there is room
+    menu.style.left = `${b.left + w + 8 <= window.innerWidth ? b.left : Math.max(8, b.right - w)}px`;
     menu.style.top = `${b.bottom + h + 8 > window.innerHeight ? Math.max(8, b.top - h - 4) : b.bottom + 4}px`;
   });
   return [button, menu];
 }
 
-function discoveredCard(entries, sites) {
-  if (!entries.length) return null;
-  const status = (e) => (e.switch_id ? (e.added ? "added here" : "in config.yaml") : e.added ? "added, inactive" : "not added");
-  return el("div", { class: "card discovered" },
-    el("div", { class: "card-head" }, el("h2", {}, "Discovered switches"), el("span", { class: "muted" }, `${entries.length} found on request or entered by hand`)),
-    el("table", { class: "ports" },
-      el("thead", {}, el("tr", {}, ...["Name", "Model", "Address", "DNS name", "Seen on", "Found", "Status", ""].map((t) => el("th", {}, t)))),
-      el("tbody", {}, ...entries.map((e) => el("tr", {},
-        el("td", { class: "num", title: e.descr || "" }, e.name || "–"), el("td", {}, e.model || "–"), el("td", {}, e.host),
-        el("td", { title: dnsText(e) }, e.ptr ? `${e.ptr}${e.ptr_ok ? "" : " ⚠"}` : "–"),
-        el("td", {}, e.seen_on ? `${e.seen_on.name}, port ${e.seen_on.port}` : "entered by hand"), el("td", {}, age(e.found_at)), el("td", {}, status(e)),
-        el("td", { class: "actions-cell" }, ...entryMenu(e, sites)))))));
+// --- site menu --------------------------------------------------------------------
+function siteMenu(site, discovered) {
+  const menu = el("div", { class: "menu", popover: "auto" });
+  const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
+  menu.append(item("Rename site …", () => openRename(site)),
+    item("Add switches from the discovered list …", () => openPick(site, discovered)), el("hr"),
+    site.added ? item("Delete site", () => deleteSite(site)) : el("p", {}, "Set in config.yaml: it can only be deleted there."));
+  return burger(menu, site.name);
 }
 
+// one dialog for a site name: renaming, or naming a new site
+let naming = null;
+function askName(title, ok, value, action) {
+  naming = action;
+  $("#rename h2").textContent = title;
+  $("#rename-ok").textContent = ok;
+  $("#rename-name").value = value;
+  $("#rename-msg").textContent = "";
+  $("#rename").showModal();
+}
+const openRename = (site) => askName("Rename site", "Rename", site.name, async (name) => {
+  await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "POST", body: JSON.stringify({ name }) });
+  $("#rename").close(); await render();
+});
+$("#rename form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try { await naming($("#rename-name").value); }
+  catch (e) { $("#rename-msg").textContent = e.message; }
+});
+$("#rename-cancel").addEventListener("click", () => $("#rename").close());
+
+async function deleteSite(site) {
+  const n = site.switches.length;
+  if (!window.confirm(`Delete the site ${site.name}? ${n === 1 ? "Its switch stays" : `Its ${n} switches stay`} in the discovered list, as "not added".`)) return;
+  try { await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "DELETE" }); await render(); }
+  catch (err) { window.alert(err.message); }
+}
+
+// several entries of the discovered list at once, into one site
+let picking = null;
+function openPick(site, discovered) {
+  const entries = discovered.filter((e) => !(e.switch_id && (!e.added || e.site.id === site.id)));
+  picking = { site, rows: entries.map((e) => {
+    const check = el("input", { type: "checkbox" });
+    const name = defaultName(e);
+    const note = el("span", { class: "muted" }, e.switch_id ? `moves from ${e.site.name}` : "not added");
+    return { e, check, name, note, row: el("label", { class: "pick-row" }, check, el("span", {}, el("b", {}, name), ` ${e.host} · ${e.model || "unknown model"}`), note) };
+  }) };
+  $("#pick-title").textContent = `Add switches to ${site.name}`;
+  $("#pick-list").replaceChildren(...picking.rows.map((r) => r.row));
+  $("#pick-msg").textContent = entries.length ? ""
+    : "Nothing to add: the discovered list has no other switches. Use “Add switch” or discover neighbours first.";
+  $("#pick-ok").disabled = !entries.length;
+  $("#pick").showModal();
+}
+$("#pick form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const chosen = picking.rows.filter((r) => r.check.checked), siteId = picking.site.id;
+  if (!chosen.length) { $("#pick-msg").textContent = "Tick at least one switch."; return; }
+  $("#pick-ok").disabled = true; $("#pick-msg").textContent = "";
+  let failed = 0;
+  for (const r of chosen) {                   // one after the other
+    try {
+      await placeEntry(r.e, { site_id: siteId });
+      r.check.checked = false; r.check.disabled = true; r.note.textContent = "added";
+    } catch (e) { failed++; r.note.textContent = e.message; }
+  }
+  openSites.add(siteId);
+  $("#pick-ok").disabled = false;
+  if (!failed) $("#pick").close(); else $("#pick-msg").textContent = `${failed} could not be added.`;
+  await render();
+});
+$("#pick-cancel").addEventListener("click", () => $("#pick").close());
+
+// --- discovered switches: filter, sort, several at once -----------------------------
+let discFilter = "", discSort = { key: "found", dir: 1 };
+const discChosen = new Set();         // hosts
+
+const defaultName = (e) => (e.name || e.ptr.split(".")[0] || e.host).slice(0, 64);
+const fixedEntry = (e) => e.switch_id && !e.added;      // set in config.yaml: cannot be moved or removed
+const entryStatus = (e) => (e.switch_id ? (e.added ? "added here" : "in config.yaml") : e.added ? "added, inactive" : "not added");
+
+// add or move one entry to a site; target = { site_id } or { site_name } for a new one
+async function placeEntry(e, target) {
+  const base = `/api/discovered/${encodeURIComponent(e.host)}`;
+  const body = target.site_id ? { site: "existing", site_id: target.site_id } : { site: "new", site_name: target.site_name };
+  if (!e.switch_id) body.name = defaultName(e);
+  return api(e.switch_id ? `${base}/move` : `${base}/add`, { method: "POST", body: JSON.stringify(body) });
+}
+
+const lookUp = (e) => api(`/api/discovered/${encodeURIComponent(e.host)}/dns`, { method: "POST" });
+
+// the same operation on all chosen entries, one after the other
+async function forChosen(entries, action) {
+  const errors = [];
+  for (const e of entries) {
+    try { await action(e); discChosen.delete(e.host); } catch (err) { errors.push(`${e.host}: ${err.message}`); }
+  }
+  await render();
+  if (errors.length) window.alert(errors.join("\n"));
+}
+
+function bulkMenu(entries, sites) {
+  const menu = el("div", { class: "menu", popover: "auto" });
+  const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
+  const movable = () => entries().filter((e) => !(e.site && e.switch_id && e.site.id === menu.target));
+  const into = (site) => {
+    const list = entries().filter((e) => !(e.switch_id && e.site.id === site.id));
+    if (!window.confirm(`Add or move ${list.length} switch${list.length === 1 ? "" : "es"} to ${site.name}?`)) return;
+    openSites.add(site.id);
+    forChosen(list, (e) => placeEntry(e, { site_id: site.id }));
+  };
+  const intoNew = () => askName("New site", "Add", "", async (name) => {
+    let siteId = "";
+    const list = entries();
+    $("#rename").close();
+    await forChosen(list, async (e) => {
+      const r = await placeEntry(e, siteId ? { site_id: siteId } : { site_name: name });
+      siteId = r.site_id; openSites.add(siteId);
+    });
+  });
+  const remove = () => {
+    const list = entries();
+    if (!window.confirm(`Remove ${list.length} entr${list.length === 1 ? "y" : "ies"} from the list? Added switches among them also leave the overview.`)) return;
+    forChosen(list, (e) => api(`/api/discovered/${encodeURIComponent(e.host)}`, { method: "DELETE" }));
+  };
+  menu.append(el("h4", {}, "Add or move to site"), ...sites.map((s) => item(s.name, () => into(s))),
+    item("New site …", intoNew), el("hr"), item("Look up DNS again", () => forChosen(entries(), lookUp)), item("Remove", remove));
+  return burger(menu, "the selected switches");
+}
+
+function discoveredCard(entries, sites) {
+  if (!entries.length) return null;
+  for (const host of [...discChosen]) if (!entries.some((e) => e.host === host && !fixedEntry(e))) discChosen.delete(host);
+  const chosen = () => entries.filter((e) => discChosen.has(e.host));
+  const ip = (a) => a.split(".").reduce((n, part) => n * 256 + Number(part), 0);
+  const columns = [["name", "Name", (e) => e.name], ["model", "Model", (e) => e.model], ["host", "Address", (e) => ip(e.host)],
+    ["ptr", "DNS name", (e) => e.ptr], ["seen", "Seen on", (e) => (e.seen_on ? `${e.seen_on.name} ${String(e.seen_on.port).padStart(3, "0")}` : "")],
+    ["found", "Found", (e) => e.found_at], ["status", "Status", entryStatus]];
+  const tbody = el("tbody"), thead = el("thead"), bar = el("span", { class: "bulk-bar" });
+  const [button, menu] = bulkMenu(chosen, sites);
+  let shown = entries;
+  const count = el("span", {});
+  const all = el("input", { type: "checkbox", "aria-label": "Select all shown", onchange: () => {
+    for (const e of shown) if (!fixedEntry(e)) { if (all.checked) discChosen.add(e.host); else discChosen.delete(e.host); }
+    draw();
+  } });
+  const tick = () => {
+    const n = discChosen.size, can = shown.filter((e) => !fixedEntry(e));
+    count.textContent = n ? `${n} selected` : "";
+    bar.hidden = !n;
+    all.checked = can.length > 0 && can.every((e) => discChosen.has(e.host));
+  };
+  const draw = () => {
+    const words = discFilter.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const value = columns.find((c) => c[0] === discSort.key)[2];
+    shown = entries.filter((e) => {
+      const text = [e.name, e.model, e.host, e.ptr, e.seen_on ? e.seen_on.name : "entered by hand", entryStatus(e)].join(" ").toLowerCase();
+      return words.every((w) => text.includes(w));
+    }).sort((a, b) => {
+      const x = value(a), y = value(b);
+      return discSort.dir * (typeof x === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true }));
+    });
+    thead.replaceChildren(el("tr", {}, el("th", {}, all), ...columns.map(([key, label]) =>
+      el("th", { "aria-sort": discSort.key !== key ? "none" : discSort.dir > 0 ? "ascending" : "descending" },
+        el("button", { type: "button", class: "sort", onclick: () => { discSort = { key, dir: discSort.key === key ? -discSort.dir : 1 }; draw(); } },
+          label, discSort.key !== key ? "" : discSort.dir > 0 ? " ▲" : " ▼"))), el("th", {})));
+    tbody.replaceChildren(...shown.map((e) => {
+      const check = el("input", { type: "checkbox", "aria-label": `Select ${e.name || e.host}`,
+        title: fixedEntry(e) ? "Set in config.yaml" : "", onchange: () => { if (check.checked) discChosen.add(e.host); else discChosen.delete(e.host); tick(); } });
+      check.checked = discChosen.has(e.host);
+      check.disabled = !!fixedEntry(e);
+      return el("tr", {}, el("td", {}, check),
+        el("td", { class: "num", title: e.descr || "" }, e.name || "–"), el("td", {}, e.model || "–"), el("td", {}, e.host),
+        el("td", { title: dnsText(e) }, e.ptr ? `${e.ptr}${e.ptr_ok ? "" : " ⚠"}` : "–"),
+        el("td", {}, e.seen_on ? `${e.seen_on.name}, port ${e.seen_on.port}` : "entered by hand"), el("td", {}, age(e.found_at)), el("td", {}, entryStatus(e)),
+        el("td", { class: "actions-cell" }, ...entryMenu(e, sites)));
+    }));
+    tick();
+  };
+  const search = el("input", { class: "search", type: "search", placeholder: "Filter this list", value: discFilter,
+    oninput: (e) => { discFilter = e.target.value; draw(); } });
+  bar.append(count, button, menu);
+  draw();
+  return el("div", { class: "card discovered" },
+    el("div", { class: "card-head" }, el("h2", {}, "Discovered switches"), el("span", { class: "muted" }, `${entries.length} found on request or entered by hand`), bar, search),
+    el("div", { class: "scroll" }, el("table", { class: "ports" }, thead, tbody)));
+}
 
 function neighborActions(sw, port, found) {
   const n = port.lldp;
@@ -536,6 +718,7 @@ function renderSwitch(sites, sw) {
   const rows = new Map();
   let front;
   if (viewed.id !== sw.id) viewed = newView(sw.id);
+  if (wantPort && wantPort.id === sw.id) { viewed.pinned = wantPort.port; wantPort = null; }     // chosen in the search
   const found = viewed.found;         // discovery results by port
   const select = (n, click) => {
     const p = d.ports.find((q) => q.port === n);
@@ -577,8 +760,8 @@ function renderSwitch(sites, sw) {
         const box = el("span", { class: "box" });
         box.style.background = color(vid);
         const name = (names[vid] || "").replace(new RegExp(`^${vid}\\s+`), "");   // the ID has its own column
-        return el("div", { class: "vlan" }, box, el("span", { class: "vid" }, String(vid)),
-          el("span", { class: "vname" }, name || "–", types[vid] ? el("small", {}, types[vid]) : null),
+        return el("div", { class: "vlan", title: [vid, name, types[vid]].filter(Boolean).join(" · ") }, box, el("span", { class: "vid" }, String(vid)),
+          el("span", { class: "vname" }, el("span", {}, name || "–"), types[vid] ? el("small", {}, types[vid]) : null),
           el("span", { class: how === "untagged" ? "how u" : "how", title: how }, how === "untagged" ? "U" : "T"));
       })));
   };
@@ -776,10 +959,11 @@ async function render() {
   const nav = ++navigation;
   const match = /^#\/switch\/(.+)$/.exec(location.hash);
   const map = /^#\/map(?:\/(.+))?$/.exec(location.hash);
+  const vlan = /^#\/vlans(?:\/(\d+))?$/.exec(location.hash);
   try {
     me = await api("/api/me");
     if (nav !== navigation) return;
-    document.title = me.title; $("#title").textContent = me.title; $("#who").textContent = me.user;
+    document.title = me.title; $("#title").textContent = me.title; $("#version").textContent = me.version; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
     $("#sites").hidden = !!match; $("#switch").hidden = !match;
     $("#users-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password;
@@ -787,6 +971,11 @@ async function render() {
       const site = map[1] ? decodeURIComponent(map[1]) : "";
       const data = await api(`/api/topology?site=${encodeURIComponent(site)}`);
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderMap(data, site); }
+      return;
+    }
+    if (vlan) {
+      const data = await api(vlan[1] ? `/api/vlans/${vlan[1]}` : "/api/vlans");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); (vlan[1] ? renderTrace : renderVlans)(data); }
       return;
     }
     if (location.hash === "#/users" && me.admin) {
@@ -843,5 +1032,9 @@ $("#logout").addEventListener("click", async () => {
   showLogin();
 });
 $("#refresh").addEventListener("click", render);
+$(".brand").addEventListener("dblclick", () => {     // back to the default view: all sites folded
+  openSites.clear(); sitesInitialised = true; filterText = ""; discFilter = ""; discChosen.clear(); arranging = false;
+  if (location.hash === "#/" || !location.hash) render(); else location.hash = "#/";
+});
 window.addEventListener("hashchange", () => { arranging = false; window.scrollTo(0, 0); render(); });
 render();

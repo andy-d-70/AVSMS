@@ -158,6 +158,8 @@ class ApiTest(unittest.TestCase):
 
         self.cfg = cfg
 
+        ptrs = self.ptrs = {"203.0.113.9": "new.example.net"}
+
         class Dns:      # no real lookups in tests
             names = {"new.example.net": ["203.0.113.9"], "far.example.net": ["198.51.100.9"]}
 
@@ -165,7 +167,7 @@ class ApiTest(unittest.TestCase):
                 return self.names.get(name, [])
 
             async def reverse(self, address):
-                return "new.example.net" if address == "203.0.113.9" else ""
+                return ptrs.get(address, "")
 
         client = TestClient(create_app(cfg, poll_fn=demo.poll_switch, identify_fn=identify, dns=Dns()),
                             base_url="http://testserver", client=("192.0.2.50", 1))
@@ -275,6 +277,47 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(entry["site"], {"id": "roof", "name": "Roof"})
         client.post(url, json={"site": "existing", "site_id": "site-a"})
         self.assertEqual([s["id"] for s in client.get("/api/sites").json()["sites"]], ["site-a"])  # Roof is empty
+
+    def test_dns_looked_up_again(self):
+        client = self.start()
+        self.login(client)
+        host = self.discover(client)
+        store = Store(self.cfg.database)
+        store.discovered_dns(host, "", False)            # as saved before names were looked up
+        store.close()
+        listed = lambda c: c.get("/api/discovered").json()["entries"][0]["ptr"]
+        self.assertEqual(listed(client), "")
+        url = f"/api/discovered/{host}/dns"
+        self.assertEqual(client.post(url, headers={"Origin": "https://evil.example"}).status_code, 403)
+        self.assertEqual(client.post("/api/discovered/192.0.2.200/dns").status_code, 404)
+        self.assertEqual(client.post(url).json()["entry"]["ptr"], "")      # still none
+        self.ptrs[host] = "found.example.net"
+        entry = client.post(url).json()["entry"]
+        self.assertEqual((entry["ptr"], entry["ptr_ok"]), ("found.example.net", False))
+        self.assertEqual(listed(client), "found.example.net")
+
+    def test_rename_and_delete_site(self):
+        client = self.start()
+        self.login(client)
+        host = self.discover(client)
+        client.post(f"/api/discovered/{host}/add", json={"name": "N", "site": "new", "site_name": "Roof"})
+        names = lambda: [(s["id"], s["name"], s["added"]) for s in client.get("/api/sites").json()["sites"]]
+        evil = {"Origin": "https://evil.example"}
+        self.assertEqual(client.post("/api/sites/roof", json={"name": "x"}, headers=evil).status_code, 403)
+        self.assertEqual(client.delete("/api/sites/roof", headers=evil).status_code, 403)
+        for url, name, status in (("/api/sites/nope", "x", 404), ("/api/sites/roof", "site a", 409),
+                                  ("/api/sites/roof", "\u0001", 422), ("/api/sites/roof", "", 422)):
+            self.assertEqual(client.post(url, json={"name": name}).status_code, status, name)
+        for site in ("roof", "site-a"):
+            self.assertEqual(client.post(f"/api/sites/{site}", json={"name": f"New {site}"}).status_code, 200)
+        self.assertEqual(names(), [("site-a", "New site-a", False), ("roof", "New roof", True)])
+        self.assertEqual(client.delete("/api/sites/site-a").status_code, 422)     # from config.yaml
+        client.get("/api/switches/n")
+        self.assertEqual(client.delete("/api/sites/roof").status_code, 200)
+        self.assertEqual(names(), [("site-a", "New site-a", False)])
+        self.assertEqual(client.get("/api/switches/n").status_code, 404)
+        entry = client.get("/api/discovered").json()["entries"][0]
+        self.assertEqual((entry["host"], entry["added"], entry["switch_id"]), (host, False, None))
 
     def test_add_to_chosen_site(self):
         client = self.start()
