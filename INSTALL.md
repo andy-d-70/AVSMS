@@ -3,54 +3,71 @@
 Tested on: _not yet tested on a real install (update after first test run)_.
 All commands as an admin user with `sudo`. The app itself never runs as root.
 
-## 1. Packages and service user
+## 1. Install
 
 ```bash
-sudo apt install -y git python3-venv apache2-utils openssl
-sudo useradd --system --home-dir /var/lib/switch-overview --shell /usr/sbin/nologin switchoverview
+sudo apt install -y git
+sudo git clone https://github.com/andy-d-70/netgear-avline-visualizer.git /opt/switch-overview     # must be this path
+sudo /opt/switch-overview/install.sh              # systemd (recommended)
 ```
 
-## 2. App
+To run with **pm2** instead, install it first and pass `--pm2`:
 
 ```bash
-sudo git clone <REPO_URL> /opt/switch-overview
-sudo python3 -m venv /opt/switch-overview/venv
-sudo /opt/switch-overview/venv/bin/pip install -r /opt/switch-overview/requirements.txt
+sudo apt install -y nodejs npm
+sudo npm install -g pm2
+sudo /opt/switch-overview/install.sh --pm2
 ```
 
-## 3. Config, users, data directory
+The script installs packages, creates the service user `switchoverview`, the
+virtualenv and `/etc/switch-overview/config.yaml`. Without `--pm2` it also installs
+the systemd service (enabled at boot, not started yet). Use only one of the two.
+
+## 2. Configure
 
 ```bash
-sudo install -d -m 750 -o root -g switchoverview /etc/switch-overview
-sudo install -m 640 -o root -g switchoverview /opt/switch-overview/config.example.yaml /etc/switch-overview/config.yaml
 sudo nano /etc/switch-overview/config.yaml        # sites, switches, SNMP, web.allowed_clients
 
 sudo htpasswd -B -C 12 -c /etc/switch-overview/htpasswd USERNAME   # -c only for the first user
 sudo chown root:switchoverview /etc/switch-overview/htpasswd
 sudo chmod 640 /etc/switch-overview/htpasswd
-
-sudo install -d -m 700 -o switchoverview -g switchoverview /var/lib/switch-overview
 ```
 
-## 4. Test
+## 3. Test
 
 ```bash
 cd /opt/switch-overview
-sudo -u switchoverview venv/bin/python -m switch_overview check-config
-sudo -u switchoverview venv/bin/python -m switch_overview poll
-sudo -u switchoverview venv/bin/python -m switch_overview show SWITCH_ID
+so() { sudo -u switchoverview venv/bin/python -m switch_overview --config /etc/switch-overview/config.yaml "$@"; }
+so check-config
+so poll
+so show SWITCH_ID
 ```
 
-## 5. Service
+## 4. Start
+
+**systemd:**
 
 ```bash
-sudo cp /opt/switch-overview/deploy/switch-overview.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now switch-overview
+sudo systemctl start switch-overview
 sudo systemctl status switch-overview          # logs: journalctl -u switch-overview -f
 ```
 
-## 6. Access and HTTPS
+**pm2** (runs as `switchoverview`, never as root):
+
+```bash
+cd /opt/switch-overview
+p() { sudo -u switchoverview env HOME=/var/lib/switch-overview PM2_HOME=/var/lib/switch-overview/.pm2 pm2 "$@"; }
+p start deploy/ecosystem.config.js
+p save                                         # remember for the next boot
+sudo pm2 startup systemd -u switchoverview --hp /var/lib/switch-overview   # start at boot
+p status                                       # logs: p logs switch-overview
+```
+
+pm2 does not rotate logs by itself (`p install pm2-logrotate`), and the sandboxing of
+the systemd service does not apply. Wherever this guide says
+`systemctl restart switch-overview`, use `p restart switch-overview`.
+
+## 5. Access and HTTPS
 
 `web.allowed_clients` is empty by default: **nobody** can open the web interface
 until you add the client IPs or networks, e.g. `allowed_clients: [192.0.2.0/24]`.
@@ -110,10 +127,8 @@ authentication and encryption (e.g. SHA + AES). Enter the same values in the con
 ## Update
 
 ```bash
-cd /opt/switch-overview
-sudo git pull
-sudo venv/bin/pip install -r requirements.txt
-sudo systemctl restart switch-overview
+sudo git -C /opt/switch-overview pull
+sudo /opt/switch-overview/install.sh          # pm2: add --pm2. Keeps config, users, data
 ```
 
 ## Users
