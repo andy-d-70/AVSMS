@@ -1,6 +1,6 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.1 beta. Tested on: Debian 13 with the guided install and systemd. **Not yet tested:** Ubuntu,
+Version 0.1.1 beta. Tested on: Debian 13 with the guided install and systemd; switches: M4250 and M4350. **Not yet tested:** Ubuntu,
 pm2, `--user`, `--uninstall`.
 All commands as an admin user with `sudo`. The app itself never runs as root.
 
@@ -201,6 +201,13 @@ Firewall: only the clients and the proxy need TCP 8443.
 
 ## Administrator and users
 
+**Automatic logout** after 30 minutes without activity (`auth.idle_minutes`, `0` = never).
+For a wall display add its user to `auth.idle_exempt: [name]`; the login still ends after
+`auth.session_hours` (12). After updating to 0.1.1 everybody logs in once again.
+
+**Viewers see only the sites selected for them** (Users page, *Edit*) - none until then, also
+after an update from an earlier version. Administrators see everything.
+
 `install.sh` asks which web user is administrator and writes `admins: ["name"]` to
 `config.yaml`. An administrator can:
 
@@ -211,9 +218,12 @@ Firewall: only the clients and the proxy need TCP 8443.
 - Import VLAN colours and use discovery (see below; discovery still needs `networks`).
 
 **Map** (top bar): switches and their links, from LLDP, for all sites or one. Highlight a
-VLAN, show end devices or link speeds, drag to arrange. Administrators can *Save view* for everyone.
+VLAN, show end devices or link speeds, drag switches or whole sites (by the frame) to arrange;
+drag outside the sites, or with Shift, to move the map. Administrators can *Save view* for everyone.
 
-Viewers see all sites. Users created in the UI can change their own password there.
+Map, VLANs and search show a viewer only their sites; neighbors pointing to other sites are
+removed. VLAN colours and types are one table for everybody (numbers and types, no names).
+Users created in the UI can change their own password there.
 
 ## VLANs
 
@@ -257,7 +267,8 @@ are sent to the server. The types are shown in the VLAN list of the port details
 ## VLAN colours and neighbour discovery (optional)
 
 Administrators have both already; only `discovery.networks` is needed. For other users,
-add to `config.yaml` (web user names), then run `install.sh` again. **Keep the square
+add to `config.yaml` (web user names), then run `install.sh` again. Users who are not
+administrators work only inside their own sites and cannot create sites. **Keep the square
 brackets, also for a single entry**; if they are missing, `install.sh` offers to add them
 (a backup `config.yaml.bak-<date>` is kept; it contains the SNMP credentials too).
 
@@ -281,7 +292,8 @@ discovery:
   address is stored, so a later DNS change is not followed.
 - **Adding:** results are listed under *Discovered switches* on the Sites page. The *☰*
   menu adds one to any existing site or to a new one, without `config.yaml` editing, and
-  moves an added switch to another site. Switches from `config.yaml` are moved there.
+  moves an added switch to another site. *Remove from <site>* undoes a wrong add (the entry
+  stays in the list). Switches from `config.yaml` can only be moved or removed there.
 - **Sites:** the ☰ next to a site name renames it, adds several discovered switches at once,
   or deletes it (sites created in the web UI only; their switches stay in the list). Added switches are kept
   in the database, use the SNMP settings of the switch that saw them, and become inactive
@@ -294,6 +306,9 @@ On each M4250/M4350 enable SNMP **read-only** access for the server's IP
 authentication and encryption (e.g. SHA + AES). Enter the same values in the config.
 
 ## Update
+
+Administrators can click the version number (top left) to look for a newer release. Only
+then does the server contact `api.github.com`; nothing is installed by itself.
 
 ```bash
 sudo git -C /opt/switch-overview pull

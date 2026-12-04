@@ -303,14 +303,23 @@ class AuthCfg:
     htpasswd: str | None
     ldap: LdapCfg | None
     session_hours: float = 12.0
+    idle_minutes: float = 30.0             # logout after this long without activity; 0 = never
+    idle_exempt: tuple[str, ...] = ()      # users who stay logged in (e.g. a wall display)
 
 
 def parse(raw: dict[str, Any]) -> AuthCfg:
-    unknown = set(raw) - {"htpasswd", "ldap", "session_hours"}
+    unknown = set(raw) - {"htpasswd", "ldap", "session_hours", "idle_minutes", "idle_exempt"}
     if unknown:
         raise ConfigError(f"unknown auth option(s): {', '.join(sorted(unknown))}")
     cfg = AuthCfg(htpasswd=raw.get("htpasswd"), ldap=parse_ldap(raw.get("ldap")),
-                  session_hours=float(raw.get("session_hours", 12)))
+                  session_hours=float(raw.get("session_hours", 12)),
+                  idle_minutes=float(raw.get("idle_minutes", 30)))
+    exempt = raw.get("idle_exempt") or []
+    if not isinstance(exempt, list) or not all(isinstance(n, str) and n for n in exempt):
+        raise ConfigError("auth.idle_exempt must be a list of user names, e.g. [display]")
+    cfg.idle_exempt = tuple(exempt)
+    if not 0 <= cfg.idle_minutes <= 1440:
+        raise ConfigError("auth.idle_minutes must be between 0 (never) and 1440")
     if not cfg.htpasswd and not cfg.ldap:
         raise ConfigError("auth: configure 'htpasswd' and/or 'ldap' (login is always required)")
     if not 0.1 <= cfg.session_hours <= 168:
@@ -384,10 +393,27 @@ class Authenticator:
                                       name_key(user["source"], user["username"]))
         return bool(row) and row["role"] == "admin"
 
-    async def session(self, token: str | None) -> dict[str, Any] | None:
+    def idle_limit(self, s: dict[str, Any]) -> float:
+        """Seconds without activity after which this session ends; 0 = no such limit."""
+        name = name_key(s["source"], s["username"])
+        exempt = any(name == name_key(s["source"], n) for n in self.cfg.idle_exempt)
+        return 0 if exempt else self.cfg.idle_minutes * 60
+
+    async def session(self, token: str | None, active: bool = True) -> dict[str, Any] | None:
+        """The session of a token. active=False: only a look, does not count as activity."""
         if not token or len(token) > 100:
             return None
-        s = await asyncio.to_thread(self.store.session_get, _hash(token), time.time())
+        now = time.time()
+        s = await asyncio.to_thread(self.store.session_get, _hash(token), now)
+        if s:
+            limit = self.idle_limit(s)
+            if limit and now - s["last_seen"] > limit:
+                await asyncio.to_thread(self.store.session_delete, _hash(token))
+                log.info("session of %s ended after %.0f minutes without activity",
+                         s["username"], limit / 60)
+                return None
+            if active and now - s["last_seen"] > min(15, limit / 4 or 15):   # not a write per request
+                await asyncio.to_thread(self.store.session_touch, _hash(token), now)
         # local user removed from htpasswd -> session ends immediately
         if s and s["source"] == "htpasswd" and not self.htpasswd.has_user(s["username"]):
             await asyncio.to_thread(self.store.session_delete_user, "htpasswd", s["username"])

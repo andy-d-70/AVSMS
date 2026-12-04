@@ -33,9 +33,9 @@ function showFind() {
   findAt = Math.max(0, Math.min(findAt, findHits.length - 1));
   box.replaceChildren(...findHits.map((hit, n) => el("button", { type: "button", class: n === findAt ? "hit on" : "hit",
     onpointerdown: (e) => { e.preventDefault(); openHit(hit); }, onclick: () => openHit(hit) },
-    el("b", {}, hit.name),
+    el("b", {}, deviceName(hit.name)),
     el("span", {}, hit.port !== null ? `${hit.switch_name}, port ${hit.port} · ${hit.site}` : hit.site),
-    el("small", {}, hit.words.filter((w) => w && w !== hit.name).join(" · ")))),
+    el("small", {}, hit.words.filter((w) => w && w !== hit.name && (readable(w) || HEX_ID.test(w))).join(" · ")))),
     el("p", {}, !all.length ? "Nothing found." : all.length > findHits.length ? `${all.length - findHits.length} more: keep typing.` : ""));
 }
 

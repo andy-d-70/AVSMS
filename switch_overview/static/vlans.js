@@ -73,7 +73,7 @@ function renderTrace(data) {
     el("tbody", {}, ...sw.ports.map((p) => el("tr", { class: p.up ? "" : "down" },
       el("td", { class: "num" }, String(p.port)), el("td", {}, p.how),
       el("td", {}, dot(p.up ? "ok" : "none"), p.up ? (p.speed >= 1000 ? `${p.speed / 1000}G` : p.speed ? `${p.speed}M` : "up") : "down"),
-      el("td", {}, p.alias), el("td", {}, p.neighbor)))));
+      el("td", {}, p.alias), el("td", { title: readable(p.neighbor) ? "" : rawText(p.neighbor) }, deviceName(p.neighbor))))));
   const switchRow = (sw, draw) => {
     const untagged = sw.ports.filter((p) => p.how === "untagged").map((p) => p.port);
     const tagged = sw.ports.filter((p) => p.how === "tagged").map((p) => p.port);
@@ -95,7 +95,7 @@ function renderTrace(data) {
     body.replaceChildren(siteChips(data.sites, draw), ...chosenSites(data.sites).map((site) => {
       const have = site.switches.filter((s) => s.state === "ports" || s.state === "defined");
       const names = (state) => site.switches.filter((s) => s.state === state).map((s) => s.name).join(", ");
-      return el("div", { class: "card" },
+      return el("div", { class: have.length ? "card" : "card not-here" },      // greyed out
         el("div", { class: "card-head" }, el("h2", {}, site.name),
           el("span", { class: "muted" }, have.length ? `on ${have.length} of ${site.switches.length} switches` : "not here")),
         ...have.map((sw) => switchRow(sw, draw)),

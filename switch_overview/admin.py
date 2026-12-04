@@ -36,11 +36,13 @@ class NewUser(Confirm):
     source: Literal["local", "ldap"] = "local"
     role: Role = "viewer"
     password: str = Password
+    sites: list[str] = Field(default_factory=list, max_length=1000)    # what a viewer may see
 
 
 class Change(Confirm):
     role: Role
     password: str = Password          # empty = unchanged
+    sites: list[str] | None = Field(None, max_length=1000)             # None = unchanged
 
 
 class OwnPassword(Confirm):
@@ -76,6 +78,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
     async def run(fn, *args):
         return await asyncio.to_thread(fn, *args)
 
+    async def grant(source: str, name: str, sites: list[str]) -> None:
+        await run(state["store"].sites_set, source, name, [s for s in sites if cfg.site(s)])
+
     async def everyone() -> list[dict[str, Any]]:
         """htpasswd users from the file, plus local users and directory roles."""
         rows = await run(state["store"].user_all)
@@ -99,9 +104,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
     @app.get("/api/users")
     async def users(user=Depends(admin)):
         found = await everyone()
+        grants = await run(state["store"].sites_all_users)
         for u in found:
             u["me"] = is_me(user, u["source"], u["username"])
-        return {"users": found, "ldap": state["auth"].ldap is not None}
+            u["sites"] = sorted(s for s in grants.get((u["source"], u["username"]), []) if cfg.site(s))
+        return {"users": found, "ldap": state["auth"].ldap is not None,
+                "sites": [{"id": s.id, "name": s.name} for s in cfg.sites]}
 
     @app.post("/api/users", dependencies=[Depends(same_origin)])
     async def add(body: NewUser, user=Depends(admin)):
@@ -122,6 +130,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         if name.casefold() in taken:
             raise HTTPException(409, "this user exists already")
         await run(state["store"].user_put, body.source, name, body.role, hashed)
+        await grant(body.source, name, body.sites)
         log.warning("user %s added %s user %s (%s)", user["username"], body.source, name, body.role)
         return {"ok": True}
 
@@ -138,6 +147,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
             raise HTTPException(422, "admin by config.yaml (admins); change it there")
         hashed = await new_hash(body.password) if body.password else None
         await run(state["store"].user_put, source, name, body.role, hashed)
+        if body.sites is not None:
+            await grant(source, name, body.sites)
         if hashed:
             await run(state["store"].session_delete_user, source, name)
         log.warning("user %s changed %s user %s: %s%s", user["username"], source, name, body.role,

@@ -266,16 +266,20 @@ function renderMap(data, site) {
     info.hidden = false;
   };
 
-  // drag a node; a click without movement opens it
-  const movable = (g, id, onClick) => g.addEventListener("pointerdown", (ev) => {
-    if (ev.button) return;
+  // drag one node or several together; a click without movement runs onClick.
+  // Shift or the middle button is left to the background, which moves the whole map.
+  const movable = (g, ids, onClick) => g.addEventListener("pointerdown", (ev) => {
+    if (ev.button || ev.shiftKey) return;
     ev.preventDefault(); ev.stopPropagation();
-    const start = point(ev), from = [...st.pos[id]];
+    unpin();
+    const list = ids(), start = point(ev), from = list.map((id) => [...st.pos[id]]);
     let moved = false;
     const move = (e) => {
       const now = point(e), dx = now.x - start.x, dy = now.y - start.y;
       moved = moved || Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) > 5;
-      if (moved) { st.pos[id] = [Math.round(from[0] + dx), Math.round(from[1] + dy)]; draw(); }
+      if (!moved) return;
+      list.forEach((id, i) => { st.pos[id] = [Math.round(from[i][0] + dx), Math.round(from[i][1] + dy)]; });
+      draw();
     };
     const end = () => {
       window.removeEventListener("pointermove", move);
@@ -287,6 +291,14 @@ function renderMap(data, site) {
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
   });
+
+  // a whole site: its switches and their end devices, also devices that are hidden just now
+  const siteMembers = (siteId) => {
+    const own = data.nodes.filter((n) => n.site_id === siteId).map((n) => n.id);
+    const theirs = data.devices.filter((d) => own.includes(d.switch)).map((d) => d.id);
+    for (const id of theirs) if (!st.pos[id] && (saved.positions || {})[id]) st.pos[id] = [...saved.positions[id]];
+    return [...own, ...theirs.filter((id) => st.pos[id])];
+  };
 
   function draw() {
     root.replaceChildren();
@@ -301,10 +313,11 @@ function renderMap(data, site) {
       frames.set(node.site_id, [Math.min(f[0], x), Math.min(f[1], y), Math.max(f[2], x), Math.max(f[3], y), f[4], f[5]]);
     }
     for (const [x1, y1, x2, y2, label, id] of frames.values()) {
-      svg("rect", { x: x1 - 115, y: y1 - 62, width: x2 - x1 + 230, height: y2 - y1 + 110, rx: 14, class: "frame" }, root);
+      const box = svg("rect", { x: x1 - 115, y: y1 - 62, width: x2 - x1 + 230, height: y2 - y1 + 110, rx: 14, class: "frame" }, root);
+      movable(box, () => siteMembers(id), null);
       const t = svg("text", { x: x1 - 100, y: y1 - 41, class: "frame-name" }, root);
       t.textContent = label;
-      t.addEventListener("click", () => { location.hash = `#/map/${encodeURIComponent(id)}`; });
+      movable(t, () => siteMembers(id), () => { location.hash = `#/map/${encodeURIComponent(id)}`; });
     }
     // links between switches; several between the same two are drawn side by side
     const count = new Map();
@@ -356,12 +369,13 @@ function renderMap(data, site) {
       const line = svg("line", { x1: sw[0], y1: sw[1], x2: x, y2: y, class: "stub" }, g);
       if (tint && on(d.vlans)) line.style.stroke = tint;
       svg("rect", { x: x - 54, y: y - 14, width: 108, height: 28, rx: 14 }, g);
+      const label = deviceName(d.name);
       const first = d.vlans[0];
       if (first) svg("circle", { cx: x - 40, cy: y, r: 5, fill: color(first) }, g);
-      svg("text", { x: x + 6, y: y + 4 }, g).textContent = d.name.length > 13 ? `${d.name.slice(0, 12)}…` : d.name;
-      g.addEventListener("pointerenter", () => show(d.name, `${nameOf(d.switch)} port ${d.port}`, d.address, vlanText(d.vlans)));
+      svg("text", { x: x + 6, y: y + 4 }, g).textContent = label.length > 13 ? `${label.slice(0, 12)}…` : label;
+      g.addEventListener("pointerenter", () => show(deviceName(d.name), `${nameOf(d.switch)} port ${d.port}`, d.address, vlanText(d.vlans)));
       g.addEventListener("pointerleave", hide);
-      movable(g, d.id, null);
+      movable(g, () => [d.id], null);
     }
     // switches on top
     for (const n of data.nodes) {
@@ -374,13 +388,13 @@ function renderMap(data, site) {
       svg("text", { x: x - MAP.w / 2 + 14, y: y + 17, class: "sub" }, g).textContent = n.model || n.host;
       g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, n.model || "no data yet", vlanText(n.vlans)));
       g.addEventListener("pointerleave", hide);
-      movable(g, n.id, () => { location.hash = `#/switch/${encodeURIComponent(n.id)}`; });
+      movable(g, () => [n.id], () => { location.hash = `#/switch/${encodeURIComponent(n.id)}`; });
     }
   }
 
   // pan with the background, zoom with the wheel or the buttons
   root.addEventListener("pointerdown", (ev) => {
-    if (ev.button) return;
+    if (ev.button > 1) return;
     ev.preventDefault();
     unpin();
     const scale = 1 / root.getScreenCTM().a, from = [...st.view];
@@ -440,6 +454,6 @@ function renderMap(data, site) {
       el("label", { class: "check" }, check, " End devices"), el("label", { class: "check" }, speedCheck, " Link speed"), el("span", { class: "spacer" }), msg,
       button("−", () => zoom(1.25)), button("+", () => zoom(0.8)), button("Fit", fit),
       me.admin ? button("Reset", reset) : null, me.admin ? button("Save view", save, true) : null),
-    el("p", { class: "muted" }, `${notes}${notes.endsWith(".") ? "" : "."} Drag switches to arrange, drag the background to move, scroll to zoom, click a switch to open it.`),
+    el("p", { class: "muted" }, `${notes}${notes.endsWith(".") ? "" : "."} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to open it.`),
     el("div", { class: "map-wrap" }, root, info));
 }

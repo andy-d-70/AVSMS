@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
-from . import neighbors
+from . import access, neighbors
 from .config import AppCfg
 
 log = logging.getLogger("switch_overview.topology")
@@ -122,20 +122,26 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
             raise HTTPException(403, "only administrators may save the map for everyone")
         return user
 
-    def scope(site: str) -> str:
-        if site and not cfg.site(site):
+    def scope(site: str, seen: AppCfg = cfg) -> str:
+        if site and not seen.site(site):
             raise HTTPException(404, "unknown site")
         return site
 
     @app.get("/api/topology")
-    async def topology(site: str = "", _user=Depends(require_user)):
-        scope(site)
+    async def topology(site: str = "", user=Depends(require_user)):
+        seen = access.view(cfg, user)
+        scope(site, seen)
         store = state["store"]
-        rows = await asyncio.to_thread(store.snapshots_all)
-        data = build(cfg, rows, site)
-        data["sites"] = [{"id": s.id, "name": s.name} for s in cfg.sites]
+        rows = access.rows_for(cfg, seen, await asyncio.to_thread(store.snapshots_all))
+        data = build(seen, rows, site)
+        data["sites"] = [{"id": s.id, "name": s.name} for s in seen.sites]
         data["vlan_colors"] = await vlan_colors()
-        data["layout"] = await asyncio.to_thread(store.layout_get, site)
+        layout = await asyncio.to_thread(store.layout_get, site)
+        if layout and seen is not cfg:      # positions of what is shown only; fit to it
+            shown = {n["id"] for n in data["nodes"]} | {d["id"] for d in data["devices"]}
+            layout = {**layout, "view": None,
+                      "positions": {k: v for k, v in layout["positions"].items() if k in shown}}
+        data["layout"] = layout
         return data
 
     @app.post("/api/layout", dependencies=[Depends(same_origin)])

@@ -15,13 +15,22 @@ from switch_overview.store import Store
 from switch_overview.web import create_app
 from switch_overview.worker import Worker
 
-from .test_web import PW, make_cfg
+from .test_web import PW, grant, make_cfg
 
 BASE = {"sites": [{"name": "A", "switches": [{"name": "one", "host": "192.0.2.1"},
                                              {"name": "two", "host": "192.0.2.2"}]}]}
 
 
 class ParseTest(unittest.TestCase):
+    def test_port_id(self):
+        mac = b"@????@"                       # made up; reads like text, but is a MAC
+        self.assertEqual(snmp.port_id(mac, 3), "40:3f:3f:3f:3f:40")
+        self.assertEqual(snmp.port_id(mac, None), "@????@")                  # without a subtype: text
+        self.assertEqual(snmp.port_id(bytes([1, 192, 0, 2, 7]), 4), "192.0.2.7")
+        for raw, subtype in ((b"0/12", 5), (b"eth0\x00", 7), (b"00:11:22:33:44:55", 3), (b"Gi1/0/1", None)):
+            self.assertEqual(snmp.port_id(raw, subtype), raw.rstrip(b"\x00").decode())
+        self.assertEqual((snmp.port_id(b"", 5), snmp.port_id(b"\x1b[31m", 7)), ("", "1b:5b:33:31:6d"))
+
     def test_man_addresses(self):
         table = {"0.5.1.1.4.192.0.2.7": 2, "0.6.1.2.16.1.2.3.4": 2, "0.7.1.1.4.999.0.0.1": 2, "x": 1}
         self.assertEqual(snmp.man_addresses(table), {5: "192.0.2.7"})
@@ -144,11 +153,13 @@ class SpeedTest(unittest.TestCase):
 
 
 class ApiTest(unittest.TestCase):
-    def start(self, editors=("alice",), users=("alice",), networks=("203.0.113.0/24",)):
+    def start(self, editors=("alice",), users=("alice",), networks=("203.0.113.0/24",), admin=False):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         cfg, _ = make_cfg(tmp.name)
         cfg.color_editors, cfg.discovery_users = editors, users
+        cfg.admins = ("alice",) if admin else ()
+        grant(cfg, "alice")                       # a viewer who may see the configured site
         cfg.discovery_networks = networks
         self.probes = []
 
@@ -229,7 +240,7 @@ class ApiTest(unittest.TestCase):
         return client.post(url).json()["address"]
 
     def test_add_and_remove(self):
-        client = self.start()
+        client = self.start(admin=True)
         self.login(client)
         host = self.discover(client)
         url = f"/api/discovered/{host}/add"
@@ -250,7 +261,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(client.get("/api/discovered").json()["entries"], [])
 
     def test_added_to_new_site_survives_restart(self):
-        client = self.start()
+        client = self.start(admin=True)
         self.login(client)
         host = self.discover(client)
         client.post(f"/api/discovered/{host}/add", json={"name": "N", "site": "new", "site_name": "Roof"})
@@ -261,7 +272,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(client.get("/api/switches/n").json()["site"]["name"], "Roof")
 
     def test_move_added_switch(self):
-        client = self.start()
+        client = self.start(admin=True)
         self.login(client)
         host = self.discover(client)
         url = f"/api/discovered/{host}/move"
@@ -296,8 +307,25 @@ class ApiTest(unittest.TestCase):
         self.assertEqual((entry["ptr"], entry["ptr_ok"]), ("found.example.net", False))
         self.assertEqual(listed(client), "found.example.net")
 
-    def test_rename_and_delete_site(self):
+    def test_remove_from_site_again(self):
         client = self.start()
+        self.login(client)
+        port = self.neighbor_port(client)
+        host = self.discover(client)
+        url = f"/api/discovered/{host}/unadd"
+        self.assertEqual(client.post(url).status_code, 422)                  # not added yet
+        client.post(f"/api/discovered/{host}/add", json={"name": "N", "site": "this"})
+        shown = lambda: next(p["lldp"] for p in client.get("/api/switches/sw-1").json()["data"]["ports"] if p["port"] == port)
+        self.assertEqual((shown()["switch_id"], shown()["added"]), ("n", {"host": host, "site": "Site A"}))
+        self.assertEqual(client.post(url, headers={"Origin": "https://evil.example"}).status_code, 403)
+        self.assertEqual(client.post(url).status_code, 200)
+        self.assertEqual((shown()["switch_id"], "added" in shown()), (None, False))
+        entry = client.get("/api/discovered").json()["entries"][0]
+        self.assertEqual((entry["host"], entry["added"]), (host, False))
+        self.assertEqual(client.get("/api/switches/n").status_code, 404)
+
+    def test_rename_and_delete_site(self):
+        client = self.start(admin=True)
         self.login(client)
         host = self.discover(client)
         client.post(f"/api/discovered/{host}/add", json={"name": "N", "site": "new", "site_name": "Roof"})

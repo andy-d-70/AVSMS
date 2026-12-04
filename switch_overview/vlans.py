@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Path
 
+from . import access
 from .config import AppCfg
 
 
@@ -86,19 +87,20 @@ def trace(cfg: AppCfg, rows: dict[str, dict[str, Any]], vid: int) -> dict[str, A
 
 
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vlan_colors, vlan_types) -> None:
-    async def answer(build, *args) -> dict[str, Any]:
-        rows = await asyncio.to_thread(state["store"].snapshots_all)
-        data = build(cfg, rows, *args)
+    async def answer(user: dict[str, Any], build, *args) -> dict[str, Any]:
+        seen = access.view(cfg, user)
+        rows = access.rows_for(cfg, seen, await asyncio.to_thread(state["store"].snapshots_all))
+        data = build(seen, rows, *args)
         data["vlan_colors"], data["vlan_types"] = await vlan_colors(), await vlan_types()
         return data
 
     @app.get("/api/vlans")
-    async def vlan_list(_user=Depends(require_user)):
-        return await answer(overview)
+    async def vlan_list(user=Depends(require_user)):
+        return await answer(user, overview)
 
     @app.get("/api/vlans/{vid}")
-    async def vlan_trace(vid: int = Path(ge=1, le=4094), _user=Depends(require_user)):
-        data = await answer(trace, vid)
+    async def vlan_trace(vid: int = Path(ge=1, le=4094), user=Depends(require_user)):
+        data = await answer(user, trace, vid)
         if not any(sw["state"] in ("ports", "defined") for s in data["sites"] for sw in s["switches"]):
             if not any(sw["state"] == "nodata" for s in data["sites"] for sw in s["switches"]):
                 raise HTTPException(404, f"VLAN {vid} is on no switch")

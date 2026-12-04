@@ -40,6 +40,8 @@ button { font:inherit; cursor:pointer; }
 .tile svg, .nopanel { width:100%; height:66px; display:block; margin-bottom:10px; }
 .nopanel { background:#24272d; color:#8b929c; border-radius:6px; text-align:center; line-height:66px; }
 .t1 { display:flex; align-items:center; gap:8px; font-weight:700; font-size:15px; }
+/* long names wrap to a second line; the full name is also shown on hover */
+.t1 .tname { min-width:0; overflow:hidden; overflow-wrap:anywhere; line-height:1.3; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
 .t2, .t3 { display:flex; justify-content:space-between; gap:10px; color:var(--muted); font-size:12px; margin-top:4px; }
 .t2 .ip { font-family:"DejaVu Sans Mono", monospace; }
 .offline .t3 { color:var(--bad); }
@@ -155,8 +157,8 @@ a.btn { text-decoration:none; display:inline-block; }
 .check { font-size:13px; white-space:nowrap; }
 .map-wrap { position:relative; border-radius:10px; overflow:hidden; background:radial-gradient(circle at 50% 0, #1d2740, #0d1220 75%); }
 svg.map { display:block; width:100%; height:calc(100vh - 210px); min-height:420px; cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; }
-.map .frame { fill:rgba(255,255,255,.025); stroke:rgba(255,255,255,.13); stroke-dasharray:6 5; }
-.map .frame-name { fill:#9aa6bf; font-size:15px; font-weight:700; cursor:pointer; }
+.map .frame { fill:rgba(255,255,255,.025); stroke:rgba(255,255,255,.13); stroke-dasharray:6 5; cursor:move; }
+.map .frame-name { fill:#9aa6bf; font-size:15px; font-weight:700; cursor:move; }
 .map .wire { stroke:#6f7f9f; stroke-linecap:round; }
 .map .flow { stroke-dasharray:14 8; animation:flow 1.2s linear infinite; }
 @keyframes flow { to { stroke-dashoffset:-22; } }
@@ -238,4 +240,17 @@ svg.map { display:block; width:100%; height:calc(100vh - 210px); min-height:420p
 .bulk-bar[hidden] { display:none; }
 th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; text-transform:inherit; letter-spacing:inherit; cursor:pointer; }
 .brand { user-select:none; -webkit-user-select:none; }
-.brand .version { font-size:11px; font-weight:400; color:#9aa4b8; margin-left:8px; }
+.card.not-here { background:#e4e6eb; color:#7b8190; box-shadow:none; }
+.card.not-here .card-head { border-bottom:0; }
+.card.not-here h2, .card.not-here .trace-note { color:#7b8190; }
+.topbar .version { margin-left:-12px; border:0; background:none; padding:2px 0; font:inherit; font-size:11px; color:#9aa4b8; cursor:pointer; }
+.topbar .version:not(:disabled):hover { text-decoration:underline; }
+.topbar .version:disabled { cursor:default; }
+.update { margin-left:-12px; font-size:12px; color:#c9d1e0; }
+.update a { color:#ffd166; font-weight:700; }
+.update:empty { display:none; }
+.dialog fieldset { border:1px solid var(--line); border-radius:6px; margin:0 0 12px; padding:4px 10px; }
+.dialog fieldset[hidden] { display:none; }
+.dialog legend { font-size:13px; color:var(--muted); }
+.dialog fieldset .pick-list { max-height:200px; }
+.detail .actions .btn.act { margin-top:8px; }

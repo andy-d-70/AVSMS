@@ -52,7 +52,9 @@ web:
 
 # Login is always required. Local users and/or LDAP / Active Directory.
 auth:
-  session_hours: 12
+  session_hours: 12                 # a login never lasts longer than this
+  idle_minutes: 30                  # logout after this long without activity; 0 = never
+  # idle_exempt: [display]          # users who stay logged in, e.g. a wall display
   # Local users, bcrypt only. Create with:
   #   htpasswd -B -C 12 /etc/switch-overview/htpasswd USER   (apache2-utils; -C 12 = cost)
   #   python -m switch_overview passwd USER
@@ -75,7 +77,7 @@ auth:
 
 # Administrators (web user names): manage users, arrange sites and switches, and do
 # everything below. install.sh asks for the first one. More users and roles are then
-# managed in the web UI (Users).
+# managed in the web UI (Users), including which sites a viewer may see.
 # admins: [admin]
 
 # Web users who may import VLAN colours from a switch config export (web UI,
@@ -83,7 +85,8 @@ auth:
 # color_editors: [admin]
 
 # "Discover this neighbour" on a switch port: asks the LLDP neighbour for its name
-# and model. Listed users can then add it to a site in the web UI. This SENDS the SNMP community / v3 credentials of the switch that saw
+# and model. Listed users can then add it to a site in the web UI (users who are not
+# admins: only to the sites selected for them). This SENDS the SNMP community / v3 credentials of the switch that saw
 # it to the address the neighbour reports. Off unless both lines are set.
 # discovery:
 #   users: [admin]

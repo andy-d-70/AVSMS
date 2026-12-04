@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from ldap3 import MOCK_SYNC, Connection, Server
 
 from switch_overview import auth, config, demo
+from switch_overview.store import Store
 from switch_overview.web import create_app
 
 PW = "correct-horse-battery"
@@ -27,6 +28,13 @@ def make_cfg(tmp, **auth_extra):
     }), htp
 
 
+def grant(cfg, username, sites=("site-a",), source="htpasswd"):
+    """Selects the sites a viewer may see."""
+    store = Store(cfg.database)
+    store.sites_set(source, username, list(sites))
+    store.close()
+
+
 class WebTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -34,6 +42,7 @@ class WebTest(unittest.TestCase):
         self.app = create_app(self.cfg, poll_fn=demo.poll_switch)
         self.client = TestClient(self.app, base_url="http://testserver", client=("192.0.2.50", 50000))
         self.client.__enter__()
+        grant(self.cfg, "alice")
 
     def tearDown(self):
         self.client.__exit__(None, None, None)
@@ -47,6 +56,33 @@ class WebTest(unittest.TestCase):
             self.assertEqual(self.client.get(path).status_code, 401, path)
         # the UI shell itself is public (contains no data)
         self.assertEqual(self.client.get("/").status_code, 200)
+
+    def test_idle_logout(self):
+        self.login()
+        import sqlite3
+        age = lambda seconds: (db := sqlite3.connect(self.cfg.database), db.execute(
+            "UPDATE sessions SET last_seen = last_seen - ?", (seconds,)), db.commit(), db.close())
+        seen = lambda: sqlite3.connect(self.cfg.database).execute("SELECT last_seen FROM sessions").fetchone()[0]
+        self.assertEqual(self.client.get("/api/me").json()["idle_minutes"], 30)
+        age(20 * 60)
+        before = seen()
+        self.assertEqual(self.client.get("/api/session").status_code, 200)      # looking ...
+        self.assertEqual(seen(), before)                                        # ... is no activity
+        self.assertEqual(self.client.post("/api/session", headers={"Origin": "https://evil.example"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/session").status_code, 200)
+        self.assertGreater(seen(), before + 1000)
+        age(31 * 60)
+        for path in ("/api/session", "/api/me"):
+            self.assertEqual(self.client.get(path).status_code, 401, path)
+
+    def test_idle_exempt_and_config(self):
+        cfg = auth.parse({"htpasswd": "/x", "idle_exempt": ["display"], "idle_minutes": 5})
+        limit = lambda c, name: auth.Authenticator(c, None).idle_limit({"source": "htpasswd", "username": name})
+        self.assertEqual((limit(cfg, "display"), limit(cfg, "Display"), limit(cfg, "bob")), (0, 300, 300))
+        self.assertEqual(limit(auth.parse({"htpasswd": "/x", "idle_minutes": 0}), "bob"), 0)
+        for bad in ({"idle_minutes": -1}, {"idle_minutes": 5000}, {"idle_exempt": "display"}):
+            with self.assertRaises(config.ConfigError):
+                auth.parse({"htpasswd": "/x", **bad})
 
     def test_login_flow_and_data(self):
         self.assertEqual(self.login(pw="wrong").status_code, 401)

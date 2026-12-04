@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS vlan_colors (
     color      TEXT NOT NULL,       -- #rrggbb
     type       TEXT NOT NULL DEFAULT ''  -- profile type from the switch export, e.g. "Audio Dante"
 );
+CREATE TABLE IF NOT EXISTS user_sites (
+    source   TEXT NOT NULL,
+    username TEXT NOT NULL,
+    site     TEXT NOT NULL,         -- a site this user (not an admin) may see
+    PRIMARY KEY (source, username, site)
+);
 CREATE TABLE IF NOT EXISTS site_names (
     id   TEXT PRIMARY KEY,          -- a config.yaml site renamed in the web UI
     name TEXT NOT NULL
@@ -68,7 +74,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     username   TEXT NOT NULL,
     source     TEXT NOT NULL,       -- htpasswd | ldap
     created    REAL NOT NULL,
-    expires    REAL NOT NULL
+    expires    REAL NOT NULL,
+    last_seen  REAL NOT NULL DEFAULT 0     -- last activity, for the idle logout
 );
 """
 
@@ -104,6 +111,9 @@ class Store:
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(switch_state)")}
             if "summary" not in cols:  # upgrade from first schema
                 self._db.execute("ALTER TABLE switch_state ADD COLUMN summary TEXT")
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(sessions)")}
+            if "last_seen" not in cols:         # older sessions count as idle: log in again
+                self._db.execute("ALTER TABLE sessions ADD COLUMN last_seen REAL NOT NULL DEFAULT 0")
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(vlan_colors)")}
             if "type" not in cols:
                 self._db.execute("ALTER TABLE vlan_colors ADD COLUMN type TEXT NOT NULL DEFAULT ''")
@@ -241,6 +251,13 @@ class Store:
             if switch_id:
                 self._db.execute("DELETE FROM switch_state WHERE switch_id = ?", (switch_id,))
 
+    def discovered_unplace(self, host: str, switch_id: str) -> None:
+        """Undo "add to site": the entry stays in the list, its port data is dropped."""
+        with self._lock:
+            self._db.execute("UPDATE discovered SET switch_id=NULL, switch_name=NULL, site_id=NULL, "
+                             "site_name=NULL WHERE host=?", (host,))
+            self._db.execute("DELETE FROM switch_state WHERE switch_id=?", (switch_id,))
+
     # --- sites -----------------------------------------------------------------
     def site_names(self) -> dict[str, str]:
         with self._lock:
@@ -261,6 +278,7 @@ class Store:
                              "site_name=NULL WHERE site_id=?", (site_id,))
             self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.execute("DELETE FROM layouts WHERE site=?", (site_id,))
+            self._db.execute("DELETE FROM user_sites WHERE site=?", (site_id,))
             self._db.execute("COMMIT")
 
     # --- users and roles --------------------------------------------------------
@@ -287,6 +305,32 @@ class Store:
     def user_delete(self, source: str, username: str) -> None:
         with self._lock:
             self._db.execute("DELETE FROM users WHERE source=? AND username=?", (source, username))
+            self._db.execute("DELETE FROM user_sites WHERE source=? AND username=?", (source, username))
+
+    def sites_of(self, source: str, username: str) -> set[str]:
+        with self._lock:
+            return {r[0] for r in self._db.execute(
+                "SELECT site FROM user_sites WHERE source=? AND username=?", (source, username))}
+
+    def sites_all_users(self) -> dict[tuple[str, str], list[str]]:
+        found: dict[tuple[str, str], list[str]] = {}
+        with self._lock:
+            for source, username, site in self._db.execute("SELECT source, username, site FROM user_sites"):
+                found.setdefault((source, username), []).append(site)
+        return found
+
+    def sites_set(self, source: str, username: str, sites: list[str]) -> None:
+        with self._lock:
+            self._db.execute("BEGIN")
+            self._db.execute("DELETE FROM user_sites WHERE source=? AND username=?", (source, username))
+            self._db.executemany("INSERT OR IGNORE INTO user_sites VALUES (?, ?, ?)",
+                                 [(source, username, s) for s in sites])
+            self._db.execute("COMMIT")
+
+    def site_forget_grants(self, site_id: str) -> None:
+        """A site id that is gone, or used anew, must not carry old permissions."""
+        with self._lock:
+            self._db.execute("DELETE FROM user_sites WHERE site=?", (site_id,))
 
     # --- order of sites and switches --------------------------------------------
     def order_get(self) -> dict[tuple[str, str], int]:
@@ -325,15 +369,20 @@ class Store:
                        now: float, expires: float) -> None:
         with self._lock:
             self._db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
-            self._db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?, ?)",
-                             (token_hash, username, source, now, expires))
+            self._db.execute("INSERT INTO sessions (token_hash, username, source, created, expires, "
+                             "last_seen) VALUES (?, ?, ?, ?, ?, ?)",
+                             (token_hash, username, source, now, expires, now))
 
     def session_get(self, token_hash: str, now: float) -> dict[str, Any] | None:
         with self._lock:
             row = self._db.execute(
-                "SELECT username, source, expires FROM sessions "
+                "SELECT username, source, expires, last_seen FROM sessions "
                 "WHERE token_hash = ? AND expires > ?", (token_hash, now)).fetchone()
-        return {"username": row[0], "source": row[1], "expires": row[2]} if row else None
+        return {"username": row[0], "source": row[1], "expires": row[2], "last_seen": row[3]} if row else None
+
+    def session_touch(self, token_hash: str, now: float) -> None:
+        with self._lock:
+            self._db.execute("UPDATE sessions SET last_seen=? WHERE token_hash=?", (now, token_hash))
 
     def session_delete_user(self, source: str, username: str, keep: str = "") -> None:
         """Ends the sessions of one user, optionally except one (token hash)."""

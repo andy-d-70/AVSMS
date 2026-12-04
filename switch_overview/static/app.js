@@ -33,9 +33,39 @@ async function api(path, opts = {}) {
   return r.json();
 }
 
+// Logout without activity. The server decides; this page reports real activity and
+// looks every few seconds whether it is still logged in, so nothing stays on screen.
+let idleTimer = 0, idleEvery = 0, idleSent = 0;
+function watchIdle(minutes) {
+  clearInterval(idleTimer);
+  idleEvery = minutes ? Math.min(30, minutes * 15) * 1000 : 0;
+  if (idleEvery) idleTimer = setInterval(stillLoggedIn, idleEvery);
+}
+async function stillLoggedIn() {
+  if (!idleEvery) return;
+  const minutes = me.idle_minutes;
+  try { await api("/api/session"); }
+  catch (e) {
+    if (e instanceof LoginRequired) $("#login-error").textContent = `Logged out after ${minutes} minutes without activity.`;
+  }
+}
+function activity() {
+  if (!idleEvery || Date.now() - idleSent < idleEvery) return;
+  idleSent = Date.now();
+  api("/api/session", { method: "POST" }).catch(() => {});
+}
+for (const kind of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) {
+  document.addEventListener(kind, activity, { passive: true, capture: true });
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) stillLoggedIn(); });
+
 function showLogin() {
+  watchIdle(0);
   navigation++;                       // drop answers that are still on their way
   viewed = newView(null);
+  findItems = []; findLoaded = 0; wantPort = null; discFilter = ""; discChosen.clear(); vlanSites.clear();
+  openSites.clear(); sitesInitialised = false; filterText = "";
+  $("#find").value = ""; $("#find-results").replaceChildren(); $("#pick-list").replaceChildren();
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
   for (const m of document.querySelectorAll(".menu:popover-open")) m.hidePopover();
   $("#app").hidden = true;
@@ -176,7 +206,7 @@ function tile(sw) {
     : sw.last_ok ? `updated ${age(sw.last_ok)}` : "no data yet";
   return el("a", { class: sw.error ? "tile offline" : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
     picture,
-    el("div", { class: "t1" }, dot(state(sw)), sw.name),
+    el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname" }, sw.name)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
     el("div", { class: "t3" }, el("span", {}, note),
       el("span", {}, sum.ports_total ? `${sum.ports_up}/${sum.ports_total} up` : "")));
@@ -282,17 +312,35 @@ function renderSites(data, discovered = []) {
     el("span", { class: "muted" }, `${data.sites.length} sites · ${all.length} switches · ${all.filter((s) => s.error).length} unreachable`),
     search, me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => openManual(data.sites) }, "Add switch") : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
-    me.can_edit_colors ? el("button", { class: "btn light", type: "button", onclick: openImport }, "Import VLAN colours") : null), list, discoveredCard(discovered, data.sites) || "");
+    me.can_edit_colors ? el("button", { class: "btn light", type: "button", onclick: openImport }, "Import VLAN colours") : null),
+    !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", list, discoveredCard(discovered, data.sites) || "");
 }
 
 // --- LLDP neighbours ------------------------------------------------------------
 const switchLink = (id, label) => el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(id)}` }, label);
 
 // buttons for one discovered entry (port details and list on the sites page)
+// undo "add to site" for a wrong device
+async function removeFromSite(host, site) {
+  if (!window.confirm(`Remove this switch from ${site}? It stays in the list of discovered switches.`)) return;
+  try { await api(`/api/discovered/${encodeURIComponent(host)}/unadd`, { method: "POST" }); await render(); }
+  catch (err) { window.alert(err.message); }
+}
+const removeButton = (host, site) => el("button", { class: "btn act", type: "button", onclick: () => removeFromSite(host, site) }, `Remove from ${site}`);
+
+// discovery results shown on a switch page must follow adding and removing
+async function refreshFound() {
+  const results = [...viewed.found.values(), ...(viewed.bulk ? viewed.bulk.results : [])].filter((r) => r.ok);
+  if (!results.length || !me.can_discover) return;
+  const found = await api("/api/discovered").catch(() => null);
+  if (!found) return;
+  for (const r of results) r.entry = found.entries.find((e) => e.host === r.entry.host) || r.entry;
+}
+
 function entryActions(e) {
-  if (e.switch_id) return [switchLink(e.switch_id, "Open this switch →")];
+  if (e.switch_id) return [switchLink(e.switch_id, "Open this switch →"), e.added ? removeButton(e.host, e.site.name) : null];
   return [e.this_site ? el("button", { class: "btn act", type: "button", onclick: () => openAdd(e, "this") }, `Add to ${e.this_site.name}`) : null,
-    el("button", { class: "btn act", type: "button", onclick: () => openAdd(e, "new") }, "Add to new site")];
+    me.admin ? el("button", { class: "btn act", type: "button", onclick: () => openAdd(e, "new") }, "Add to new site") : null];
 }
 
 function discoveryResult(r) {
@@ -320,7 +368,8 @@ function openAdd(entry, where, site = null, sites = []) {
   $("#add-what").textContent = [entry.model || "unknown model", entry.host, entry.ptr].filter(Boolean).join(" · ");
   $("#add-dns").textContent = dnsText(entry);
   $("#add-name").value = defaultName(entry);
-  $("#add-choice").replaceChildren(...sites.map((s) => el("option", { value: s.id }, s.name)), el("option", { value: "" }, "New site …"));
+  $("#add-choice").replaceChildren(...sites.map((s) => el("option", { value: s.id }, s.name)),
+    ...(me.admin ? [el("option", { value: "" }, "New site …")] : []));
   $("#add-choice-row").hidden = where !== "choose";
   $("#add-site").value = "";
   siteFields();
@@ -400,13 +449,14 @@ function entryMenu(e, sites) {
   if (e.switch_id) {
     menu.append(item("Open this switch", () => { location.hash = `#/switch/${encodeURIComponent(e.switch_id)}`; }), el("hr"));
     if (e.added) {
-      menu.append(el("h4", {}, "Move to site"), ...sites.filter((s) => s.id !== e.site.id).map((s) => item(s.name, () => moveTo(e, s))),
-        item("New site …", () => openAdd(e, "move")), el("hr"));
+      menu.append(item(`Remove from ${e.site.name}`, () => removeFromSite(e.host, e.site.name)), el("hr"),
+        el("h4", {}, "Move to site"), ...sites.filter((s) => s.id !== e.site.id).map((s) => item(s.name, () => moveTo(e, s))),
+        ...(me.admin ? [item("New site …", () => openAdd(e, "move"))] : []), el("hr"));
     } else menu.append(el("p", {}, `In ${e.site.name}, set in config.yaml: move it there.`));
   } else if (!e.added) {
     menu.append(el("h4", {}, "Add to site"), ...sites.map((s) =>
       item(e.this_site && e.this_site.id === s.id ? `${s.name} (seen here)` : s.name, () => openAdd(e, "existing", s))),
-      item("New site …", () => openAdd(e, "new")), el("hr"));
+      ...(me.admin ? [item("New site …", () => openAdd(e, "new"))] : []), el("hr"));
   }
   menu.append(item("Look up DNS again", () => lookUp(e).then(render, (err) => window.alert(err.message))));
   if (e.added || !e.switch_id) menu.append(item("Remove", () => forgetEntry(e)));
@@ -553,7 +603,7 @@ function bulkMenu(entries, sites) {
     forChosen(list, (e) => api(`/api/discovered/${encodeURIComponent(e.host)}`, { method: "DELETE" }));
   };
   menu.append(el("h4", {}, "Add or move to site"), ...sites.map((s) => item(s.name, () => into(s))),
-    item("New site …", intoNew), el("hr"), item("Look up DNS again", () => forChosen(entries(), lookUp)), item("Remove", remove));
+    ...(me.admin ? [item("New site …", intoNew)] : []), el("hr"), item("Look up DNS again", () => forChosen(entries(), lookUp)), item("Remove", remove));
   return burger(menu, "the selected switches");
 }
 
@@ -618,7 +668,10 @@ function discoveredCard(entries, sites) {
 function neighborActions(sw, port, found) {
   const n = port.lldp;
   if (!n) return null;
-  if (n.switch_id) return el("div", { class: "actions" }, switchLink(n.switch_id, "Open this switch →"));
+  if (n.switch_id) {
+    return el("div", { class: "actions" }, switchLink(n.switch_id, "Open this switch →"),
+      n.added && me.can_discover ? el("div", {}, removeButton(n.added.host, n.added.site)) : null);
+  }
   if (!me.can_discover) return el("div", { class: "actions faint" }, "Discovery is not enabled for you (config.yaml: discovery).");
   const out = el("div", {}, found.has(port.port) ? discoveryResult(found.get(port.port)) : null);
   const button = el("button", { class: "btn", type: "button", onclick: async () => {
@@ -691,7 +744,6 @@ function speed(p) {
   if (p.oper !== "up") return p.oper;
   return !p.speed ? "up" : p.speed >= 1000 ? `${p.speed / 1000}G` : `${p.speed}M`;
 }
-const neighbor = (p) => (p.lldp ? p.lldp.sys_name || p.lldp.port_id || "" : "");
 
 function sidebar(data, activeId) {
   return el("aside", { class: "sidebar" }, el("h3", {}, "Sites"), ...data.sites.flatMap((site) => [
@@ -726,11 +778,11 @@ function renderSwitch(sites, sw) {
     if (click) viewed.pinned = n;
     front.select(n);
     rows.forEach((tr, port) => tr.classList.toggle("selected", port === n));
-    const line = (k, v) => el("div", { class: "row" }, el("span", {}, k), el("span", {}, v || "–"));
+    const line = (k, v, hover) => el("div", { class: "row", title: hover || "" }, el("span", {}, k), el("span", {}, v || "–"));
     detail.replaceChildren(el("h4", {}, `Port ${p.port}`),
-      el("div", { class: "nbr" }, line("Neighbor", neighbor(p)),
+      el("div", { class: "nbr" }, line("Neighbor", neighbor(p), neighborRaw(p)),
         line("Neighbor address", p.lldp ? p.lldp.address : ""),
-        line("Neighbor port", p.lldp ? p.lldp.port_desc || p.lldp.port_id || "" : "")),
+        line("Neighbor port", neighborPort(p), neighborRaw(p))),
       line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : ""}`),
       line("Description", p.alias),
       line("PoE", p.poe), line("ifName", p.name), vlanList(p), neighborActions(sw, p, found) || "");
@@ -802,7 +854,7 @@ function renderSwitch(sites, sw) {
         p.tagged.length > VLANS_SHOWN ? el("span", { class: "chip rest", title: "Click the row: all VLANs are listed in the port details" },
           `+${p.tagged.length - VLANS_SHOWN}`) : null),
       el("td", { class: p.poe === "delivering" ? "poe" : "muted" }, p.poe === "delivering" ? "on" : p.poe === "fault" ? "fault" : ""),
-      el("td", {}, p.lldp && p.lldp.switch_id ? switchLink(p.lldp.switch_id, neighbor(p) || "known switch") : neighbor(p)));
+      el("td", { title: neighborRaw(p) }, p.lldp && p.lldp.switch_id ? switchLink(p.lldp.switch_id, neighbor(p) || "known switch") : neighbor(p)));
     rows.set(p.port, tr);
     return tr;
   };
@@ -894,9 +946,14 @@ const SOURCE = { local: "created here", htpasswd: "server file (htpasswd)", ldap
 let userTask = null;
 
 // mode: add | edit | delete | mine
-function openUser(mode, user = null, ldap = false) {
+function openUser(mode, user = null, ldap = false, sites = []) {
   userTask = { mode, user };
   $("#user form").reset();
+  $("#user-sites").replaceChildren(...sites.map((s) => {
+    const check = el("input", { type: "checkbox", value: s.id });
+    check.checked = !!user && user.sites.includes(s.id);
+    return el("label", { class: "pick-row" }, check, el("span", {}, s.name));
+  }));
   $("#user-title").textContent = mode === "add" ? "Add user" : mode === "mine" ? "Change my password"
     : mode === "delete" ? `Delete ${user.username}` : `Edit ${user.username}`;
   const local = mode === "add" || mode === "mine" || (user && user.source === "local");
@@ -912,7 +969,12 @@ function openUser(mode, user = null, ldap = false) {
   userFields();
   $("#user").showModal();
 }
+function siteChoice() {          // only viewers are limited to sites
+  $("#user-sites-row").hidden = userTask.mode === "delete" || userTask.mode === "mine" || $("#user-role").value !== "viewer";
+}
+$("#user-role").addEventListener("change", siteChoice);
 function userFields() {
+  siteChoice();
   const ldapUser = userTask.mode === "add" && $("#user-type").value === "ldap";
   if (userTask.mode === "add") $("#user-pass-rows").hidden = ldapUser;
   $("#user-name").required = userTask.mode === "add";
@@ -925,9 +987,10 @@ $("#user form").addEventListener("submit", async (ev) => {
   const password = $("#user-pass-rows").hidden ? "" : $("#user-pass").value;
   if (password !== ($("#user-pass-rows").hidden ? "" : $("#user-pass2").value)) { $("#user-msg").textContent = "The two new passwords differ."; return; }
   const own = $("#user-own").value, role = $("#user-role").value;
+  const sites = [...document.querySelectorAll("#user-sites input:checked")].map((i) => i.value);
   const path = user ? `/api/users/${user.source}/${encodeURIComponent(user.username)}` : "/api/users";
-  const [url, body] = mode === "add" ? [path, { username: $("#user-name").value.trim(), source: $("#user-type").value, role, password, own_password: own }]
-    : mode === "edit" ? [path, { role, password, own_password: own }]
+  const [url, body] = mode === "add" ? [path, { username: $("#user-name").value.trim(), source: $("#user-type").value, role, password, sites, own_password: own }]
+    : mode === "edit" ? [path, { role, password, sites: role === "viewer" ? sites : null, own_password: own }]
       : mode === "delete" ? [`${path}/delete`, { own_password: own }]
         : ["/api/me/password", { password, own_password: own }];
   try {
@@ -939,18 +1002,23 @@ $("#user-cancel").addEventListener("click", () => $("#user").close());
 $("#my-password").addEventListener("click", () => openUser("mine"));
 
 function renderUsers(data) {
+  const may = (u) => {
+    if (u.role === "admin" || u.from_config) return "all";
+    const names = data.sites.filter((s) => u.sites.includes(s.id)).map((s) => s.name);
+    return names.join(", ") || "none ⚠";
+  };
   const row = (u) => el("tr", {}, el("td", { class: "num" }, u.username, u.me ? " (you)" : ""), el("td", {}, SOURCE[u.source]),
-    el("td", {}, u.from_config ? "admin (config.yaml)" : u.role),
+    el("td", {}, u.from_config ? "admin (config.yaml)" : u.role), el("td", {}, may(u)),
     el("td", { class: "choices" },
-      u.me || (u.from_config && u.source !== "local") ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("edit", u) }, "Edit"),
+      u.me || (u.from_config && u.source !== "local") ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("edit", u, false, data.sites) }, "Edit"),
       u.me || u.source === "htpasswd" ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("delete", u) }, "Delete")));
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Users"),
     el("a", { class: "nlink", href: "#/" }, "← Sites"), el("span", { class: "spacer" }),
-    el("button", { class: "btn primary", type: "button", onclick: () => openUser("add", null, data.ldap) }, "Add user")),
+    el("button", { class: "btn primary", type: "button", onclick: () => openUser("add", null, data.ldap, data.sites) }, "Add user")),
     el("div", { class: "card discovered" }, el("table", { class: "ports" },
-      el("thead", {}, el("tr", {}, ...["User", "Type", "Role", ""].map((t) => el("th", {}, t)))),
+      el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
-    el("p", { class: "muted" }, "Admins can change everything shown here; viewers can look. Users from the server file are added and removed on the server. Directory users can log in without an entry here, as viewers."));
+    el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory users can log in without an entry here, as viewers who see no site until you add them."));
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -963,7 +1031,10 @@ async function render() {
   try {
     me = await api("/api/me");
     if (nav !== navigation) return;
-    document.title = me.title; $("#title").textContent = me.title; $("#version").textContent = me.version; $("#who").textContent = me.user;
+    watchIdle(me.idle_minutes);
+    document.title = me.title; $("#title").textContent = me.title; const version = $("#version");
+    version.textContent = me.version; version.disabled = !me.admin;
+    version.title = me.admin ? "Check for updates (asks github.com)" : ""; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
     $("#sites").hidden = !!match; $("#switch").hidden = !match;
     $("#users-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password;
@@ -996,6 +1067,8 @@ async function render() {
       if (nav !== navigation) return;
       $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSites(sites, discovered); return;
     }
+    await refreshFound();
+    if (nav !== navigation) return;
     renderSwitch(sites, second);
     if (second.refreshing) follow(nav, match[1], sites, second.last_poll);
   } catch (e) {
@@ -1032,6 +1105,19 @@ $("#logout").addEventListener("click", async () => {
   showLogin();
 });
 $("#refresh").addEventListener("click", render);
+// only on this click does the server ask GitHub
+$("#version").addEventListener("click", async () => {
+  const out = $("#update");
+  out.textContent = "checking …";
+  try {
+    const r = await api("/api/update-check", { method: "POST" });
+    if (r.newer && r.url.startsWith("https://github.com/")) {
+      out.replaceChildren(el("a", { href: r.url, target: "_blank", rel: "noopener noreferrer",
+        title: "To update, on the server: sudo git -C /opt/switch-overview pull && sudo /opt/switch-overview/install.sh" },
+        `${r.latest} is available ↗`));
+    } else out.textContent = r.latest ? "up to date" : "no release found";
+  } catch (e) { out.textContent = e.message; }
+});
 $(".brand").addEventListener("dblclick", () => {     // back to the default view: all sites folded
   openSites.clear(); sitesInitialised = true; filterText = ""; discFilter = ""; discChosen.clear(); arranging = false;
   if (location.hash === "#/" || !location.hash) render(); else location.hash = "#/";

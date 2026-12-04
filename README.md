@@ -3,26 +3,28 @@
 Read-only web overview of NETGEAR AV line switches (M4250, M4350):
 which port is patched to which VLAN (untagged and tagged), grouped into sites.
 
-- Configuration in one YAML text file; in the UI admins manage users, arrange sites by
-  drag and drop and import VLAN colours
+- Basic configuration in one YAML text file; in the UI admins manage users and sites,
+  arrange them by drag and drop and import VLAN colours
 - Optional LLDP neighbour discovery on request; found switches, or ones entered by IP or
   host name, can be added to a site in the UI (restricted to listed users and networks)
 - SNMP v2c or v3 (per switch, with or without auth/encryption), read-only, standard MIBs only
 - Data stored in SQLite, polled every 15 minutes and refreshed when a switch is opened
 - No Docker, never runs as root
-
+- Update check on click only (asks GitHub for the release list)
 - HTTPS via reverse proxy or built in (self-signed or own certificate)
 - Topology map from LLDP, per site or all switches, with VLAN highlighting
 - VLAN list and tracer: which sites, switches and ports a VLAN is on
 - Find a device by name, IP address or port description as you type
 - Login required (htpasswd or UI-managed users with bcrypt, optional LDAP / Active
-  Directory), roles admin and viewer
+  Directory), roles admin and viewer; viewers see only the sites selected for them
 
-> **Status: BETA 0.1.** Port, VLAN and neighbor data was checked on one NETGEAR
-> M4250-10G2XF-PoE+ with SNMP v2c on Debian 13. Not yet verified: other models including
-> M4350, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad.
+> **Status: BETA 0.1.1.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> port, VLAN and neighbor data, SNMP v2c, server on Debian 13) and an M4350. Not yet
+> verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad.
 
 ## Screenshots (design mockups)
+
+Early design drafts: the running UI has more pages and controls.
 
 The UI is laid out for screens of 1920 px and wider. Mockups with sample data:
 
@@ -72,7 +74,8 @@ A login is always required. Users come from
 - and/or LDAP / Active Directory (LDAPS or StartTLS only), either with a service
   account (search + bind) or direct bind, optionally limited to one group.
 
-Sessions are stored server-side (only a hash of the token). After 5 failed logins
+Sessions are stored server-side (only a hash of the token) and end after 30 minutes without
+activity (`auth.idle_minutes`), at the latest after `auth.session_hours`. After 5 failed logins
 per client IP or username, logins are blocked for 5 minutes.
 
 ## HTTPS
@@ -97,7 +100,7 @@ communities.
 | Ports | `ifName`, `ifAlias`, `ifType`, `ifAdminStatus`, `ifOperStatus`, `ifHighSpeed` |
 | VLANs | `dot1qPvid`, `dot1qVlanStaticName`, `dot1qVlanCurrentEgressPorts`, `dot1qVlanCurrentUntaggedPorts` (static tables as fallback), `dot1dBasePortIfIndex` |
 | PoE | `pethPsePortDetectionStatus` |
-| Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemManAddrTable` |
+| Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemManAddrTable` |
 
 ## Tests
 

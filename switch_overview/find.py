@@ -10,6 +10,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
+from . import access
 from .config import AppCfg
 
 
@@ -35,6 +36,7 @@ def index(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
 
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user) -> None:
     @app.get("/api/devices")
-    async def devices(_user=Depends(require_user)):
-        rows = await asyncio.to_thread(state["store"].snapshots_all)
-        return {"items": index(cfg, rows)}
+    async def devices(user=Depends(require_user)):
+        seen = access.view(cfg, user)
+        rows = access.rows_for(cfg, seen, await asyncio.to_thread(state["store"].snapshots_all))
+        return {"items": index(seen, rows)}

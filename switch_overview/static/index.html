@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Switch Overview</title>
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/names.js" defer></script>
 <script src="/static/map.js" defer></script>
 <script src="/static/vlans.js" defer></script>
 <script src="/static/app.js" defer></script>
@@ -13,7 +14,8 @@
 <body>
 <div id="app" hidden>
   <header class="topbar">
-    <a class="brand" href="#/"><span class="logo"></span><span id="title">Switch Overview</span><small id="version" class="version"></small></a>
+    <a class="brand" href="#/"><span class="logo"></span><span id="title">Switch Overview</span></a>
+    <button id="version" class="version" type="button"></button><span id="update" class="update" role="status"></span>
     <nav id="crumb" class="crumb"></nav>
     <span class="spacer"></span>
     <span id="fresh" class="fresh"></span>
@@ -111,7 +113,8 @@
     <h2 id="user-title">User</h2>
     <label id="user-name-row">User name <input id="user-name" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label id="user-type-row">Type <select id="user-type"><option value="local">Password stored here</option><option value="ldap">Directory (LDAP) user: role only</option></select></label>
-    <label id="user-role-row">Role <select id="user-role"><option value="viewer">viewer: look only</option><option value="admin">admin: everything</option></select></label>
+    <label id="user-role-row">Role <select id="user-role"><option value="viewer">viewer: look only, at selected sites</option><option value="admin">admin: everything</option></select></label>
+    <fieldset id="user-sites-row"><legend>May see these sites</legend><div id="user-sites" class="pick-list"></div></fieldset>
     <div id="user-pass-rows">
       <label><span id="user-pass-label">New password</span> <input id="user-pass" type="password" maxlength="72" autocomplete="new-password"></label>
       <label>New password again <input id="user-pass2" type="password" maxlength="72" autocomplete="new-password"></label>
