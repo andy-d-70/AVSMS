@@ -11,8 +11,8 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - HTTPS via reverse proxy or built in (self-signed or own certificate)
 - Login required (local htpasswd users with bcrypt, optional LDAP / Active Directory)
 
-> Status: early development. Backend, login and a basic web UI work;
-> the full UI with switch front panels is in progress.
+> **Status: ALPHA - not yet tested on real switch hardware, not for production use.**
+> Backend, login and a basic web UI work; the full UI with switch front panels is in progress.
 
 ## Screenshots (design mockups)
 
