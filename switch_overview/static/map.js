@@ -212,7 +212,7 @@ function autoLayout(data, withDevices) {
 function renderMap(data, site) {
   colors = data.vlan_colors || {};
   const saved = data.layout || {};
-  const st = { devices: !!saved.devices, speed: !!saved.speed, vlan: mapVlan || saved.vlan || null, pos: {}, view: saved.view || null };
+  const st = { devices: !!saved.devices, speed: !!saved.speed, warn: !!saved.warn, vlan: mapVlan || saved.vlan || null, pos: {}, view: saved.view || null };
   mapVlan = null;
   const root = svg("svg", { class: "map", role: "img", "aria-label": "Topology map" });
   const info = el("div", { class: "map-info", hidden: "" });
@@ -351,7 +351,7 @@ function renderMap(data, site) {
         svg("rect", { x: mx - w / 2, y: my - 10, width: w, height: 20, rx: 10, class: "speed-box" }, g);
         svg("text", { x: mx, y: my + 4, class: "speed-text" }, g).textContent = label;
       }
-      if (l.mismatch) svg("text", { x: cx, y: cy + 6, class: "warn" }, g).textContent = "⚠";
+      if (l.mismatch && st.warn) svg("text", { x: cx, y: cy + 6, class: "warn" }, g).textContent = "⚠";
       const about = () => [
         `${nameOf(l.a)}${l.a_port !== null ? ` port ${l.a_port}` : ""} ↔ ${nameOf(l.b)}${l.b_port !== null ? ` port ${l.b_port}` : ""}`,
         `${l.up ? speedText(l.speed) || "up" : "down"}`,
@@ -430,11 +430,14 @@ function renderMap(data, site) {
   check.checked = st.devices;
   const speedCheck = el("input", { type: "checkbox", onchange: (e) => { st.speed = e.target.checked; draw(); } });
   speedCheck.checked = st.speed;
+  const mismatches = data.links.filter((l) => l.mismatch).length;
+  const warnCheck = el("input", { type: "checkbox", onchange: (e) => { st.warn = e.target.checked; summary(); draw(); } });
+  warnCheck.checked = st.warn;
   const save = async () => {
     const keep = new Set([...data.nodes, ...data.devices].map((n) => n.id));
     const positions = Object.fromEntries(Object.entries({ ...(saved.positions || {}), ...st.pos }).filter(([id]) => keep.has(id)));
     try {
-      await api("/api/layout", { method: "POST", body: JSON.stringify({ site, positions, view: st.view.map(Math.round), devices: st.devices, speed: st.speed, vlan: st.vlan }) });
+      await api("/api/layout", { method: "POST", body: JSON.stringify({ site, positions, view: st.view.map(Math.round), devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }) });
       saved.positions = positions; msg.textContent = "Saved for all users.";
     } catch (e) { msg.textContent = e.message; }
   };
@@ -447,13 +450,19 @@ function renderMap(data, site) {
   place();
   if (st.view) applyView(); else fit();
   draw();
-  const notes = !data.links.length ? "No links between switches found: they appear when LLDP on one switch names another one here."
-    : `${data.nodes.length} switches · ${data.links.length} links${data.links.some((l) => l.mismatch) ? " · ⚠ = VLAN settings differ between the ends" : ""}`;
+  const notes = el("span", {});
+  const summary = () => {
+    const parts = [`${data.nodes.length} switches`, `${data.links.length} links`];
+    if (mismatches) parts.push(st.warn ? "⚠ = VLAN settings differ between the ends" : `${mismatches} with differing VLAN settings`);
+    notes.textContent = data.links.length ? parts.join(" · ") : "No links between switches found: they appear when LLDP on one switch names another one here.";
+  };
+  summary();
   $("#sites").replaceChildren(
     el("div", { class: "toolbar" }, el("h1", {}, "Map"), el("a", { class: "nlink", href: "#/" }, "← Sites"), scopeSelect, vlanSelect,
-      el("label", { class: "check" }, check, " End devices"), el("label", { class: "check" }, speedCheck, " Link speed"), el("span", { class: "spacer" }), msg,
+      el("label", { class: "check" }, check, " End devices"), el("label", { class: "check" }, speedCheck, " Link speed"),
+      el("label", { class: "check", title: "Mark links whose two ends have different VLAN settings" }, warnCheck, " ⚠ VLAN mismatches"), el("span", { class: "spacer" }), msg,
       button("−", () => zoom(1.25)), button("+", () => zoom(0.8)), button("Fit", fit),
       me.admin ? button("Reset", reset) : null, me.admin ? button("Save view", save, true) : null),
-    el("p", { class: "muted" }, `${notes}${notes.endsWith(".") ? "" : "."} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to open it.`),
+    el("p", { class: "muted" }, notes, `${data.links.length ? "." : ""} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to open it.`),
     el("div", { class: "map-wrap" }, root, info));
 }

@@ -63,9 +63,9 @@ function showLogin() {
   watchIdle(0);
   navigation++;                       // drop answers that are still on their way
   viewed = newView(null);
-  findItems = []; findLoaded = 0; wantPort = null; discFilter = ""; discChosen.clear(); vlanSites.clear();
+  findItems = []; findLoaded = 0; wantPort = null; wantSite = null; discFilter = ""; discChosen.clear(); vlanSites.clear();
   openSites.clear(); sitesInitialised = false; filterText = "";
-  $("#find").value = ""; $("#find-results").replaceChildren(); $("#pick-list").replaceChildren();
+  $("#find").value = ""; $("#find-results").replaceChildren(); $("#pick-list").replaceChildren(); $("#several-list").replaceChildren();
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
   for (const m of document.querySelectorAll(".menu:popover-open")) m.hidePopover();
   $("#app").hidden = true;
@@ -279,7 +279,10 @@ function renderSites(data, discovered = []) {
           node.addEventListener("click", (e) => e.preventDefault());
           draggable(node, node, ".tile", (ids) => sortLike(site.switches, ids));
         }
-        return node;
+        if (arranging || !me.can_discover) return node;
+        // a button cannot sit inside the tile's link, so it lies on top of it
+        return el("div", { class: "tile-wrap" }, node,
+          ...burger(switchMenu(sw, site, data.sites), sw.name, "btn light burger tile-menu"));
       })) : null;
       const handle = arranging ? el("span", { class: "handle", title: "Drag to move this site" }, "⠿") : null;
       const toggle = () => { if (openSites.has(site.id)) openSites.delete(site.id); else openSites.add(site.id); draw(); };
@@ -296,7 +299,12 @@ function renderSites(data, discovered = []) {
       return section;
     }).filter(Boolean));
     list.className = arranging ? "arranging" : "";
+    side.draw();
   };
+  const side = sidebar(data, null, {
+    toggled: () => draw(),
+    site: (id) => { openSites.add(id); filterText = ""; search.value = ""; draw(); showSite(id); },
+  });
   const search = el("input", { class: "search", type: "search", placeholder: "Search site, switch, IP, model", value: filterText,
     oninput: (e) => { filterText = e.target.value; draw(); } });
   draw();
@@ -308,13 +316,16 @@ function renderSites(data, discovered = []) {
       button("Save order", () => saveOrder(data.sites), true)), list);
     return;
   }
-  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Sites"),
+  const main = el("div", { class: "dash-main" }, el("div", { class: "toolbar" }, el("h1", {}, "Sites"),
     el("span", { class: "muted" }, `${data.sites.length} sites · ${all.length} switches · ${all.filter((s) => s.error).length} unreachable`),
     search, me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => openManual(data.sites) }, "Add switch") : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
     me.can_edit_colors ? el("button", { class: "btn light", type: "button", onclick: openImport }, "Import VLAN colours") : null),
     !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", list, discoveredCard(discovered, data.sites) || "");
+  $("#sites").replaceChildren(el("div", { class: "layout dash" }, side.node, main));
+  if (wantSite) { showSite(wantSite); wantSite = null; }
 }
+const showSite = (id) => $(`#sites section[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
 
 // --- LLDP neighbours ------------------------------------------------------------
 const switchLink = (id, label) => el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(id)}` }, label);
@@ -323,8 +334,11 @@ const switchLink = (id, label) => el("a", { class: "nlink", href: `#/switch/${en
 // undo "add to site" for a wrong device
 async function removeFromSite(host, site) {
   if (!window.confirm(`Remove this switch from ${site}? It stays in the list of discovered switches.`)) return;
-  try { await api(`/api/discovered/${encodeURIComponent(host)}/unadd`, { method: "POST" }); await render(); }
-  catch (err) { window.alert(err.message); }
+  try {
+    await api(`/api/discovered/${encodeURIComponent(host)}/unadd`, { method: "POST" });
+    if (location.hash.startsWith("#/switch/") && viewed.host === host) location.hash = "#/";   // its page is gone
+    else await render();
+  } catch (err) { window.alert(err.message); }
 }
 const removeButton = (host, site) => el("button", { class: "btn act", type: "button", onclick: () => removeFromSite(host, site) }, `Remove from ${site}`);
 
@@ -442,9 +456,49 @@ async function forgetEntry(e) {
   catch (err) { window.alert(err.message); }
 }
 
-// "☰" menu of one row. A popover lies above the table, so it is never clipped.
-function entryMenu(e, sites) {
+// "☰" of a switch, on its tile and on its page: only what is possible for this one
+function switchMenu(sw, site, sites, { onPage = false } = {}) {
   const menu = el("div", { class: "menu", popover: "auto" });
+  const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
+  const url = `/api/switches/${encodeURIComponent(sw.id)}/move`;
+  const move = async (body) => {
+    const r = await api(url, { method: "POST", body: JSON.stringify(body) });
+    openSites.add(r.site_id);
+    await render();
+  };
+  if (!onPage) menu.append(item("Open this switch", () => { location.hash = `#/switch/${encodeURIComponent(sw.id)}`; }), el("hr"));
+  const others = sites.filter((s) => s.id !== site.id);
+  menu.append(el("h4", {}, "Move to site"), ...others.map((s) =>
+    item(sw.home && sw.home.id === s.id ? `${s.name} (config.yaml)` : s.name, () => {
+      if (window.confirm(`Move ${sw.name} from ${site.name} to ${s.name}?`)) {
+        move({ site: "existing", site_id: s.id }).catch((e) => window.alert(e.message));
+      }
+    })));
+  if (me.admin) {
+    menu.append(item("New site …", () => askName("Move to new site", "Move", "", async (name) => {
+      await move({ site: "new", site_name: name });
+      $("#rename").close();
+    })));
+  } else if (!others.length) menu.append(el("p", {}, "No other site to move to."));
+  if (sw.added) menu.append(el("hr"), item(`Remove from ${site.name}`, () => removeFromSite(sw.host, site.name)));
+  return menu;
+}
+
+// "☰" menu of one row. A popover lies above the table, so it is never clipped.
+function entryMenu(e, sites, selection) {
+  const menu = el("div", { class: "menu", popover: "auto" });
+  menu.addEventListener("beforetoggle", (ev) => {
+    if (ev.newState !== "open") return;
+    menu.replaceChildren();
+    if (discChosen.has(e.host) && discChosen.size > 1) {        // a ticked row stands for all ticked ones
+      menu.append(el("p", {}, `For all ${discChosen.size} selected switches:`));
+      bulkItems(menu, selection, sites);
+    } else entryItems(menu, e, sites);
+  });
+  return burger(menu, e.name || e.host);
+}
+
+function entryItems(menu, e, sites) {
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
   if (e.switch_id) {
     menu.append(item("Open this switch", () => { location.hash = `#/switch/${encodeURIComponent(e.switch_id)}`; }), el("hr"));
@@ -452,7 +506,7 @@ function entryMenu(e, sites) {
       menu.append(item(`Remove from ${e.site.name}`, () => removeFromSite(e.host, e.site.name)), el("hr"),
         el("h4", {}, "Move to site"), ...sites.filter((s) => s.id !== e.site.id).map((s) => item(s.name, () => moveTo(e, s))),
         ...(me.admin ? [item("New site …", () => openAdd(e, "move"))] : []), el("hr"));
-    } else menu.append(el("p", {}, `In ${e.site.name}, set in config.yaml: move it there.`));
+    } else menu.append(el("p", {}, `In ${e.site.name}, listed in config.yaml: move it with the ☰ on its tile or page.`));
   } else if (!e.added) {
     menu.append(el("h4", {}, "Add to site"), ...sites.map((s) =>
       item(e.this_site && e.this_site.id === s.id ? `${s.name} (seen here)` : s.name, () => openAdd(e, "existing", s))),
@@ -460,11 +514,10 @@ function entryMenu(e, sites) {
   }
   menu.append(item("Look up DNS again", () => lookUp(e).then(render, (err) => window.alert(err.message))));
   if (e.added || !e.switch_id) menu.append(item("Remove", () => forgetEntry(e)));
-  return burger(menu, e.name || e.host);
 }
 
-function burger(menu, what) {
-  const button = el("button", { class: "btn light burger", type: "button", "aria-label": `Actions for ${what}` }, "☰");
+function burger(menu, what, look = "btn light burger") {
+  const button = el("button", { class: look, type: "button", "aria-label": `Actions for ${what}` }, "☰");
   button.popoverTargetElement = menu;
   menu.addEventListener("toggle", (ev) => {
     if (ev.newState !== "open") return;
@@ -509,7 +562,7 @@ $("#rename-cancel").addEventListener("click", () => $("#rename").close());
 
 async function deleteSite(site) {
   const n = site.switches.length;
-  if (!window.confirm(`Delete the site ${site.name}? ${n === 1 ? "Its switch stays" : `Its ${n} switches stay`} in the discovered list, as "not added".`)) return;
+  if (!window.confirm(`Delete the site ${site.name}? ${n === 1 ? "Its switch stays" : `Its ${n} switches stay`} in the discovered list, as "not added". Switches from config.yaml go back to their own site.`)) return;
   try { await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "DELETE" }); await render(); }
   catch (err) { window.alert(err.message); }
 }
@@ -525,28 +578,19 @@ function openPick(site, discovered) {
     return { e, check, name, note, row: el("label", { class: "pick-row" }, check, el("span", {}, el("b", {}, name), ` ${e.host} · ${e.model || "unknown model"}`), note) };
   }) };
   $("#pick-title").textContent = `Add switches to ${site.name}`;
-  $("#pick-list").replaceChildren(...picking.rows.map((r) => r.row));
+  for (const r of picking.rows) r.row.classList.toggle("onboarded", dimAdded && onboarded(r.e));
+  $("#pick-list").replaceChildren(...newFirst(picking.rows, (r) => r.e).map((r) => r.row));
   $("#pick-msg").textContent = entries.length ? ""
     : "Nothing to add: the discovered list has no other switches. Use “Add switch” or discover neighbours first.";
   $("#pick-ok").disabled = !entries.length;
   $("#pick").showModal();
 }
-$("#pick form").addEventListener("submit", async (ev) => {
+$("#pick form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  const chosen = picking.rows.filter((r) => r.check.checked), siteId = picking.site.id;
+  const chosen = picking.rows.filter((r) => r.check.checked).map((r) => r.e);
   if (!chosen.length) { $("#pick-msg").textContent = "Tick at least one switch."; return; }
-  $("#pick-ok").disabled = true; $("#pick-msg").textContent = "";
-  let failed = 0;
-  for (const r of chosen) {                   // one after the other
-    try {
-      await placeEntry(r.e, { site_id: siteId });
-      r.check.checked = false; r.check.disabled = true; r.note.textContent = "added";
-    } catch (e) { failed++; r.note.textContent = e.message; }
-  }
-  openSites.add(siteId);
-  $("#pick-ok").disabled = false;
-  if (!failed) $("#pick").close(); else $("#pick-msg").textContent = `${failed} could not be added.`;
-  await render();
+  $("#pick").close();
+  openSeveral(chosen, picking.site);
 });
 $("#pick-cancel").addEventListener("click", () => $("#pick").close());
 
@@ -558,13 +602,63 @@ const defaultName = (e) => (e.name || e.ptr.split(".")[0] || e.host).slice(0, 64
 const fixedEntry = (e) => e.switch_id && !e.added;      // set in config.yaml: cannot be moved or removed
 const entryStatus = (e) => (e.switch_id ? (e.added ? "added here" : "in config.yaml") : e.added ? "added, inactive" : "not added");
 
+// Switches that already have a site step back: greyed and below the others. On by default.
+let dimAdded = true;
+const onboarded = (e) => !!(e.switch_id || e.added);
+const newFirst = (list, entry = (x) => x) => (dimAdded ? [...list].sort((a, b) => onboarded(entry(a)) - onboarded(entry(b))) : list);
+
 // add or move one entry to a site; target = { site_id } or { site_name } for a new one
-async function placeEntry(e, target) {
+async function placeEntry(e, target, name) {
   const base = `/api/discovered/${encodeURIComponent(e.host)}`;
   const body = target.site_id ? { site: "existing", site_id: target.site_id } : { site: "new", site_name: target.site_name };
-  if (!e.switch_id) body.name = defaultName(e);
+  if (!e.switch_id) body.name = name || defaultName(e);
   return api(e.switch_id ? `${base}/move` : `${base}/add`, { method: "POST", body: JSON.stringify(body) });
 }
+
+// Several into one site: a name for every new switch (already added ones keep theirs),
+// and what happened is shown beside each. site = null: a new site, named here.
+let several = null;
+function openSeveral(list, site) {
+  const rows = list.map((e) => {
+    const name = e.switch_id ? null : el("input", { type: "text", maxlength: "64", autocomplete: "off", required: "", "aria-label": `Name for ${e.host}` });
+    if (name) name.value = defaultName(e);
+    const note = el("span", { class: "note muted" }, e.switch_id ? `moves from ${e.site.name}` : "");
+    return { e, name, note, done: false, row: el("div", { class: "name-row" },
+      name || el("b", {}, e.name || e.host), el("span", { class: "muted" }, `${e.host} · ${e.model || "unknown model"}`), note) };
+  });
+  several = { rows, site, siteId: site ? site.id : "" };
+  $("#several-title").textContent = `Add or move ${list.length} switch${list.length === 1 ? "" : "es"} to ${site ? site.name : "a new site"}`;
+  $("#several-site-row").hidden = !!site;
+  $("#several-site").required = !site;
+  $("#several-site").value = "";
+  $("#several-list").replaceChildren(...rows.map((r) => r.row));
+  $("#several-msg").textContent = "";
+  $("#several-ok").disabled = false;
+  $("#several").showModal();
+}
+$("#several form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const job = several;
+  $("#several-ok").disabled = true; $("#several-msg").textContent = "";
+  let failed = 0;
+  for (const r of job.rows.filter((x) => !x.done)) {          // one after the other
+    try {
+      const result = await placeEntry(r.e, job.siteId ? { site_id: job.siteId } : { site_name: $("#several-site").value },
+        r.name ? r.name.value : null);
+      job.siteId = result.site_id; openSites.add(job.siteId);
+      r.done = true; discChosen.delete(r.e.host);
+      if (r.name) r.name.disabled = true;
+      r.note.textContent = "done ✓";
+    } catch (e) {
+      if (e instanceof LoginRequired) return;
+      failed++; r.note.textContent = e.message;
+    }
+  }
+  $("#several-ok").disabled = false;
+  if (!failed) $("#several").close(); else $("#several-msg").textContent = `${failed} did not work, see the list. Press Add to try those again.`;
+  await render();
+});
+$("#several-cancel").addEventListener("click", () => $("#several").close());
 
 const lookUp = (e) => api(`/api/discovered/${encodeURIComponent(e.host)}/dns`, { method: "POST" });
 
@@ -578,32 +672,26 @@ async function forChosen(entries, action) {
   if (errors.length) window.alert(errors.join("\n"));
 }
 
-function bulkMenu(entries, sites) {
-  const menu = el("div", { class: "menu", popover: "auto" });
+// the items for several entries at once; entries() gives the ticked ones
+function bulkItems(menu, entries, sites) {
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
-  const movable = () => entries().filter((e) => !(e.site && e.switch_id && e.site.id === menu.target));
   const into = (site) => {
-    const list = entries().filter((e) => !(e.switch_id && e.site.id === site.id));
-    if (!window.confirm(`Add or move ${list.length} switch${list.length === 1 ? "" : "es"} to ${site.name}?`)) return;
-    openSites.add(site.id);
-    forChosen(list, (e) => placeEntry(e, { site_id: site.id }));
+    const list = entries().filter((e) => !(e.switch_id && site && e.site.id === site.id));
+    if (!list.length) { window.alert(`The selected switches are already in ${site.name}.`); return; }
+    openSeveral(list, site);
   };
-  const intoNew = () => askName("New site", "Add", "", async (name) => {
-    let siteId = "";
-    const list = entries();
-    $("#rename").close();
-    await forChosen(list, async (e) => {
-      const r = await placeEntry(e, siteId ? { site_id: siteId } : { site_name: name });
-      siteId = r.site_id; openSites.add(siteId);
-    });
-  });
   const remove = () => {
     const list = entries();
     if (!window.confirm(`Remove ${list.length} entr${list.length === 1 ? "y" : "ies"} from the list? Added switches among them also leave the overview.`)) return;
     forChosen(list, (e) => api(`/api/discovered/${encodeURIComponent(e.host)}`, { method: "DELETE" }));
   };
   menu.append(el("h4", {}, "Add or move to site"), ...sites.map((s) => item(s.name, () => into(s))),
-    ...(me.admin ? [item("New site …", intoNew)] : []), el("hr"), item("Look up DNS again", () => forChosen(entries(), lookUp)), item("Remove", remove));
+    ...(me.admin ? [item("New site …", () => into(null))] : []), el("hr"), item("Look up DNS again", () => forChosen(entries(), lookUp)), item("Remove", remove));
+}
+
+function bulkMenu(entries, sites) {
+  const menu = el("div", { class: "menu", popover: "auto" });
+  bulkItems(menu, entries, sites);
   return burger(menu, "the selected switches");
 }
 
@@ -639,6 +727,7 @@ function discoveredCard(entries, sites) {
       const x = value(a), y = value(b);
       return discSort.dir * (typeof x === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true }));
     });
+    shown = newFirst(shown);                 // the chosen sorting stays within both groups
     thead.replaceChildren(el("tr", {}, el("th", {}, all), ...columns.map(([key, label]) =>
       el("th", { "aria-sort": discSort.key !== key ? "none" : discSort.dir > 0 ? "ascending" : "descending" },
         el("button", { type: "button", class: "sort", onclick: () => { discSort = { key, dir: discSort.key === key ? -discSort.dir : 1 }; draw(); } },
@@ -648,20 +737,24 @@ function discoveredCard(entries, sites) {
         title: fixedEntry(e) ? "Set in config.yaml" : "", onchange: () => { if (check.checked) discChosen.add(e.host); else discChosen.delete(e.host); tick(); } });
       check.checked = discChosen.has(e.host);
       check.disabled = !!fixedEntry(e);
-      return el("tr", {}, el("td", {}, check),
+      return el("tr", { class: dimAdded && onboarded(e) ? "onboarded" : "" }, el("td", {}, check),
         el("td", { class: "num", title: e.descr || "" }, e.name || "–"), el("td", {}, e.model || "–"), el("td", {}, e.host),
         el("td", { title: dnsText(e) }, e.ptr ? `${e.ptr}${e.ptr_ok ? "" : " ⚠"}` : "–"),
         el("td", {}, e.seen_on ? `${e.seen_on.name}, port ${e.seen_on.port}` : "entered by hand"), el("td", {}, age(e.found_at)), el("td", {}, entryStatus(e)),
-        el("td", { class: "actions-cell" }, ...entryMenu(e, sites)));
+        el("td", { class: "actions-cell" }, ...entryMenu(e, sites, chosen)));
     }));
     tick();
   };
   const search = el("input", { class: "search", type: "search", placeholder: "Filter this list", value: discFilter,
     oninput: (e) => { discFilter = e.target.value; draw(); } });
   bar.append(count, button, menu);
+  const dim = el("button", { type: "button", class: "btn light toggle", title: "Grey out switches that already have a site, and list them last",
+    onclick: () => { dimAdded = !dimAdded; press(); draw(); } });
+  const press = () => { dim.setAttribute("aria-pressed", String(dimAdded)); dim.textContent = `${dimAdded ? "☑" : "☐"} Added ones last`; };
+  press();
   draw();
   return el("div", { class: "card discovered" },
-    el("div", { class: "card-head" }, el("h2", {}, "Discovered switches"), el("span", { class: "muted" }, `${entries.length} found on request or entered by hand`), bar, search),
+    el("div", { class: "card-head" }, el("h2", {}, "Discovered switches"), el("span", { class: "muted" }, `${entries.length} found on request or entered by hand`), bar, dim, search),
     el("div", { class: "scroll" }, el("table", { class: "ports" }, thead, tbody)));
 }
 
@@ -745,11 +838,28 @@ function speed(p) {
   return !p.speed ? "up" : p.speed >= 1000 ? `${p.speed / 1000}G` : `${p.speed}M`;
 }
 
-function sidebar(data, activeId) {
-  return el("aside", { class: "sidebar" }, el("h3", {}, "Sites"), ...data.sites.flatMap((site) => [
-    el("div", { class: "sside" }, site.name, el("small", {}, String(site.switches.length))),
-    ...site.switches.map((sw) => el("a", { class: sw.id === activeId ? "sw active" : "sw", href: `#/switch/${encodeURIComponent(sw.id)}` },
-      dot(state(sw)), el("span", { class: "swname" }, sw.name), el("span", { class: "ip" }, sw.host)))]));
+// Sites and switches on the left. Switches are listed for unfolded sites only; the
+// folding is the same as on the Sites page.
+let wantSite = null;                  // site to scroll to once the Sites page is drawn
+// the top bar wraps on narrower windows: what sticks below it needs its real height
+new ResizeObserver(() => {
+  const height = $(".topbar").offsetHeight;
+  if (height) document.documentElement.style.setProperty("--top", `${height}px`);
+}).observe($(".topbar"));
+function sidebar(data, activeId, on) {
+  const list = el("div", { class: "side-list" });
+  const draw = () => list.replaceChildren(el("h3", {}, "Sites"), ...data.sites.flatMap((site) => {
+    const open = openSites.has(site.id);
+    const toggle = () => { if (open) openSites.delete(site.id); else openSites.add(site.id); on.toggled(); };
+    return [el("div", { class: "sside" },
+      el("button", { type: "button", class: "fold", "aria-expanded": String(open), "aria-label": `${open ? "Fold" : "Unfold"} ${site.name}`, onclick: toggle }, open ? "▼" : "▶"),
+      el("button", { type: "button", class: "goto", title: site.name, onclick: () => on.site(site.id) }, site.name),
+      el("small", {}, String(site.switches.length))),
+    ...(open ? site.switches : []).map((sw) => el("a", { class: sw.id === activeId ? "sw active" : "sw", href: `#/switch/${encodeURIComponent(sw.id)}` },
+      dot(state(sw)), el("span", { class: "swname" }, sw.name), el("span", { class: "ip" }, sw.host)))];
+  }));
+  draw();
+  return { node: el("aside", { class: "sidebar" }, list), draw };
 }
 
 function renderSwitch(sites, sw) {
@@ -761,7 +871,16 @@ function renderSwitch(sites, sw) {
     sw.error ? (sw.last_ok ? `last poll failed · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
     sw.refreshing ? " · updating …" : "");
   const content = el("main", { class: "content" });
-  $("#switch").replaceChildren(sidebar(sites, sw.id), content);
+  if (viewed.id !== sw.id) openSites.add(sw.site.id);             // the shown switch is visible in the list
+  const side = sidebar(sites, sw.id, {
+    toggled: () => side.draw(),
+    site: (id) => { openSites.add(id); wantSite = id; sitesInitialised = true; filterText = ""; location.hash = "#/"; },
+  });
+  $("#switch").replaceChildren(side.node, content);
+  const site = sites.sites.find((s) => s.id === sw.site.id), listed = site?.switches.find((s) => s.id === sw.id);
+  if (me.can_discover && listed) {
+    $("#crumb").querySelector(".ip").before(...burger(switchMenu(listed, site, sites.sites, { onPage: true }), sw.name, "btn burger"));
+  }
   if (sw.error) content.append(el("p", { class: "alert" }, `Switch did not answer: ${sw.error}`));
   if (!d) { content.append(el("p", {}, "No data from this switch yet.")); return; }
 
@@ -770,6 +889,7 @@ function renderSwitch(sites, sw) {
   const rows = new Map();
   let front;
   if (viewed.id !== sw.id) viewed = newView(sw.id);
+  viewed.host = sw.host;
   if (wantPort && wantPort.id === sw.id) { viewed.pinned = wantPort.port; wantPort = null; }     // chosen in the search
   const found = viewed.found;         // discovery results by port
   const select = (n, click) => {

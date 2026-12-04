@@ -132,5 +132,22 @@ class AccessTest(unittest.TestCase):
         self.assertEqual(self.vera.get("/api/sites").json()["sites"], [])
 
 
+    def test_moving_respects_visibility(self):
+        move = lambda sid, **body: self.vera.post(f"/api/switches/{sid}/move", json=body)
+        self.grant(["open"])
+        self.assertEqual(move("vault-core", site="existing", site_id="open").status_code, 404)   # unseen switch
+        self.assertEqual(move("front", site="existing", site_id="vault").status_code, 422)       # unseen site
+        self.assertEqual(move("front", site="new", site_name="Mine").status_code, 403)           # admins only
+        # moved into a hidden site, a switch disappears for her, on every route
+        self.assertEqual(self.boss.post("/api/switches/front/move",
+                                        json={"site": "existing", "site_id": "vault"}).status_code, 200)
+        self.assertEqual(self.vera.get("/api/switches/front").status_code, 404)
+        self.assertNotIn("front", json.dumps(self.vera.get("/api/sites").json()["sites"]).lower())
+        self.assertEqual(self.vera.get("/api/devices").json()["items"], [])
+        # a hidden original site is not mentioned
+        self.grant(["vault"])
+        self.assertIsNone(self.vera.get("/api/switches/front").json()["home"])
+
+
 if __name__ == "__main__":
     unittest.main()

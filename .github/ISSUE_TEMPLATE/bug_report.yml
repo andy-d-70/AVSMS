@@ -1,0 +1,38 @@
+name: Bug report
+description: Something does not work or shows wrong data
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This is a public page.** Remove SNMP communities and keys, IP addresses, host, site and
+        user names, serial and MAC numbers before you post. Security problems: see SECURITY.md.
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+  - type: input
+    attributes:
+      label: Switch model and firmware
+  - type: dropdown
+    attributes:
+      label: SNMP version
+      options: [v2c, v3, not related]
+  - type: input
+    attributes:
+      label: Switch Overview version and server OS
+      description: The version is shown at the top left.
+  - type: textarea
+    attributes:
+      label: Log lines or `diag` output (private data removed)
+      render: text
+  - type: checkboxes
+    attributes:
+      label: Before posting
+      options:
+        - label: I removed all private data.
+          required: true

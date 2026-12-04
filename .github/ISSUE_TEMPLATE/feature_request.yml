@@ -1,0 +1,15 @@
+name: Feature request
+description: An idea or a missing function
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: This is a public page - please leave out private data. The app only reads from switches.
+  - type: textarea
+    attributes:
+      label: What do you want to do, and why?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How could it look?

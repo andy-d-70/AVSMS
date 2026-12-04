@@ -35,11 +35,20 @@ def template(cfg: AppCfg, snmp_from: str) -> SwitchCfg | None:
     return sw if sw and not sw.snmp_from else None
 
 
-def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]]) -> None:
-    """Replaces all previously added switches with the added ones in 'rows'."""
-    cfg.sites = [s for s in cfg.sites if not s.added]
-    for site in cfg.sites:
-        site.switches = [sw for sw in site.switches if not sw.snmp_from]
+def home(cfg: AppCfg, switch_id: str) -> SiteCfg | None:
+    """The site config.yaml puts a switch in; None for switches added in the web UI."""
+    return next((site for site, switches in cfg.file_layout or []
+                 if any(sw.id == switch_id for sw in switches)), None)
+
+
+def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str, Any]] = ()) -> None:
+    """Rebuilds the sites: the file, plus the added switches in 'rows', then 'moves'
+    (config.yaml switches the web UI put into another site)."""
+    if cfg.file_layout is None:
+        cfg.file_layout = [(site, list(site.switches)) for site in cfg.sites]
+    cfg.sites = [site for site, _switches in cfg.file_layout]
+    for site, switches in cfg.file_layout:
+        site.switches = list(switches)
     cfg._by_id = {sw.id: sw for site in cfg.sites for sw in site.switches}
     hosts = {sw.host for sw in cfg.all_switches()}
     for row in rows:
@@ -63,6 +72,8 @@ def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]]) -> None:
         site.switches.append(sw)
         cfg._by_id[sid] = sw
         hosts.add(sw.host)
+    for move in moves:
+        _move(cfg, move)
 
 
 def placement(cfg: AppCfg, name: str, site_name: str) -> tuple[str, str, str]:
@@ -70,3 +81,23 @@ def placement(cfg: AppCfg, name: str, site_name: str) -> tuple[str, str, str]:
     site = next((s for s in cfg.sites if s.name.casefold() == site_name.casefold()), None)
     site_id = site.id if site else unique(slug(site_name), {s.id for s in cfg.sites})
     return unique(slug(name), set(cfg._by_id)), site_id, site.name if site else site_name
+
+
+def _move(cfg: AppCfg, move: dict[str, Any]) -> None:
+    sw, origin = cfg.switch(move["switch_id"]), home(cfg, move["switch_id"])
+    if not sw or not origin:
+        return                                  # no longer in config.yaml
+    site = cfg.site(move["site_id"])
+    if not site:
+        if not move["added"]:                   # that site left config.yaml: stay at home
+            log.warning("switch %s: site '%s' is gone, shown in '%s' again", sw.id, move["site_id"], origin.id)
+            return
+        site = SiteCfg(id=move["site_id"], name=move["site_name"], added=True)
+        cfg.sites.append(site)
+    current = cfg.site(sw.site_id)
+    if site is current:
+        return
+    moved = replace(sw, site_id=site.id)
+    current.switches = [s for s in current.switches if s.id != sw.id]
+    site.switches.append(moved)
+    cfg._by_id[sw.id] = moved

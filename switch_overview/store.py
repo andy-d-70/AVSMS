@@ -32,6 +32,12 @@ CREATE TABLE IF NOT EXISTS user_sites (
     site     TEXT NOT NULL,         -- a site this user (not an admin) may see
     PRIMARY KEY (source, username, site)
 );
+CREATE TABLE IF NOT EXISTS switch_sites (  -- config.yaml switches moved in the web UI
+    switch_id  TEXT PRIMARY KEY,
+    site_id    TEXT NOT NULL,
+    site_name  TEXT NOT NULL,
+    added      INTEGER NOT NULL           -- 1: a site created in the web UI
+);
 CREATE TABLE IF NOT EXISTS site_names (
     id   TEXT PRIMARY KEY,          -- a config.yaml site renamed in the web UI
     name TEXT NOT NULL
@@ -259,6 +265,20 @@ class Store:
             self._db.execute("DELETE FROM switch_state WHERE switch_id=?", (switch_id,))
 
     # --- sites -----------------------------------------------------------------
+    def moves_all(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT switch_id, site_id, site_name, added FROM switch_sites").fetchall()
+        return [{"switch_id": r[0], "site_id": r[1], "site_name": r[2], "added": bool(r[3])} for r in rows]
+
+    def move_set(self, switch_id: str, site_id: str, site_name: str, added: bool) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO switch_sites VALUES (?, ?, ?, ?)",
+                             (switch_id, site_id, site_name, int(added)))
+
+    def move_clear(self, switch_id: str) -> None:
+        """Back to the site config.yaml says."""
+        with self._lock:
+            self._db.execute("DELETE FROM switch_sites WHERE switch_id=?", (switch_id,))
     def site_names(self) -> dict[str, str]:
         with self._lock:
             return dict(self._db.execute("SELECT id, name FROM site_names"))
@@ -269,6 +289,7 @@ class Store:
                 self._db.execute("INSERT OR REPLACE INTO site_names VALUES (?, ?)", (site_id, name))
             else:                       # created in the web UI: the name lives with its switches
                 self._db.execute("UPDATE discovered SET site_name=? WHERE site_id=?", (name, site_id))
+                self._db.execute("UPDATE switch_sites SET site_name=? WHERE site_id=?", (name, site_id))
 
     def site_delete(self, site_id: str, switch_ids: list[str]) -> None:
         """Its switches go back to 'not added' in the list; their port data is dropped."""
@@ -277,6 +298,7 @@ class Store:
             self._db.execute("UPDATE discovered SET switch_id=NULL, switch_name=NULL, site_id=NULL, "
                              "site_name=NULL WHERE site_id=?", (site_id,))
             self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.execute("DELETE FROM switch_sites WHERE site_id=?", (site_id,))   # config ones go home
             self._db.execute("DELETE FROM layouts WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM user_sites WHERE site=?", (site_id,))
             self._db.execute("COMMIT")

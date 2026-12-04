@@ -212,7 +212,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_switch)))
         state.update(store=store, poller=poller,
                      auth=authmod.Authenticator(auth_cfg, store, ldap))
-        inventory.apply(cfg, store.discovered_all())   # before start(): it prunes unknown ids
+        inventory.apply(cfg, store.discovered_all(), store.moves_all())   # before start(): it prunes unknown ids
         for site_id, name in store.site_names().items():      # renamed in the web UI
             if (site := cfg.site(site_id)) and not site.added:
                 site.name = name
@@ -232,6 +232,11 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             await poller.stop()
             await asyncio.to_thread(worker.stop)
             store.close()
+
+    async def reapply() -> None:               # after any change to switches or sites
+        store = state["store"]
+        inventory.apply(cfg, await asyncio.to_thread(store.discovered_all),
+                        await asyncio.to_thread(store.moves_all))
 
     async def reverse_checked(address: str) -> tuple[str, bool]:
         """PTR name, and whether its A record points back to the address."""
@@ -340,6 +345,12 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     async def vlan_types() -> dict[str, str]:
         return {str(k): v for k, v in (await asyncio.to_thread(state["store"].types_get)).items()}
 
+    def placed(sw, seen) -> dict[str, Any]:
+        """What the ☰ of a switch needs: added here, or moved away from its config.yaml site."""
+        origin = inventory.home(cfg, sw.id)
+        moved = origin and origin.id != sw.site_id and seen.site(origin.id)
+        return {"added": bool(sw.snmp_from), "home": {"id": origin.id, "name": origin.name} if moved else None}
+
     # --- data (read-only) ----------------------------------------------------
     @app.get("/api/sites")
     async def sites(user=Depends(require_user)):
@@ -357,7 +368,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             "sites": [{
                 "id": site.id, "name": site.name, "description": site.description,
                 "added": site.added,                       # only these can be deleted
-                "switches": [{"id": sw.id, "name": sw.name, "host": sw.host,
+                "switches": [{"id": sw.id, "name": sw.name, "host": sw.host, **placed(sw, seen),
                               **(status.get(sw.id) or {})} for sw in ordered("switch", site.switches)],
             } for site in ordered("site", seen.sites)],
         }
@@ -385,6 +396,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                         port["lldp"]["added"] = {"host": other.host, "site": seen.site(other.site_id).name}
         return {"id": sw.id, "name": sw.name, "host": sw.host,
                 "site": {"id": site.id, "name": site.name},
+                **placed(sw, seen),
                 "vlan_colors": await vlan_colors(), "vlan_types": await vlan_types(),
                 "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
                 "error": row.get("error"), "data": snapshot, "refreshing": refreshing}
@@ -547,7 +559,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 await asyncio.to_thread(store.site_forget_grants, site_id)
             await asyncio.to_thread(store.discovered_place, host, switch_id, body.name, site_id, site_name)
             state["poller"].forget(switch_id)
-            inventory.apply(cfg, await asyncio.to_thread(store.discovered_all))
+            await reapply()
             log.warning("user %s added switch %s (%s) to site %s", user["username"], switch_id, host, site_id)
         return {"switch_id": switch_id, "site_id": site_id}
 
@@ -576,7 +588,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 await asyncio.to_thread(store.site_forget_grants, site_id)
             await asyncio.to_thread(store.discovered_place, host, row["switch_id"], row["switch_name"],
                                     site_id, site_name)
-            inventory.apply(cfg, await asyncio.to_thread(store.discovered_all))
+            await reapply()
             log.warning("user %s moved switch %s to site %s", user["username"], current.id, site_id)
         return {"switch_id": current.id, "site_id": site_id}
 
@@ -592,7 +604,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             switch_id = current.id if current else row["switch_id"]
             await asyncio.to_thread(store.discovered_unplace, host, switch_id)
             state["poller"].forget(switch_id)
-            inventory.apply(cfg, await asyncio.to_thread(store.discovered_all))
+            await reapply()
             log.warning("user %s removed switch %s from its site", user["username"], switch_id)
         return {"ok": True}
 
@@ -605,7 +617,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             await asyncio.to_thread(store.discovered_delete, host, current.id if current else None)
             if current:
                 state["poller"].forget(current.id)
-            inventory.apply(cfg, await asyncio.to_thread(store.discovered_all))
+            await reapply()
             log.warning("user %s removed discovered entry %s%s", user["username"], host,
                         " and its added switch" if row["site_id"] else "")
         return {"ok": True}
@@ -633,14 +645,53 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 raise HTTPException(404, "unknown site")
             if not site.added:
                 raise HTTPException(422, "this site is set in config.yaml: remove it there")
-            ids = [sw.id for sw in site.switches]
+            ids = [sw.id for sw in site.switches if sw.snmp_from]   # config ones keep their data
             store = state["store"]
             await asyncio.to_thread(store.site_delete, site_id, ids)
             for switch_id in ids:
                 state["poller"].forget(switch_id)
-            inventory.apply(cfg, await asyncio.to_thread(store.discovered_all))
+            await reapply()
             log.warning("user %s deleted site %s (%d switches back to the list)", user["username"], site_id, len(ids))
         return {"ok": True}
+
+    @app.post("/api/switches/{switch_id}/move", dependencies=[Depends(same_origin)])
+    async def move_switch(switch_id: str, body: Move, user=Depends(discoverer)):
+        """Another site for any switch. config.yaml stays as it is: for its switches the
+        new site is kept in the database, and moving back there forgets it."""
+        if body.site == "new" and not user["admin"]:
+            raise HTTPException(403, "only administrators create sites")
+        async with inventory_lock:
+            mine = access.view(cfg, user)
+            sw = mine.switch(switch_id)
+            if not sw:
+                raise HTTPException(404, "unknown switch")
+            if body.site == "existing":
+                chosen = mine.site(body.site_id)
+                if not chosen:
+                    raise HTTPException(422, "this site does not exist any more")
+                site_id, site_name = chosen.id, chosen.name
+            else:
+                if not body.site_name:
+                    raise HTTPException(422, "a site name is needed")
+                _sid, site_id, site_name = inventory.placement(cfg, sw.name, body.site_name)
+            store = state["store"]
+            target = cfg.site(site_id)
+            if not target:
+                await asyncio.to_thread(store.site_forget_grants, site_id)
+            origin = inventory.home(cfg, sw.id)
+            if sw.snmp_from:
+                rows = await asyncio.to_thread(store.discovered_all)
+                row = next(r for r in rows if r["host"] == sw.host)
+                await asyncio.to_thread(store.discovered_place, sw.host, row["switch_id"], row["switch_name"],
+                                        site_id, site_name)
+            elif origin.id == site_id:
+                await asyncio.to_thread(store.move_clear, sw.id)
+            else:
+                await asyncio.to_thread(store.move_set, sw.id, site_id, site_name,
+                                        target is None or target.added)
+            await reapply()
+            log.warning("user %s moved switch %s to site %s", user["username"], sw.id, site_id)
+        return {"switch_id": sw.id, "site_id": site_id}
 
     @app.post("/api/switches/{switch_id}/ports/{port}/discover", dependencies=[Depends(same_origin)])
     async def discover(switch_id: str, port: int, user=Depends(discoverer)):

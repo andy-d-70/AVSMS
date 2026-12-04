@@ -11,6 +11,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Data stored in SQLite, polled every 15 minutes and refreshed when a switch is opened
 - No Docker, never runs as root
 - Update check on click only (asks GitHub for the release list)
+- Site list on the left; move any switch to another site from its ☰ menu
 - HTTPS via reverse proxy or built in (self-signed or own certificate)
 - Topology map from LLDP, per site or all switches, with VLAN highlighting
 - VLAN list and tracer: which sites, switches and ports a VLAN is on
@@ -18,7 +19,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Login required (htpasswd or UI-managed users with bcrypt, optional LDAP / Active
   Directory), roles admin and viewer; viewers see only the sites selected for them
 
-> **Status: BETA 0.1.1.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> **Status: BETA 0.1.2.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
 > port, VLAN and neighbor data, SNMP v2c, server on Debian 13) and an M4350. Not yet
 > verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad.
 
@@ -61,6 +62,7 @@ after updates. To look locally: `python3 -m http.server -d dist/demo -b 127.0.0.
 | `check-config` | validate the config file |
 | `poll [SWITCH_ID ...]` | poll now and store the result |
 | `show SWITCH_ID` | print stored port/VLAN data |
+| `diag SWITCH_ID` | LLDP port numbers and spanning tree columns, without addresses or names |
 | `serve` | web app + background polling |
 | `passwd USER [--delete] [--file PATH]` | add, change or remove a local user (bcrypt) |
 
@@ -107,6 +109,10 @@ communities.
 venv/bin/pip install -r requirements-dev.txt
 venv/bin/python -m unittest -v
 ```
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## License
 

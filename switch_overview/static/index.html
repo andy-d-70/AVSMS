@@ -72,11 +72,24 @@
     <div class="buttons">
       <span class="spacer"></span>
       <button id="pick-cancel" class="btn light" type="button">Close</button>
-      <button id="pick-ok" class="btn primary" type="submit">Add selected</button>
+      <button id="pick-ok" class="btn primary" type="submit">Next</button>
     </div>
   </form>
 </dialog>
 
+<dialog id="several" class="dialog">
+  <form>
+    <h2 id="several-title">Add switches</h2>
+    <label id="several-site-row">Name of the new site <input id="several-site" maxlength="64" autocomplete="off"></label>
+    <div id="several-list" class="pick-list"></div>
+    <p id="several-msg" class="error"></p>
+    <div class="buttons">
+      <span class="spacer"></span>
+      <button id="several-cancel" class="btn light" type="button">Close</button>
+      <button id="several-ok" class="btn primary" type="submit">Add</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="add" class="dialog narrow">
   <form>
     <h2 id="add-title">Add switch</h2>

@@ -15,7 +15,7 @@ import os
 import sys
 import time
 
-from . import config, demo, inventory, snmp
+from . import config, demo, diag, inventory, snmp
 from .poller import Poller
 from .store import Store
 
@@ -61,7 +61,7 @@ def cmd_check_config(cfg: config.AppCfg, _args) -> int:
 def _open_store(cfg: config.AppCfg) -> Store:
     """Opens the database and adds the switches that were added in the web UI."""
     store = Store(cfg.database)
-    inventory.apply(cfg, store.discovered_all())
+    inventory.apply(cfg, store.discovered_all(), store.moves_all())
     return store
 
 
@@ -84,6 +84,24 @@ def cmd_poll(cfg: config.AppCfg, args) -> int:
     print(f"{sum(results)}/{len(results)} ok in {time.monotonic() - t0:.1f} s")
     store.close()
     return 0 if all(results) else 1
+
+
+def cmd_diag(cfg: config.AppCfg, args) -> int:
+    store = _open_store(cfg)
+    sw = cfg.switch(args.switch_id)
+    store.close()
+    if not sw:
+        print("unknown switch id; see check-config", file=sys.stderr)
+        return 2
+    if cfg.demo:
+        print("demo mode: there is no switch to ask", file=sys.stderr)
+        return 2
+    try:
+        print("\n".join(asyncio.run(diag.diagnose(sw))))
+    except ConnectionError as exc:
+        print(f"FAIL {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def cmd_show(cfg: config.AppCfg, args) -> int:
@@ -186,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("switch_ids", nargs="*")
     s = sub.add_parser("show", help="print stored data of one switch")
     s.add_argument("switch_id")
+    d = sub.add_parser("diag", help="read-only facts about LLDP and spanning tree, safe to pass on")
+    d.add_argument("switch_id")
     sub.add_parser("serve", help="run the web app and background polling")
     pw = sub.add_parser("passwd", help="add/change (bcrypt) or delete a local user")
     pw.add_argument("username")
@@ -198,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.cmd == "passwd" and args.file:
         return cmd_passwd(None, args)
-    cmds = {"check-config": cmd_check_config, "poll": cmd_poll, "show": cmd_show,
+    cmds = {"check-config": cmd_check_config, "poll": cmd_poll, "show": cmd_show, "diag": cmd_diag,
             "serve": cmd_serve, "passwd": cmd_passwd}
     try:
         cfg = config.load(args.config)

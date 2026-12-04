@@ -103,6 +103,7 @@ class Layout(BaseModel):
     view: tuple[float, float, float, float]
     devices: bool = False
     speed: bool = False                  # link speed labels
+    warn: bool = False                   # mark links with differing VLAN settings
     vlan: int | None = Field(None, ge=1, le=4094)
 
     model_config = {"extra": "forbid", "allow_inf_nan": False}

@@ -97,6 +97,8 @@ class AppCfg:
     max_parallel_polls: int = 8
     database: str = "/var/lib/switch-overview/data.db"
     demo: bool = False
+    # sites and switches exactly as in the file, kept by inventory.apply() before it moves any
+    file_layout: list[tuple[SiteCfg, list[SwitchCfg]]] | None = field(default=None, repr=False)
     vlan_colors: dict[int, str] = field(default_factory=dict)
     admins: tuple[str, ...] = ()              # web users who may do everything
     color_editors: tuple[str, ...] = ()       # web users who may import VLAN colours

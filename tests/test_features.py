@@ -307,6 +307,36 @@ class ApiTest(unittest.TestCase):
         self.assertEqual((entry["ptr"], entry["ptr_ok"]), ("found.example.net", False))
         self.assertEqual(listed(client), "found.example.net")
 
+    def test_move_config_switch(self):
+        client = self.start(admin=True)
+        self.login(client)
+        switch = self.cfg.all_switches()[0]
+        home = self.cfg.site(switch.site_id)
+        sites = lambda: {s["id"]: [w["id"] for w in s["switches"]] for s in client.get("/api/sites").json()["sites"]}
+        before = sites()
+        client.get(f"/api/switches/{switch.id}")                                  # poll once
+        move = lambda **body: client.post(f"/api/switches/{switch.id}/move", json=body)
+        self.assertEqual(move(site="new", site_name="Annex").json()["site_id"], "annex")
+        after = sites()
+        self.assertEqual(after["annex"], [switch.id])
+        self.assertNotIn(switch.id, after[home.id])
+        data = client.get(f"/api/switches/{switch.id}").json()
+        self.assertEqual((data["site"]["id"], data["added"], data["home"]["id"]), ("annex", False, home.id))
+        self.assertIsNotNone(data["data"])                                       # port data stays
+        self.assertEqual(client.post("/api/sites/annex", json={"name": "Annex 2"}).status_code, 200)
+        self.assertEqual(client.get(f"/api/switches/{switch.id}").json()["site"]["name"], "Annex 2")
+        # deleting the new site sends it home and keeps its data
+        self.assertEqual(client.delete("/api/sites/annex").status_code, 200)
+        self.assertEqual(sites(), before)
+        self.assertIsNotNone(client.get(f"/api/switches/{switch.id}").json()["data"])
+        # and moving back forgets the move
+        move(site="new", site_name="Annex")
+        self.assertEqual(move(site="existing", site_id=home.id).status_code, 200)
+        self.assertEqual({k: sorted(v) for k, v in sites().items()}, {k: sorted(v) for k, v in before.items()})
+        self.assertIsNone(client.get(f"/api/switches/{switch.id}").json()["home"])
+        self.assertEqual(move(site="existing", site_id="nowhere").status_code, 422)
+        self.assertEqual(client.post("/api/switches/nope/move", json={"site": "new", "site_name": "X"}).status_code, 404)
+
     def test_remove_from_site_again(self):
         client = self.start()
         self.login(client)

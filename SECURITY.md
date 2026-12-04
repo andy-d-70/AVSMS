@@ -1,0 +1,24 @@
+# Security policy
+
+## Reporting a vulnerability
+
+Please **do not open a public issue**. Use GitHub's private reporting instead:
+[Security > Report a vulnerability](https://github.com/andy-d-70/netgear-avline-visualizer/security/advisories/new).
+
+Describe what you did, what happened and what you expected. Do not include real
+passwords, SNMP communities, IP addresses or names; use placeholders.
+
+This is a spare-time project in beta: reports are handled as soon as possible, without
+a guaranteed response time.
+
+## Supported versions
+
+Only the latest release gets fixes.
+
+## What the app is meant to protect
+
+- It reads switches over SNMP and never writes to them.
+- A login is required; viewers see only the sites selected for them.
+- SNMP credentials stay in the server's config file and are not sent to browsers.
+
+Reports about any way around these are especially welcome.

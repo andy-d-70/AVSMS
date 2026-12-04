@@ -1,6 +1,6 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.1.1 beta. Tested on: Debian 13 with the guided install and systemd; switches: M4250 and M4350. **Not yet tested:** Ubuntu,
+Version 0.1.2 beta. Tested on: Debian 13 with the guided install and systemd; switches: M4250 and M4350. **Not yet tested:** Ubuntu,
 pm2, `--user`, `--uninstall`.
 All commands as an admin user with `sudo`. The app itself never runs as root.
 
@@ -125,6 +125,7 @@ so() { sudo -u switchoverview venv/bin/python -m switch_overview --config /etc/s
 so check-config
 so poll
 so show SWITCH_ID
+so diag SWITCH_ID      # LLDP numbering and spanning tree facts, safe to pass on
 ```
 
 ## 4. Status and logs
@@ -218,7 +219,7 @@ after an update from an earlier version. Administrators see everything.
 - Import VLAN colours and use discovery (see below; discovery still needs `networks`).
 
 **Map** (top bar): switches and their links, from LLDP, for all sites or one. Highlight a
-VLAN, show end devices or link speeds, drag switches or whole sites (by the frame) to arrange;
+VLAN, show end devices, link speeds or ⚠ VLAN mismatches (off by default), drag switches or whole sites (by the frame) to arrange;
 drag outside the sites, or with Shift, to move the map. Administrators can *Save view* for everyone.
 
 Map, VLANs and search show a viewer only their sites; neighbors pointing to other sites are
@@ -232,6 +233,7 @@ Click a VLAN to trace it: which switches have it, and on which ports. From the s
 
 ## Finding things
 
+- The list on the left: click a site to jump to it, a switch to open it; the arrow folds it.
 - Double-click the logo (top left) to fold all sites again.
 - **Find a device** (top bar, or press `/`): switch, neighbor name, IP address or port
   description. Enter opens the switch with that port selected.
@@ -293,7 +295,13 @@ discovery:
 - **Adding:** results are listed under *Discovered switches* on the Sites page. The *☰*
   menu adds one to any existing site or to a new one, without `config.yaml` editing, and
   moves an added switch to another site. *Remove from <site>* undoes a wrong add (the entry
-  stays in the list). Switches from `config.yaml` can only be moved or removed there.
+  stays in the list). Switches from `config.yaml` can be moved too; `config.yaml` stays as it
+  is, the new site is kept in the database (move it back to forget that). Only added ones
+  can be removed.
+- **Moving:** the ☰ on a switch tile (Sites page) or next to its name on its own page.
+  *Added ones last* above the discovered list greys out switches that already have a site.
+- **Adding several:** from the ☰ above the list, on a ticked row or on a site name, a dialog
+  asks for each new switch's name and shows what worked.
 - **Sites:** the ☰ next to a site name renames it, adds several discovered switches at once,
   or deletes it (sites created in the web UI only; their switches stay in the list). Added switches are kept
   in the database, use the SNMP settings of the switch that saw them, and become inactive
