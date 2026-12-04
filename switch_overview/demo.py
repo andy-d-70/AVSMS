@@ -36,10 +36,17 @@ def _ports(sw: SwitchCfg, rnd: random.Random, model: str) -> list[dict[str, Any]
             "speed": (10000 if "M4350" in model or med == "fiber" else 1000) if up else 0,
             "pvid": vid, "untagged": [vid], "tagged": tagged,
             "poe": ("delivering" if up else "searching") if med == "copper" and "PoE" in model else None,
-            "lldp": {"sys_name": rnd.choice(_DEVICES), "port_desc": "eth0"}
+            "lldp": {"sys_name": rnd.choice(_DEVICES), "port_desc": "eth0",
+                     "address": f"203.0.113.{rnd.randint(1, 254)}"}
                     if up and rnd.random() < 0.6 else None,
         })
     return ports
+
+
+async def identify(sw: SwitchCfg) -> dict[str, str]:
+    await asyncio.sleep(0.05)
+    return {"name": f"demo-{sw.host.rsplit('.', 1)[-1]}", "descr": "M4250-10G2XF-PoE+ (demo)",
+            "model": "M4250-10G2XF-PoE+"}
 
 
 async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:

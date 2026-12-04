@@ -1,6 +1,6 @@
 """SQLite storage of the latest snapshot per switch.
 
-One small table; the snapshot is stored as JSON. Writes are serialized with a
+Small tables; the snapshot is stored as JSON. Writes are serialized with a
 lock and executed in a worker thread so the event loop never blocks on disk.
 """
 from __future__ import annotations
@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS switch_state (
     error      TEXT,                -- error of the last attempt, NULL if ok
     snapshot   TEXT,                -- JSON of the last successful poll
     summary    TEXT                 -- small JSON for the site list (model, ports up ...)
+);
+CREATE TABLE IF NOT EXISTS vlan_colors (
+    vlan       INTEGER PRIMARY KEY, -- imported through the UI, same for all sites
+    color      TEXT NOT NULL        -- #rrggbb
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,    -- sha256 of the cookie value, never the token itself
@@ -124,6 +128,22 @@ class Store:
             self._db.executemany("DELETE FROM switch_state WHERE switch_id = ?",
                                  [(i,) for i in gone])
         return len(gone)
+
+    # --- imported VLAN colours ------------------------------------------------
+    def colors_get(self) -> dict[int, str]:
+        with self._lock:
+            return dict(self._db.execute("SELECT vlan, color FROM vlan_colors").fetchall())
+
+    def colors_set(self, colors: dict[int, str]) -> None:
+        """Adds or updates the given VLANs; others stay."""
+        with self._lock:
+            self._db.executemany(
+                "INSERT INTO vlan_colors (vlan, color) VALUES (?, ?) "
+                "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color", list(colors.items()))
+
+    def colors_clear(self) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM vlan_colors")
 
     # --- sessions -------------------------------------------------------------
     def session_create(self, token_hash: str, username: str, source: str,

@@ -1,11 +1,14 @@
-"""FastAPI web app: login, read-only JSON API and static UI.
+"""FastAPI web app: login, JSON API and static UI. Nothing is ever written to a switch.
 
 Meant to run on 127.0.0.1 behind Caddy (HTTPS). Every API call except
 /api/login needs a valid session.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -16,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from . import auth as authmod
-from . import config, demo, netaccess, snmp
+from . import config, demo, neighbors, netaccess, snmp
 from .poller import Poller
 from .store import Store
 
@@ -87,11 +90,39 @@ class Login(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
+_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+DISCOVER_MIN_S = 10          # same neighbour address at most every 10 s
+
+
+class Colors(BaseModel):
+    colors: dict[int, str] = Field(min_length=1, max_length=4094)
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("colors")
+    @classmethod
+    def _valid(cls, v):
+        for vid, color in v.items():
+            if not 1 <= vid <= 4094 or not _COLOR_RE.match(color):
+                raise ValueError("every entry needs a VLAN ID 1-4094 and a color #rrggbb")
+        return {vid: color.lower() for vid, color in v.items()}
+
+
+def listed(user: dict[str, Any], names: tuple[str, ...]) -> bool:
+    """Directory names are case-insensitive, local (htpasswd) names are not."""
+    if user.get("source") == "ldap":
+        return user["username"].casefold() in {n.casefold() for n in names}
+    return user["username"] in names
+
+
+def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None) -> FastAPI:
     web = WebCfg(**cfg.web)
     auth_cfg = authmod.parse(cfg.auth)
     cookie = "__Host-session" if web.secure else "session"
     state: dict[str, Any] = {}
+    identify = identify_fn or (demo.identify if cfg.demo else snmp.identify)
+    probe_lock = asyncio.Lock()           # one neighbour probe at a time
+    probed: dict[str, float] = {}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -173,7 +204,14 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
 
     @app.get("/api/me")
     async def me(user=Depends(require_user)):
-        return {"user": user["username"], "title": cfg.title, "demo": cfg.demo}
+        return {"user": user["username"], "title": cfg.title, "demo": cfg.demo,
+                "can_edit_colors": listed(user, cfg.color_editors),
+                "can_discover": listed(user, cfg.discovery_users) and bool(cfg.discovery_networks)}
+
+    async def vlan_colors() -> dict[str, str]:
+        """config.yaml colours, overridden by imported ones."""
+        imported = await asyncio.to_thread(state["store"].colors_get)
+        return {str(k): v for k, v in {**cfg.vlan_colors, **imported}.items()}
 
     # --- data (read-only) ----------------------------------------------------
     @app.get("/api/sites")
@@ -182,7 +220,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
         return {
             "title": cfg.title,
             "poll_interval_s": cfg.poll_interval_s,
-            "vlan_colors": {str(k): v for k, v in cfg.vlan_colors.items()},
+            "vlan_colors": await vlan_colors(),
             "sites": [{
                 "id": site.id, "name": site.name, "description": site.description,
                 "switches": [{"id": sw.id, "name": sw.name, "host": sw.host,
@@ -197,11 +235,63 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None) -> FastAPI:
             raise HTTPException(404, "unknown switch")
         row = await state["poller"].refresh(sw.id) or {}
         site = cfg.site(sw.site_id)
+        snapshot = row.get("snapshot")
+        if snapshot:
+            status = await state["store"].astatus_all()
+            sys_names = {sid: (st.get("summary") or {}).get("sys_name") for sid, st in status.items()}
+            for port in snapshot.get("ports") or []:
+                if port.get("lldp"):
+                    port["lldp"]["switch_id"] = neighbors.known_switch(cfg, sw.id, port["lldp"], sys_names)
         return {"id": sw.id, "name": sw.name, "host": sw.host,
                 "site": {"id": site.id, "name": site.name},
-                "vlan_colors": {str(k): v for k, v in cfg.vlan_colors.items()},
+                "vlan_colors": await vlan_colors(),
                 "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
-                "error": row.get("error"), "data": row.get("snapshot")}
+                "error": row.get("error"), "data": snapshot}
+
+    # --- changes (permitted users only) ----------------------------------------
+    def color_editor(user=Depends(require_user)):
+        if not listed(user, cfg.color_editors):
+            raise HTTPException(403, "you are not in color_editors")
+        return user
+
+    @app.post("/api/vlan-colors", dependencies=[Depends(same_origin)])
+    async def import_colors(body: Colors, user=Depends(color_editor)):
+        await asyncio.to_thread(state["store"].colors_set, body.colors)
+        log.warning("user %s imported %d VLAN colour(s)", user["username"], len(body.colors))
+        return {"vlan_colors": await vlan_colors()}
+
+    @app.delete("/api/vlan-colors", dependencies=[Depends(same_origin)])
+    async def clear_colors(user=Depends(color_editor)):
+        await asyncio.to_thread(state["store"].colors_clear)
+        log.warning("user %s removed the imported VLAN colours", user["username"])
+        return {"vlan_colors": await vlan_colors()}
+
+    @app.post("/api/switches/{switch_id}/ports/{port}/discover", dependencies=[Depends(same_origin)])
+    async def discover(switch_id: str, port: int, user=Depends(require_user)):
+        if not listed(user, cfg.discovery_users):
+            raise HTTPException(403, "you are not in discovery.users")
+        sw = cfg.switch(switch_id)
+        row = (await state["store"].aget(switch_id) if sw else None) or {}
+        ports = (row.get("snapshot") or {}).get("ports") or []
+        lldp = next((p.get("lldp") for p in ports if p.get("port") == port), None)
+        if not lldp:
+            raise HTTPException(404, "no neighbour known on this port")
+        try:
+            address = neighbors.probe_address(cfg, lldp)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        if probe_lock.locked() or time.monotonic() - probed.get(address, -DISCOVER_MIN_S) < DISCOVER_MIN_S:
+            raise HTTPException(429, "discovery is busy, try again in a few seconds")
+        async with probe_lock:
+            probed[address] = time.monotonic()
+            log.warning("user %s probes neighbour %s (seen on %s port %d)",
+                        user["username"], address, switch_id, port)
+            try:
+                found = await asyncio.wait_for(identify(neighbors.target(sw, address)), 20)
+            except (ConnectionError, OSError, TimeoutError) as exc:
+                return {"address": address, "ok": False, "error": str(exc) or "timeout"}
+        return {"address": address, "ok": True, **found,
+                "snippet": neighbors.config_snippet(found, address)}
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc):

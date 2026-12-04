@@ -199,6 +199,23 @@ switches.example.org {
 
 Firewall: only the clients and the proxy need TCP 8443.
 
+## VLAN colours and neighbour discovery (optional)
+
+Add to `config.yaml` (web user names), then run `install.sh` again:
+
+```yaml
+color_editors: [admin]
+discovery:
+  users: [admin]
+  networks: [192.0.2.0/24]     # your switch management network
+```
+
+- **Colours:** Sites page > *Import VLAN colours* > choose the switch's config export.
+  The browser reads it; only VLAN IDs and colours are sent. Same colours on all sites.
+- **Discovery:** click a port with a neighbour > *Discover this neighbour*. This sends
+  the SNMP credentials to the neighbour's reported address, so list only your switch
+  management network. Add found switches to `config.yaml` by hand.
+
 ## Switches
 
 On each M4250/M4350 enable SNMP **read-only** access for the server's IP

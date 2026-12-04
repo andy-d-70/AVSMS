@@ -54,6 +54,9 @@ PETH_DETECT = "1.3.6.1.2.1.105.1.1.1.6"
 LLDP_REM_PORT_ID = "1.0.8802.1.1.2.1.4.1.1.7"
 LLDP_REM_PORT_DESC = "1.0.8802.1.1.2.1.4.1.1.8"
 LLDP_REM_SYS_NAME = "1.0.8802.1.1.2.1.4.1.1.9"
+# lldpRemManAddrIfSubtype.{timeMark}.{localPort}.{index}.{addrSubtype}.{length}.{address}
+# The management address is part of the index. UNVERIFIED on NETGEAR.
+LLDP_REM_MAN_ADDR = "1.0.8802.1.1.2.1.4.2.1.3"
 
 REQUIRED = {IF_OPER, IF_NAME}
 TEXT_COLUMNS = {IF_NAME, IF_ALIAS, ENT_MODEL, Q_VLAN_NAME,
@@ -61,7 +64,7 @@ TEXT_COLUMNS = {IF_NAME, IF_ALIAS, ENT_MODEL, Q_VLAN_NAME,
 COLUMNS = [IF_TYPE, IF_ADMIN, IF_OPER, IF_NAME, IF_HIGH_SPEED, IF_ALIAS, ENT_MODEL,
            BASEPORT_IFINDEX, Q_PVID, Q_VLAN_NAME, Q_CUR_EGRESS, Q_CUR_UNTAGGED,
            Q_STATIC_EGRESS, Q_STATIC_UNTAGGED, PETH_DETECT,
-           LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID]
+           LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID, LLDP_REM_MAN_ADDR]
 
 ETHERNET_IFTYPES = {6, 62, 69, 117}
 OPER_STATES = {1: "up", 2: "down", 3: "testing", 4: "unknown", 5: "dormant",
@@ -209,6 +212,35 @@ def explain(exc: BaseException) -> str:
     return msg
 
 
+def man_addresses(table: dict[str, Any]) -> dict[int, str]:
+    """{local port: IPv4 management address} from lldpRemManAddrTable indexes."""
+    out: dict[int, str] = {}
+    for key in sorted(table):
+        parts = key.split(".")
+        # timeMark, localPort, remIndex, subtype 1 (IPv4), length 4, a, b, c, d
+        if len(parts) == 9 and parts[3:5] == ["1", "4"] and all(x.isdigit() for x in parts):
+            if all(int(x) <= 255 for x in parts[5:]):
+                out.setdefault(int(parts[1]), ".".join(parts[5:]))
+    return out
+
+
+async def identify(sw: SwitchCfg) -> dict[str, str]:
+    """Minimal read-only probe of one device: name, description, model."""
+    try:
+        s = Session(sw)
+        await s.open()
+        sysv = await s.get([SYS_DESCR, SYS_NAME])
+        try:
+            models = await s.walk(ENT_MODEL)
+        except (ConnectionError, OSError):
+            models = {}
+    except (ConnectionError, OSError) as exc:
+        raise ConnectionError(explain(exc)) from None
+    descr = text(sysv.get(SYS_DESCR))
+    return {"name": text(sysv.get(SYS_NAME)), "descr": descr,
+            "model": detect_model(*(text(v) for v in models.values()), descr) or ""}
+
+
 async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     try:
         return await _poll_switch(sw)
@@ -275,6 +307,10 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             parts = k.split(".")
             if len(parts) >= 3 and text(v):
                 lldp.setdefault(int(parts[1]), {})[key] = text(v)
+
+    for port, address in man_addresses(w.get(LLDP_REM_MAN_ADDR, {})).items():
+        if port in lldp:
+            lldp[port]["address"] = address
 
     names = {i: text(v) for i, v in _num(w[IF_NAME]).items()}
     types, admin, oper = _num(w[IF_TYPE]), _num(w[IF_ADMIN]), _num(w[IF_OPER])

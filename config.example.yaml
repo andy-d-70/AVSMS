@@ -72,6 +72,17 @@ auth:
   #   # Optional: only members of this group (nested groups work in AD):
   #   required_group: "CN=AV-Viewers,OU=Groups,DC=example,DC=org"
 
+# Web users who may import VLAN colours from a switch config export (web UI,
+# "Import VLAN colours"). Empty = nobody. Imported colours override vlan_colors.
+# color_editors: [admin]
+
+# "Discover this neighbour" on a switch port: asks the LLDP neighbour for its name
+# and model. This SENDS the SNMP community / v3 credentials of the switch that saw
+# it to the address the neighbour reports. Off unless both lines are set.
+# discovery:
+#   users: [admin]
+#   networks: [192.0.2.0/24]          # only addresses in here are ever probed
+
 # Optional: colors per VLAN ID (e.g. copied from the NETGEAR AV UI).
 # VLANs without a color get a stable automatic color.
 vlan_colors:

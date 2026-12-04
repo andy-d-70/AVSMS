@@ -1,0 +1,119 @@
+"""VLAN colour import and neighbour discovery (no network)."""
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+
+from switch_overview import config, demo, neighbors, snmp
+from switch_overview.web import create_app
+
+from .test_web import PW, make_cfg
+
+BASE = {"sites": [{"name": "A", "switches": [{"name": "one", "host": "192.0.2.1"},
+                                             {"name": "two", "host": "192.0.2.2"}]}]}
+
+
+class ParseTest(unittest.TestCase):
+    def test_man_addresses(self):
+        table = {"0.5.1.1.4.192.0.2.7": 2, "0.6.1.2.16.1.2.3.4": 2, "0.7.1.1.4.999.0.0.1": 2, "x": 1}
+        self.assertEqual(snmp.man_addresses(table), {5: "192.0.2.7"})
+
+    def test_config_defaults_and_limits(self):
+        cfg = config.parse(BASE)
+        self.assertEqual((cfg.color_editors, cfg.discovery_users, cfg.discovery_networks), ((), (), ()))
+        for bad in ({"color_editors": "alice"}, {"discovery": {"networks": ["0.0.0.0/0"]}},
+                    {"discovery": {"networks": ["nonsense"]}}, {"discovery": {"foo": 1}}):
+            with self.subTest(bad=bad), self.assertRaises(config.ConfigError):
+                config.parse({**BASE, **bad})
+
+    def test_probe_address_and_matching(self):
+        cfg = config.parse({**BASE, "discovery": {"networks": ["192.0.2.0/24"]}})
+        self.assertEqual(neighbors.probe_address(cfg, {"address": "192.0.2.50"}), "192.0.2.50")
+        for lldp in (None, {}, {"address": "198.51.100.1"}, {"address": "127.0.0.1"}):
+            with self.subTest(lldp=lldp), self.assertRaises(ValueError):
+                neighbors.probe_address(cfg, lldp)
+        self.assertEqual(neighbors.known_switch(cfg, "one", {"address": "192.0.2.2"}, {}), "two")
+        self.assertEqual(neighbors.known_switch(cfg, "one", {"sys_name": "Core"}, {"two": "core"}), "two")
+        self.assertIsNone(neighbors.known_switch(cfg, "one", {"sys_name": "x"}, {"one": "x"}))
+
+    def test_snippet_escapes_device_text(self):
+        import yaml
+        evil = "a: b\n- name: injected"
+        out = yaml.safe_load(neighbors.config_snippet({"name": evil}, "192.0.2.9"))
+        self.assertEqual(out, [{"name": evil, "host": "192.0.2.9"}])
+
+
+class ApiTest(unittest.TestCase):
+    def start(self, editors=("alice",), users=("alice",), networks=("203.0.113.0/24",)):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cfg, _ = make_cfg(tmp.name)
+        cfg.color_editors, cfg.discovery_users = editors, users
+        cfg.discovery_networks = networks
+        self.probes = []
+
+        async def identify(sw):
+            self.probes.append(sw.host)
+            return await demo.identify(sw)
+
+        client = TestClient(create_app(cfg, poll_fn=demo.poll_switch, identify_fn=identify),
+                            base_url="http://testserver", client=("192.0.2.50", 1))
+        client.__enter__()
+        self.addCleanup(client.__exit__, None, None, None)
+        return client
+
+    def login(self, client):
+        self.assertEqual(client.post("/api/login", json={"username": "alice", "password": PW}).status_code, 200)
+
+    def neighbor_port(self, client):
+        data = client.get("/api/switches/sw-1").json()["data"]
+        return next(p["port"] for p in data["ports"] if p["lldp"])
+
+    def test_color_import(self):
+        client = self.start()
+        body = {"colors": {"10": "#AABBCC"}}
+        self.assertEqual(client.post("/api/vlan-colors", json=body).status_code, 401)
+        self.login(client)
+        self.assertTrue(client.get("/api/me").json()["can_edit_colors"])
+        self.assertEqual(client.post("/api/vlan-colors", json=body,
+                                     headers={"Origin": "https://evil.example"}).status_code, 403)
+        for bad in ({"colors": {"0": "#000000"}}, {"colors": {"10": "red"}}, {"colors": {}},
+                    {"colors": {"10": "#000000"}, "x": 1}):
+            self.assertEqual(client.post("/api/vlan-colors", json=bad).status_code, 422, bad)
+        self.assertEqual(client.post("/api/vlan-colors", json=body).status_code, 200)
+        self.assertEqual(client.get("/api/sites").json()["vlan_colors"]["10"], "#aabbcc")
+        self.assertEqual(client.get("/api/switches/sw-1").json()["vlan_colors"]["10"], "#aabbcc")
+        client.delete("/api/vlan-colors")
+        self.assertNotIn("10", client.get("/api/sites").json()["vlan_colors"])
+
+    def test_color_import_needs_permission(self):
+        client = self.start(editors=())
+        self.login(client)
+        self.assertFalse(client.get("/api/me").json()["can_edit_colors"])
+        self.assertEqual(client.post("/api/vlan-colors", json={"colors": {"10": "#000000"}}).status_code, 403)
+        self.assertEqual(client.delete("/api/vlan-colors").status_code, 403)
+
+    def test_discover(self):
+        client = self.start()
+        self.login(client)
+        url = f"/api/switches/sw-1/ports/{self.neighbor_port(client)}/discover"
+        found = client.post(url).json()
+        self.assertTrue(found["ok"])
+        self.assertEqual(self.probes, [found["address"]])
+        self.assertNotIn("community", str(found))
+        self.assertEqual(client.post(url).status_code, 429)
+        self.assertEqual(client.post("/api/switches/sw-1/ports/999/discover").status_code, 404)
+
+    def test_discover_refused(self):
+        for kwargs, status in (({"users": ()}, 403), ({"networks": ("192.0.2.0/24",)}, 422),
+                               ({"networks": ()}, 422)):
+            with self.subTest(kwargs=kwargs):
+                client = self.start(**kwargs)
+                self.login(client)
+                url = f"/api/switches/sw-1/ports/{self.neighbor_port(client)}/discover"
+                self.assertEqual(client.post(url).status_code, status)
+                self.assertEqual(self.probes, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

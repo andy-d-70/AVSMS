@@ -32,6 +32,7 @@ async function api(path, opts = {}) {
 
 function showLogin() {
   navigation++;                       // drop answers that are still on their way
+  if ($("#import").open) $("#import").close();
   $("#app").hidden = true;
   $("#sites").replaceChildren(); $("#switch").replaceChildren(); $("#crumb").replaceChildren();
   $("#login-page").hidden = false;
@@ -45,6 +46,11 @@ function age(ts) {
 
 // --- VLAN colours -------------------------------------------------------------
 let colors = {};
+let me = {};                          // /api/me: name and permissions
+const isDark = (c) => {               // needs a light outline on the dark chassis
+  const m = /^#(..)(..)(..)$/.exec(c);
+  return !!m && m.slice(1).reduce((sum, h, i) => sum + parseInt(h, 16) * [0.299, 0.587, 0.114][i], 0) < 60;
+};
 function color(vid) {
   if (colors[vid]) return colors[vid];
   if (Number(vid) === 1) return "#8d949d";
@@ -114,14 +120,15 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
     const g = svg("g", { class: "port" }, root);
     const fill = p.vid !== null ? color(p.vid) : p.tagged.length ? `url(#${hatch})` : "#4b5059";
     const body = svg("g", { opacity: p.up ? 1 : 0.4 }, g);
+    const edge = isDark(fill) ? "#aeb4bd" : "#0d0e10";
     if (p.fiber) {
-      svg("rect", { x: px, y: py, width: w, height: h, rx: 2, fill, stroke: "#0d0e10", "stroke-width": 2 }, body);
+      svg("rect", { x: px, y: py, width: w, height: h, rx: 2, fill, stroke: edge, "stroke-width": 2 }, body);
       svg("rect", { x: px + 6, y: py + 6, width: w - 12, height: h - 12, rx: 1, fill: "#000", opacity: 0.3 }, body);
     } else {                          // RJ45 outline with latch notch
       const s = (w - 14) / 2;
       const d = isTop ? `M${px},${y} h${w} v${h} h-${s} v4 h-14 v-4 h-${s} z`
         : `M${px},${y + 4} h${s} v-4 h14 v4 h${s} v${h} h-${w} z`;
-      svg("path", { d, fill, stroke: "#0d0e10", "stroke-width": 2 }, body);
+      svg("path", { d, fill, stroke: edge, "stroke-width": 2 }, body);
     }
     if (!mini) {
       svg("text", { x: px + w / 2, y: py + h / 2 + 5, "text-anchor": "middle", "font-size": 12, "font-weight": 700,
@@ -130,13 +137,14 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
     if (p.disabled) svg("path", { d: `M${px + 6},${py + 5} l${w - 12},${h - 10} M${px + w - 6},${py + 5} l-${w - 12},${h - 10}`, stroke: "#fff", "stroke-width": 2.5 }, g);
     if (p.tagged.length) {            // colour strip: above the top row, below the bottom row
       const seg = w / p.tagged.length, sy = isTop ? y - 9 : y + h + (p.fiber ? 6 : 7);
-      p.tagged.forEach((v, i) => svg("rect", { x: px + i * seg, y: sy, width: Math.max(seg - 1, 1), height: 5, fill: color(v) }, g));
+      p.tagged.forEach((v, i) => svg("rect", { x: px + i * seg, y: sy, width: Math.max(seg - 1, 1), height: 5, fill: color(v),
+        ...(isDark(color(v)) ? { stroke: "#aeb4bd", "stroke-width": 1 } : {}) }, g));
     }
     if (p.up && !mini) svg("circle", { cx: px + w - 4, cy: isTop ? y + h + 9 : y - 6, r: 2.5, fill: "#3ddc84" }, g);
     if (onSelect) {
       marks.set(p.port, svg("rect", { x: px - 5, y: y - 13, width: w + 10, height: h + 28, rx: 5, fill: "transparent", class: "mark" }, g));
-      g.addEventListener("click", () => onSelect(p.port));
-      g.addEventListener("mouseenter", () => onSelect(p.port));
+      g.addEventListener("click", () => onSelect(p.port, true));
+      g.addEventListener("mouseenter", () => onSelect(p.port, false));
     }
   }
   return { node: root, select: (n) => marks.forEach((m, port) => m.classList.toggle("on", port === n)) };
@@ -193,7 +201,38 @@ function renderSites(data) {
   draw();
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Sites"),
     el("span", { class: "muted" }, `${data.sites.length} sites · ${all.length} switches · ${all.filter((s) => s.error).length} unreachable`),
-    search), list);
+    search, me.can_edit_colors ? el("button", { class: "btn light", type: "button", onclick: openImport }, "Import VLAN colours") : null), list);
+}
+
+// --- LLDP neighbours ------------------------------------------------------------
+const switchLink = (id, label) => el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(id)}` }, label);
+
+function discoveryResult(r) {
+  if (!r.ok) return el("div", { class: "found" }, `${r.address} did not answer: ${r.error}`);
+  const copy = el("button", { class: "btn", type: "button", onclick: async () => {
+    try { await navigator.clipboard.writeText(r.snippet); copy.textContent = "Copied"; } catch { copy.textContent = "Select and copy by hand"; }
+  } }, "Copy");
+  return el("div", { class: "found" }, el("b", {}, r.name || r.address),
+    el("div", {}, `${r.model || "unknown model"} · ${r.address}`), el("div", { class: "faint" }, r.descr || ""),
+    el("div", { class: "faint" }, "To add it, put these lines under a site's \"switches:\" in config.yaml (plus an snmp block if it differs from the defaults):"),
+    el("pre", {}, r.snippet), copy);
+}
+
+function neighborActions(sw, port, found) {
+  const n = port.lldp;
+  if (!n) return null;
+  if (n.switch_id) return el("div", { class: "actions" }, switchLink(n.switch_id, "Open this switch →"));
+  if (!me.can_discover) return el("div", { class: "actions faint" }, "Discovery is not enabled for you (config.yaml: discovery).");
+  const out = el("div", {}, found.has(port.port) ? discoveryResult(found.get(port.port)) : null);
+  const button = el("button", { class: "btn", type: "button", onclick: async () => {
+    button.disabled = true; out.replaceChildren(el("div", { class: "faint" }, "Asking the neighbour …"));
+    try {
+      const r = await api(`/api/switches/${encodeURIComponent(sw.id)}/ports/${port.port}/discover`, { method: "POST" });
+      found.set(port.port, r); out.replaceChildren(discoveryResult(r));
+    } catch (e) { out.replaceChildren(el("div", { class: "found" }, e.message)); }
+    button.disabled = false;
+  } }, "Discover this neighbour");
+  return el("div", { class: "actions" }, button, out);
 }
 
 // --- switch view ----------------------------------------------------------------
@@ -226,10 +265,12 @@ function renderSwitch(sites, sw) {
   const names = d.vlans || {};
   const detail = el("div", { class: "detail" });
   const rows = new Map();
-  let front;
-  const select = (n) => {
+  let front, pinned = false;
+  const found = new Map();            // discovery results by port
+  const select = (n, click) => {
     const p = d.ports.find((q) => q.port === n);
-    if (!p) return;
+    if (!p || (pinned && !click)) return;   // hovering must not replace a clicked port
+    if (click) pinned = true;
     front.select(n);
     rows.forEach((tr, port) => tr.classList.toggle("selected", port === n));
     const line = (k, v) => el("div", { class: "row" }, el("span", {}, k), el("span", {}, v || "–"));
@@ -239,8 +280,9 @@ function renderSwitch(sites, sw) {
       line("Untagged", p.untagged.map((v) => vlanName(v, names)).join(", ") || (p.pvid ? `PVID ${p.pvid}` : "")),
       line("Tagged", p.tagged.map((v) => vlanName(v, names)).join(", ")),
       line("PoE", p.poe), line("Neighbor", neighbor(p)),
+      line("Neighbor address", p.lldp ? p.lldp.address : ""),
       line("Neighbor port", p.lldp ? p.lldp.port_desc || p.lldp.port_id || "" : ""),
-      line("ifName", p.name));
+      line("ifName", p.name), neighborActions(sw, p, found) || "");
   };
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber", up: p.oper === "up",
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged })), { onSelect: select });
@@ -258,14 +300,14 @@ function renderSwitch(sites, sw) {
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
 
   const row = (p) => {
-    const tr = el("tr", { class: p.oper === "up" ? "" : "down", onclick: () => select(p.port) },
+    const tr = el("tr", { class: p.oper === "up" ? "" : "down", onclick: () => select(p.port, true) },
       el("td", { class: "num" }, String(p.port)),
       el("td", {}, dot(p.oper === "up" ? "ok" : "none"), ` ${speed(p)}`),
       el("td", { class: "descr", title: p.alias || "" }, p.alias || ""),
       el("td", {}, ...(p.untagged.length ? p.untagged.map((v) => chip(v, names)) : [p.pvid && !p.tagged.length ? `PVID ${p.pvid}` : "–"])),
       el("td", {}, ...p.tagged.map((v) => chip(v, names, true))),
       el("td", { class: p.poe === "delivering" ? "poe" : "muted" }, p.poe === "delivering" ? "on" : p.poe === "fault" ? "fault" : ""),
-      el("td", {}, neighbor(p)));
+      el("td", {}, p.lldp && p.lldp.switch_id ? switchLink(p.lldp.switch_id, neighbor(p) || "known switch") : neighbor(p)));
     rows.set(p.port, tr);
     return tr;
   };
@@ -283,13 +325,76 @@ function renderSwitch(sites, sw) {
   if (first) select(first.port);
 }
 
+// --- VLAN colour import ------------------------------------------------------------
+// The switch export is read HERE, in the browser. It can contain passwords, so it is
+// never uploaded: only VLAN IDs and colours from the "!vlan:<id>{json}" lines are sent.
+function parseExport(text) {
+  const out = new Map();
+  for (const raw of text.split(/\r?\n/)) {
+    const m = /^\s*!?vlan:(\d{1,4})\s*(\{.*\})\s*$/.exec(raw);
+    if (!m) continue;
+    let o;
+    try { o = JSON.parse(m[2]); } catch { continue; }
+    const vid = Number(m[1]);
+    if (vid < 1 || vid > 4094 || typeof o.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(o.color)) continue;
+    out.set(vid, { color: o.color.toLowerCase(), name: typeof o.profileName === "string" ? o.profileName.slice(0, 64) : "" });
+  }
+  return out;
+}
+
+let imported = new Map();
+const swatch = (c) => { const s = el("span", { class: "box" }); if (c) s.style.background = c; return s; };
+
+function openImport() {
+  imported = new Map();
+  $("#import-file").value = ""; $("#import-preview").replaceChildren(); $("#import-msg").textContent = "";
+  $("#import-apply").disabled = true;
+  $("#import").showModal();
+}
+
+$("#import-file").addEventListener("change", async (ev) => {
+  const file = ev.target.files[0];
+  imported = new Map();
+  $("#import-preview").replaceChildren(); $("#import-apply").disabled = true;
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) { $("#import-msg").textContent = "File is larger than 5 MB."; return; }
+  imported = parseExport(await file.text());
+  if (!imported.size) { $("#import-msg").textContent = "No VLAN colour lines found. Is this the text export of the switch?"; return; }
+  let changes = 0;
+  const rows = [...imported].sort((a, b) => a[0] - b[0]).map(([vid, v]) => {
+    const old = colors[vid], changed = old !== v.color;
+    changes += changed ? 1 : 0;
+    return el("tr", {}, el("td", { class: "num" }, String(vid)), el("td", {}, v.name),
+      el("td", {}, swatch(color(vid)), old ? ` ${old}` : " automatic"),
+      el("td", {}, swatch(v.color), ` ${v.color}`), el("td", {}, changed ? "new" : "same"));
+  });
+  $("#import-preview").replaceChildren(el("table", { class: "ports" },
+    el("thead", {}, el("tr", {}, ...["VLAN", "Name in export", "Now", "Import", ""].map((t) => el("th", {}, t)))),
+    el("tbody", {}, ...rows)));
+  $("#import-msg").textContent = `${imported.size} VLANs found, ${changes} change(s).`;
+  $("#import-apply").disabled = !changes;
+});
+
+async function sendColors(options) {
+  try {
+    await api("/api/vlan-colors", options);
+    $("#import").close(); await render();
+  } catch (e) { $("#import-msg").textContent = e.message; }
+}
+$("#import-apply").addEventListener("click", () => sendColors({ method: "POST",
+  body: JSON.stringify({ colors: Object.fromEntries([...imported].map(([vid, v]) => [vid, v.color])) }) }));
+$("#import-reset").addEventListener("click", () => {
+  if (window.confirm("Remove all imported colours for all users?")) sendColors({ method: "DELETE" });
+});
+$("#import-cancel").addEventListener("click", () => $("#import").close());
+
 // --- navigation ------------------------------------------------------------------
 let navigation = 0;
 async function render() {
   const nav = ++navigation;
   const match = /^#\/switch\/(.+)$/.exec(location.hash);
   try {
-    const me = await api("/api/me");
+    me = await api("/api/me");
     if (nav !== navigation) return;
     document.title = me.title; $("#title").textContent = me.title; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;

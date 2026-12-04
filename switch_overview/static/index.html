@@ -21,6 +21,20 @@
   <main id="sites" class="page" hidden></main>
   <div id="switch" class="layout" hidden></div>
 </div>
+<dialog id="import" class="dialog">
+  <h2>Import VLAN colours</h2>
+  <p>Choose the configuration export of a switch. The file is read in your browser and is
+     <b>not uploaded</b>: only VLAN IDs and colours are sent. They apply to all sites.</p>
+  <input id="import-file" type="file">
+  <p id="import-msg" class="muted"></p>
+  <div id="import-preview" class="preview"></div>
+  <div class="buttons">
+    <button id="import-reset" class="btn light" type="button">Remove imported colours</button>
+    <span class="spacer"></span>
+    <button id="import-cancel" class="btn light" type="button">Cancel</button>
+    <button id="import-apply" class="btn primary" type="button" disabled>Import</button>
+  </div>
+</dialog>
 <main id="login-page" class="login-page" hidden>
   <form id="login" class="login">
     <div class="brand"><span class="logo"></span>Switch Overview</div>

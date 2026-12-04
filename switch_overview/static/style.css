@@ -102,3 +102,19 @@ td.descr { max-width:280px; overflow:hidden; text-overflow:ellipsis; }
   .sidebar { display:none; }
   .content, .page { padding:16px; }
 }
+
+.btn.light { border-color:var(--line); background:var(--surface); color:var(--text); }
+.btn.primary { border-color:var(--accent); background:var(--accent); color:#fff; }
+.btn:disabled { opacity:.5; cursor:default; }
+.dialog { width:min(760px, 94vw); border:0; border-radius:10px; padding:20px 24px; box-shadow:0 20px 60px rgba(0,0,0,.35); }
+.dialog::backdrop { background:rgba(23,32,51,.55); }
+.dialog h2 { margin:0 0 8px; font-size:18px; }
+.preview { max-height:45vh; overflow:auto; }
+.preview .box { display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:middle; border:1px solid var(--line); }
+.buttons { display:flex; gap:10px; margin-top:16px; }
+.nlink { color:var(--accent); text-decoration:underline; }
+.detail .nlink { color:#c4b5fd; }
+.detail .actions { margin-top:10px; }
+.detail .faint { color:#9ca3af; font-size:12px; }
+.found { margin-top:8px; }
+.found pre { background:#0b0f19; padding:8px; border-radius:6px; overflow:auto; user-select:all; }

@@ -1,6 +1,7 @@
 """Configuration loading and validation (YAML text file).
 
-All configuration lives in one file. Nothing is configured through the web UI.
+All configuration lives in one file. The only thing changed through the web UI
+are imported VLAN colours (stored in the database).
 """
 from __future__ import annotations
 
@@ -21,7 +22,8 @@ _HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z
 _COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 TOP_LEVEL_KEYS = {"title", "poll_interval_minutes", "refresh_on_view_seconds", "max_parallel_polls",
-                  "database", "demo", "snmp_defaults", "vlan_colors", "auth", "web", "sites"}
+                  "database", "demo", "snmp_defaults", "vlan_colors", "auth", "web", "sites",
+                  "color_editors", "discovery"}
 
 
 class ConfigError(ValueError):
@@ -89,6 +91,9 @@ class AppCfg:
     database: str = "/var/lib/switch-overview/data.db"
     demo: bool = False
     vlan_colors: dict[int, str] = field(default_factory=dict)
+    color_editors: tuple[str, ...] = ()       # web users who may import VLAN colours
+    discovery_users: tuple[str, ...] = ()     # web users who may probe LLDP neighbours
+    discovery_networks: tuple[str, ...] = ()  # only addresses in these are ever probed
     auth: dict[str, Any] = field(default_factory=dict)   # validated by the auth module
     web: dict[str, Any] = field(default_factory=dict)    # validated by the web module
     sites: list[SiteCfg] = field(default_factory=list)
@@ -127,6 +132,32 @@ def parse_ports(spec: Any) -> tuple[int, ...] | None:
         else:
             out.append(int(part))
     return tuple(out)
+
+
+def _names(value: Any, what: str) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(x, str) and x for x in value):
+        raise ConfigError(f"{what} must be a list of user names")
+    return tuple(value)
+
+
+def _discovery(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """-> (users, networks). Probing sends SNMP credentials, so both default to none."""
+    raw = raw or {}
+    if not isinstance(raw, dict) or set(raw) - {"users", "networks"}:
+        raise ConfigError("discovery: only 'users' and 'networks' are allowed")
+    networks = raw.get("networks") or []
+    if not isinstance(networks, list):
+        raise ConfigError("discovery.networks must be a list")
+    for n in networks:
+        try:
+            net = ipaddress.ip_network(str(n), strict=False)
+        except ValueError:
+            raise ConfigError(f"discovery.networks: '{n}' is not an IP network") from None
+        if net.prefixlen < (16 if net.version == 4 else 48):
+            raise ConfigError(f"discovery.networks: '{n}' is too wide (IPv4 /16, IPv6 /48 at most)")
+    return _names(raw.get("users"), "discovery.users"), tuple(str(n) for n in networks)
 
 
 def _valid_host(host: str) -> bool:
@@ -237,7 +268,9 @@ def parse(raw: dict[str, Any]) -> AppCfg:
         demo=bool(raw.get("demo", False)),
         auth=dict(raw.get("auth") or {}),
         web=dict(raw.get("web") or {}),
+        color_editors=_names(raw.get("color_editors"), "color_editors"),
     )
+    cfg.discovery_users, cfg.discovery_networks = _discovery(raw.get("discovery"))
 
     for vid, color in (raw.get("vlan_colors") or {}).items():
         try:
