@@ -26,6 +26,10 @@ button { font:inherit; cursor:pointer; }
 .search { margin-left:auto; width:320px; border:1px solid var(--line); border-radius:6px; padding:7px 12px; font:inherit; }
 .site-row { background:var(--surface); border:1px solid var(--line); border-radius:8px; margin-bottom:12px; }
 .site-row .headline { display:flex; align-items:center; }
+.site-row.sub { margin-left:32px; }
+.site-row .empty { margin:0; padding:14px 20px; }
+.sidebar .sside.sub { padding-left:18px; }
+.sidebar .sw.sub { padding-left:52px; }
 .site-row .head { display:flex; align-items:center; gap:16px; padding:14px 20px; border:0; background:none; text-align:left; color:inherit; }
 .site-row .head.title { padding-right:12px; }
 .site-row .head.rest { flex:1; padding-left:16px; align-self:stretch; }
@@ -170,12 +174,12 @@ a.btn { text-decoration:none; display:inline-block; }
 svg.map { display:block; width:100%; height:calc(100vh - 210px); min-height:420px; cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; }
 .map .frame { fill:rgba(255,255,255,.025); stroke:rgba(255,255,255,.13); stroke-dasharray:6 5; cursor:move; }
 .map .frame-name { fill:#9aa6bf; font-size:15px; font-weight:700; cursor:move; }
-.map .wire { stroke:#6f7f9f; stroke-linecap:round; }
+.map .wire { fill:none; stroke:#6f7f9f; stroke-linecap:round; stroke-linejoin:round; }
 .map .flow { stroke-dasharray:14 8; animation:flow 1.2s linear infinite; }
 @keyframes flow { to { stroke-dashoffset:-22; } }
 @media (prefers-reduced-motion:reduce) { .map .flow { animation:none; } }
-.map .link:hover .wire { stroke-width:8; }
-.map .grip { stroke:transparent; stroke-width:16; }
+.map .link:hover .wire { stroke-width:8; stroke:#b9a6ff; }
+.map .grip { fill:none; stroke:transparent; stroke-width:16; }
 .map .down .wire, .map .down .stub { stroke-dasharray:3 6; }
 .map .port-dot { fill:#0d1220; stroke:#6f7f9f; }
 .map .port-no { fill:#e6eaf2; font-size:11px; text-anchor:middle; }
@@ -399,3 +403,30 @@ th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; te
 .status .per-switch { overflow:auto; }
 .status .per-switch td.failed { color:var(--bad); white-space:normal; }
 .map .switch-node.found.other { opacity:.45; }
+.map .switch-node.core .body { fill:#332c52; stroke:#a58cff; stroke-width:3; }
+.map .switch-node.agg .body { fill:#243350; stroke:#6ea8ff; stroke-width:2.5; }
+/* depth: what is not shown steps back into the room behind and floats */
+.map [data-node] { transform-box:fill-box; transform-origin:center; }
+.map .switch-node .recede { transform-box:fill-box; transform-origin:center; transition:transform .3s; }
+.map .switch-node.away { opacity:.45; filter:blur(1px); }
+.map .switch-node.away .recede { transform:scale(.72); }
+.map .switch-node.away:hover { opacity:1; filter:none; }
+.map .depth { opacity:.42; filter:blur(1.4px); transition:transform .35s ease-out; }
+.map .depth:hover { opacity:.7; filter:none; }
+.map .far { cursor:pointer; }
+.map .far .body { fill:#1b2336; stroke:#46516b; }
+.map .far text { fill:#aab5cd; font-size:12px; }
+.map .far-wire { stroke:#3a4663; stroke-width:1.5; }
+.map .drift { animation:drift 7s ease-in-out infinite alternate; }
+.map .drift.d1 { animation-duration:9s; animation-delay:-3s; }
+.map .drift.d2 { animation-duration:11s; animation-delay:-6s; animation-direction:alternate-reverse; }
+.map .drift.d3 { animation-duration:8s; animation-delay:-1s; animation-direction:alternate-reverse; }
+@keyframes drift { from { transform:translate(-5px,-4px); } to { transform:translate(5px,5px); } }
+.map-wrap:fullscreen { border-radius:0; }
+@media (prefers-reduced-motion:reduce) { .map .drift { animation:none; } .map .depth, .map .switch-node .recede { transition:none; } }
+/* arrow keys: the chosen switch in the very front, everything else steps back */
+.map.focus > .switch-node, .map.focus > .link, .map.focus > .device { opacity:.28; }
+.map.focus > .depth { opacity:.2; }
+.map .cursor-layer .lit { stroke:#c3b1ff; }
+.map .cursor-layer .near .body { stroke:#c3b1ff; }
+.map .cursor-layer .cursor-node .body { fill:#4a3d80; stroke:#fff; stroke-width:3; filter:drop-shadow(0 0 22px rgba(165,140,255,.95)); }

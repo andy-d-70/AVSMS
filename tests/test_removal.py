@@ -435,3 +435,64 @@ class ConfigEditTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SubsiteTest(Base):
+    def sites(self, client):
+        return {s["id"]: (s["parent"], s["label"]) for s in client.get("/api/sites").json()["sites"]}
+
+    def create(self, client, name, parent=""):
+        return client.post("/api/sites", json={"name": name, "parent": parent})
+
+    def under(self, client, site, parent):
+        return client.post(f"/api/sites/{site}/parent", json={"parent": parent}).status_code
+
+    def test_structure(self):
+        client = self.begin(admin=True)
+        self.assertEqual(self.create(client, "AVB").json(), {"site_id": "avb"})
+        self.assertEqual(self.create(client, "avb").status_code, 409)
+        self.assertEqual(self.create(client, "Hall", "avb").json(), {"site_id": "hall"})
+        self.assertEqual(self.under(client, "site-a", "avb"), 200)               # one from config.yaml
+        self.assertEqual(self.create(client, "Deeper", "hall").status_code, 422)  # one level only
+        self.assertEqual(self.under(client, "avb", "hall"), 422)
+        self.assertEqual(self.under(client, "avb", "avb"), 422)
+        self.assertEqual(self.under(client, "hall", "nope"), 404)
+        self.restart(client)
+        self.assertEqual(self.sites(client)["site-a"], ("avb", "AVB › Site A"))
+        self.assertEqual(self.sites(client)["hall"], ("avb", "AVB › Hall"))     # empty sites stay
+        topology = client.get("/api/topology?site=avb").json()
+        self.assertEqual(sorted(n["id"] for n in topology["nodes"] if not n["external"] and not n.get("found")),
+                         ["sw-1", "sw-2"])
+        client.get("/api/switches/sw-1")
+        self.assertTrue(client.post("/api/explore/targets", json={"site": "avb"}).json()["targets"])
+        self.assertEqual(client.delete("/api/sites/avb").status_code, 200)
+        self.assertEqual({k: v[0] for k, v in self.sites(client).items()}, {"site-a": "", "hall": ""})
+
+    def test_only_administrators(self):
+        client = self.begin()
+        self.assertEqual(self.create(client, "AVB").status_code, 403)
+        self.assertEqual(self.under(client, "site-a", ""), 403)
+
+    def test_access_to_a_site_includes_its_subsites(self):
+        from switch_overview import roles
+        client = self.begin(admin=True)
+        self.create(client, "AVB")
+        self.under(client, "site-a", "avb")
+
+        class Grants:
+            def __init__(self, site):
+                self.site = site
+
+            def sites_of(self, *_):
+                return set()
+
+            def grants_of(self, *_):
+                return [(["switches"], self.site)]
+
+        def of(site):
+            user = {"source": "local", "username": "bob", "groups": []}
+            return roles.permissions(user, self.cfg, Grants(site), lambda *_: False)
+
+        sites, rights = of("avb")
+        self.assertEqual((sites, rights["switches"], rights["discover"]), ({"avb", "site-a"}, {"avb", "site-a"}, set()))
+        self.assertEqual(of("site-a")[0], {"site-a"})                    # not upwards

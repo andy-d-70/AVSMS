@@ -15,6 +15,14 @@ import time
 from typing import Any
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS sites (           -- created in the web UI, or put into a structure there
+    id    TEXT PRIMARY KEY,
+    name  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS site_parents (    -- subsites
+    site_id    TEXT PRIMARY KEY,
+    parent_id  TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS networks (        -- subnets added in the web UI
     network    TEXT PRIMARY KEY,
     added_by   TEXT NOT NULL,
@@ -498,6 +506,31 @@ class Store:
             else:                       # created in the web UI: the name lives with its switches
                 self._db.execute("UPDATE discovered SET site_name=? WHERE site_id=?", (name, site_id))
                 self._db.execute("UPDATE switch_sites SET site_name=? WHERE site_id=?", (name, site_id))
+                self._db.execute("UPDATE sites SET name=? WHERE id=?", (name, site_id))
+
+    def sites_created(self) -> list[tuple[str, str]]:
+        with self._lock:
+            return list(self._db.execute("SELECT id, name FROM sites ORDER BY rowid"))
+
+    def site_create(self, site_id: str, name: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR IGNORE INTO sites VALUES (?, ?)", (site_id, name))
+
+    def site_parents(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._db.execute("SELECT site_id, parent_id FROM site_parents"))
+
+    def parent_set(self, site_id: str, parent_id: str) -> None:
+        with self._lock:
+            if parent_id:
+                self._db.execute("INSERT OR REPLACE INTO site_parents VALUES (?, ?)", (site_id, parent_id))
+            else:
+                self._db.execute("DELETE FROM site_parents WHERE site_id=?", (site_id,))
+
+    def _site_unstructure(self, site_id: str) -> None:
+        """Caller holds the lock. Its subsites become top-level sites."""
+        self._db.execute("DELETE FROM sites WHERE id=?", (site_id,))
+        self._db.execute("DELETE FROM site_parents WHERE site_id=? OR parent_id=?", (site_id, site_id))
 
     def site_delete(self, site_id: str, switch_ids: list[str]) -> None:
         """Its switches go back to 'not added' in the list; their port data is dropped."""
@@ -511,6 +544,7 @@ class Store:
             self._db.execute("DELETE FROM site_vlan_colors WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM user_sites WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM grants WHERE site=?", (site_id,))
+            self._site_unstructure(site_id)
 
     # --- users and roles --------------------------------------------------------
     def user_get(self, source: str, username: str) -> dict[str, Any] | None:
@@ -650,6 +684,7 @@ class Store:
             self._db.execute("DELETE FROM user_sites WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM grants WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM site_vlan_colors WHERE site=?", (site_id,))
+            self._site_unstructure(site_id)
 
     # --- order of sites and switches --------------------------------------------
     def order_get(self) -> dict[tuple[str, str], int]:

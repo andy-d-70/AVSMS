@@ -222,6 +222,13 @@ p restart switch-overview
 pm2 does not rotate logs by itself (`p install pm2-logrotate`), and the sandboxing of
 the systemd service does not apply.
 
+**Map:** switches are arranged in tiers (core on top). Choosing a site puts it in front and the
+rest behind. Arrow keys walk through the links, Enter opens, Esc leaves. "Tidy up" arranges
+anew on screen; "Reset" (administrators) removes the saved view.
+
+**Subsites** (administrators): "New site" on the Sites page, then "New subsite" or "Move under"
+in a site's ☰. One level. Access given for a site includes its subsites.
+
 **Status page** (administrators): click the heartbeat line next to the version. Polling time per
 switch, host, database and log size, logins, certificate date, and a week of CPU, memory and
 polling history (one figure every 5 minutes). Nothing is sent anywhere. The line turns **amber**

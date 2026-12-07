@@ -37,6 +37,9 @@ def permissions(user: dict[str, Any], cfg: AppCfg, store: Store, listed) -> tupl
     for right, option in _LISTS.items():
         if listed(user, getattr(cfg, option)):
             rights[right] |= sites
+    # what is given for a site holds for its subsites too
+    for given in (sites, *rights.values()):
+        given |= {s.id for s in cfg.sites if s.parent in given}
     return sites, rights
 
 
@@ -93,7 +96,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, confirm, s
             g["sites"] = [s for s in g["sites"] if cfg.site(s)]
         return {"rights": RIGHTS, "roles": await run(state["store"].roles_all), "grants": grants,
                 "group_sources": [s for s, on in (("ldap", auth.ldap), ("oidc", auth.sso)) if on],
-                "sites": [{"id": s.id, "name": s.name} for s in cfg.sites]}
+                "sites": [{"id": s.id, "name": cfg.label(s)} for s in cfg.sites]}
 
     @app.post("/api/roles", dependencies=[Depends(same_origin)])
     async def save(body: Role, user=Depends(admin)):

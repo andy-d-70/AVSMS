@@ -41,8 +41,8 @@ def _pair(x_ports: list[dict], y_ports: list[dict]) -> list[tuple[dict | None, d
 
 
 def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> dict[str, Any]:
-    """rows: switch id -> {"snapshot", "error"}. With a site: its switches, plus the
-    switches of other sites they are linked to (marked external)."""
+    """rows: switch id -> {"snapshot", "error"}. With a site: the switches of other sites
+    are marked external; the map draws them in the background."""
     sys_names = {sid: ((r.get("snapshot") or {}).get("sys") or {}).get("name") for sid, r in rows.items()}
     seen: dict[tuple[str, str], dict[str, list]] = {}
     devices, names, carried = [], {}, {}
@@ -67,11 +67,10 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> di
                     linked.add(other)
                     pair = tuple(sorted((sw.id, other)))
                     seen.setdefault(pair, {pair[0]: [], pair[1]: []})[sw.id].append({**port, "lldp": lldp})
-    inside = {s.id for s in cfg.all_switches() if not site_id or s.site_id == site_id}
+    wanted = cfg.within(site_id) if site_id else set()
+    inside = {s.id for s in cfg.all_switches() if not site_id or s.site_id in wanted}
     links = []
     for (a, b), ports in seen.items():
-        if a not in inside and b not in inside:
-            continue
         for pa, pb in _pair(ports[a], ports[b]):
             known = pa or pb
             vlans = (_vlans(pa) if pa else set()) | (_vlans(pb) if pb else set())
@@ -87,15 +86,12 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> di
                 "mismatch": bool(pa and pb) and (set(pa.get("untagged") or []) != set(pb.get("untagged") or [])
                                                  or set(pa.get("tagged") or []) != set(pb.get("tagged") or [])),
             })
-    shown = inside | {x for link in links for x in (link["a"], link["b"])}
     nodes = []
     for sw in cfg.all_switches():
-        if sw.id not in shown:
-            continue
         row = rows.get(sw.id) or {}
         site = cfg.site(sw.site_id)
         nodes.append({"id": sw.id, "name": sw.name, "host": sw.host, "site_id": site.id,
-                      "site_name": site.name, "external": sw.id not in inside,
+                      "site_name": cfg.label(site), "external": sw.id not in inside,
                       "model": (row.get("snapshot") or {}).get("model") or "",
                       "state": "disabled" if sw.id in cfg.disabled else
                                "bad" if row.get("error") else "ok" if row.get("snapshot") else "none",
@@ -187,7 +183,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         rows = access.rows_for(cfg, seen, await asyncio.to_thread(store.snapshots_all))
         data = build(seen, rows, site)
         add_found(data, seen, rows, await found_for(user))
-        data["sites"] = [{"id": s.id, "name": s.name} for s in seen.sites]
+        data["sites"] = [{"id": s.id, "name": seen.label(s)} for s in seen.sites]
         data["vlan_colors"] = await vlan_colors(site)
         layout = await asyncio.to_thread(store.layout_get, site)
         if layout and seen is not cfg:      # positions of what is shown only; fit to it

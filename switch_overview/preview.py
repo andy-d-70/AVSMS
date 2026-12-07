@@ -112,7 +112,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
         mine = access.view(cfg, user)
         if body.site and not mine.site(body.site):
             raise HTTPException(404, "unknown site")
-        sources = body.nodes or [s.id for s in mine.all_switches() if not body.site or s.site_id == body.site]
+        wanted = mine.within(body.site)
+        sources = body.nodes or [s.id for s in mine.all_switches() if not body.site or s.site_id in wanted]
         store = state["store"]
         rows = await asyncio.to_thread(store.discovered_all)
         listed = {r["host"]: r for r in rows}

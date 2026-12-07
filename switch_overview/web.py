@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, preview, removal, roles, scan, snmp, sso as ssomod, status, topology, update, vlans
+from . import access, admin, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, preview, removal, roles, scan, snmp, subsites, sso as ssomod, status, topology, update, vlans
 from .worker import Worker
 from .models import is_switch
 from .poller import Poller
@@ -242,7 +242,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         state.update(store=store, poller=poller,
                      auth=authmod.Authenticator(auth_cfg, store, ldap, sso))
         inventory.apply(cfg, store.discovered_all(), store.moves_all(),     # before start(): it prunes unknown ids
-                        store.removed_all())
+                        store.removed_all(), store.sites_created(), store.site_parents())
         cfg.discovery_added = tuple(store.networks_all())
         names_set = store.site_names()                        # renamed in the web UI, removed ones too
         for site, _switches in cfg.file_layout:
@@ -270,7 +270,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     async def reapply() -> None:               # after any change to switches or sites
         store = state["store"]
         inventory.apply(cfg, await asyncio.to_thread(store.discovered_all),
-                        await asyncio.to_thread(store.moves_all), await asyncio.to_thread(store.removed_all))
+                        await asyncio.to_thread(store.moves_all), await asyncio.to_thread(store.removed_all),
+                        await asyncio.to_thread(store.sites_created), await asyncio.to_thread(store.site_parents))
 
     async def reverse_checked(address: str) -> tuple[str, bool]:
         """PTR name, and whether its A record points back to the address."""
@@ -504,6 +505,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             "sites": [{
                 "id": site.id, "name": site.name, "description": site.description,
                 "added": site.added,                       # only these can be deleted
+                "parent": site.parent if seen.site(site.parent) else "", "label": seen.label(site),
                 "can": can(site.id),
                 **colored.get(site.id, {}),
                 "switches": [{"id": sw.id, "name": sw.name, "host": sw.host, **placed(sw, seen),
@@ -834,6 +836,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             if not site.added:                              # in config.yaml: administrators
                 await state["remove_site"](site_id, user)
                 return {"ok": True}
+            if len(cfg.within(site_id)) > 1 and not user["admin"]:
+                raise HTTPException(403, "only administrators delete a site that has subsites")
             ids = [sw.id for sw in site.switches if sw.snmp_from]   # config ones keep their data
             store = state["store"]
             await asyncio.to_thread(store.site_delete, site_id, ids)
@@ -925,6 +929,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     status.register(app, state, cfg, web, require_user)
     scan.register(app, state, cfg, require_user, same_origin, reverse_checked)
     removal.register(app, state, cfg, require_user, same_origin, inventory_lock, reapply)
+    subsites.register(app, state, cfg, require_user, same_origin, inventory_lock, reapply)
     preview.register(app, state, cfg, discoverer, same_origin, entry, described, decorate,
                      vlan_colors, vlan_types, probe, visible)
     admin.register(app, state, cfg, cookie, require_user, same_origin, listed)

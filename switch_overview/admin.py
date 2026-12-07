@@ -126,7 +126,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
             u["me"] = is_me(user, u["source"], u["username"])
             u["sites"] = sorted(s for s in grants.get((u["source"], u["username"]), []) if cfg.site(s))
         return {"users": found, "ldap": state["auth"].ldap is not None, "sso": state["auth"].sso is not None,
-                "sites": [{"id": s.id, "name": s.name} for s in cfg.sites]}
+                "sites": [{"id": s.id, "name": cfg.label(s)} for s in cfg.sites]}
 
     @app.post("/api/users", dependencies=[Depends(same_origin)])
     async def add(body: NewUser, user=Depends(admin)):

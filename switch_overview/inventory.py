@@ -50,10 +50,12 @@ def home(cfg: AppCfg, switch_id: str) -> SiteCfg | None:
 
 
 def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str, Any]] = (),
-          removed: dict[tuple[str, str], float] | None = None) -> None:
+          removed: dict[tuple[str, str], float] | None = None,
+          created: Iterable[tuple[str, str]] = (), parents: dict[str, str] | None = None) -> None:
     """Rebuilds the sites: the file without removed switches, plus the added switches in
     'rows', then 'moves' (config.yaml switches the web UI put into another site), then
-    without removed sites."""
+    without removed sites. 'created' are web UI sites that exist even while empty,
+    'parents' says which site is a subsite of which."""
     if cfg.file_layout is None:
         cfg.file_layout = [(site, list(site.switches)) for site in cfg.sites]
     cfg.sites = [site for site, _switches in cfg.file_layout]
@@ -63,6 +65,9 @@ def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str,
     reserved = file_ids(cfg)[0]
     cfg._by_id = {sw.id: sw for site in cfg.sites for sw in site.switches}
     hosts = {sw.host for sw in cfg.all_switches()}
+    for site_id, name in created:
+        if not cfg.site(site_id):
+            cfg.sites.append(SiteCfg(id=site_id, name=name, added=True))
     for row in rows:
         if not row["site_id"] or row["host"] in hosts:
             continue
@@ -88,6 +93,10 @@ def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str,
         _move(cfg, move)
     cfg.sites = [s for s in cfg.sites if s.added or ("site", s.id) not in cfg.removed]
     cfg._by_id = {sw.id: sw for s in cfg.sites for sw in s.switches}
+    parents, there = parents or {}, {s.id for s in cfg.sites}
+    for site in cfg.sites:              # one level: the parent must not be a subsite itself
+        parent = parents.get(site.id, "")
+        site.parent = parent if parent in there and parent != site.id and parents.get(parent) not in there else ""
 
 
 def placement(cfg: AppCfg, name: str, site_name: str) -> tuple[str, str, str]:

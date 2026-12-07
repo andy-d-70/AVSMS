@@ -49,10 +49,11 @@ class BuildTest(unittest.TestCase):
         self.assertEqual([(d["id"], d["name"]) for d in data["devices"]],
                          [("dev:one:3", "desk"), ("dev:one:3:1", "mixer")])
 
-    def test_site_scope_shows_linked_neighbors(self):
+    def test_site_scope_marks_the_others(self):
         rows = {"one": snap("one", port(1, [], "three", "0/9")), "three": snap("three", port(9, [], "one", "0/1"))}
         data = topology.build(config.parse(CFG), rows, "b")
-        self.assertEqual(sorted((n["id"], n["external"]) for n in data["nodes"]), [("one", True), ("three", False)])
+        marks = {n["id"]: n["external"] for n in data["nodes"]}
+        self.assertEqual((marks["one"], marks["three"], marks["two"]), (True, False, True))      # all are drawn
         self.assertEqual(len(data["links"]), 1)
 
 

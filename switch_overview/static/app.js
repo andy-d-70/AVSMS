@@ -213,6 +213,16 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
 
 // --- site overview --------------------------------------------------------------
 const openSites = new Set();
+// sites with subsites (one level). A user may see a subsite without its parent: then it stands alone.
+const labelOf = (s) => s.label || s.name;
+const family = (sites, site) => [site, ...sites.filter((c) => c.parent === site.id)];
+const asTree = (sites) => sites.filter((s) => !s.parent).flatMap((s) => family(sites, s));
+// an open subsite means its parent is open too
+const reveal = (sites) => { for (const s of sites) if (s.parent && openSites.has(s.id)) openSites.add(s.parent); };
+function toggleSite(sites, site) {
+  if (openSites.has(site.id)) for (const s of family(sites, site)) openSites.delete(s.id);
+  else openSites.add(site.id);
+}
 let sitesInitialised = false, filterText = "";
 
 const state = (sw) => (sw.disabled ? "none" : !sw.last_ok ? (sw.error ? "bad" : "none") : sw.error ? "bad" : "ok");
@@ -287,16 +297,18 @@ function renderSites(data, discovered = []) {
   colors = data.vlan_colors || {};
   knownTypes = data.vlan_types || {};
   const all = data.sites.flatMap((s) => s.switches);
-  if (!sitesInitialised) { sitesInitialised = true; if (data.sites[0]) openSites.add(data.sites[0].id); }
+  if (!sitesInitialised) { sitesInitialised = true; const [first] = asTree(data.sites); if (first) openSites.add(first.id); }
   const list = el("div");
   const draw = () => {
     const q = arranging ? "" : filterText.trim().toLowerCase();
-    list.replaceChildren(...data.sites.map((site) => {
-      const hit = (sw) => !q || [site.name, sw.name, sw.host, (sw.summary || {}).model || ""].join(" ").toLowerCase().includes(q);
-      const shown = site.switches.filter(hit);
-      if (q && !shown.length) return null;
+    list.replaceChildren(...asTree(data.sites).map((site) => {
+      const hits = (s) => s.switches.filter((sw) => !q || [labelOf(s), sw.name, sw.host, (sw.summary || {}).model || ""].join(" ").toLowerCase().includes(q));
+      const shown = hits(site), members = family(data.sites, site), below = members.length - 1;
+      if (q && !members.some((s) => hits(s).length)) return null;
+      if (site.parent && !q && !arranging && !openSites.has(site.parent)) return null;
       const open = q ? true : openSites.has(site.id);
-      const bad = unreachable(site.switches), off = site.switches.filter((s) => s.disabled).length;
+      const inside = members.flatMap((s) => s.switches);        // a parent sums up its subsites
+      const bad = unreachable(inside), off = inside.filter((s) => s.disabled).length;
       colors = site.vlan_colors || data.vlan_colors || {};     // the panels of this site
       const tiles = open ? el("div", { class: "tiles" }, ...shown.map((sw) => {
         const node = tile(sw);
@@ -312,17 +324,18 @@ function renderSites(data, discovered = []) {
           ...burger(switchMenu(sw, site, data.sites), sw.name, "btn light burger tile-menu"));
       })) : null;
       const handle = arranging ? el("span", { class: "handle", title: "Drag to move this site" }, "⠿") : null;
-      const toggle = () => { if (openSites.has(site.id)) openSites.delete(site.id); else openSites.add(site.id); draw(); };
+      const toggle = () => { toggleSite(data.sites, site); draw(); };
       const head = (cls, ...content) => el("button", { class: `head ${cls}`, type: "button", "aria-expanded": String(open), onclick: toggle }, ...content);
-      const section = el("section", { class: open ? "site-row open" : "site-row", "data-id": site.id },
+      const section = el("section", { class: `site-row${open ? " open" : ""}${site.parent ? " sub" : ""}`, "data-id": site.id },
         handle, el("div", { class: "headline" },
           head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name" }, site.name)),
-          ...((me.admin || (me.can_discover && canOn(site, "discover"))) && !arranging ? siteMenu(site, discovered) : []),
+          ...((me.admin || (me.can_discover && canOn(site, "discover"))) && !arranging ? siteMenu(site, data.sites, discovered) : []),
           head("rest", el("span", { class: "muted" }, site.description || ""),
-            el("span", { class: "stats" }, `${site.switches.length} switch${site.switches.length === 1 ? "" : "es"}`,
+            el("span", { class: "stats" }, below ? el("span", {}, `${below} subsite${below === 1 ? "" : "s"}`) : null,
+              `${inside.length} switch${inside.length === 1 ? "" : "es"}`,
               off ? el("span", {}, `${off} disabled`) : null,
               el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
-        tiles);
+        tiles && !shown.length ? (below ? null : el("p", { class: "muted empty" }, "No switches yet. Move some here with the ☰ on a switch.")) : tiles);
       if (handle) draggable(section, handle, ".site-row", (ids) => sortLike(data.sites, ids));
       return section;
     }).filter(Boolean));
@@ -332,7 +345,7 @@ function renderSites(data, discovered = []) {
   };
   const side = sidebar(data, null, {
     toggled: () => draw(),
-    site: (id) => { openSites.add(id); filterText = ""; search.value = ""; draw(); showSite(id); },
+    site: (id) => { openSites.add(id); reveal(data.sites); filterText = ""; search.value = ""; draw(); showSite(id); },
   });
   const search = el("input", { class: "search", type: "search", placeholder: "Search site, switch, IP, model", value: filterText,
     oninput: (e) => { filterText = e.target.value; draw(); } });
@@ -349,6 +362,7 @@ function renderSites(data, discovered = []) {
     el("span", { class: "muted" }, `${data.sites.length} sites · ${all.length} switches · ${unreachable(all)} unreachable`),
     search, me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => openManual(managed(data.sites)) }, "Add switch") : null,
     me.admin && me.can_discover ? button("Autodiscover", openAuto) : null,
+    me.admin ? button("New site", () => newSite()) : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
     me.can_edit_colors && (me.admin || data.sites.some((s) => canOn(s, "colors"))) ? el("button", { class: "btn light", type: "button", onclick: () => openImport(data) }, "Import VLAN colours") : null),
     !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", list, discoveredCard(discovered, managed(data.sites)) || "",
@@ -414,7 +428,7 @@ function openAdd(entry, where, site = null, sites = []) {
   $("#add-what").textContent = [entry.model || "unknown model", entry.host, entry.ptr].filter(Boolean).join(" · ");
   $("#add-dns").textContent = dnsText(entry);
   $("#add-name").value = defaultName(entry);
-  $("#add-choice").replaceChildren(...sites.map((s) => el("option", { value: s.id }, s.name)),
+  $("#add-choice").replaceChildren(...sites.map((s) => el("option", { value: s.id }, labelOf(s))),
     ...(me.admin ? [el("option", { value: "" }, "New site …")] : []));
   $("#add-choice-row").hidden = where !== "choose";
   $("#add-look").hidden = moving || location.hash.startsWith("#/look/");
@@ -528,7 +542,7 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   if (canOn(site, "switches")) menu.append(el("hr"));
   const others = managed(sites).filter((s) => s.id !== site.id);
   menu.append(el("h4", {}, "Move to site"), ...others.map((s) =>
-    item(sw.home && sw.home.id === s.id ? `${s.name} (config.yaml)` : s.name, () => {
+    item(sw.home && sw.home.id === s.id ? `${labelOf(s)} (config.yaml)` : labelOf(s), () => {
       if (window.confirm(`Move ${sw.name} from ${site.name} to ${s.name}?`)) {
         move({ site: "existing", site_id: s.id }).catch((e) => window.alert(e.message));
       }
@@ -587,13 +601,13 @@ function entryItems(menu, e, sites) {
     menu.append(item("Open this switch", () => { location.hash = `#/switch/${encodeURIComponent(e.switch_id)}`; }), el("hr"));
     if (e.added) {
       menu.append(item(`Remove from ${e.site.name}`, () => removeFromSite(e.host, e.site.name)), el("hr"),
-        el("h4", {}, "Move to site"), ...sites.filter((s) => s.id !== e.site.id).map((s) => item(s.name, () => moveTo(e, s))),
+        el("h4", {}, "Move to site"), ...sites.filter((s) => s.id !== e.site.id).map((s) => item(labelOf(s), () => moveTo(e, s))),
         ...(me.admin ? [item("New site …", () => openAdd(e, "move"))] : []), el("hr"));
     } else menu.append(el("p", {}, `In ${e.site.name}, listed in config.yaml: move it with the ☰ on its tile or page.`));
   } else if (!e.added) {
     menu.append(item("Look at it (without adding)", () => lookAt(e.host)), el("hr"),
       el("h4", {}, "Add to site"), ...sites.map((s) =>
-      item(e.this_site && e.this_site.id === s.id ? `${s.name} (seen here)` : s.name, () => openAdd(e, "existing", s))),
+      item(e.this_site && e.this_site.id === s.id ? `${labelOf(s)} (seen here)` : labelOf(s), () => openAdd(e, "existing", s))),
       ...(me.admin ? [item("New site …", () => openAdd(e, "new"))] : []), el("hr"));
   }
   menu.append(item("Look up DNS again", () => lookUp(e).then(render, (err) => window.alert(err.message))));
@@ -614,16 +628,43 @@ function burger(menu, what, look = "btn light burger") {
 }
 
 // --- site menu --------------------------------------------------------------------
-function siteMenu(site, discovered) {          // only for who may discover there
+function siteMenu(site, sites, discovered) {   // only for who may discover there
   const menu = el("div", { class: "menu", popover: "auto" });
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
   menu.append(item("Rename site …", () => openRename(site)));
   if (me.can_discover) menu.append(item("Add switches from the discovered list …", () => openPick(site, discovered)));
   if (me.can_discover && canOn(site, "discover")) menu.append(item("Discover all neighbours of this site …", () => explore(`Discover neighbours: ${site.name}`, { site: site.id })));
-  menu.append(el("hr"), site.added ? item("Delete site", () => deleteSite(site))
+  const below = family(sites, site).length - 1;
+  if (me.admin) {
+    menu.append(el("hr"));
+    if (!site.parent) menu.append(item("New subsite …", () => newSite(site)));
+    else menu.append(item("Make it a top-level site", () => putUnder(site, null)));
+    const others = sites.filter((s) => !s.parent && s.id !== site.id && s.id !== site.parent);
+    if (!below && others.length) menu.append(el("h4", {}, "Move under"), ...others.map((p) => item(p.name, () => putUnder(site, p))));
+  }
+  menu.append(el("hr"), site.added ? item("Delete site", () => deleteSite(site, below))
     : me.admin ? item("Remove site from overview", () => removeSite(site))
       : el("p", {}, "Set in config.yaml: only an administrator can remove it."));
   return burger(menu, site.name);
+}
+
+// sites and subsites (administrators)
+function newSite(parent = null) {
+  askName(parent ? `New subsite of ${parent.name}` : "New site", "Create", "", async (name) => {
+    const r = await api("/api/sites", { method: "POST", body: JSON.stringify({ name, parent: parent ? parent.id : "" }) });
+    openSites.add(r.site_id);
+    if (parent) openSites.add(parent.id);
+    $("#rename").close(); await render();
+  });
+}
+async function putUnder(site, parent) {
+  if (!window.confirm(parent ? `Move ${site.name} under ${parent.name}? Everyone with access to ${parent.name} then sees ${site.name} too.`
+    : `Make ${site.name} a top-level site? Access given for its parent no longer includes it.`)) return;
+  try {
+    await api(`/api/sites/${encodeURIComponent(site.id)}/parent`, { method: "POST", body: JSON.stringify({ parent: parent ? parent.id : "" }) });
+    if (parent) { openSites.add(parent.id); openSites.add(site.id); }
+    await render();
+  } catch (e) { window.alert(e.message); }
 }
 
 // one dialog for a site name: renaming, or naming a new site
@@ -652,9 +693,9 @@ async function removeSite(site) {
   try { await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "DELETE" }); await render(); }
   catch (err) { window.alert(err.message); }
 }
-async function deleteSite(site) {
+async function deleteSite(site, below) {
   const n = site.switches.length;
-  if (!window.confirm(`Delete the site ${site.name}? ${n === 1 ? "Its switch stays" : `Its ${n} switches stay`} in the discovered list, as "not added". Switches from config.yaml go back to their own site.`)) return;
+  if (!window.confirm(`Delete the site ${site.name}? ${n === 1 ? "Its switch stays" : `Its ${n} switches stay`} in the discovered list, as "not added". Switches from config.yaml go back to their own site.${below ? " Its subsites stay, as top-level sites." : ""}`)) return;
   try { await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "DELETE" }); await render(); }
   catch (err) { window.alert(err.message); }
 }
@@ -784,7 +825,7 @@ function bulkItems(menu, entries, sites) {
     if (!window.confirm(`Remove ${list.length} entr${list.length === 1 ? "y" : "ies"} from the list? Added switches among them also leave the overview.`)) return;
     forChosen(list, (e) => api(`/api/discovered/${encodeURIComponent(e.host)}`, { method: "DELETE" }));
   };
-  menu.append(el("h4", {}, "Add or move to site"), ...sites.map((s) => item(s.name, () => into(s))),
+  menu.append(el("h4", {}, "Add or move to site"), ...sites.map((s) => item(labelOf(s), () => into(s))),
     ...(me.admin ? [item("New site …", () => into(null))] : []), el("hr"), item("Look up DNS again", () => forChosen(entries(), lookUp)), item("Remove", remove));
 }
 
@@ -1228,14 +1269,16 @@ new ResizeObserver(() => {
 }).observe($(".topbar"));
 function sidebar(data, activeId, on) {
   const list = el("div", { class: "side-list" });
-  const draw = () => list.replaceChildren(el("h3", {}, "Sites"), ...data.sites.flatMap((site) => {
+  reveal(data.sites);
+  const draw = () => list.replaceChildren(el("h3", {}, "Sites"), ...asTree(data.sites).flatMap((site) => {
+    if (site.parent && !openSites.has(site.parent)) return [];
     const open = openSites.has(site.id);
-    const toggle = () => { if (open) openSites.delete(site.id); else openSites.add(site.id); on.toggled(); };
-    return [el("div", { class: "sside" },
+    const toggle = () => { toggleSite(data.sites, site); on.toggled(); };
+    return [el("div", { class: site.parent ? "sside sub" : "sside" },
       el("button", { type: "button", class: "fold", "aria-expanded": String(open), "aria-label": `${open ? "Fold" : "Unfold"} ${site.name}`, onclick: toggle }, open ? "▼" : "▶"),
       el("button", { type: "button", class: "goto", title: site.name, onclick: () => on.site(site.id) }, site.name),
-      el("small", {}, String(site.switches.length))),
-    ...(open ? site.switches : []).map((sw) => el("a", { class: sw.id === activeId ? "sw active" : "sw", href: `#/switch/${encodeURIComponent(sw.id)}` },
+      el("small", {}, String(family(data.sites, site).reduce((n, s) => n + s.switches.length, 0)))),
+    ...(open ? site.switches : []).map((sw) => el("a", { class: `sw${site.parent ? " sub" : ""}${sw.id === activeId ? " active" : ""}`, href: `#/switch/${encodeURIComponent(sw.id)}` },
       dot(state(sw)), el("span", { class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name),
       el("span", { class: "ip" }, sw.host)))];
   }));
@@ -1446,7 +1489,7 @@ function openImport(data) {
   imported = new Map();
   $("#import-file").value = "";
   $("#import-scope").replaceChildren(...(me.admin ? [el("option", { value: "" }, "All sites")] : []),
-    ...data.sites.filter((s) => canOn(s, "colors")).map((s) => el("option", { value: s.id }, `Only ${s.name}${s.own_colors ? " (has its own)" : ""}`)));
+    ...data.sites.filter((s) => canOn(s, "colors")).map((s) => el("option", { value: s.id }, `Only ${labelOf(s)}${s.own_colors ? " (has its own)" : ""}`)));
   previewImport();
   $("#import").showModal();
 }
