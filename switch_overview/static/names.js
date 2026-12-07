@@ -18,14 +18,13 @@ const deviceName = (s) => (!s ? "" : readable(s) ? s : UNKNOWN);
 const rawText = (s) => JSON.stringify(s || "").slice(1, -1)
   .replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
-const neighbor = (p) => {
-  const n = p.lldp;
+// n: one neighbor of a port (a port may have several)
+const neighbor = (n) => {
   if (!n) return "";
   return readable(n.sys_name) ? n.sys_name : !n.sys_name && readable(n.port_id) ? n.port_id : UNKNOWN;
 };
 
-function neighborPort(p) {
-  const n = p.lldp;
+function neighborPort(n) {
   if (!n) return "";
   const text = [n.port_desc, n.port_id].find(readable);
   if (text) return text;
@@ -34,8 +33,7 @@ function neighborPort(p) {
 }
 
 // hover text, only where something was replaced
-function neighborRaw(p) {
-  const n = p.lldp;
+function neighborRaw(n) {
   if (!n) return "";
   const odd = [n.sys_name, n.port_desc, n.port_id].some((s) => s && !readable(s));
   return odd ? `Reported - name: ${rawText(n.sys_name)} | port ID: ${rawText(n.port_id)} | port description: ${rawText(n.port_desc)}` : "";

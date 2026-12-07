@@ -7,6 +7,8 @@
 #   --user NAME          run as an existing user instead of creating
 #                        the user and group "switchoverview"
 #   --non-interactive    ask nothing
+#   --setup sso|logs     ask about single sign-on / log retention again
+#   --version TAG        switch to this newer release, then install it
 #   --uninstall          remove the service; asks before deleting anything else
 #   --uninstall --purge  remove service, config, users, data, account and app
 set -euo pipefail
@@ -17,6 +19,9 @@ ETC_DIR=/etc/switch-overview
 STATE_DIR=/var/lib/switch-overview
 CONFIG=$ETC_DIR/config.yaml
 USERS=$ETC_DIR/htpasswd
+LOG_DIR=/var/log/switch-overview
+INSTALL_LOG=/var/log/switch-overview-install.log
+LOGROTATE=/etc/logrotate.d/switch-overview
 DEFAULT_USER=switchoverview
 UNIT=switch-overview
 
@@ -42,6 +47,11 @@ ask_secret() {
         echo
     done
     printf -v "$1" '%s' "$answer"
+}
+no_yes() {   # no_yes "question" - default no
+    local answer
+    read -r -p "$1 [y/N]: " answer || die "no input"
+    [[ $answer == [Yy]* ]]
 }
 yes_no() {   # yes_no "question" - default yes
     local answer
@@ -94,12 +104,15 @@ app() { (umask 077; as_user venv/bin/python -m switch_overview --config "$1" "${
 # pm2 always runs as the service user, with its own home directory
 as_pm2() { as_user env HOME="$STATE_DIR" PM2_HOME="$STATE_DIR/.pm2" pm2 "$@"; }
 
-usage="usage: sudo ./install.sh [--systemd|--pm2] [--user NAME] [--non-interactive] | --uninstall [--purge]"
+usage="usage: sudo ./install.sh [--systemd|--pm2] [--user NAME] [--setup sso|logs] [--version TAG] [--non-interactive] | --uninstall [--purge]"
 uninstall=0
 purge=0
 mode=
 want_user=
 interactive=1
+setup=
+want_version=
+args=("$@")
 [[ -t 0 ]] || interactive=0
 while (($#)); do
     case $1 in
@@ -107,6 +120,8 @@ while (($#)); do
         --pm2) mode=pm2 ;;
         --user) [[ -n ${2-} ]] || die "$usage"; want_user=$2; shift ;;
         --non-interactive) interactive=0 ;;
+        --setup) [[ ${2-} == @(sso|logs) ]] || die "$usage"; setup=$2; shift ;;
+        --version) [[ ${2-} =~ ^v[0-9][A-Za-z0-9._-]*$ ]] || die "$usage"; want_version=$2; shift ;;
         --uninstall) uninstall=1 ;;
         --purge) purge=1 ;;
         *) die "$usage" ;;
@@ -119,6 +134,85 @@ src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 [[ $src == "$APP_DIR" ]] || die "the repo must be cloned to $APP_DIR (found: $src)"
 command -v apt-get >/dev/null || die "apt-get not found (Debian/Ubuntu only)"
 cd "$APP_DIR"
+
+# --- log of this run ---------------------------------------------------------
+# Everything shown is also kept, readable by root only. Typed passwords and secrets are
+# never shown, so they are not in it.
+if [[ -z ${SO_LOGGING-} ]]; then
+    (umask 077; : >>"$INSTALL_LOG") && chmod 600 "$INSTALL_LOG" || die "cannot write $INSTALL_LOG"
+    echo "--- $(date '+%F %T') install.sh ${args[*]-}" >>"$INSTALL_LOG"
+    set +e
+    SO_LOGGING=1 bash "$APP_DIR/install.sh" ${args[@]+"${args[@]}"} 2>&1 | tee -ia "$INSTALL_LOG"
+    exit "${PIPESTATUS[0]}"
+fi
+
+# --- newer release -----------------------------------------------------------
+# Offers the releases (git tags) that are newer than the installed code, and restarts
+# this script from the chosen one. Only forward, never to unreleased commits.
+repo() { GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' git -C "$APP_DIR" "$@"; }
+keep_code() {   # asked for one release: anything else is an error
+    [[ -z $want_version ]] || die "$want_version not installed: $1"
+    echo "$1; continuing with the installed code"
+}
+
+offer_release() {
+    local tags=() tag here at changes choice n
+    ((interactive)) || [[ -n $want_version ]] || return 0
+    step "Releases"
+    if ! command -v git >/dev/null || ! repo rev-parse --verify --quiet HEAD >/dev/null; then
+        keep_code "cannot read $APP_DIR with git"
+        return 0
+    fi
+    if ! GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' \
+        timeout 60 git -C "$APP_DIR" fetch --quiet --tags origin; then
+        keep_code "cannot get the release list"
+        return 0
+    fi
+    here=$(repo describe --tags --always HEAD)
+    at=$'\n'$(repo tag --points-at HEAD)$'\n'
+    while read -r tag; do
+        [[ $at == *$'\n'"$tag"$'\n'* ]] || tags+=("$tag")
+    done < <(repo tag --list 'v[0-9]*' --contains HEAD --sort=-v:refname --sort=-creatordate)
+
+    if [[ -n $want_version ]]; then
+        if [[ $at == *$'\n'"$want_version"$'\n'* ]]; then
+            echo "$want_version is installed already"
+            return 0
+        fi
+        [[ " ${tags[*]-} " == *" $want_version "* ]] \
+            || die "$want_version: no such release, or not newer than the installed $here"
+    elif ((!${#tags[@]})); then
+        echo "installed: $here - there is no newer release"
+        return 0
+    fi
+
+    changes=$(repo status --porcelain --untracked-files=no)
+    if [[ -n $changes ]]; then
+        keep_code "files in $APP_DIR were changed by hand (see: git -C $APP_DIR status)"
+        return 0
+    fi
+    tag=$want_version
+    if [[ -z $tag ]]; then
+        echo "installed: $here"
+        echo "newer releases (notes: on the project's GitHub page):"
+        for n in "${!tags[@]}"; do echo "  $((n + 1))) ${tags[n]}"; done
+        echo "  0) stay on the installed one"
+        while true; do
+            ask choice "Install which one" 1
+            [[ $choice =~ ^(0|[1-9][0-9]?)$ ]] && ((choice <= ${#tags[@]})) && break
+        done
+        ((choice)) || return 0
+        tag=${tags[choice - 1]}
+    fi
+    if ! repo merge --ff-only --quiet "refs/tags/$tag"; then
+        keep_code "could not switch to $tag"
+        return 0
+    fi
+    echo "switched to $tag; starting its installer"
+    SO_UPDATED=1 exec bash "$APP_DIR/install.sh" ${args[@]+"${args[@]}"}
+}
+
+((uninstall)) || [[ -n ${SO_UPDATED-} ]] || offer_release
 
 # --- service account ---------------------------------------------------------
 # the owner of the data directory is the user of an earlier install
@@ -172,14 +266,15 @@ remove_all() {
     fi
     systemctl daemon-reload
     systemctl reset-failed "$UNIT" >/dev/null 2>&1 || true
+    rm -f -- "$LOGROTATE"
 
     local data_gone=0
-    if confirm_delete "Delete config, web users, database and certificate ($ETC_DIR, $STATE_DIR)?"; then
-        rm -rf -- "$ETC_DIR" "$STATE_DIR"
+    if confirm_delete "Delete config, web users, database, certificate and logs ($ETC_DIR, $STATE_DIR, $LOG_DIR)?"; then
+        rm -rf -- "$ETC_DIR" "$STATE_DIR" "$LOG_DIR" "$INSTALL_LOG"*
         data_gone=1
         echo "deleted"
     else
-        echo "kept: $ETC_DIR and $STATE_DIR"
+        echo "kept: $ETC_DIR, $STATE_DIR and the logs"
     fi
 
     # only the account this script creates, and only when its files are gone
@@ -243,7 +338,7 @@ fi
 # --- software ----------------------------------------------------------------
 step "System packages"
 apt-get update -q
-apt-get install -y -q python3 python3-venv apache2-utils openssl
+apt-get install -y -q python3 python3-venv apache2-utils openssl logrotate
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
     || die "Python 3.11 or newer is required, found: $(python3 --version)"
 
@@ -268,6 +363,7 @@ if ! id -u "$SVC_USER" >/dev/null 2>&1; then
 fi
 install -d -m 750 -o root -g "$SVC_GROUP" "$ETC_DIR"
 install -d -m 700 -o "$SVC_USER" -g "$SVC_GROUP" "$STATE_DIR"
+install -d -m 750 -o "$SVC_USER" -g "$SVC_GROUP" "$LOG_DIR"
 
 step "Python environment"
 [[ -x venv/bin/python ]] || python3 -m venv venv
@@ -383,6 +479,108 @@ if ((interactive)) && ! grep -qE '^admins:' "$CONFIG"; then
     fi
 fi
 
+# --- optional features -------------------------------------------------------
+# One question per feature, asked once, also after an update that brought it. A new
+# feature gets a setup_NAME function and a line below. --setup NAME asks again.
+ASKED=$ETC_DIR/.asked
+asked() { grep -qsxF "$1" "$ASKED"; }
+remember() { asked "$1" || echo "$1" >>"$ASKED"; }
+
+setup_sso() {
+    local issuer client_id secret base admin_group backup
+    if helper has_sso "$CONFIG"; then
+        [[ $setup != sso ]] || echo "Single sign-on is set up already: change auth.oidc in $CONFIG."
+        remember sso
+        return
+    fi
+    step "Single sign-on (optional)"
+    if ! no_yes "Set up sign-in with Microsoft Entra ID or another OpenID Connect provider?"; then
+        remember sso
+        echo "skipped; later: sudo $APP_DIR/install.sh --setup sso"
+        return
+    fi
+    echo "Register an application at the provider first (Entra ID: docs/ENTRA-ID.md)."
+    while true; do
+        ask issuer "Entra tenant ID, or the issuer URL"
+        ask client_id "Application (client) ID"
+        ask_secret secret "Client secret (the value, not its ID)"
+        local suffix=":$port"
+        ((!loopback)) || suffix=            # behind a reverse proxy
+        ask base "Address users type to open this app" "https://$(hostname -f 2>/dev/null || hostname)$suffix"
+        read -r -p "ID of the group whose members are administrators (empty = none): " admin_group || admin_group=
+        tmp_config=$(mktemp "$ETC_DIR/.config.XXXXXX")
+        chgrp "$SVC_GROUP" "$tmp_config"
+        chmod 640 "$tmp_config"
+        if SO_SSO_ISSUER=$issuer SO_SSO_CLIENT_ID=$client_id SO_SSO_SECRET=$secret SO_SSO_BASE=$base \
+            SO_SSO_ADMIN_GROUP=$admin_group helper sso "$CONFIG" "$tmp_config" \
+            && app "$tmp_config" check-config >/dev/null; then
+            if helper sso_check "$tmp_config" || yes_no "Keep these settings anyway?"; then
+                break
+            fi
+        fi
+        rm -f "$tmp_config"
+        tmp_config=
+        yes_no "Enter the single sign-on settings again?" || { echo "not set up"; return; }
+    done
+    backup=$CONFIG.bak-$(date +%Y%m%d-%H%M%S)
+    cp -p -- "$CONFIG" "$backup"
+    cat -- "$tmp_config" >"$CONFIG"      # keeps owner and permissions
+    rm -f -- "$tmp_config"
+    tmp_config=
+    remember sso
+    echo "added to $CONFIG; the old file is $backup"
+    echo "Register exactly this redirect URI at the provider: ${base%/}/api/sso/callback"
+}
+
+# log rotation: written once (edits stay), again with --setup logs
+setup_logs() {
+    local days
+    days=$(awk '$1 == "rotate" { print $2; exit }' "$LOGROTATE" 2>/dev/null) || days=
+    days=${days:-14}
+    if ((interactive)); then
+        step "Log files"
+        echo "The app logs to $LOG_DIR/app.log; a new file is started every day."
+        while true; do
+            ask days "How many days of logs to keep" "$days"
+            [[ $days =~ ^[1-9][0-9]{0,2}$ ]] && break
+            days=14
+        done
+    fi
+    cat >"$LOGROTATE" <<EOF
+# Written by install.sh; change it here or with: install.sh --setup logs
+$LOG_DIR/app.log {
+    su $SVC_USER $SVC_GROUP
+    daily
+    rotate $days
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0600 $SVC_USER $SVC_GROUP
+}
+
+$INSTALL_LOG {
+    monthly
+    rotate 6
+    compress
+    missingok
+    notifempty
+    create 0600 root root
+}
+EOF
+    chmod 644 "$LOGROTATE"
+    echo "log rotation: $LOGROTATE (keeps $days days)"
+}
+if [[ $setup == logs || ! -e $LOGROTATE ]]; then
+    setup_logs
+fi
+
+if ((interactive)); then
+    if [[ $setup == sso ]] || { [[ -z $setup ]] && ! asked sso; }; then setup_sso; fi
+elif [[ -n $setup ]]; then
+    die "--setup needs a terminal"
+fi
+
 # --- start and verify --------------------------------------------------------
 running=0
 is_running && running=1
@@ -412,12 +610,9 @@ if [[ $mode == systemd ]]; then
     systemctl enable "$UNIT"
     systemctl restart "$UNIT" || failed "systemd could not start the service"
 else
-    if ((running)); then
-        as_pm2 restart "$UNIT"
-    else
-        as_pm2 delete "$UNIT" >/dev/null 2>&1 || true
-        as_pm2 start deploy/ecosystem.config.js || failed "pm2 could not start the app"
-    fi
+    # always started anew: "pm2 restart" would keep the start options of the old version
+    as_pm2 delete "$UNIT" >/dev/null 2>&1 || true
+    as_pm2 start deploy/ecosystem.config.js || failed "pm2 could not start the app"
     as_pm2 save
     if [[ $current != pm2 ]]; then
         pm2 startup systemd -u "$SVC_USER" --hp "$STATE_DIR"
@@ -453,3 +648,4 @@ else
 fi
 ((has_clients)) || echo "WARNING: web.allowed_clients is empty, so NOBODY can open the page. Edit $CONFIG."
 echo "Config: $CONFIG (more switches, VLAN colors)"
+echo "Logs:   $LOG_DIR/app.log (app), $INSTALL_LOG (installer)"

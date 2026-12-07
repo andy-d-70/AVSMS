@@ -33,7 +33,7 @@ class ParseTest(unittest.TestCase):
 
     def test_man_addresses(self):
         table = {"0.5.1.1.4.192.0.2.7": 2, "0.6.1.2.16.1.2.3.4": 2, "0.7.1.1.4.999.0.0.1": 2, "x": 1}
-        self.assertEqual(snmp.man_addresses(table), {5: "192.0.2.7"})
+        self.assertEqual(snmp.man_addresses(table), {("0", "5", "1"): "192.0.2.7"})
 
     def test_config_defaults_and_limits(self):
         cfg = config.parse(BASE)
@@ -191,10 +191,10 @@ class ApiTest(unittest.TestCase):
 
     def neighbor_port(self, client):
         data = client.get("/api/switches/sw-1").json()["data"]
-        return next(p["port"] for p in data["ports"] if p["lldp"])
+        return next(p["port"] for p in data["ports"] if p["neighbors"])
 
     def test_color_import(self):
-        client = self.start()
+        client = self.start(admin=True)
         body = {"colors": {"10": "#AABBCC"}}
         self.assertEqual(client.post("/api/vlan-colors", json=body).status_code, 401)
         self.login(client)
@@ -221,6 +221,70 @@ class ApiTest(unittest.TestCase):
         self.assertFalse(client.get("/api/me").json()["can_edit_colors"])
         self.assertEqual(client.post("/api/vlan-colors", json={"colors": {"10": "#000000"}}).status_code, 403)
         self.assertEqual(client.delete("/api/vlan-colors").status_code, 403)
+
+    def test_colors_per_site(self):
+        client = self.start()                      # alice: colour editor, sees site-a, no admin
+        self.login(client)
+        everywhere = {"colors": {"10": "#000000"}}
+        self.assertEqual(client.post("/api/vlan-colors", json=everywhere).status_code, 403)
+        self.assertEqual(client.delete("/api/vlan-colors").status_code, 403)
+        self.assertEqual(client.post("/api/vlan-colors", json={**everywhere, "site": "nope"}).status_code, 404)
+        own = {"colors": {"10": "#111111"}, "types": {"10": "Video"}, "site": "site-a"}
+        self.assertEqual(client.post("/api/vlan-colors", json=own).status_code, 200)
+        site = client.get("/api/sites").json()["sites"][0]
+        self.assertEqual((site["vlan_colors"], site["vlan_types"], site["own_colors"]),
+                         ({"10": "#111111"}, {"10": "Video"}, True))
+        self.assertEqual(client.get("/api/switches/sw-1").json()["vlan_colors"]["10"], "#111111")
+        self.assertNotIn("10", client.get("/api/sites").json()["vlan_colors"])      # not for all sites
+        self.assertNotIn("10", client.get("/api/vlans").json()["vlan_colors"])
+        self.assertEqual(client.delete("/api/vlan-colors?site=site-a").status_code, 200)
+        self.assertNotIn("vlan_colors", client.get("/api/sites").json()["sites"][0])
+
+    def test_site_colors_win(self):
+        client = self.start(admin=True)
+        self.login(client)
+        client.post("/api/vlan-colors", json={"colors": {"10": "#000000", "20": "#222222"}})
+        client.post("/api/vlan-colors", json={"colors": {"10": "#111111"}, "site": "site-a"})
+        shown = client.get("/api/switches/sw-1").json()["vlan_colors"]
+        self.assertEqual((shown["10"], shown["20"]), ("#111111", "#222222"))
+        self.assertEqual(client.get("/api/topology").json()["vlan_colors"]["10"], "#000000")
+        self.assertEqual(client.get("/api/topology?site=site-a").json()["vlan_colors"]["10"], "#111111")
+
+    def test_login_page_text(self):
+        client = self.start(admin=True)
+        default = client.get("/api/login-page").json()                  # before logging in
+        self.assertEqual(default["heading"], "Switch Overview")
+        body = {"heading": "Town Hall\u001b[31m", "subtitle": "AV network"}
+        self.assertEqual(client.post("/api/login-page", json=body).status_code, 401)
+        self.login(client)
+        self.assertEqual(client.post("/api/login-page", json=body,
+                                     headers={"Origin": "https://evil.example"}).status_code, 403)
+        for bad in ({"heading": "x" * 65}, {"subtitle": "x" * 161}, {"other": "x"}):
+            self.assertEqual(client.post("/api/login-page", json=bad).status_code, 422, bad)
+        self.assertEqual(client.post("/api/login-page", json=body).json(),
+                         {"heading": "Town Hall[31m", "subtitle": "AV network", "sso": ""})
+        self.assertEqual(client.post("/api/login-page", json={"heading": "", "subtitle": ""}).json(), default)
+
+    def test_login_page_text_admins_only(self):
+        client = self.start()
+        self.login(client)
+        self.assertEqual(client.post("/api/login-page", json={"heading": "x"}).status_code, 403)
+
+    def test_seen_on_lists_the_ports(self):
+        client = self.start()
+        self.login(client)
+        port = self.neighbor_port(client)
+        client.post(f"/api/switches/sw-1/ports/{port}/discover")
+        seen = client.get("/api/discovered").json()["entries"][0]["seen_on"]
+        self.assertEqual((seen["port"], seen["ports"]), (port, [{"port": port, "blocked": False}]))
+
+    def test_discover_chosen_neighbor(self):
+        client = self.start()
+        self.login(client)
+        url = f"/api/switches/sw-1/ports/{self.neighbor_port(client)}/discover"
+        # only addresses stored for this port can be chosen
+        self.assertEqual(client.post(url + "?address=203.0.113.250").status_code, 404)
+        self.assertEqual(self.probes, [])
 
     def test_discover(self):
         client = self.start()
@@ -345,7 +409,7 @@ class ApiTest(unittest.TestCase):
         url = f"/api/discovered/{host}/unadd"
         self.assertEqual(client.post(url).status_code, 422)                  # not added yet
         client.post(f"/api/discovered/{host}/add", json={"name": "N", "site": "this"})
-        shown = lambda: next(p["lldp"] for p in client.get("/api/switches/sw-1").json()["data"]["ports"] if p["port"] == port)
+        shown = lambda: next(p["neighbors"][0] for p in client.get("/api/switches/sw-1").json()["data"]["ports"] if p["port"] == port)
         self.assertEqual((shown()["switch_id"], shown()["added"]), ("n", {"host": host, "site": "Site A"}))
         self.assertEqual(client.post(url, headers={"Origin": "https://evil.example"}).status_code, 403)
         self.assertEqual(client.post(url).status_code, 200)
@@ -392,7 +456,7 @@ class ApiTest(unittest.TestCase):
     def discover_again(self, client):
         """Another neighbour port: the same address may not be probed twice in a row."""
         data = client.get("/api/switches/sw-1").json()["data"]
-        port = [p["port"] for p in data["ports"] if p["lldp"] and not p["lldp"]["switch_id"]][1]
+        port = [p["port"] for p in data["ports"] if p["neighbors"] and not p["neighbors"][0]["switch_id"]][1]
         return client.post(f"/api/switches/sw-1/ports/{port}/discover").json()["address"]
 
     def test_add_by_hand(self):

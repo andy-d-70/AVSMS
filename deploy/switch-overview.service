@@ -7,12 +7,15 @@ Wants=network-online.target
 User=switchoverview
 Group=switchoverview
 WorkingDirectory=/opt/switch-overview
-ExecStart=/opt/switch-overview/venv/bin/python -m switch_overview --config /etc/switch-overview/config.yaml --log-level info serve
+ExecStart=/opt/switch-overview/venv/bin/python -m switch_overview --config /etc/switch-overview/config.yaml --log-level info serve --log-file /var/log/switch-overview/app.log
 Restart=on-failure
 RestartSec=5
 # /var/lib/switch-overview (database), owned by the service user
 StateDirectory=switch-overview
 StateDirectoryMode=0700
+# /var/log/switch-overview (app.log, rotated by logrotate)
+LogsDirectory=switch-overview
+LogsDirectoryMode=0750
 UMask=0077
 # Hardening
 NoNewPrivileges=true

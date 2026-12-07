@@ -1,6 +1,7 @@
 """Read-only SNMP (v2c or v3) polling of NETGEAR M4250 / M4350 switches.
 
-Only standard MIBs are used. There is no SET code in this project on purpose.
+Standard MIBs, except one NETGEAR table for spanning tree. There is no SET code in
+this project on purpose.
 Points that still need verification on real hardware are marked UNVERIFIED.
 """
 from __future__ import annotations
@@ -50,7 +51,8 @@ Q_STATIC_UNTAGGED = "1.3.6.1.2.1.17.7.1.4.3.1.4"  # dot1qVlanStaticUntaggedPorts
 # pethPsePortDetectionStatus.{group}.{port}  UNVERIFIED: group = unit, port = front port
 PETH_DETECT = "1.3.6.1.2.1.105.1.1.1.6"
 # --- LLDP-MIB ----------------------------------------------------------------
-# lldpRemXxx.{timeMark}.{lldpRemLocalPortNum}.{index}  UNVERIFIED: localPortNum = ifIndex
+# lldpRemXxx.{timeMark}.{lldpRemLocalPortNum}.{index}  localPortNum = ifIndex (seen on M4350)
+LLDP_REM_CHASSIS_ID = "1.0.8802.1.1.2.1.4.1.1.5"          # which device it is
 LLDP_REM_PORT_ID_SUBTYPE = "1.0.8802.1.1.2.1.4.1.1.6"     # says whether the ID is text or binary
 LLDP_REM_PORT_ID = "1.0.8802.1.1.2.1.4.1.1.7"
 LLDP_REM_PORT_DESC = "1.0.8802.1.1.2.1.4.1.1.8"
@@ -58,6 +60,13 @@ LLDP_REM_SYS_NAME = "1.0.8802.1.1.2.1.4.1.1.9"
 # lldpRemManAddrIfSubtype.{timeMark}.{localPort}.{index}.{addrSubtype}.{length}.{address}
 # The management address is part of the index. UNVERIFIED on NETGEAR.
 LLDP_REM_MAN_ADDR = "1.0.8802.1.1.2.1.4.2.1.3"
+MAX_NEIGHBORS = 64                    # devices kept per port
+# --- NETGEAR spanning tree ---------------------------------------------------
+# Port state of instance 0 (CIST), indexed {ifIndex}: 1 discarding, 3 forwarding,
+# 4 disabled. The standard dot1dStp tables are absent. UNVERIFIED: meaning of the
+# values is inferred from M4350 output; M4250 untested.
+NETGEAR_STP_STATE = "1.3.6.1.4.1.4526.10.1.2.15.11.1.1.0"
+STP_STATES = {1: "blocked", 3: "forwarding"}
 
 REQUIRED = {IF_OPER, IF_NAME}
 TEXT_COLUMNS = {IF_NAME, IF_ALIAS, ENT_MODEL, Q_VLAN_NAME,
@@ -66,7 +75,7 @@ COLUMNS = [IF_TYPE, IF_ADMIN, IF_OPER, IF_NAME, IF_HIGH_SPEED, IF_ALIAS, ENT_MOD
            BASEPORT_IFINDEX, Q_PVID, Q_VLAN_NAME, Q_CUR_EGRESS, Q_CUR_UNTAGGED,
            Q_STATIC_EGRESS, Q_STATIC_UNTAGGED, PETH_DETECT,
            LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID, LLDP_REM_PORT_ID_SUBTYPE,
-           LLDP_REM_MAN_ADDR]
+           LLDP_REM_MAN_ADDR, LLDP_REM_CHASSIS_ID, NETGEAR_STP_STATE]
 
 ETHERNET_IFTYPES = {6, 62, 69, 117}
 OPER_STATES = {1: "up", 2: "down", 3: "testing", 4: "unknown", 5: "dormant",
@@ -237,15 +246,63 @@ def explain(exc: BaseException) -> str:
     return msg
 
 
-def man_addresses(table: dict[str, Any]) -> dict[int, str]:
-    """{local port: IPv4 management address} from lldpRemManAddrTable indexes."""
-    out: dict[int, str] = {}
+def man_addresses(table: dict[str, Any]) -> dict[tuple[str, ...], str]:
+    """{(timeMark, local port, index): IPv4 management address} from lldpRemManAddrTable."""
+    out: dict[tuple[str, ...], str] = {}
     for key in sorted(table):
         parts = key.split(".")
         # timeMark, localPort, remIndex, subtype 1 (IPv4), length 4, a, b, c, d
         if len(parts) == 9 and parts[3:5] == ["1", "4"] and all(x.isdigit() for x in parts):
             if all(int(x) <= 255 for x in parts[5:]):
-                out.setdefault(int(parts[1]), ".".join(parts[5:]))
+                out.setdefault(tuple(parts[:3]), ".".join(parts[5:]))
+    return out
+
+
+def lldp_neighbors(w: dict[str, dict[str, Any]]) -> dict[int, list[dict[str, Any]]]:
+    """{local port: devices seen there}. Each LLDP entry stays on its own; entries are
+    put together only if they are one device (same chassis ID, or same name and
+    address), e.g. a router that announces each of its VLAN interfaces."""
+    entries: dict[tuple[str, ...], dict[str, str]] = {}
+    subtypes = w.get(LLDP_REM_PORT_ID_SUBTYPE, {})
+    for col, key in ((LLDP_REM_SYS_NAME, "sys_name"), (LLDP_REM_PORT_DESC, "port_desc"),
+                     (LLDP_REM_PORT_ID, "port_id")):
+        for k, v in w.get(col, {}).items():
+            parts = k.split(".")
+            value = port_id(v, subtypes.get(k)) if key == "port_id" else text(v)
+            if len(parts) == 3 and all(x.isdigit() for x in parts) and value:
+                entries.setdefault(tuple(parts), {})[key] = value
+    addresses = man_addresses(w.get(LLDP_REM_MAN_ADDR, {}))
+    chassis = w.get(LLDP_REM_CHASSIS_ID, {})
+
+    ports: dict[int, list[tuple[set, list[dict[str, str]]]]] = {}
+    for index in sorted(entries, key=lambda i: [int(x) for x in i]):
+        entry = entries[index]
+        if index in addresses:
+            entry["address"] = addresses[index]
+        who: set = set()
+        if chassis.get(".".join(index)):
+            who.add(("chassis", chassis[".".join(index)]))
+        if entry.get("sys_name") and entry.get("address"):
+            who.add(("name", entry["sys_name"].casefold(), entry["address"]))
+        groups = ports.setdefault(int(index[1]), [])
+        group = next((g for g in groups if g[0] & who), None)
+        if group:
+            group[0].update(who)
+            group[1].append(entry)
+        elif len(groups) < MAX_NEIGHBORS:
+            groups.append((who, [entry]))
+
+    out: dict[int, list[dict[str, Any]]] = {}
+    for port, groups in ports.items():
+        for _who, members in groups:
+            device: dict[str, Any] = dict(max(members, key=len))     # the fullest entry
+            for other in members:                                    # same device: fill gaps
+                for key in ("sys_name", "address"):
+                    if other.get(key):
+                        device.setdefault(key, other[key])
+            if len(members) > 1:
+                device["entries"] = len(members)
+            out.setdefault(port, []).append(device)
     return out
 
 
@@ -325,19 +382,8 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
         if len(parts) == 2 and parts[0] == "1":
             poe[int(parts[1])] = POE_STATES.get(v, str(v))
 
-    lldp: dict[int, dict[str, str]] = {}
-    subtypes = w.get(LLDP_REM_PORT_ID_SUBTYPE, {})
-    for col, key in ((LLDP_REM_SYS_NAME, "sys_name"), (LLDP_REM_PORT_DESC, "port_desc"),
-                     (LLDP_REM_PORT_ID, "port_id")):
-        for k, v in w[col].items():
-            parts = k.split(".")
-            value = port_id(v, subtypes.get(k)) if key == "port_id" else text(v)
-            if len(parts) >= 3 and value:
-                lldp.setdefault(int(parts[1]), {})[key] = value
-
-    for port, address in man_addresses(w.get(LLDP_REM_MAN_ADDR, {})).items():
-        if port in lldp:
-            lldp[port]["address"] = address
+    lldp = lldp_neighbors(w)
+    stp = _num(w.get(NETGEAR_STP_STATE, {}))
 
     names = {i: text(v) for i, v in _num(w[IF_NAME]).items()}
     types, admin, oper = _num(w[IF_TYPE]), _num(w[IF_ADMIN]), _num(w[IF_OPER])
@@ -372,7 +418,9 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             "untagged": untagged,
             "tagged": sorted(member_tagged.get(ifindex, set()) - set(untagged)),
             "poe": poe.get(portno),
-            "lldp": lldp.get(ifindex),
+            "neighbors": lldp.get(ifindex, []),
+            # a port without link blocks nothing worth showing
+            "stp": STP_STATES.get(stp.get(ifindex)) if oper.get(ifindex) == 1 else None,
         })
     ports.sort(key=lambda p: p["port"])
 

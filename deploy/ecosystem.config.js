@@ -6,7 +6,7 @@ module.exports = {
     cwd: "/opt/switch-overview",
     script: "/bin/sh",
     // umask: new files are private to the service user, as with systemd
-    args: ["-c", "umask 077; exec venv/bin/python -m switch_overview --config /etc/switch-overview/config.yaml --log-level info serve"],
+    args: ["-c", "umask 077; exec venv/bin/python -m switch_overview --config /etc/switch-overview/config.yaml --log-level info serve --log-file /var/log/switch-overview/app.log"],
     interpreter: "none",
     autorestart: true,
     restart_delay: 5000,

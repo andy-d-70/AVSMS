@@ -72,7 +72,8 @@ function renderTrace(data) {
     el("thead", {}, el("tr", {}, ...["Port", "VLAN is", "Link", "Description", "Neighbor (LLDP)"].map((t) => el("th", {}, t)))),
     el("tbody", {}, ...sw.ports.map((p) => el("tr", { class: p.up ? "" : "down" },
       el("td", { class: "num" }, String(p.port)), el("td", {}, p.how),
-      el("td", {}, dot(p.up ? "ok" : "none"), p.up ? (p.speed >= 1000 ? `${p.speed / 1000}G` : p.speed ? `${p.speed}M` : "up") : "down"),
+      el("td", {}, dot(p.up ? "ok" : "none"), p.up ? (p.speed >= 1000 ? `${p.speed / 1000}G` : p.speed ? `${p.speed}M` : "up") : "down",
+        p.blocked ? el("span", { class: "stp" }, "blocked (STP)") : null),
       el("td", {}, p.alias), el("td", { title: readable(p.neighbor) ? "" : rawText(p.neighbor) }, deviceName(p.neighbor))))));
   const switchRow = (sw, draw) => {
     const untagged = sw.ports.filter((p) => p.how === "untagged").map((p) => p.port);
@@ -100,6 +101,7 @@ function renderTrace(data) {
           el("span", { class: "muted" }, have.length ? `on ${have.length} of ${site.switches.length} switches` : "not here")),
         ...have.map((sw) => switchRow(sw, draw)),
         names("absent") && have.length ? el("p", { class: "trace-note" }, `Not on: ${names("absent")}`) : null,
+        names("disabled") ? el("p", { class: "trace-note" }, `Disabled, not counted: ${names("disabled")}`) : null,
         names("nodata") ? el("p", { class: "trace-note" }, `No data yet: ${names("nodata")}`) : null);
     }));
   };

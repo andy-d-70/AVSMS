@@ -24,6 +24,7 @@
     const method = opts.method || "GET";
     if (url === "/api/login") { loggedIn = true; return reply({ ok: true }); }
     if (url === "/api/logout") { loggedIn = false; return reply({ ok: true }); }
+    if (url === "/api/login-page" && method === "GET") return reply(answers[url]);
     if (!loggedIn) return reply({ detail: "login required" }, 401);
     if (url === "/api/session") return reply({ ok: true });
     if (method !== "GET") return reply({ detail: NOTE }, 403);

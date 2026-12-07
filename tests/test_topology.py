@@ -38,6 +38,17 @@ class BuildTest(unittest.TestCase):
         self.assertEqual([d["name"] for d in data["devices"]], ["mixer", "three"])
         self.assertEqual([n["state"] for n in data["nodes"]], ["ok", "ok", "bad"])
 
+    def test_several_neighbors_and_blocked_links(self):
+        shared = {**port(3), "stp": "forwarding",
+                  "neighbors": [{"sys_name": "two"}, {"sys_name": "desk"}, {"sys_name": "mixer"}]}
+        rows = {"one": snap("one", port(1, [10], "two", "0/5"), {**port(2, [10], "two", "0/6"), "stp": "blocked"}, shared),
+                "two": snap("two", port(5, [10], "one", "0/1"), port(6, [10], "one", "0/2"))}
+        data = topology.build(config.parse(CFG), rows)
+        links = {l["a_port"]: l["blocked"] for l in data["links"]}
+        self.assertEqual(links, {1: False, 2: True, 3: False})
+        self.assertEqual([(d["id"], d["name"]) for d in data["devices"]],
+                         [("dev:one:3", "desk"), ("dev:one:3:1", "mixer")])
+
     def test_site_scope_shows_linked_neighbors(self):
         rows = {"one": snap("one", port(1, [], "three", "0/9")), "three": snap("three", port(9, [], "one", "0/1"))}
         data = topology.build(config.parse(CFG), rows, "b")

@@ -13,6 +13,13 @@ from dataclasses import replace
 from .config import AppCfg, SwitchCfg, slug
 
 
+def of(port: dict) -> list[dict]:
+    """The neighbours seen on a port. Data stored by older versions has one, as "lldp"."""
+    if "neighbors" in port:
+        return port["neighbors"] or []
+    return [port["lldp"]] if port.get("lldp") else []
+
+
 def known_switch(cfg: AppCfg, own_id: str, lldp: dict[str, str],
                  sys_names: dict[str, str]) -> str | None:
     """Id of the configured switch this neighbour is: by address, else by a unique name."""

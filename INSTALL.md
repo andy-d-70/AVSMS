@@ -1,8 +1,28 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.1.2 beta. Tested on: Debian 13 with the guided install and systemd; switches: M4250 and M4350. **Not yet tested:** Ubuntu,
-pm2, `--user`, `--uninstall`.
+Version 0.1.3 beta. Tested on: Debian 13 with the guided install and systemd; switches: M4250 and M4350. **Not yet tested:** Ubuntu,
+pm2, `--user`, `--uninstall`, and new in 0.1.3: single sign-on, choosing a release in the installer,
+the log files and their rotation.
 All commands as an admin user with `sudo`. The app itself never runs as root.
+
+## Update (already installed)
+
+```bash
+sudo /opt/switch-overview/install.sh
+```
+
+If there is a newer release, the installer lists it: **Enter installs the newest**, a number
+picks another, `0` stays (use that when you run it only to apply a config change). It only
+goes forward. Without questions: `install.sh --version v0.1.3-beta`.
+
+Coming from 0.1.2 or earlier, once: `sudo git -C /opt/switch-overview pull`, then the installer.
+
+That is usually all. The installer keeps config, users and data, repairs common mistakes in
+the config (asking first), asks about new optional features once (e.g. single sign-on),
+restarts and checks that the app answers.
+
+Administrators can click the version number (top left) to look for a newer release. Only
+then does the server contact `api.github.com`; nothing is installed by itself.
 
 ## Before you start
 
@@ -19,6 +39,7 @@ update, internet access to the package mirrors, github.com and PyPI.
 | `python3`, `python3-venv` | the app | `install.sh` |
 | `apache2-utils` | `htpasswd` (web users) | `install.sh` |
 | `openssl` | built-in HTTPS | `install.sh` |
+| `logrotate` | rotating the log files | `install.sh` |
 | Python libraries (`requirements.txt`) | the app | `install.sh` (pip, into `venv/`) |
 | `snmp` | optional: `snmpwalk` for troubleshooting | you |
 | `nodejs`, `npm`, `pm2` | only with pm2 | `install.sh`, after asking |
@@ -130,6 +151,15 @@ so diag SWITCH_ID      # LLDP numbering and spanning tree facts, safe to pass on
 
 ## 4. Status and logs
 
+| Log | Contains | Kept |
+|---|---|---|
+| `/var/log/switch-overview/app.log` | logins, changes, failed polls, web requests (without query strings) | daily files, 14 days (asked at install) |
+| `/var/log/switch-overview-install.log` | output of every `install.sh` run, no typed secrets | monthly, 6 files |
+
+Both are read with `sudo`. The app's lines also go to the journal (pm2: its own logs).
+Change how long: `sudo /opt/switch-overview/install.sh --setup logs` (rotation:
+`/etc/logrotate.d/switch-overview`).
+
 **systemd:**
 
 ```bash
@@ -209,6 +239,16 @@ For a wall display add its user to `auth.idle_exempt: [name]`; the login still e
 **Viewers see only the sites selected for them** (Users page, *Edit*) - none until then, also
 after an update from an earlier version. Administrators see everything.
 
+**Roles** (Users page): viewers only look. A role adds rights - *disable and enable switches*,
+*discover, add and move switches*, *set VLAN colours* - and is assigned to a user or to a
+directory group for chosen sites, which they then also see. LDAP groups: enter the full DN;
+only direct memberships count and `auth.ldap.user_base` is needed. `color_editors` and
+`discovery.users` in the config still work, on the sites the user sees. Discovery needs
+`discovery.networks` in any case.
+
+**Disable a switch** that is offline on purpose (☰ on its tile or page): it is not polled
+until enabled again, shown greyed, and its ports are left out of VLAN list and search.
+
 `install.sh` asks which web user is administrator and writes `admins: ["name"]` to
 `config.yaml`. An administrator can:
 
@@ -217,14 +257,31 @@ after an update from an earlier version. Administrators see everything.
   file stay there (your way in if the database is lost); LDAP users only get a role.
 - **Arrange** (Sites page): drag sites and switches into order, for all users.
 - Import VLAN colours and use discovery (see below; discovery still needs `networks`).
+- **Login page** (bottom of the Users page): own heading and subtitle. Everybody who may
+  connect sees them before logging in.
 
 **Map** (top bar): switches and their links, from LLDP, for all sites or one. Highlight a
 VLAN, show end devices, link speeds or ⚠ VLAN mismatches (off by default), drag switches or whole sites (by the frame) to arrange;
 drag outside the sites, or with Shift, to move the map. Administrators can *Save view* for everyone.
+Dashed links are blocked by spanning tree; they are left out of the VLAN highlight.
 
 Map, VLANs and search show a viewer only their sites; neighbors pointing to other sites are
-removed. VLAN colours and types are one table for everybody (numbers and types, no names).
+removed. VLAN colours and types set for all sites are seen by everybody (numbers and types,
+no names); those of a site only by users who see it.
 Users created in the UI can change their own password there.
+
+## Single sign-on (optional)
+
+**Microsoft Entra ID: [docs/ENTRA-ID.md](docs/ENTRA-ID.md)** (portal steps, rights,
+troubleshooting). Short: register an app with the redirect URI
+`https://<server>:8443/api/sso/callback`, then run
+
+```bash
+sudo /opt/switch-overview/install.sh --setup sso
+```
+
+Local and LDAP logins keep working; keep one local administrator. Other OpenID Connect
+providers work the same way: give the issuer URL instead of a tenant ID.
 
 ## VLANs
 
@@ -245,8 +302,9 @@ Click a VLAN to trace it: which switches have it, and on which ports. From the s
 ## Get the VLAN colours from a switch
 
 VLAN colours cannot be read by SNMP; they come from the switch's configuration download.
-Importing needs an administrator (or a user in `color_editors`). One switch is enough if
-all sites use the same VLANs; the colours apply everywhere.
+Importing needs an administrator, or a user in `color_editors` (for their own sites only).
+Choose *All sites* (administrators) or one site; a site's colours win over those for all
+sites, which win over `config.yaml`. Map and VLAN list across all sites use the latter.
 
 1. Log in to the switch's AV UI.
 2. Go to *Maintenance* and select *Download Configuration*.
@@ -260,8 +318,8 @@ all sites use the same VLANs; the colours apply everywhere.
 
    Each line looks like `!vlan:10{"vlanId":10,"color":"#0099DB","profileName":"Example",...}`.
    Delete the full download when you no longer need it.
-4. In Switch Overview: Sites page > *Import VLAN colours* > choose `vlan-colors.txt`,
-   check the preview, *Import*.
+4. In Switch Overview: Sites page > *Import VLAN colours* > choose where they apply and
+   `vlan-colors.txt`, check the preview, *Import*.
 
 The file is read in your browser; only VLAN IDs, colours and types (e.g. "Audio Dante")
 are sent to the server. The types are shown in the VLAN list of the port details.
@@ -312,16 +370,6 @@ discovery:
 On each M4250/M4350 enable SNMP **read-only** access for the server's IP
 (web UI: *System > SNMP*): a v2c community, or better an SNMPv3 user with
 authentication and encryption (e.g. SHA + AES). Enter the same values in the config.
-
-## Update
-
-Administrators can click the version number (top left) to look for a newer release. Only
-then does the server contact `api.github.com`; nothing is installed by itself.
-
-```bash
-sudo git -C /opt/switch-overview pull
-sudo /opt/switch-overview/install.sh          # keeps config, users, data; restarts, verifies
-```
 
 ## Uninstall
 

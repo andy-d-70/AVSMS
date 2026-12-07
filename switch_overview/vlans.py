@@ -11,12 +11,18 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Path
 
-from . import access
+from . import access, neighbors
 from .config import AppCfg
 
 
 def _snapshot(rows: dict[str, dict[str, Any]], switch_id: str) -> dict[str, Any] | None:
     return (rows.get(switch_id) or {}).get("snapshot")
+
+
+def _neighbor(port: dict[str, Any]) -> str:
+    found = neighbors.of(port)
+    name = next((n["sys_name"] for n in found if n.get("sys_name")), "")
+    return f"{name} +{len(found) - 1}" if name and len(found) > 1 else name
 
 
 def _members(snap: dict[str, Any]) -> dict[int, list[tuple[dict, str]]]:
@@ -37,6 +43,8 @@ def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
     for site in cfg.sites:
         nodata = 0
         for sw in site.switches:
+            if sw.id in cfg.disabled:       # its last data would look current
+                continue
             snap = _snapshot(rows, sw.id)
             if not snap:
                 nodata += 1
@@ -66,8 +74,9 @@ def trace(cfg: AppCfg, rows: dict[str, dict[str, Any]], vid: int) -> dict[str, A
     for site in cfg.sites:
         switches = []
         for sw in site.switches:
-            snap = _snapshot(rows, sw.id)
-            entry = {"id": sw.id, "name": sw.name, "host": sw.host, "state": "nodata", "ports": [],
+            off = sw.id in cfg.disabled
+            snap = None if off else _snapshot(rows, sw.id)
+            entry = {"id": sw.id, "name": sw.name, "host": sw.host, "state": "disabled" if off else "nodata", "ports": [],
                      "vlan_name": "", "error": bool((rows.get(sw.id) or {}).get("error"))}
             if snap:
                 entry["vlan_name"] = (snap.get("vlans") or {}).get(str(vid)) or ""
@@ -76,7 +85,7 @@ def trace(cfg: AppCfg, rows: dict[str, dict[str, Any]], vid: int) -> dict[str, A
                 entry["ports"] = [{
                     "port": p.get("port"), "how": how, "up": p.get("oper") == "up", "speed": p.get("speed") or 0,
                     "alias": p.get("alias") or "",
-                    "neighbor": (p.get("lldp") or {}).get("sys_name") or "",
+                    "neighbor": _neighbor(p), "blocked": p.get("stp") == "blocked",
                 } for p, how in _members(snap).get(vid, [])]
                 entry["ports"].sort(key=lambda p: p["port"])
                 known = str(vid) in (snap.get("vlans") or {})

@@ -44,6 +44,8 @@ class Poller:
 
     async def _poll_locked(self, sw: SwitchCfg) -> bool:
         async with self.sem:
+            if sw.id in self.cfg.disabled:       # also one that was waiting for its turn
+                return False
             when = time.time()
             try:
                 snap = await asyncio.wait_for(self.poll_fn(sw), POLL_TIMEOUT_S)
@@ -59,9 +61,15 @@ class Poller:
         self.next_due[sw.id] = when + self.cfg.poll_interval_s
         return ok
 
+    def enable(self, switch_id: str) -> None:
+        """Enabled again: poll at the next tick, or at once if somebody opens it."""
+        self.cfg.disabled.pop(switch_id, None)
+        self.next_due[switch_id] = 0
+
     def forget(self, switch_id: str) -> None:
         """A switch was removed: its id may be used again later."""
         self.next_due.pop(switch_id, None)
+        self.cfg.disabled.pop(switch_id, None)
 
     # --- on view -------------------------------------------------------------
     async def refresh(self, switch_id: str) -> dict[str, Any] | None:
@@ -76,7 +84,8 @@ class Poller:
         else:
             async with lock:
                 row = await self.store.aget(sw.id)
-                if not row or time.time() - row["last_poll"] >= self.cfg.refresh_on_view_s:
+                if sw.id not in self.cfg.disabled and (
+                        not row or time.time() - row["last_poll"] >= self.cfg.refresh_on_view_s):
                     await self._poll_locked(sw)
         return await self.store.aget(sw.id)
 
@@ -86,6 +95,8 @@ class Poller:
         if sw is None:
             return None, False
         row = await self.store.aget(sw.id)
+        if sw.id in self.cfg.disabled:
+            return row, False
         if not row:
             return await self.refresh(sw.id), False
         busy = self.locks.setdefault(sw.id, asyncio.Lock()).locked()
@@ -113,6 +124,8 @@ class Poller:
             else:
                 self.next_due[sw.id] = last + interval
         removed = await asyncio.to_thread(self.store.prune, {s.id for s in self.cfg.all_switches()})
+        self.cfg.disabled.clear()
+        self.cfg.disabled.update(await asyncio.to_thread(self.store.disabled_all))
         if removed:
             log.info("removed %d switch(es) no longer in config from database", removed)
         self._task = asyncio.create_task(self._loop())
@@ -128,7 +141,7 @@ class Poller:
         while True:
             now = time.time()
             for sw in self.cfg.all_switches():
-                if self.next_due.get(sw.id, 0) <= now and not self.locks.setdefault(sw.id, asyncio.Lock()).locked():
+                if sw.id not in self.cfg.disabled and self.next_due.get(sw.id, 0) <= now and not self.locks.setdefault(sw.id, asyncio.Lock()).locked():
                     self.next_due[sw.id] = now + self.cfg.poll_interval_s  # no re-trigger
                     self._spawn(self.poll(sw))
             await asyncio.sleep(TICK_S)

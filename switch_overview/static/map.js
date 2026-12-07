@@ -302,7 +302,8 @@ function renderMap(data, site) {
 
   function draw() {
     root.replaceChildren();
-    const on = (vlans) => !st.vlan || vlans.includes(st.vlan);
+    // a blocked link carries no VLAN, whatever is set on its ports
+    const on = (vlans, silent) => !st.vlan || (!silent && vlans.includes(st.vlan));
     const tint = st.vlan ? color(st.vlan) : null;
     // site frames
     const frames = new Map();
@@ -330,10 +331,11 @@ function renderMap(data, site) {
       const off = (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 24;
       const ox = -(b[1] - a[1]) / len * off, oy = (b[0] - a[0]) / len * off;
       const x1 = a[0] + ox, y1 = a[1] + oy, x2 = b[0] + ox, y2 = b[1] + oy;
-      const g = svg("g", { class: `link${on(l.vlans) ? "" : " faded"}${l.up ? "" : " down"}` }, root);
+      const lit = on(l.vlans, l.blocked || l.off);
+      const g = svg("g", { class: `link${lit && !l.off ? "" : " faded"}${l.up ? "" : " down"}${l.blocked ? " blocked" : ""}` }, root);
       const width = l.speed >= 10000 ? 6 : l.speed >= 1000 ? 4 : 2.5;
-      const line = svg("line", { x1, y1, x2, y2, class: st.vlan && on(l.vlans) ? "wire flow" : "wire", "stroke-width": width }, g);
-      if (tint && on(l.vlans)) line.style.stroke = tint;
+      const line = svg("line", { x1, y1, x2, y2, class: st.vlan && lit ? "wire flow" : "wire", "stroke-width": width }, g);
+      if (tint && lit) line.style.stroke = tint;
       svg("line", { x1, y1, x2, y2, class: "grip" }, g);
       // port numbers just outside the two boxes
       const t = Math.min(0.4, Math.min(MAP.w / 2 / Math.abs(x2 - x1 || 1e-9), MAP.h / 2 / Math.abs(y2 - y1 || 1e-9)) + 16 / len);
@@ -355,6 +357,8 @@ function renderMap(data, site) {
       const about = () => [
         `${nameOf(l.a)}${l.a_port !== null ? ` port ${l.a_port}` : ""} ↔ ${nameOf(l.b)}${l.b_port !== null ? ` port ${l.b_port}` : ""}`,
         `${l.up ? speedText(l.speed) || "up" : "down"}`,
+        ...(l.off ? ["One end is disabled: as last seen."] : []),
+        ...(l.blocked ? ["Blocked by spanning tree: no traffic on this link."] : []),
         ...(l.mismatch ? ["⚠ The two ends do not have the same VLAN settings."] : [])];
       g.addEventListener("pointerenter", () => show(...about(), vlanText(l.vlans),
         ...(l.vlans.length > VLANS_SHOWN ? ["Click the link for the list."] : [])));
@@ -365,28 +369,30 @@ function renderMap(data, site) {
     for (const d of devices()) {
       const [x, y] = st.pos[d.id], sw = st.pos[d.switch];
       if (!sw) continue;
-      const g = svg("g", { class: `device${on(d.vlans) ? "" : " faded"}${d.up ? "" : " down"}` }, root);
+      const lit = on(d.vlans, d.blocked || d.off);
+      const g = svg("g", { class: `device${lit && !d.off ? "" : " faded"}${d.up ? "" : " down"}${d.blocked ? " blocked" : ""}` }, root);
       const line = svg("line", { x1: sw[0], y1: sw[1], x2: x, y2: y, class: "stub" }, g);
-      if (tint && on(d.vlans)) line.style.stroke = tint;
+      if (tint && lit) line.style.stroke = tint;
       svg("rect", { x: x - 54, y: y - 14, width: 108, height: 28, rx: 14 }, g);
       const label = deviceName(d.name);
       const first = d.vlans[0];
       if (first) svg("circle", { cx: x - 40, cy: y, r: 5, fill: color(first) }, g);
       svg("text", { x: x + 6, y: y + 4 }, g).textContent = label.length > 13 ? `${label.slice(0, 12)}…` : label;
-      g.addEventListener("pointerenter", () => show(deviceName(d.name), `${nameOf(d.switch)} port ${d.port}`, d.address, vlanText(d.vlans)));
+      g.addEventListener("pointerenter", () => show(deviceName(d.name), `${nameOf(d.switch)} port ${d.port}${d.blocked ? " · blocked (STP)" : ""}`, d.address, vlanText(d.vlans)));
       g.addEventListener("pointerleave", hide);
       movable(g, () => [d.id], null);
     }
     // switches on top
     for (const n of data.nodes) {
       const [x, y] = st.pos[n.id];
-      const g = svg("g", { class: `switch-node ${n.state}${n.external ? " external" : ""}${on(n.vlans) ? "" : " faded"}` }, root);
+      const lit = on(n.vlans, n.state === "disabled");
+      const g = svg("g", { class: `switch-node ${n.state}${n.external ? " external" : ""}${lit ? "" : " faded"}` }, root);
       const box = svg("rect", { x: x - MAP.w / 2, y: y - MAP.h / 2, width: MAP.w, height: MAP.h, rx: 9, class: "body" }, g);
-      if (tint && on(n.vlans)) box.style.stroke = tint;
+      if (tint && lit) box.style.stroke = tint;
       svg("circle", { cx: x - MAP.w / 2 + 16, cy: y - 8, r: 5, class: "led" }, g);
       svg("text", { x: x - MAP.w / 2 + 28, y: y - 3, class: "title" }, g).textContent = n.name.length > 19 ? `${n.name.slice(0, 18)}…` : n.name;
-      svg("text", { x: x - MAP.w / 2 + 14, y: y + 17, class: "sub" }, g).textContent = n.model || n.host;
-      g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, n.model || "no data yet", vlanText(n.vlans)));
+      svg("text", { x: x - MAP.w / 2 + 14, y: y + 17, class: "sub" }, g).textContent = n.state === "disabled" ? "disabled" : n.model || n.host;
+      g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, n.state === "disabled" ? "disabled: not polled" : n.model || "no data yet", vlanText(n.vlans)));
       g.addEventListener("pointerleave", hide);
       movable(g, () => [n.id], () => { location.hash = `#/switch/${encodeURIComponent(n.id)}`; });
     }
@@ -453,6 +459,8 @@ function renderMap(data, site) {
   const notes = el("span", {});
   const summary = () => {
     const parts = [`${data.nodes.length} switches`, `${data.links.length} links`];
+    const blocked = data.links.filter((l) => l.blocked).length;
+    if (blocked) parts.push(`${blocked} blocked by spanning tree (dashed)`);
     if (mismatches) parts.push(st.warn ? "⚠ = VLAN settings differ between the ends" : `${mismatches} with differing VLAN settings`);
     notes.textContent = data.links.length ? parts.join(" · ") : "No links between switches found: they appear when LLDP on one switch names another one here.";
   };

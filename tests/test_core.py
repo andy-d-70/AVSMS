@@ -111,6 +111,33 @@ class SnmpParseTest(unittest.TestCase):
         self.assertEqual(snap["vlans"], {"10": "Dante", "20": "Video"})
         self.assertEqual(ports[1]["media"], "copper")
 
+    def test_several_neighbors_on_one_port(self):
+        w = {c: {} for c in snmp.COLUMNS}
+        # port 1: a router announcing two interfaces, and a second device
+        w[snmp.LLDP_REM_SYS_NAME] = {"0.1.1": b"router", "0.1.2": b"router", "0.1.3": b"desk"}
+        w[snmp.LLDP_REM_CHASSIS_ID] = {"0.1.1": b"R", "0.1.2": b"R", "0.1.3": b"D"}
+        w[snmp.LLDP_REM_PORT_ID] = {"0.1.1": b"vlan10", "0.1.3": b"eth0"}
+        w[snmp.LLDP_REM_PORT_DESC] = {"0.1.2": b"vlan20"}
+        w[snmp.LLDP_REM_MAN_ADDR] = {"0.1.3.1.4.192.0.2.9": 2}
+        router, desk = snmp.lldp_neighbors(w)[1]
+        self.assertEqual((router["sys_name"], router["entries"]), ("router", 2))
+        self.assertNotIn("address", router)                        # the desk's, not the router's
+        self.assertEqual(desk, {"sys_name": "desk", "port_id": "eth0", "address": "192.0.2.9"})
+
+    def test_neighbor_limit(self):
+        w = {snmp.LLDP_REM_SYS_NAME: {f"0.1.{i}": f"d{i}".encode() for i in range(200)}}
+        self.assertEqual(len(snmp.lldp_neighbors(w)[1]), snmp.MAX_NEIGHBORS)
+
+    def test_spanning_tree_state(self):
+        sw = config.parse(BASE).switch("sw-1")
+        w = {c: {} for c in snmp.COLUMNS}
+        w[snmp.IF_NAME] = {str(i): f"0/{i}".encode() for i in range(1, 5)}
+        w[snmp.IF_TYPE] = {str(i): 6 for i in range(1, 5)}
+        w[snmp.IF_OPER] = {"1": 1, "2": 1, "3": 2, "4": 1}
+        w[snmp.NETGEAR_STP_STATE] = {"1": 1, "2": 3, "3": 1}
+        ports = snmp.build_snapshot(sw, {}, w, 1)["ports"]
+        self.assertEqual([p["stp"] for p in ports], ["blocked", "forwarding", None, None])
+
     def test_text_sanitized(self):
         self.assertEqual(snmp.text(b"\x1b[2Jevil\x00 "), "[2Jevil")
         self.assertEqual(len(snmp.text(b"a" * 1000)), snmp.MAX_TEXT)

@@ -3,7 +3,9 @@
 Secrets are passed in environment variables, never as command line arguments.
 """
 import ipaddress
+import json
 import os
+import re
 import socket
 import ssl
 import sys
@@ -90,6 +92,60 @@ def brackets(path, out):
         f.write(new)
 
 
+def issuer_of(text):
+    """A Microsoft Entra tenant ID, or the provider's issuer URL as it is."""
+    text = text.strip()
+    if re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", text):
+        return f"https://login.microsoftonline.com/{text.lower()}/v2.0"
+    return text
+
+
+def sso(path, out):
+    """Write a copy of the config with auth.oidc added to the existing file 'out'.
+    Everything else, comments too, is kept."""
+    env = os.environ
+    with open(path, encoding="utf-8", newline="") as f:
+        lines = f.read().splitlines(keepends=True)
+    auth = (yaml.safe_load("".join(lines)) or {}).get("auth") or {}
+    start = next((n for n, line in enumerate(lines) if re.match(r"auth:\s*(#.*)?$", line.rstrip("\r\n"))), None)
+    if "oidc" in auth or start is None:
+        sys.exit("auth.oidc is there already, or 'auth:' is written in one line: "
+                 "edit the file by hand (see config.example.yaml)")
+    inner = next((line for line in lines[start + 1:] if line.strip() and not line.lstrip().startswith("#")), "")
+    pad = inner[:len(inner) - len(inner.lstrip(" "))] or "  "
+    issuer = issuer_of(env["SO_SSO_ISSUER"])
+    values = {"issuer": issuer, "client_id": env["SO_SSO_CLIENT_ID"].strip(),
+              "client_secret": env["SO_SSO_SECRET"],
+              "redirect_uri": env["SO_SSO_BASE"].strip().rstrip("/") + "/api/sso/callback",
+              "button": "Sign in with Microsoft" if "login.microsoftonline.com" in issuer else "Sign in with SSO"}
+    if env.get("SO_SSO_ADMIN_GROUP", "").strip():
+        values["admin_groups"] = [env["SO_SSO_ADMIN_GROUP"].strip()]
+    block = [f"{pad}oidc:\n"] + [f"{pad}{pad}{k}: {json.dumps(v)}\n" for k, v in values.items()]
+    lines[start + 1:start + 1] = block
+    with open(out, "w", encoding="utf-8", newline="") as f:
+        f.write("".join(lines))
+
+
+def has_sso(path):
+    with open(path, encoding="utf-8") as f:
+        sys.exit(0 if "oidc" in ((yaml.safe_load(f) or {}).get("auth") or {}) else 1)
+
+
+def sso_check(path):
+    """Can this server reach the provider, and is the issuer right? Prints the answer."""
+    with open(path, encoding="utf-8") as f:
+        oidc = yaml.safe_load(f)["auth"]["oidc"]
+    url = oidc["issuer"].rstrip("/") + "/.well-known/openid-configuration"
+    try:
+        with urllib.request.urlopen(url, timeout=10) as reply:
+            found = json.loads(reply.read(1_000_000)).get("issuer")
+    except (OSError, ValueError) as exc:
+        sys.exit(f"cannot read {url}: {exc}")
+    if found != oidc["issuer"]:
+        sys.exit(f"the provider calls itself {found}, not {oidc['issuer']}")
+    print(f"the provider answers: {found}")
+
+
 def web(path):
     """Print: scheme, address to probe, port, listens-on-loopback (0/1), has-clients (0/1)."""
     with open(path, encoding="utf-8") as f:
@@ -140,5 +196,5 @@ def network(cidr):
 
 if __name__ == "__main__":
     commands = {"write": write, "web": web, "portfree": portfree, "probe": probe, "network": network,
-                "brackets": brackets}
+                "brackets": brackets, "sso": sso, "has_sso": has_sso, "sso_check": sso_check}
     commands[sys.argv[1]](*sys.argv[2:])

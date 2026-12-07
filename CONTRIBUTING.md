@@ -27,3 +27,4 @@ bash -n install.sh
 
 Contributions are accepted under the [Apache License 2.0](LICENSE).
 Security problems: see [SECURITY.md](SECURITY.md).
+Behaviour: see the [Code of Conduct](CODE_OF_CONDUCT.md).

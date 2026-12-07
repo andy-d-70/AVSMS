@@ -4,10 +4,12 @@ Read-only web overview of NETGEAR AV line switches (M4250, M4350):
 which port is patched to which VLAN (untagged and tagged), grouped into sites.
 
 - Basic configuration in one YAML text file; in the UI admins manage users and sites,
-  arrange them by drag and drop and import VLAN colours
+  arrange them by drag and drop, import VLAN colours (per site or for all) and set the login
+  page text
 - Optional LLDP neighbour discovery on request; found switches, or ones entered by IP or
   host name, can be added to a site in the UI (restricted to listed users and networks)
-- SNMP v2c or v3 (per switch, with or without auth/encryption), read-only, standard MIBs only
+- SNMP v2c or v3 (per switch, with or without auth/encryption), read-only; standard MIBs, plus one
+  NETGEAR table for spanning tree
 - Data stored in SQLite, polled every 15 minutes and refreshed when a switch is opened
 - No Docker, never runs as root
 - Update check on click only (asks GitHub for the release list)
@@ -15,13 +17,31 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - HTTPS via reverse proxy or built in (self-signed or own certificate)
 - Topology map from LLDP, per site or all switches, with VLAN highlighting
 - VLAN list and tracer: which sites, switches and ports a VLAN is on
+- Several LLDP neighbours per port; ports blocked by spanning tree are marked (dashed on the map)
 - Find a device by name, IP address or port description as you type
-- Login required (htpasswd or UI-managed users with bcrypt, optional LDAP / Active
-  Directory), roles admin and viewer; viewers see only the sites selected for them
+- Disable a switch that is offline on purpose: it is not polled and shown greyed
+- Light and dark mode; log file with rotation set up by the installer
+- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on
+  (OpenID Connect, e.g. Microsoft Entra ID)
+- Users only look, and only at their sites. Admins can define roles and assign them per site
+  to users or directory groups
 
-> **Status: BETA 0.1.2.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> **Status: BETA 0.1.3.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
 > port, VLAN and neighbor data, SNMP v2c, server on Debian 13) and an M4350. Not yet
-> verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad.
+> verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,
+> spanning tree state and several neighbours per port, single sign-on (tested against a
+> made-up provider only), roles, disabled switches, the installer's release choice and log
+> rotation (not yet run on a real server).
+
+## Install and update
+
+New installation: [INSTALL.md](INSTALL.md). Update of an installed one:
+
+```bash
+sudo /opt/switch-overview/install.sh     # offers newer releases, keeps settings and data, checks
+```
+
+From 0.1.2 or earlier, run `sudo git -C /opt/switch-overview pull` once before it.
 
 ## Screenshots (design mockups)
 
@@ -74,6 +94,8 @@ A login is always required. Users come from
   command); other hash types are ignored. Removing a user ends their sessions.
 - and/or LDAP / Active Directory (LDAPS or StartTLS only), either with a service
   account (search + bind) or direct bind, optionally limited to one group.
+- and/or single sign-on with OpenID Connect (code flow with PKCE, signed ID tokens only).
+  The provider's password rules and second factor apply. Entra ID: [docs/ENTRA-ID.md](docs/ENTRA-ID.md).
 
 Sessions are stored server-side (only a hash of the token) and end after 30 minutes without
 activity (`auth.idle_minutes`), at the latest after `auth.session_hours`. After 5 failed logins
@@ -101,7 +123,8 @@ communities.
 | Ports | `ifName`, `ifAlias`, `ifType`, `ifAdminStatus`, `ifOperStatus`, `ifHighSpeed` |
 | VLANs | `dot1qPvid`, `dot1qVlanStaticName`, `dot1qVlanCurrentEgressPorts`, `dot1qVlanCurrentUntaggedPorts` (static tables as fallback), `dot1dBasePortIfIndex` |
 | PoE | `pethPsePortDetectionStatus` |
-| Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemManAddrTable` |
+| Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemChassisId`, `lldpRemManAddrTable` |
+| Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15.11.1.1` (port state; meaning inferred, unverified) |
 
 ## Tests
 

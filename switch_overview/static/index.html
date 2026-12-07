@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Switch Overview</title>
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/theme.js"></script>
 <script src="/static/names.js" defer></script>
 <script src="/static/map.js" defer></script>
 <script src="/static/vlans.js" defer></script>
@@ -26,6 +27,7 @@
     <a class="btn" href="#/vlans">VLANs</a>
     <a class="btn" href="#/map">Map</a>
     <button id="refresh" class="btn" type="button">&#8635; Refresh</button>
+    <button class="btn theme" type="button"></button>
     <a id="users-link" class="btn" href="#/users" hidden>Users</a>
     <span id="who" class="user"></span>
     <button id="my-password" class="btn" type="button" hidden>Password</button>
@@ -40,7 +42,8 @@
      <b>Download Configuration</b>. It contains user data, so keep only the lines starting
      with <code>!vlan:</code> before copying it anywhere.</p>
   <p>The file is read in your browser and is <b>not uploaded</b>: only VLAN IDs, colours
-     and types are sent. They apply to all sites.</p>
+     and types are sent. Colours set for one site win over those for all sites.</p>
+  <label>Use them for <select id="import-scope"></select></label>
   <input id="import-file" type="file">
   <p id="import-msg" class="muted"></p>
   <div id="import-preview" class="preview"></div>
@@ -124,15 +127,15 @@
 <dialog id="user" class="dialog narrow">
   <form>
     <h2 id="user-title">User</h2>
-    <label id="user-name-row">User name <input id="user-name" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-    <label id="user-type-row">Type <select id="user-type"><option value="local">Password stored here</option><option value="ldap">Directory (LDAP) user: role only</option></select></label>
+    <label id="user-name-row">User name <input id="user-name" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label id="user-type-row">Type <select id="user-type"><option value="local">Password stored here</option><option value="ldap">Directory (LDAP) user: role only</option><option value="oidc">Single sign-on user: role only</option></select></label>
     <label id="user-role-row">Role <select id="user-role"><option value="viewer">viewer: look only, at selected sites</option><option value="admin">admin: everything</option></select></label>
     <fieldset id="user-sites-row"><legend>May see these sites</legend><div id="user-sites" class="pick-list"></div></fieldset>
     <div id="user-pass-rows">
       <label><span id="user-pass-label">New password</span> <input id="user-pass" type="password" maxlength="72" autocomplete="new-password"></label>
       <label>New password again <input id="user-pass2" type="password" maxlength="72" autocomplete="new-password"></label>
     </div>
-    <label>Your own password, to confirm <input id="user-own" type="password" required maxlength="256" autocomplete="current-password"></label>
+    <label id="user-own-row">Your own password, to confirm <input id="user-own" type="password" required maxlength="256" autocomplete="current-password"></label>
     <p id="user-msg" class="error"></p>
     <div class="buttons">
       <span class="spacer"></span>
@@ -142,12 +145,14 @@
   </form>
 </dialog>
 <main id="login-page" class="login-page" hidden>
+  <button class="btn theme corner" type="button"></button>
   <form id="login" class="login">
-    <div class="brand"><span class="logo"></span>Switch Overview</div>
-    <p class="sub">Read-only VLAN and port overview</p>
+    <div class="brand"><span class="logo"></span><span id="login-heading">Switch Overview</span></div>
+    <p id="login-sub" class="sub">Read-only VLAN and port overview</p>
     <label>Username <input name="username" autocomplete="username" required maxlength="64"></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
     <button type="submit" class="submit">Log in</button>
+    <a id="sso" class="submit sso" href="/api/sso/login" hidden></a>
     <p id="login-error" class="error"></p>
   </form>
 </main>

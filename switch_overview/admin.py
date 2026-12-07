@@ -9,17 +9,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
+from . import roles
 
 log = logging.getLogger("switch_overview.admin")
 
 Role = Literal["admin", "viewer"]
-Source = Literal["local", "htpasswd", "ldap"]
+Source = Literal["local", "htpasswd", "ldap", "oidc"]
 Password = Field("", max_length=authmod.MAX_PASSWORD)
 
 
@@ -28,12 +30,12 @@ class _Body(BaseModel):
 
 
 class Confirm(_Body):
-    own_password: str = Field(max_length=authmod.MAX_PASSWORD)
+    own_password: str = Field("", max_length=authmod.MAX_PASSWORD)    # SSO users have none
 
 
 class NewUser(Confirm):
-    username: str = Field(max_length=64)
-    source: Literal["local", "ldap"] = "local"
+    username: str = Field(max_length=128)
+    source: Literal["local", "ldap", "oidc"] = "local"
     role: Role = "viewer"
     password: str = Password
     sites: list[str] = Field(default_factory=list, max_length=1000)    # what a viewer may see
@@ -46,6 +48,7 @@ class Change(Confirm):
 
 
 class OwnPassword(Confirm):
+    own_password: str = Field(max_length=authmod.MAX_PASSWORD)
     password: str = Field(max_length=authmod.MAX_PASSWORD)
 
 
@@ -63,6 +66,10 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
 
     async def confirm(user: dict[str, Any], password: str) -> None:
         # 403, not 401: a typo here must not log the user out
+        if user["source"] == "oidc":             # no password here: a recent sign-in instead
+            if user["confirmed"] < time.time():
+                raise HTTPException(403, "please confirm it is you: sign in again")
+            return
         try:
             if not await state["auth"].reauth(user, password):
                 raise HTTPException(403, "your own password is not correct")
@@ -108,25 +115,31 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         for u in found:
             u["me"] = is_me(user, u["source"], u["username"])
             u["sites"] = sorted(s for s in grants.get((u["source"], u["username"]), []) if cfg.site(s))
-        return {"users": found, "ldap": state["auth"].ldap is not None,
+        return {"users": found, "ldap": state["auth"].ldap is not None, "sso": state["auth"].sso is not None,
                 "sites": [{"id": s.id, "name": s.name} for s in cfg.sites]}
 
     @app.post("/api/users", dependencies=[Depends(same_origin)])
     async def add(body: NewUser, user=Depends(admin)):
         await confirm(user, body.own_password)
-        if not authmod.USERNAME_RE.match(body.username) or not body.username.strip("."):
+        if body.source == "oidc":                    # the name as the provider sends it
+            valid = body.username.isprintable() and "/" not in body.username and body.username.strip(". ")
+        else:
+            valid = authmod.USERNAME_RE.match(body.username) and body.username.strip(".")
+        if not valid:
             raise HTTPException(422, "user name: letters, digits and . _ @ - (at most 64)")
         name = authmod.name_key(body.source, body.username)
-        if body.source == "ldap":
-            if not state["auth"].ldap:
-                raise HTTPException(422, "no directory is configured")
+        if body.source in ("ldap", "oidc"):
+            if not (state["auth"].ldap if body.source == "ldap" else state["auth"].sso):
+                raise HTTPException(422, "no directory is configured" if body.source == "ldap"
+                                    else "single sign-on is not configured")
             if body.password:
                 raise HTTPException(422, "directory users keep their directory password")
             hashed = None
         else:
             hashed = await new_hash(body.password)
+        local = ("local", "htpasswd")                # these two share one login form
         taken = {u["username"].casefold() for u in await everyone()
-                 if (u["source"] == "ldap") == (body.source == "ldap")}
+                 if (u["source"] in local if body.source in local else u["source"] == body.source)}
         if name.casefold() in taken:
             raise HTTPException(409, "this user exists already")
         await run(state["store"].user_put, body.source, name, body.role, hashed)
@@ -180,6 +193,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         await run(state["store"].session_delete_user, "local", user["username"], keep)
         log.warning("user %s changed their password", user["username"])
         return {"ok": True}
+
+    roles.register(app, state, cfg, admin, confirm, same_origin)
 
     @app.post("/api/order", dependencies=[Depends(same_origin)])
     async def order(body: Order, user=Depends(admin)):

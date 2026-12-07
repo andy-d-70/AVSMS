@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from . import access
+from . import access, neighbors
 from .config import AppCfg
 
 
@@ -22,15 +22,16 @@ def index(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
             where = {"switch": sw.id, "switch_name": sw.name, "site": site.name}
             items.append({**where, "port": None, "name": sw.name,
                           "words": [sw.host, snap.get("model") or "", (snap.get("sys") or {}).get("name") or ""]})
-            for port in snap.get("ports") or []:
-                lldp = port.get("lldp") or {}
+            for port in [] if sw.id in cfg.disabled else snap.get("ports") or []:
                 alias = port.get("alias") or ""
-                if not lldp and not alias:
+                found = neighbors.of(port)
+                if not found and not alias:
                     continue
-                items.append({**where, "port": port.get("port"),
-                              "name": lldp.get("sys_name") or alias or lldp.get("port_id") or "unknown",
-                              "words": [w for w in (lldp.get("address"), lldp.get("port_id"),
-                                                    lldp.get("port_desc"), alias) if w]})
+                for lldp in found or [{}]:
+                    items.append({**where, "port": port.get("port"),
+                                  "name": lldp.get("sys_name") or alias or lldp.get("port_id") or "unknown",
+                                  "words": [w for w in (lldp.get("address"), lldp.get("port_id"),
+                                                        lldp.get("port_desc"), alias) if w]})
     return items
 
 

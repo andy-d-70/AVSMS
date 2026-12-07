@@ -51,18 +51,21 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> di
         carried[sw.id] = set()
         for port in snap.get("ports") or []:
             carried[sw.id] |= _vlans(port)
-            lldp = port.get("lldp")
-            if not lldp:
-                continue
-            other = neighbors.known_switch(cfg, sw.id, lldp, sys_names)
-            if other:
-                pair = tuple(sorted((sw.id, other)))
-                seen.setdefault(pair, {pair[0]: [], pair[1]: []})[sw.id].append(port)
-            else:
-                devices.append({"id": f"dev:{sw.id}:{port['port']}", "switch": sw.id, "port": port["port"],
-                                "name": lldp.get("sys_name") or lldp.get("port_id") or "unknown",
-                                "address": lldp.get("address") or "", "vlans": sorted(_vlans(port)),
-                                "up": port.get("oper") == "up"})
+            linked, others = set(), 0
+            for lldp in neighbors.of(port):
+                other = neighbors.known_switch(cfg, sw.id, lldp, sys_names)
+                if not other:                  # the first keeps the id saved layouts know
+                    devices.append({"id": f"dev:{sw.id}:{port['port']}" + (f":{others}" if others else ""),
+                                    "switch": sw.id, "port": port["port"],
+                                    "name": lldp.get("sys_name") or lldp.get("port_id") or "unknown",
+                                    "address": lldp.get("address") or "", "vlans": sorted(_vlans(port)),
+                                    "up": port.get("oper") == "up", "blocked": port.get("stp") == "blocked",
+                                    "off": sw.id in cfg.disabled})
+                    others += 1
+                elif other not in linked:
+                    linked.add(other)
+                    pair = tuple(sorted((sw.id, other)))
+                    seen.setdefault(pair, {pair[0]: [], pair[1]: []})[sw.id].append({**port, "lldp": lldp})
     inside = {s.id for s in cfg.all_switches() if not site_id or s.site_id == site_id}
     links = []
     for (a, b), ports in seen.items():
@@ -76,6 +79,9 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> di
                 "a_port": pa["port"] if pa else None, "b_port": pb["port"] if pb else None,
                 "speed": known.get("speed") or 0, "up": known.get("oper") == "up",
                 "vlans": sorted(vlans),
+                # spanning tree holds one end back: nothing flows over this link
+                "blocked": any(p and p.get("stp") == "blocked" for p in (pa, pb)),
+                "off": a in cfg.disabled or b in cfg.disabled,      # old news of a disabled switch
                 # the two ends do not carry the same VLANs the same way
                 "mismatch": bool(pa and pb) and (set(pa.get("untagged") or []) != set(pb.get("untagged") or [])
                                                  or set(pa.get("tagged") or []) != set(pb.get("tagged") or [])),
@@ -90,7 +96,8 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> di
         nodes.append({"id": sw.id, "name": sw.name, "host": sw.host, "site_id": site.id,
                       "site_name": site.name, "external": sw.id not in inside,
                       "model": (row.get("snapshot") or {}).get("model") or "",
-                      "state": "bad" if row.get("error") else "ok" if row.get("snapshot") else "none",
+                      "state": "disabled" if sw.id in cfg.disabled else
+                               "bad" if row.get("error") else "ok" if row.get("snapshot") else "none",
                       "vlans": sorted(carried.get(sw.id, ()))})
     return {"nodes": nodes, "links": links, "vlan_names": names,
             "devices": [d for d in devices if d["switch"] in inside]}
@@ -136,7 +143,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         rows = access.rows_for(cfg, seen, await asyncio.to_thread(store.snapshots_all))
         data = build(seen, rows, site)
         data["sites"] = [{"id": s.id, "name": s.name} for s in seen.sites]
-        data["vlan_colors"] = await vlan_colors()
+        data["vlan_colors"] = await vlan_colors(site)
         layout = await asyncio.to_thread(store.layout_get, site)
         if layout and seen is not cfg:      # positions of what is shown only; fit to it
             shown = {n["id"] for n in data["nodes"]} | {d["id"] for d in data["devices"]}

@@ -14,14 +14,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, config, demo, dns as dnslib, find, inventory, neighbors, netaccess, snmp, topology, update, vlans
+from . import access, admin, config, demo, dns as dnslib, find, inventory, neighbors, netaccess, roles, snmp, sso as ssomod, topology, update, vlans
 from .worker import Worker
 from .poller import Poller
 from .store import Store
@@ -114,6 +114,7 @@ DISCOVER_MIN_S = 10          # same neighbour address at most every 10 s
 class Colors(BaseModel):
     colors: dict[int, str] = Field(min_length=1, max_length=4094)
     types: dict[int, str] = Field(default_factory=dict, max_length=4094)
+    site: str = Field("", max_length=255)        # "" = all sites
 
     model_config = {"extra": "forbid"}
 
@@ -129,6 +130,28 @@ class Colors(BaseModel):
     @classmethod
     def _types(cls, v):
         return {vid: snmp.text(t)[:64] for vid, t in v.items()}     # shown as text only
+
+
+LOGIN_DEFAULTS = {"heading": "Switch Overview", "subtitle": "Read-only VLAN and port overview"}
+
+
+class LoginText(BaseModel):
+    """Shown on the login page, i.e. to every allowed client before logging in."""
+    heading: str = Field("", max_length=64)       # "" = the default
+    subtitle: str = Field("", max_length=160)
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("heading", "subtitle")
+    @classmethod
+    def _clean(cls, v):
+        return snmp.text(v)
+
+
+class Enabled(BaseModel):
+    enabled: bool
+
+    model_config = {"extra": "forbid"}
 
 
 class Place(BaseModel):
@@ -185,13 +208,18 @@ def _is_ip(value: str) -> bool:
 
 
 def listed(user: dict[str, Any], names: tuple[str, ...]) -> bool:
-    """Directory names are case-insensitive, local (htpasswd) names are not."""
+    """Directory names are case-insensitive, local (htpasswd) names are not. SSO users are
+    meant only by entries written "sso:name", so no name from the provider matches one
+    that was written for a local account."""
+    if user.get("source") == "oidc":
+        return f"sso:{user['username']}".casefold() in {n.casefold() for n in names}
     if user.get("source") == "ldap":
         return user["username"].casefold() in {n.casefold() for n in names}
     return user["username"] in names
 
 
-def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dns=None, releases_fn=None) -> FastAPI:
+def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dns=None, releases_fn=None,
+               sso=None) -> FastAPI:
     web = WebCfg(**cfg.web)
     auth_cfg = authmod.parse(cfg.auth)
     cookie = "__Host-session" if web.secure else "session"
@@ -211,7 +239,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         poller = Poller(cfg, store, worker.wrap(
             poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_switch)))
         state.update(store=store, poller=poller,
-                     auth=authmod.Authenticator(auth_cfg, store, ldap))
+                     auth=authmod.Authenticator(auth_cfg, store, ldap, sso))
         inventory.apply(cfg, store.discovered_all(), store.moves_all())   # before start(): it prunes unknown ids
         for site_id, name in store.site_names().items():      # renamed in the web UI
             if (site := cfg.site(site_id)) and not site.added:
@@ -262,7 +290,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         request.state.client_ip = str(ip) if ip else "unknown"
         if not netaccess.allowed(ip, allowlist):
             if refused_log.should_log(request.state.client_ip):   # no log flooding by scanners
-                log.warning("refused %s %s from %s (not in web.allowed_clients; "
+                log.warning("refused %s %r from %s (not in web.allowed_clients; "
                             "further refusals from this address logged every 10 min)",
                             request.method, request.url.path[:100], request.state.client_ip)
             response = Response("access denied\n", status_code=403, media_type="text/plain")
@@ -285,9 +313,11 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         s = await state["auth"].session(request.cookies.get(cookie))      # counts as activity
         if not s:
             raise HTTPException(401, "login required")
-        s["admin"] = listed(s, cfg.admins) or await state["auth"].has_admin_role(s)
-        s["sites"] = None if s["admin"] else await asyncio.to_thread(
-            state["store"].sites_of, s["source"], authmod.name_key(s["source"], s["username"]))
+        oidc = state["auth"].cfg.oidc
+        s["admin"] = (listed(s, cfg.admins) or await state["auth"].has_admin_role(s)
+                      or bool(s["source"] == "oidc" and oidc and set(s["groups"]) & set(oidc.admin_groups)))
+        s["sites"], s["rights"] = (None, None) if s["admin"] else await asyncio.to_thread(
+            roles.permissions, s, cfg, state["store"], listed)
         return s
 
     def same_origin(request: Request) -> None:
@@ -308,6 +338,55 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         response.set_cookie(cookie, token, max_age=int(auth_cfg.session_hours * 3600),
                             httponly=True, secure=web.secure, samesite="strict", path="/")
         return {"ok": True}
+
+    # --- single sign-on --------------------------------------------------------
+    # Its cookie must be SameSite=Lax: the answer arrives by a redirect from the provider.
+    flow_cookie = "__Host-sso" if web.secure else "sso"
+
+    def back(result: str = "") -> RedirectResponse:
+        response = RedirectResponse(f"/?sso={result}" if result else "/", status_code=303)
+        response.delete_cookie(flow_cookie, path="/", secure=web.secure, httponly=True, samesite="lax")
+        return response
+
+    @app.get("/api/sso/login")
+    async def sso_start(confirm: bool = False):
+        provider = state["auth"].sso
+        if not provider:
+            raise HTTPException(404, "single sign-on is not configured")
+        try:
+            url, value = await asyncio.to_thread(provider.start, confirm)
+        except (ConnectionError, OSError, ValueError) as exc:
+            log.error("sso: cannot reach the provider: %s", exc)
+            return back("failed")
+        response = RedirectResponse(url, status_code=303)
+        response.set_cookie(flow_cookie, value, max_age=ssomod.FLOW_S, httponly=True, secure=web.secure,
+                            samesite="lax", path="/")
+        return response
+
+    @app.get(ssomod.CALLBACK)
+    async def sso_callback(request: Request, state_: str = Query("", alias="state", max_length=200),
+                           code: str = Query("", max_length=8000), error: str = Query("", max_length=200)):
+        provider, ip = state["auth"].sso, client_ip(request)
+        if not provider:
+            raise HTTPException(404, "single sign-on is not configured")
+        if error or not code:
+            log.warning("sso: the provider refused the sign-in from %s: %r", ip, error[:80])
+            return back("failed")
+        try:
+            identity = await asyncio.to_thread(provider.finish, state_, code,
+                                               request.cookies.get(flow_cookie) or "")
+            token = await state["auth"].sso_login(identity, ip)
+        except ssomod.Denied as exc:
+            log.warning("sso: refused: %s", exc)
+            return back("denied")
+        except (ConnectionError, OSError, ValueError) as exc:
+            log.warning("sso: sign-in from %s failed: %s", ip, exc)
+            return back("failed")
+        await state["auth"].logout(request.cookies.get(cookie))
+        response = back()
+        response.set_cookie(cookie, token, max_age=int(auth_cfg.session_hours * 3600),
+                            httponly=True, secure=web.secure, samesite="strict", path="/")
+        return response
 
     @app.post("/api/logout", dependencies=[Depends(same_origin)])
     async def logout(request: Request, response: Response):
@@ -333,17 +412,40 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return {"user": user["username"], "title": cfg.title, "demo": cfg.demo, "version": __version__,
                 "idle_minutes": state["auth"].idle_limit(user) / 60,
                 "admin": user["admin"], "can_change_password": user["source"] == "local",
-                "can_edit_colors": user["admin"] or listed(user, cfg.color_editors),
-                "can_discover": (user["admin"] or listed(user, cfg.discovery_users))
+                "sso": user["source"] == "oidc",
+                "can_edit_colors": roles.may(user, "colors") or listed(user, cfg.color_editors),
+                "can_discover": (roles.may(user, "discover") or listed(user, cfg.discovery_users))
                                 and bool(cfg.discovery_networks)}
 
-    async def vlan_colors() -> dict[str, str]:
-        """config.yaml colours, overridden by imported ones."""
-        imported = await asyncio.to_thread(state["store"].colors_get)
-        return {str(k): v for k, v in {**cfg.vlan_colors, **imported}.items()}
+    def imported(site: str) -> dict[int, tuple[str, str]]:
+        """Imports that apply to a site: its own over the one for all sites."""
+        store = state["store"]
+        return {**store.colors_get(), **(store.colors_get(site) if site else {})}
 
-    async def vlan_types() -> dict[str, str]:
-        return {str(k): v for k, v in (await asyncio.to_thread(state["store"].types_get)).items()}
+    async def vlan_colors(site: str = "") -> dict[str, str]:
+        """config.yaml colours, overridden by imported ones."""
+        found = await asyncio.to_thread(imported, site)
+        return {str(k): v for k, v in {**cfg.vlan_colors, **{k: c for k, (c, _) in found.items()}}.items()}
+
+    async def vlan_types(site: str = "") -> dict[str, str]:
+        found = await asyncio.to_thread(imported, site)
+        return {str(k): t for k, (_, t) in found.items() if t}
+
+    @app.get("/api/login-page")                 # no login: the login page itself asks
+    async def login_page():
+        stored = await asyncio.to_thread(state["store"].settings_get)
+        provider = state["auth"].cfg.oidc
+        return {**{key: stored.get(f"login_{key}") or default for key, default in LOGIN_DEFAULTS.items()},
+                "sso": provider.button if provider else ""}
+
+    @app.post("/api/login-page", dependencies=[Depends(same_origin)])
+    async def set_login_page(body: LoginText, user=Depends(require_user)):
+        if not user["admin"]:
+            raise HTTPException(403, "only administrators change the login page")
+        await asyncio.to_thread(state["store"].settings_set,
+                                {f"login_{k}": v for k, v in body.model_dump().items()})
+        log.warning("user %s changed the text of the login page", user["username"])
+        return await login_page()
 
     def placed(sw, seen) -> dict[str, Any]:
         """What the ☰ of a switch needs: added here, or moved away from its config.yaml site."""
@@ -361,6 +463,13 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         def ordered(kind: str, items: list) -> list:      # unknown ones keep the config order, last
             return sorted(items, key=lambda x: pos.get((kind, x.id), len(pos) + 10**6))
 
+        own = await asyncio.to_thread(state["store"].colors_sites)
+        colored = {s.id: {"vlan_colors": await vlan_colors(s.id), "vlan_types": await vlan_types(s.id),
+                          "own_colors": True} for s in seen.sites if s.id in own}
+
+        def can(site_id: str) -> list[str]:          # for the menus; every action checks again
+            return [r for r in roles.RIGHTS if user["admin"] or site_id in user["rights"][r]]
+
         return {
             "title": cfg.title,
             "poll_interval_s": cfg.poll_interval_s,
@@ -368,8 +477,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             "sites": [{
                 "id": site.id, "name": site.name, "description": site.description,
                 "added": site.added,                       # only these can be deleted
+                "can": can(site.id),
+                **colored.get(site.id, {}),
                 "switches": [{"id": sw.id, "name": sw.name, "host": sw.host, **placed(sw, seen),
-                              **(status.get(sw.id) or {})} for sw in ordered("switch", site.switches)],
+                              **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id)} for sw in ordered("switch", site.switches)],
             } for site in ordered("site", seen.sites)],
         }
 
@@ -388,41 +499,62 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             sys_names = {sid: (st.get("summary") or {}).get("sys_name") for sid, st in status.items()}
             access.scrub(cfg, seen, sw.id, snapshot, sys_names)
             for port in snapshot.get("ports") or []:
-                if port.get("lldp"):
-                    other_id = neighbors.known_switch(cfg, sw.id, port["lldp"], sys_names)
-                    port["lldp"]["switch_id"] = other_id
+                port["neighbors"] = neighbors.of(port)
+                port.pop("lldp", None)
+                for lldp in port["neighbors"]:
+                    other_id = neighbors.known_switch(cfg, sw.id, lldp, sys_names)
+                    lldp["switch_id"] = other_id
                     other = seen.switch(other_id) if other_id else None
                     if other and other.snmp_from:           # added in the UI: can be taken out again
-                        port["lldp"]["added"] = {"host": other.host, "site": seen.site(other.site_id).name}
+                        lldp["added"] = {"host": other.host, "site": seen.site(other.site_id).name}
         return {"id": sw.id, "name": sw.name, "host": sw.host,
                 "site": {"id": site.id, "name": site.name},
                 **placed(sw, seen),
-                "vlan_colors": await vlan_colors(), "vlan_types": await vlan_types(),
+                "vlan_colors": await vlan_colors(site.id), "vlan_types": await vlan_types(site.id),
                 "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
-                "error": row.get("error"), "data": snapshot, "refreshing": refreshing}
+                "error": row.get("error"), "data": snapshot, "refreshing": refreshing,
+                "disabled": cfg.disabled.get(sw.id)}
 
     # --- changes (permitted users only) ----------------------------------------
+    # Each of these returns the user limited to the sites where they hold the right.
     def color_editor(user=Depends(require_user)):
-        if not (user["admin"] or listed(user, cfg.color_editors)):
-            raise HTTPException(403, "you are not in color_editors")
-        return user
+        if not (roles.may(user, "colors") or listed(user, cfg.color_editors)):
+            raise HTTPException(403, "you may not change VLAN colours")
+        return roles.narrowed(user, "colors")
+
+    def operator(user=Depends(require_user)):
+        if not roles.may(user, "switches"):
+            raise HTTPException(403, "you may not disable or enable switches")
+        return roles.narrowed(user, "switches")
+
+    def color_scope(site: str, user: dict[str, Any]) -> str:
+        """All sites is for administrators; others change only sites they see."""
+        if not site:
+            if not user["admin"]:
+                raise HTTPException(403, "only administrators change the colours of all sites")
+        elif not access.view(cfg, user).site(site):
+            raise HTTPException(404, "unknown site")
+        return site
 
     @app.post("/api/vlan-colors", dependencies=[Depends(same_origin)])
     async def import_colors(body: Colors, user=Depends(color_editor)):
-        await asyncio.to_thread(state["store"].colors_set, body.colors, body.types)
-        log.warning("user %s imported %d VLAN colour(s)", user["username"], len(body.colors))
-        return {"vlan_colors": await vlan_colors()}
+        site = color_scope(body.site, user)
+        await asyncio.to_thread(state["store"].colors_set, body.colors, body.types, site)
+        log.warning("user %s imported %d VLAN colour(s) for %s", user["username"], len(body.colors),
+                    site or "all sites")
+        return {"vlan_colors": await vlan_colors(site)}
 
     @app.delete("/api/vlan-colors", dependencies=[Depends(same_origin)])
-    async def clear_colors(user=Depends(color_editor)):
-        await asyncio.to_thread(state["store"].colors_clear)
-        log.warning("user %s removed the imported VLAN colours", user["username"])
-        return {"vlan_colors": await vlan_colors()}
+    async def clear_colors(site: str = "", user=Depends(color_editor)):
+        site = color_scope(site, user)
+        await asyncio.to_thread(state["store"].colors_clear, site)
+        log.warning("user %s removed the imported VLAN colours of %s", user["username"], site or "all sites")
+        return {"vlan_colors": await vlan_colors(site)}
 
     def discoverer(user=Depends(require_user)):
-        if not (user["admin"] or listed(user, cfg.discovery_users)):
-            raise HTTPException(403, "you are not in discovery.users")
-        return user
+        if not (roles.may(user, "discover") or listed(user, cfg.discovery_users)):
+            raise HTTPException(403, "you may not discover or manage switches")
+        return roles.narrowed(user, "discover")
 
     def visible(row: dict[str, Any], user: dict[str, Any]) -> bool:
         """A discovered entry belongs to the site it is in, else to where it was seen;
@@ -437,7 +569,15 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             return row["site_id"] in user["sites"]
         return not row["seen_on"] or seen.switch(row["seen_on"]) is not None
 
-    def describe(row: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+    def seen_ports(row: dict[str, Any], snapshot: dict[str, Any] | None) -> list[dict[str, Any]]:
+        """All ports of the switch that saw it which have this address now, forwarding first."""
+        found = [{"port": p.get("port"), "blocked": p.get("stp") == "blocked"}
+                 for p in (snapshot or {}).get("ports") or []
+                 if any(n.get("address") == row["host"] for n in neighbors.of(p))]
+        return sorted(found, key=lambda p: (p["blocked"], p["port"])) or [
+            {"port": row["seen_port"], "blocked": False}]
+
+    def describe(row: dict[str, Any], user: dict[str, Any], polled: dict[str, Any]) -> dict[str, Any]:
         """One discovered entry as the UI needs it."""
         mine = access.view(cfg, user)
         seen = mine.switch(row["seen_on"])
@@ -447,7 +587,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return {"host": row["host"], "name": row["found_name"], "model": row["model"],
                 "descr": row["descr"], "found_at": row["found_at"],
                 "ptr": row["ptr"], "ptr_ok": bool(row["ptr_ok"]),
-                "seen_on": {"name": where, "port": row["seen_port"]}
+                "seen_on": {"name": where, "port": row["seen_port"], "ports": seen_ports(
+                    row, (polled.get(seen.id) or {}).get("snapshot") if seen else None)}
                            if row["seen_on"] else None,
                 "this_site": {"id": site.id, "name": site.name} if site else None,
                 "switch_id": current.id if current else None,    # shown and polled now
@@ -461,10 +602,21 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             raise HTTPException(404, "not in the list of discovered switches")
         return row
 
+    async def seeing(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        """Stored data of the switches that saw these entries; no other snapshot is read."""
+        ids = {r["seen_on"] for r in rows if r["seen_on"]}
+        return await asyncio.to_thread(lambda: {i: state["store"].get(i) or {} for i in ids})
+
+    async def described(host: str, user: dict[str, Any]) -> dict[str, Any]:
+        row = await entry(host, user)
+        return describe(row, user, await seeing([row]))
+
     @app.get("/api/discovered")
     async def discovered(user=Depends(discoverer)):
         rows = await asyncio.to_thread(state["store"].discovered_all)
-        return {"entries": [describe(r, user) for r in rows if visible(r, user)],
+        rows = [r for r in rows if visible(r, user)]
+        polled = await seeing(rows)
+        return {"entries": [describe(r, user, polled) for r in rows],
                 "snmp_sources": [{"id": inventory.DEFAULTS, "name": "Default SNMP settings"}] + [
                     {"id": s.id, "name": f"Same as {s.name}"} for s in access.view(cfg, user).all_switches() if not s.snmp_from]}
 
@@ -485,7 +637,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             state["store"].discovered_save, address, found.get("name", ""), found.get("model", ""),
             found.get("descr", ""), seen_on, port, template.id if template.id == inventory.DEFAULTS
             else template.snmp_from or template.id, time.time(), ptr, ptr_ok)
-        return {"ok": True, "address": address, "entry": describe(await entry(address, user), user)}
+        return {"ok": True, "address": address, "entry": await described(address, user)}
 
     @app.post("/api/discovered/check", dependencies=[Depends(same_origin)])
     async def check(body: Check, user=Depends(discoverer)):
@@ -520,7 +672,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     async def look_up_again(host: str, user=Depends(discoverer)):
         await entry(host, user)                 # DNS only, and only for listed addresses
         await look_up(host)
-        return {"entry": describe(await entry(host, user), user)}
+        return {"entry": await described(host, user)}
 
     @app.post("/api/discovered/{host}/add", dependencies=[Depends(same_origin)])
     async def add(host: str, body: Place, user=Depends(discoverer)):
@@ -693,17 +845,38 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             log.warning("user %s moved switch %s to site %s", user["username"], sw.id, site_id)
         return {"switch_id": sw.id, "site_id": site_id}
 
+    @app.post("/api/switches/{switch_id}/enabled", dependencies=[Depends(same_origin)])
+    async def enable_switch(switch_id: str, body: Enabled, user=Depends(operator)):
+        """Disabled: not polled and not asked anything, until enabled again."""
+        async with inventory_lock:
+            sw = access.view(cfg, user).switch(switch_id)
+            if not sw:
+                raise HTTPException(404, "unknown switch")
+            since = None if body.enabled else cfg.disabled.get(sw.id) or time.time()
+            await asyncio.to_thread(state["store"].disabled_set, sw.id, since)
+            if body.enabled:
+                state["poller"].enable(sw.id)
+            else:
+                cfg.disabled[sw.id] = since
+            log.warning("user %s %s switch %s", user["username"], "enabled" if body.enabled else "disabled", sw.id)
+        return {"disabled": since}
+
     @app.post("/api/switches/{switch_id}/ports/{port}/discover", dependencies=[Depends(same_origin)])
-    async def discover(switch_id: str, port: int, user=Depends(discoverer)):
+    async def discover(switch_id: str, port: int, address: str = "", user=Depends(discoverer)):
+        """'address' only chooses among the neighbours stored for this port."""
         seen = access.view(cfg, user)
         sw = seen.switch(switch_id)
+        if sw and sw.id in cfg.disabled:
+            raise HTTPException(409, "this switch is disabled")
         row = (await state["store"].aget(switch_id) if sw else None) or {}
         if sw:
             status = await state["store"].astatus_all()
             access.scrub(cfg, seen, sw.id, row.get("snapshot"),
                          {sid: (st.get("summary") or {}).get("sys_name") for sid, st in status.items()})
         ports = (row.get("snapshot") or {}).get("ports") or []
-        lldp = next((p.get("lldp") for p in ports if p.get("port") == port), None)
+        found = next((neighbors.of(p) for p in ports if p.get("port") == port), [])
+        lldp = next((n for n in found if n.get("address") == address), None) if address else next(
+            (n for n in found if n.get("address")), found[0] if found else None)
         if not lldp:
             raise HTTPException(404, "no neighbour known on this port")
         try:

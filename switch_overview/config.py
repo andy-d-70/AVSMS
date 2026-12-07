@@ -109,6 +109,8 @@ class AppCfg:
     web: dict[str, Any] = field(default_factory=dict)    # validated by the web module
     sites: list[SiteCfg] = field(default_factory=list)
     _by_id: dict[str, SwitchCfg] = field(default_factory=dict, repr=False)
+    # not polled: {switch id: since when}; from the database, shared by all views of this config
+    disabled: dict[str, float] = field(default_factory=dict, repr=False)
 
     def switch(self, sid: str) -> SwitchCfg | None:
         return self._by_id.get(sid)

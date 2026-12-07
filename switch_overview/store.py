@@ -22,9 +22,40 @@ CREATE TABLE IF NOT EXISTS switch_state (
     summary    TEXT                 -- small JSON for the site list (model, ports up ...)
 );
 CREATE TABLE IF NOT EXISTS vlan_colors (
-    vlan       INTEGER PRIMARY KEY, -- imported through the UI, same for all sites
+    vlan       INTEGER PRIMARY KEY, -- imported through the UI for all sites
     color      TEXT NOT NULL,       -- #rrggbb
     type       TEXT NOT NULL DEFAULT ''  -- profile type from the switch export, e.g. "Audio Dante"
+);
+CREATE TABLE IF NOT EXISTS site_vlan_colors (  -- imported for one site; wins over vlan_colors
+    site       TEXT NOT NULL,
+    vlan       INTEGER NOT NULL,
+    color      TEXT NOT NULL,
+    type       TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (site, vlan)
+);
+CREATE TABLE IF NOT EXISTS roles (
+    name   TEXT PRIMARY KEY COLLATE NOCASE,
+    rights TEXT NOT NULL            -- comma separated: switches, discover, colors
+);
+CREATE TABLE IF NOT EXISTS grants (          -- a role for a user or directory group, on one site
+    kind   TEXT NOT NULL,           -- user | group
+    source TEXT NOT NULL,           -- local | htpasswd | ldap | oidc
+    name   TEXT NOT NULL,
+    role   TEXT NOT NULL COLLATE NOCASE,
+    site   TEXT NOT NULL,
+    PRIMARY KEY (kind, source, name, role, site)
+);
+CREATE TABLE IF NOT EXISTS sso_ids (         -- which provider account a SSO user name belongs to
+    username TEXT PRIMARY KEY,
+    subject  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS disabled (        -- switches taken out of polling in the web UI
+    switch_id TEXT PRIMARY KEY,
+    since     REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (        -- set by administrators in the web UI
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS user_sites (
     source   TEXT NOT NULL,
@@ -81,7 +112,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     source     TEXT NOT NULL,       -- htpasswd | ldap
     created    REAL NOT NULL,
     expires    REAL NOT NULL,
-    last_seen  REAL NOT NULL DEFAULT 0     -- last activity, for the idle logout
+    last_seen  REAL NOT NULL DEFAULT 0,    -- last activity, for the idle logout
+    groups     TEXT NOT NULL DEFAULT '[]', -- directory groups at login, for role assignments
+    confirmed  REAL NOT NULL DEFAULT 0     -- SSO: until when changes to users are confirmed
 );
 """
 
@@ -120,6 +153,9 @@ class Store:
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(sessions)")}
             if "last_seen" not in cols:         # older sessions count as idle: log in again
                 self._db.execute("ALTER TABLE sessions ADD COLUMN last_seen REAL NOT NULL DEFAULT 0")
+            if "groups" not in cols:
+                self._db.execute("ALTER TABLE sessions ADD COLUMN groups TEXT NOT NULL DEFAULT '[]'")
+                self._db.execute("ALTER TABLE sessions ADD COLUMN confirmed REAL NOT NULL DEFAULT 0")
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(vlan_colors)")}
             if "type" not in cols:
                 self._db.execute("ALTER TABLE vlan_colors ADD COLUMN type TEXT NOT NULL DEFAULT ''")
@@ -188,28 +224,73 @@ class Store:
             gone = [i for i in ids if i not in keep_ids]
             self._db.executemany("DELETE FROM switch_state WHERE switch_id = ?",
                                  [(i,) for i in gone])
+            self._db.executemany("DELETE FROM disabled WHERE switch_id = ?",
+                                 [(r[0],) for r in self._db.execute("SELECT switch_id FROM disabled").fetchall()
+                                  if r[0] not in keep_ids])
         return len(gone)
 
-    # --- imported VLAN colours ------------------------------------------------
-    def colors_get(self) -> dict[int, str]:
+    # --- imported VLAN colours ('' = for all sites) ------------------------------
+    def colors_get(self, site: str = "") -> dict[int, tuple[str, str]]:
+        """{vlan: (colour, type)} imported for exactly this scope."""
         with self._lock:
-            return dict(self._db.execute("SELECT vlan, color FROM vlan_colors").fetchall())
+            if site:
+                rows = self._db.execute("SELECT vlan, color, type FROM site_vlan_colors WHERE site=?", (site,))
+            else:
+                rows = self._db.execute("SELECT vlan, color, type FROM vlan_colors")
+            return {vlan: (color, kind) for vlan, color, kind in rows.fetchall()}
 
-    def types_get(self) -> dict[int, str]:
+    def colors_sites(self) -> set[str]:
+        """Sites that have an import of their own."""
         with self._lock:
-            return dict(self._db.execute("SELECT vlan, type FROM vlan_colors WHERE type != ''").fetchall())
+            return {r[0] for r in self._db.execute("SELECT DISTINCT site FROM site_vlan_colors")}
 
-    def colors_set(self, colors: dict[int, str], types: dict[int, str] | None = None) -> None:
+    def colors_set(self, colors: dict[int, str], types: dict[int, str] | None = None, site: str = "") -> None:
         """Adds or updates the given VLANs; others stay."""
+        rows = [(vid, color, (types or {}).get(vid, "")) for vid, color in colors.items()]
         with self._lock:
-            self._db.executemany(
-                "INSERT INTO vlan_colors (vlan, color, type) VALUES (?, ?, ?) "
-                "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color, type=excluded.type",
-                [(vid, color, (types or {}).get(vid, "")) for vid, color in colors.items()])
+            if site:
+                self._db.executemany(
+                    "INSERT INTO site_vlan_colors (site, vlan, color, type) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(site, vlan) DO UPDATE SET color=excluded.color, type=excluded.type",
+                    [(site, *row) for row in rows])
+            else:
+                self._db.executemany(
+                    "INSERT INTO vlan_colors (vlan, color, type) VALUES (?, ?, ?) "
+                    "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color, type=excluded.type", rows)
 
-    def colors_clear(self) -> None:
+    def colors_clear(self, site: str = "") -> None:
         with self._lock:
-            self._db.execute("DELETE FROM vlan_colors")
+            if site:
+                self._db.execute("DELETE FROM site_vlan_colors WHERE site=?", (site,))
+            else:
+                self._db.execute("DELETE FROM vlan_colors")
+
+    # --- disabled switches -------------------------------------------------------
+    def disabled_all(self) -> dict[str, float]:
+        with self._lock:
+            return dict(self._db.execute("SELECT switch_id, since FROM disabled").fetchall())
+
+    def disabled_set(self, switch_id: str, since: float | None) -> None:
+        """since None = enabled again."""
+        with self._lock:
+            if since is None:
+                self._db.execute("DELETE FROM disabled WHERE switch_id=?", (switch_id,))
+            else:
+                self._db.execute("INSERT OR IGNORE INTO disabled VALUES (?, ?)", (switch_id, since))
+
+    # --- settings made in the web UI ---------------------------------------------
+    def settings_get(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._db.execute("SELECT key, value FROM settings").fetchall())
+
+    def settings_set(self, values: dict[str, str]) -> None:
+        """An empty value removes the setting: the default applies again."""
+        with self._lock:
+            for key, value in values.items():
+                if value:
+                    self._db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
+                else:
+                    self._db.execute("DELETE FROM settings WHERE key=?", (key,))
 
     # --- discovered / added switches --------------------------------------------
     _DISCOVERED = ("host", "found_name", "model", "descr", "seen_on", "seen_port", "snmp_from",
@@ -256,6 +337,7 @@ class Store:
             self._db.execute("DELETE FROM discovered WHERE host = ?", (host,))
             if switch_id:
                 self._db.execute("DELETE FROM switch_state WHERE switch_id = ?", (switch_id,))
+                self._db.execute("DELETE FROM disabled WHERE switch_id = ?", (switch_id,))
 
     def discovered_unplace(self, host: str, switch_id: str) -> None:
         """Undo "add to site": the entry stays in the list, its port data is dropped."""
@@ -263,6 +345,7 @@ class Store:
             self._db.execute("UPDATE discovered SET switch_id=NULL, switch_name=NULL, site_id=NULL, "
                              "site_name=NULL WHERE host=?", (host,))
             self._db.execute("DELETE FROM switch_state WHERE switch_id=?", (switch_id,))
+            self._db.execute("DELETE FROM disabled WHERE switch_id=?", (switch_id,))
 
     # --- sites -----------------------------------------------------------------
     def moves_all(self) -> list[dict[str, Any]]:
@@ -298,9 +381,12 @@ class Store:
             self._db.execute("UPDATE discovered SET switch_id=NULL, switch_name=NULL, site_id=NULL, "
                              "site_name=NULL WHERE site_id=?", (site_id,))
             self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM disabled WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.execute("DELETE FROM switch_sites WHERE site_id=?", (site_id,))   # config ones go home
             self._db.execute("DELETE FROM layouts WHERE site=?", (site_id,))
+            self._db.execute("DELETE FROM site_vlan_colors WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM user_sites WHERE site=?", (site_id,))
+            self._db.execute("DELETE FROM grants WHERE site=?", (site_id,))
             self._db.execute("COMMIT")
 
     # --- users and roles --------------------------------------------------------
@@ -328,6 +414,66 @@ class Store:
         with self._lock:
             self._db.execute("DELETE FROM users WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM user_sites WHERE source=? AND username=?", (source, username))
+            self._db.execute("DELETE FROM grants WHERE kind='user' AND source=? AND name=?", (source, username))
+            if source == "oidc":
+                self._db.execute("DELETE FROM sso_ids WHERE username=?", (username,))
+
+    def user_ensure(self, source: str, username: str) -> None:
+        """Lists a SSO user after the first login, as viewer; keeps an existing entry."""
+        with self._lock:
+            self._db.execute("INSERT OR IGNORE INTO users (source, username, role) VALUES (?, ?, 'viewer')",
+                             (source, username))
+
+    def sso_bind(self, username: str, subject: str) -> bool:
+        """False if the name belongs to another provider account (e.g. an address given
+        to a new person): permissions must not pass on."""
+        with self._lock:
+            self._db.execute("INSERT OR IGNORE INTO sso_ids VALUES (?, ?)", (username, subject))
+            return self._db.execute("SELECT subject FROM sso_ids WHERE username=?",
+                                    (username,)).fetchone()[0] == subject
+
+    # --- roles -------------------------------------------------------------------
+    def roles_all(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT name, rights FROM roles ORDER BY name").fetchall()
+        return [{"name": n, "rights": r.split(",") if r else []} for n, r in rows]
+
+    def role_put(self, name: str, rights: list[str]) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO roles VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET "
+                             "rights=excluded.rights", (name, ",".join(rights)))
+
+    def role_delete(self, name: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM roles WHERE name=?", (name,))
+            self._db.execute("DELETE FROM grants WHERE role=?", (name,))
+
+    def grants_all(self) -> list[dict[str, Any]]:
+        found: dict[tuple, list[str]] = {}
+        with self._lock:
+            for *key, site in self._db.execute("SELECT kind, source, name, role, site FROM grants "
+                                               "ORDER BY name, role, site"):
+                found.setdefault(tuple(key), []).append(site)
+        return [dict(zip(("kind", "source", "name", "role"), k), sites=v) for k, v in found.items()]
+
+    def grant_set(self, kind: str, source: str, name: str, role: str, sites: list[str]) -> None:
+        with self._lock:
+            self._db.execute("BEGIN")
+            self._db.execute("DELETE FROM grants WHERE kind=? AND source=? AND name=? AND role=?",
+                             (kind, source, name, role))
+            self._db.executemany("INSERT OR IGNORE INTO grants VALUES (?, ?, ?, ?, ?)",
+                                 [(kind, source, name, role, s) for s in sites])
+            self._db.execute("COMMIT")
+
+    def grants_of(self, source: str, username: str, groups: list[str]) -> list[tuple[list[str], str]]:
+        """[(rights, site)] of a user, directly and through their groups."""
+        marks = ",".join("?" * len(groups)) or "NULL"
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT r.rights, g.site FROM grants g JOIN roles r ON r.name = g.role WHERE g.source=? "
+                f"AND ((g.kind='user' AND g.name=?) OR (g.kind='group' AND g.name IN ({marks})))",
+                (source, username, *groups)).fetchall()
+        return [(rights.split(",") if rights else [], site) for rights, site in rows]
 
     def sites_of(self, source: str, username: str) -> set[str]:
         with self._lock:
@@ -353,6 +499,8 @@ class Store:
         """A site id that is gone, or used anew, must not carry old permissions."""
         with self._lock:
             self._db.execute("DELETE FROM user_sites WHERE site=?", (site_id,))
+            self._db.execute("DELETE FROM grants WHERE site=?", (site_id,))
+            self._db.execute("DELETE FROM site_vlan_colors WHERE site=?", (site_id,))
 
     # --- order of sites and switches --------------------------------------------
     def order_get(self) -> dict[tuple[str, str], int]:
@@ -388,19 +536,22 @@ class Store:
 
     # --- sessions -------------------------------------------------------------
     def session_create(self, token_hash: str, username: str, source: str,
-                       now: float, expires: float) -> None:
+                       now: float, expires: float, groups: list[str] | None = None,
+                       confirmed: float = 0) -> None:
         with self._lock:
             self._db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
             self._db.execute("INSERT INTO sessions (token_hash, username, source, created, expires, "
-                             "last_seen) VALUES (?, ?, ?, ?, ?, ?)",
-                             (token_hash, username, source, now, expires, now))
+                             "last_seen, groups, confirmed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                             (token_hash, username, source, now, expires, now,
+                              json.dumps(groups or []), confirmed))
 
     def session_get(self, token_hash: str, now: float) -> dict[str, Any] | None:
         with self._lock:
             row = self._db.execute(
-                "SELECT username, source, expires, last_seen FROM sessions "
+                "SELECT username, source, expires, last_seen, groups, confirmed FROM sessions "
                 "WHERE token_hash = ? AND expires > ?", (token_hash, now)).fetchone()
-        return {"username": row[0], "source": row[1], "expires": row[2], "last_seen": row[3]} if row else None
+        return {"username": row[0], "source": row[1], "expires": row[2], "last_seen": row[3],
+                "groups": json.loads(row[4]), "confirmed": row[5]} if row else None
 
     def session_touch(self, token_hash: str, now: float) -> None:
         with self._lock:
@@ -408,7 +559,7 @@ class Store:
 
     def session_delete_user(self, source: str, username: str, keep: str = "") -> None:
         """Ends the sessions of one user, optionally except one (token hash)."""
-        name = "lower(username)" if source == "ldap" else "username"
+        name = "lower(username)" if source in ("ldap", "oidc") else "username"
         with self._lock:
             self._db.execute(f"DELETE FROM sessions WHERE source=? AND {name}=? AND token_hash != ?",
                              (source, username, keep))

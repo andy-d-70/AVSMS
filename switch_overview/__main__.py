@@ -11,11 +11,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import logging.handlers
 import os
 import sys
 import time
 
-from . import config, demo, diag, inventory, snmp
+from . import config, demo, diag, inventory, neighbors, snmp
 from .poller import Poller
 from .store import Store
 
@@ -47,7 +48,8 @@ def cmd_check_config(cfg: config.AppCfg, _args) -> int:
           f"(tls={web.tls.mode}), secure cookies={web.secure}\n"
           f"     allowed clients: {', '.join(web.allowed_clients) or 'NOBODY (list is empty)'}; "
           f"trusted proxies: {', '.join(web.trusted_proxies) or '-'}\n     "
-          f"login: htpasswd={auth_cfg.htpasswd or '-'}, ldap={'on' if auth_cfg.ldap else 'off'}")
+          f"login: htpasswd={auth_cfg.htpasswd or '-'}, ldap={'on' if auth_cfg.ldap else 'off'}, "
+          f"sso={auth_cfg.oidc.issuer if auth_cfg.oidc else 'off'}")
     n = len(cfg.all_switches())
     print(f"OK: {len(cfg.sites)} site(s), {n} switch(es), "
           f"poll every {cfg.poll_interval_s / 60:g} min, demo={cfg.demo}")
@@ -125,7 +127,9 @@ def cmd_show(cfg: config.AppCfg, args) -> int:
         utg = ",".join(f"{v} {vlans.get(str(v), '')}".strip() for v in p["untagged"]) or (
             f"pvid {p['pvid']}" if p["pvid"] else "-")
         tg = ",".join(str(v) for v in p["tagged"]) or "-"
-        nb = (p.get("lldp") or {}).get("sys_name", "")
+        nb = ", ".join(n["sys_name"] for n in neighbors.of(p) if n.get("sys_name"))
+        if p.get("stp") == "blocked":
+            nb = f"[blocked by STP] {nb}"
         print(f"{p['port']:>4} {p['oper']:5} {utg[:18]:18} {tg[:30]:30} {p['alias']} {nb}")
     return 0
 
@@ -158,12 +162,40 @@ def cmd_serve(cfg: config.AppCfg, args) -> int:
                     "Add client IPs/networks to the config.")
     cert, key = tls_files(cfg, web)
     log.warning("listening on %s://%s:%d", "https" if cert else "http", web.listen, web.effective_port)
+    logging.getLogger("uvicorn.access").addFilter(_NoQuery())
     uvicorn.run(create_app(cfg), host=web.listen, port=web.effective_port, log_level=args.log_level,
+                log_config=None,      # its lines go through our handlers, also into the log file
                 proxy_headers=False,  # X-Forwarded-For is handled in web.py (trusted_proxies)
                 server_header=False,
                 ssl_certfile=cert, ssl_keyfile=key, ssl_version=ssl.PROTOCOL_TLS_SERVER,
                 ssl_ciphers="ECDHE+AESGCM:ECDHE+CHACHA20")
     return 0
+
+
+class _NoQuery(logging.Filter):
+    """Query strings stay out of the request log: the single sign-on answer carries a
+    one-time code in its address."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) == 5:    # uvicorn's access line
+            args = list(record.args)
+            args[2] = str(args[2]).split("?", 1)[0]
+            record.args = tuple(args)
+        return True
+
+
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+def _log_to_file(path: str) -> None:
+    """In addition to stderr (journal / pm2). logrotate renames the file; the handler notices."""
+    try:
+        handler = logging.handlers.WatchedFileHandler(path, encoding="utf-8")
+    except OSError as exc:
+        logging.getLogger("switch_overview").error("cannot write the log file %s: %s", path, exc.strerror)
+        return
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))
+    logging.getLogger().addHandler(handler)
 
 
 def cmd_passwd(cfg: config.AppCfg | None, args) -> int:
@@ -206,7 +238,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("switch_id")
     d = sub.add_parser("diag", help="read-only facts about LLDP and spanning tree, safe to pass on")
     d.add_argument("switch_id")
-    sub.add_parser("serve", help="run the web app and background polling")
+    serve = sub.add_parser("serve", help="run the web app and background polling")
+    serve.add_argument("--log-file", help="also write the log to this file")
     pw = sub.add_parser("passwd", help="add/change (bcrypt) or delete a local user")
     pw.add_argument("username")
     pw.add_argument("--file", help="htpasswd file (default: auth.htpasswd from config)")
@@ -215,7 +248,9 @@ def main(argv: list[str] | None = None) -> int:
 
     _refuse_root()
     logging.basicConfig(level=args.log_level.upper(),
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+                        format=LOG_FORMAT)
+    if getattr(args, "log_file", None):
+        _log_to_file(args.log_file)
     if args.cmd == "passwd" and args.file:
         return cmd_passwd(None, args)
     cmds = {"check-config": cmd_check_config, "poll": cmd_poll, "show": cmd_show, "diag": cmd_diag,

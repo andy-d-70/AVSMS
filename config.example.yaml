@@ -74,6 +74,19 @@ auth:
   #   # user_template: "{username}@example.org"
   #   # Optional: only members of this group (nested groups work in AD):
   #   required_group: "CN=AV-Viewers,OU=Groups,DC=example,DC=org"
+  # Single sign-on (OpenID Connect). "sudo ./install.sh --setup sso" writes this for you.
+  # In the lists admins, color_editors, discovery.users and idle_exempt, SSO users are
+  # written "sso:name".
+  # oidc:
+  #   issuer: https://login.microsoftonline.com/TENANT-ID/v2.0
+  #   client_id: "application-id"
+  #   client_secret: "secret-value"
+  #   redirect_uri: https://overview.example.org:8443/api/sso/callback
+  #   button: "Sign in with Microsoft"
+  #   # username_claim: preferred_username
+  #   # groups_claim: groups              # or "roles" (Entra app roles)
+  #   # allowed_groups: [group-id]        # empty = everybody the provider lets in
+  #   # admin_groups: [group-id]
 
 # Administrators (web user names): manage users, arrange sites and switches, and do
 # everything below. install.sh asks for the first one. More users and roles are then
@@ -81,7 +94,8 @@ auth:
 # admins: [admin]
 
 # Web users who may import VLAN colours from a switch config export (web UI,
-# "Import VLAN colours"). Empty = nobody. Imported colours override vlan_colors.
+# "Import VLAN colours"). Empty = nobody. Users who are not admins import only for
+# their own sites; "all sites" is for admins. Imported colours override vlan_colors.
 # color_editors: [admin]
 
 # "Discover this neighbour" on a switch port: asks the LLDP neighbour for its name

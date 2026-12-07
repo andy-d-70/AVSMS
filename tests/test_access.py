@@ -18,7 +18,7 @@ SECRETS = ("vault", "198.51.100.", "hidden-core", "secretpanel", "secret-alias",
 async def poll(sw):
     snap = await demo.poll_switch(sw)
     for port in snap["ports"]:
-        port.pop("lldp", None)
+        port["neighbors"] = []
         port.update(alias="", tagged=[], untagged=[1])
     snap["vlans"] = {"1": "default"}
     first, second = snap["ports"][0], snap["ports"][1]
@@ -26,14 +26,15 @@ async def poll(sw):
         snap["sys"]["name"] = "hidden-core"
         snap["vlans"]["777"] = "x-777-x"
         first.update(alias="secret-alias", tagged=[777],
-                     lldp={"sys_name": "open-core", "port_id": "0/1", "address": "192.0.2.1"})
-        second.update(lldp={"sys_name": "cam-in-vault", "port_id": "eth0"})
+                     neighbors=[{"sys_name": "open-core", "port_id": "0/1", "address": "192.0.2.1"}])
+        second.update(neighbors=[{"sys_name": "cam-in-vault", "port_id": "eth0"}])
     else:
         snap["sys"]["name"] = "open-core"
-        first.update(lldp={"sys_name": "hidden-core", "port_id": "0/1", "address": "198.51.100.1",
-                           "port_desc": "secretpanel"})
-        second.update(lldp={"sys_name": "Hidden-Core", "port_id": "0/2"})      # by name only
-        snap["ports"][2]["lldp"] = {"sys_name": "Desk", "port_id": "eth0", "address": "192.0.2.77"}
+        # one port with a hidden and an ordinary neighbor: only the hidden one goes
+        first.update(neighbors=[{"sys_name": "hidden-core", "port_id": "0/1", "address": "198.51.100.1",
+                                 "port_desc": "secretpanel"}, {"sys_name": "Laptop", "address": "192.0.2.78"}])
+        second.update(neighbors=[{"sys_name": "Hidden-Core", "port_id": "0/2"}])      # by name only
+        snap["ports"][2]["neighbors"] = [{"sys_name": "Desk", "port_id": "eth0", "address": "192.0.2.77"}]
     return snap
 
 
@@ -84,6 +85,7 @@ class AccessTest(unittest.TestCase):
         for secret in SECRETS:
             self.assertNotIn(secret, text)
         self.assertIn("192.0.2.77", text)                       # an ordinary neighbor stays
+        self.assertIn("192.0.2.78", text)
         self.assertIn("secretpanel", self.everything(self.boss))     # the test would see a leak
         for path in ("/api/switches/vault-core", "/api/topology?site=vault"):
             self.assertEqual(self.vera.get(path).status_code, 404, path)
@@ -95,8 +97,8 @@ class AccessTest(unittest.TestCase):
 
     def test_changes_stay_inside(self):
         self.grant(["open"])
-        for port in (1, 2):                                      # neighbors in the hidden site
-            self.assertEqual(self.vera.post(f"/api/switches/front/ports/{port}/discover").status_code, 404)
+        for url in ("1/discover?address=198.51.100.1", "2/discover"):      # neighbors in the hidden site
+            self.assertEqual(self.vera.post(f"/api/switches/front/ports/{url}").status_code, 404)
         self.assertEqual(self.vera.post("/api/switches/vault-core/ports/2/discover").status_code, 404)
         self.assertEqual(self.vera.post("/api/sites/vault", json={"name": "x"}).status_code, 404)
         self.assertEqual(self.vera.delete("/api/sites/vault").status_code, 404)

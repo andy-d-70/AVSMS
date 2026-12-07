@@ -71,6 +71,20 @@ function showLogin() {
   $("#app").hidden = true;
   $("#sites").replaceChildren(); $("#switch").replaceChildren(); $("#crumb").replaceChildren();
   $("#login-page").hidden = false;
+  loginText();
+  const result = new URLSearchParams(location.search).get("sso");      // back from the provider
+  if (result) {
+    $("#login-error").textContent = result === "denied" ? "Signed in, but you may not use this application."
+      : "Single sign-on did not work. Try again, or ask an administrator.";
+    history.replaceState(null, "", location.pathname + location.hash);
+  }
+}
+// set by administrators; the built-in wording stays if it cannot be read
+async function loginText() {
+  const text = await api("/api/login-page").catch(() => null);
+  if (!text) return;
+  $("#login-heading").textContent = text.heading; $("#login-sub").textContent = text.subtitle;
+  $("#sso").textContent = text.sso || ""; $("#sso").hidden = !text.sso;
 }
 
 function age(ts) {
@@ -193,7 +207,10 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
 const openSites = new Set();
 let sitesInitialised = false, filterText = "";
 
-const state = (sw) => (!sw.last_ok ? (sw.error ? "bad" : "none") : sw.error ? "bad" : "ok");
+const state = (sw) => (sw.disabled ? "none" : !sw.last_ok ? (sw.error ? "bad" : "none") : sw.error ? "bad" : "ok");
+const canOn = (site, right) => !!site && (site.can || []).includes(right);      // the server checks again
+const managed = (sites) => sites.filter((s) => canOn(s, "discover"));
+const unreachable = (switches) => switches.filter((s) => s.error && !s.disabled).length;
 const dot = (kind) => el("span", { class: `dot ${kind}` });
 
 function tile(sw) {
@@ -202,9 +219,10 @@ function tile(sw) {
     ({ port, fiber: !!fiber, up: s === 2, disabled: s === 0, vid, tagged }));
   const picture = ports.length ? panel(sum.model, ports, { mini: true }).node
     : el("div", { class: "nopanel" }, "no port data yet");
-  const note = sw.error ? (sw.last_ok ? `unreachable · data from ${age(sw.last_ok)}` : `unreachable: ${sw.error}`)
+  const note = sw.disabled ? `disabled ${age(sw.disabled)}`
+    : sw.error ? (sw.last_ok ? `unreachable · data from ${age(sw.last_ok)}` : `unreachable: ${sw.error}`)
     : sw.last_ok ? `updated ${age(sw.last_ok)}` : "no data yet";
-  return el("a", { class: sw.error ? "tile offline" : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
+  return el("a", { class: sw.disabled ? "tile disabled" : sw.error ? "tile offline" : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
     picture,
     el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname" }, sw.name)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
@@ -270,7 +288,8 @@ function renderSites(data, discovered = []) {
       const shown = site.switches.filter(hit);
       if (q && !shown.length) return null;
       const open = q ? true : openSites.has(site.id);
-      const bad = site.switches.filter((s) => s.error).length;
+      const bad = unreachable(site.switches), off = site.switches.filter((s) => s.disabled).length;
+      colors = site.vlan_colors || data.vlan_colors || {};     // the panels of this site
       const tiles = open ? el("div", { class: "tiles" }, ...shown.map((sw) => {
         const node = tile(sw);
         node.dataset.id = sw.id;
@@ -279,7 +298,7 @@ function renderSites(data, discovered = []) {
           node.addEventListener("click", (e) => e.preventDefault());
           draggable(node, node, ".tile", (ids) => sortLike(site.switches, ids));
         }
-        if (arranging || !me.can_discover) return node;
+        if (arranging || !(canOn(site, "switches") || (me.can_discover && canOn(site, "discover")))) return node;
         // a button cannot sit inside the tile's link, so it lies on top of it
         return el("div", { class: "tile-wrap" }, node,
           ...burger(switchMenu(sw, site, data.sites), sw.name, "btn light burger tile-menu"));
@@ -290,14 +309,16 @@ function renderSites(data, discovered = []) {
       const section = el("section", { class: open ? "site-row open" : "site-row", "data-id": site.id },
         handle, el("div", { class: "headline" },
           head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name" }, site.name)),
-          ...(me.can_discover && !arranging ? siteMenu(site, discovered) : []),
+          ...(me.can_discover && canOn(site, "discover") && !arranging ? siteMenu(site, discovered) : []),
           head("rest", el("span", { class: "muted" }, site.description || ""),
             el("span", { class: "stats" }, `${site.switches.length} switch${site.switches.length === 1 ? "" : "es"}`,
+              off ? el("span", {}, `${off} disabled`) : null,
               el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
         tiles);
       if (handle) draggable(section, handle, ".site-row", (ids) => sortLike(data.sites, ids));
       return section;
     }).filter(Boolean));
+    colors = data.vlan_colors || {};
     list.className = arranging ? "arranging" : "";
     side.draw();
   };
@@ -317,11 +338,11 @@ function renderSites(data, discovered = []) {
     return;
   }
   const main = el("div", { class: "dash-main" }, el("div", { class: "toolbar" }, el("h1", {}, "Sites"),
-    el("span", { class: "muted" }, `${data.sites.length} sites · ${all.length} switches · ${all.filter((s) => s.error).length} unreachable`),
-    search, me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => openManual(data.sites) }, "Add switch") : null,
+    el("span", { class: "muted" }, `${data.sites.length} sites · ${all.length} switches · ${unreachable(all)} unreachable`),
+    search, me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => openManual(managed(data.sites)) }, "Add switch") : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
-    me.can_edit_colors ? el("button", { class: "btn light", type: "button", onclick: openImport }, "Import VLAN colours") : null),
-    !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", list, discoveredCard(discovered, data.sites) || "");
+    me.can_edit_colors && (me.admin || data.sites.some((s) => canOn(s, "colors"))) ? el("button", { class: "btn light", type: "button", onclick: () => openImport(data) }, "Import VLAN colours") : null),
+    !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", list, discoveredCard(discovered, managed(data.sites)) || "");
   $("#sites").replaceChildren(el("div", { class: "layout dash" }, side.node, main));
   if (wantSite) { showSite(wantSite); wantSite = null; }
 }
@@ -456,6 +477,14 @@ async function forgetEntry(e) {
   catch (err) { window.alert(err.message); }
 }
 
+async function setEnabled(sw, enabled) {
+  if (!enabled && !window.confirm(`Disable ${sw.name}? It is not polled again until somebody enables it.`)) return;
+  try {
+    await api(`/api/switches/${encodeURIComponent(sw.id)}/enabled`, { method: "POST", body: JSON.stringify({ enabled }) });
+    await render();
+  } catch (err) { window.alert(err.message); }
+}
+
 // "☰" of a switch, on its tile and on its page: only what is possible for this one
 function switchMenu(sw, site, sites, { onPage = false } = {}) {
   const menu = el("div", { class: "menu", popover: "auto" });
@@ -467,7 +496,12 @@ function switchMenu(sw, site, sites, { onPage = false } = {}) {
     await render();
   };
   if (!onPage) menu.append(item("Open this switch", () => { location.hash = `#/switch/${encodeURIComponent(sw.id)}`; }), el("hr"));
-  const others = sites.filter((s) => s.id !== site.id);
+  if (canOn(site, "switches")) {
+    menu.append(item(sw.disabled ? "Enable (poll again)" : "Disable (stop polling)", () => setEnabled(sw, !!sw.disabled)));
+  }
+  if (!me.can_discover || !canOn(site, "discover")) return menu;
+  if (canOn(site, "switches")) menu.append(el("hr"));
+  const others = managed(sites).filter((s) => s.id !== site.id);
   menu.append(el("h4", {}, "Move to site"), ...others.map((s) =>
     item(sw.home && sw.home.id === s.id ? `${s.name} (config.yaml)` : s.name, () => {
       if (window.confirm(`Move ${sw.name} from ${site.name} to ${s.name}?`)) {
@@ -701,7 +735,7 @@ function discoveredCard(entries, sites) {
   const chosen = () => entries.filter((e) => discChosen.has(e.host));
   const ip = (a) => a.split(".").reduce((n, part) => n * 256 + Number(part), 0);
   const columns = [["name", "Name", (e) => e.name], ["model", "Model", (e) => e.model], ["host", "Address", (e) => ip(e.host)],
-    ["ptr", "DNS name", (e) => e.ptr], ["seen", "Seen on", (e) => (e.seen_on ? `${e.seen_on.name} ${String(e.seen_on.port).padStart(3, "0")}` : "")],
+    ["ptr", "DNS name", (e) => e.ptr], ["seen", "Seen on", (e) => (e.seen_on ? `${e.seen_on.name} ${String(e.seen_on.ports[0].port).padStart(3, "0")}` : "")],
     ["found", "Found", (e) => e.found_at], ["status", "Status", entryStatus]];
   const tbody = el("tbody"), thead = el("thead"), bar = el("span", { class: "bulk-bar" });
   const [button, menu] = bulkMenu(chosen, sites);
@@ -740,7 +774,7 @@ function discoveredCard(entries, sites) {
       return el("tr", { class: dimAdded && onboarded(e) ? "onboarded" : "" }, el("td", {}, check),
         el("td", { class: "num", title: e.descr || "" }, e.name || "–"), el("td", {}, e.model || "–"), el("td", {}, e.host),
         el("td", { title: dnsText(e) }, e.ptr ? `${e.ptr}${e.ptr_ok ? "" : " ⚠"}` : "–"),
-        el("td", {}, e.seen_on ? `${e.seen_on.name}, port ${e.seen_on.port}` : "entered by hand"), el("td", {}, age(e.found_at)), el("td", {}, entryStatus(e)),
+        el("td", {}, seenText(e)), el("td", {}, age(e.found_at)), el("td", {}, entryStatus(e)),
         el("td", { class: "actions-cell" }, ...entryMenu(e, sites, chosen)));
     }));
     tick();
@@ -758,29 +792,40 @@ function discoveredCard(entries, sites) {
     el("div", { class: "scroll" }, el("table", { class: "ports" }, thead, tbody)));
 }
 
-function neighborActions(sw, port, found) {
-  const n = port.lldp;
-  if (!n) return null;
+// "Core, ports 31, 32 (blocked)": forwarding ports come first
+function seenText(e) {
+  if (!e.seen_on) return "entered by hand";
+  const ports = e.seen_on.ports;
+  return `${e.seen_on.name}, port${ports.length > 1 ? "s" : ""} ${ports.map((p) => `${p.port}${p.blocked ? " (blocked)" : ""}`).join(", ")}`;
+}
+
+const foundKey = (port, n) => `${port} ${n.address || ""}`;
+
+function neighborActions(sw, port, n, found, allowed) {
   if (n.switch_id) {
     return el("div", { class: "actions" }, switchLink(n.switch_id, "Open this switch →"),
-      n.added && me.can_discover ? el("div", {}, removeButton(n.added.host, n.added.site)) : null);
+      n.added && allowed ? el("div", {}, removeButton(n.added.host, n.added.site)) : null);
   }
-  if (!me.can_discover) return el("div", { class: "actions faint" }, "Discovery is not enabled for you (config.yaml: discovery).");
-  const out = el("div", {}, found.has(port.port) ? discoveryResult(found.get(port.port)) : null);
+  if (!allowed) return el("div", { class: "actions faint" }, sw.disabled ? "Disabled: nothing is asked." : "You may not discover here.");
+  const key = foundKey(port.port, n);
+  const out = el("div", {}, found.has(key) ? discoveryResult(found.get(key)) : null);
   const button = el("button", { class: "btn", type: "button", onclick: async () => {
     button.disabled = true; out.replaceChildren(el("div", { class: "faint" }, "Asking the neighbour …"));
     try {
-      const r = await api(`/api/switches/${encodeURIComponent(sw.id)}/ports/${port.port}/discover`, { method: "POST" });
-      found.set(port.port, r); out.replaceChildren(discoveryResult(r));
+      const r = await api(discoverPath(sw, port.port, n.address), { method: "POST" });
+      found.set(key, r); out.replaceChildren(discoveryResult(r));
     } catch (e) { out.replaceChildren(el("div", { class: "found" }, e.message)); }
     button.disabled = false;
   } }, "Discover this neighbour");
   return el("div", { class: "actions" }, button, out);
 }
 
+const discoverPath = (sw, port, address) =>
+  `/api/switches/${encodeURIComponent(sw.id)}/ports/${port}/discover${address ? `?address=${encodeURIComponent(address)}` : ""}`;
+
 // --- switch view ----------------------------------------------------------------
 // what stays when the same switch is drawn again: clicked port and discovery results
-const newView = (id) => ({ id, pinned: null, found: new Map(), page: { port: null, n: 0 }, bulk: null, legend: false });
+const newView = (id) => ({ id, pinned: null, found: new Map(), page: { port: null, n: 0 }, npage: { port: null, n: 0 }, bulk: null, legend: false });
 let viewed = newView(null);
 let vlanPageSize = 10;                // VLAN list in the port details: 10, 25, 50 or 0 = all
 
@@ -792,7 +837,7 @@ async function discoverAll(sw) {
   const mine = viewed;
   const targets = new Map();                       // address -> port (each address once)
   for (const p of sw.data.ports) {
-    if (p.lldp && !p.lldp.switch_id && p.lldp.address && !targets.has(p.lldp.address)) targets.set(p.lldp.address, p.port);
+    for (const n of p.neighbors) if (!n.switch_id && n.address && !targets.has(n.address)) targets.set(n.address, p.port);
   }
   if (!targets.size) { mine.bulk = { done: true, total: 0, results: [], skipped: [] }; drawBulk(); return; }
   const list = [...targets.keys()];
@@ -803,8 +848,8 @@ async function discoverAll(sw) {
   for (const [address, port] of targets) {
     if (!here()) break;
     try {
-      const r = await api(`/api/switches/${encodeURIComponent(sw.id)}/ports/${port}/discover`, { method: "POST" });
-      mine.found.set(port, r); bulk.results.push({ port, ...r });
+      const r = await api(discoverPath(sw, port, address), { method: "POST" });
+      mine.found.set(foundKey(port, { address }), r); bulk.results.push({ port, ...r });
     } catch (e) {
       if (e instanceof LoginRequired) return;
       bulk.skipped.push({ port, address, reason: e.message });
@@ -856,7 +901,8 @@ function sidebar(data, activeId, on) {
       el("button", { type: "button", class: "goto", title: site.name, onclick: () => on.site(site.id) }, site.name),
       el("small", {}, String(site.switches.length))),
     ...(open ? site.switches : []).map((sw) => el("a", { class: sw.id === activeId ? "sw active" : "sw", href: `#/switch/${encodeURIComponent(sw.id)}` },
-      dot(state(sw)), el("span", { class: "swname" }, sw.name), el("span", { class: "ip" }, sw.host)))];
+      dot(state(sw)), el("span", { class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name),
+      el("span", { class: "ip" }, sw.host)))];
   }));
   draw();
   return { node: el("aside", { class: "sidebar" }, list), draw };
@@ -867,8 +913,8 @@ function renderSwitch(sites, sw) {
   const d = sw.data;
   $("#crumb").replaceChildren(el("a", { href: "#/" }, sw.site.name), el("span", { class: "sep" }, "›"),
     el("b", {}, sw.name), el("span", { class: "ip" }, sw.host), el("span", { class: "model" }, d ? d.model || "" : ""));
-  $("#fresh").replaceChildren(dot(sw.error ? "bad" : "ok"),
-    sw.error ? (sw.last_ok ? `last poll failed · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
+  $("#fresh").replaceChildren(dot(sw.disabled ? "none" : sw.error ? "bad" : "ok"),
+    sw.disabled ? "disabled" : sw.error ? (sw.last_ok ? `last poll failed · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
     sw.refreshing ? " · updating …" : "");
   const content = el("main", { class: "content" });
   if (viewed.id !== sw.id) openSites.add(sw.site.id);             // the shown switch is visible in the list
@@ -878,10 +924,15 @@ function renderSwitch(sites, sw) {
   });
   $("#switch").replaceChildren(side.node, content);
   const site = sites.sites.find((s) => s.id === sw.site.id), listed = site?.switches.find((s) => s.id === sw.id);
-  if (me.can_discover && listed) {
+  if (listed && (canOn(site, "switches") || (me.can_discover && canOn(site, "discover")))) {
     $("#crumb").querySelector(".ip").before(...burger(switchMenu(listed, site, sites.sites, { onPage: true }), sw.name, "btn burger"));
   }
-  if (sw.error) content.append(el("p", { class: "alert" }, `Switch did not answer: ${sw.error}`));
+  const discover = me.can_discover && canOn(site, "discover") && !sw.disabled;
+  if (sw.disabled) {
+    content.append(el("p", { class: "alert off" }, `Disabled ${age(sw.disabled)}: not polled.`,
+      sw.last_ok ? ` The data below is from ${age(sw.last_ok)}.` : "",
+      canOn(site, "switches") ? el("button", { class: "btn light", type: "button", onclick: () => setEnabled(sw, true) }, "Enable") : null));
+  } else if (sw.error) content.append(el("p", { class: "alert" }, `Switch did not answer: ${sw.error}`));
   if (!d) { content.append(el("p", {}, "No data from this switch yet.")); return; }
 
   const names = d.vlans || {}, types = sw.vlan_types || {};
@@ -898,14 +949,35 @@ function renderSwitch(sites, sw) {
     if (click) viewed.pinned = n;
     front.select(n);
     rows.forEach((tr, port) => tr.classList.toggle("selected", port === n));
-    const line = (k, v, hover) => el("div", { class: "row", title: hover || "" }, el("span", {}, k), el("span", {}, v || "–"));
+    const several = p.neighbors.length > 1, only = several ? null : p.neighbors[0];
     detail.replaceChildren(el("h4", {}, `Port ${p.port}`),
-      el("div", { class: "nbr" }, line("Neighbor", neighbor(p), neighborRaw(p)),
-        line("Neighbor address", p.lldp ? p.lldp.address : ""),
-        line("Neighbor port", neighborPort(p), neighborRaw(p))),
+      several ? "" : el("div", { class: "nbr" }, ...neighborLines(only)),
       line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : ""}`),
+      p.stp ? line("Spanning tree", p.stp === "blocked" ? "blocked (STP)" : p.stp) : "",
       line("Description", p.alias),
-      line("PoE", p.poe), line("ifName", p.name), vlanList(p), neighborActions(sw, p, found) || "");
+      line("PoE", p.poe), line("ifName", p.name), vlanList(p),
+      several ? neighborList(p) : (only && neighborActions(sw, p, only, found, discover)) || "");
+  };
+  const line = (k, v, hover) => el("div", { class: "row", title: hover || "" }, el("span", {}, k), el("span", {}, v || "–"));
+  const neighborLines = (n) => [line("Neighbor", n ? neighbor(n) : "", n ? neighborRaw(n) : ""),
+    line("Neighbor address", n ? n.address : ""), line("Neighbor port", n ? neighborPort(n) : "", n ? neighborRaw(n) : ""),
+    ...(n && n.entries ? [line("LLDP entries", `${n.entries} (one device)`)] : [])];
+  // several devices on one port, a few at a time
+  const NEIGHBORS_SHOWN = 4;
+  const neighborList = (p) => {
+    if (viewed.npage.port !== p.port) viewed.npage = { port: p.port, n: 0 };
+    const pages = Math.ceil(p.neighbors.length / NEIGHBORS_SHOWN);
+    const at = Math.min(viewed.npage.n, pages - 1), from = at * NEIGHBORS_SHOWN, part = p.neighbors.slice(from, from + NEIGHBORS_SHOWN);
+    const arrow = (label, text, to, off) => {
+      const b = el("button", { type: "button", class: "pg", "aria-label": label, onclick: () => { viewed.npage = { port: p.port, n: to }; select(p.port, true); } }, text);
+      b.disabled = off;
+      return b;
+    };
+    return el("div", { class: "neighbors" },
+      el("div", { class: "pager" }, el("b", {}, `Neighbours (${p.neighbors.length})`), el("span", { class: "spacer" }),
+        arrow("Previous neighbours", "<", at - 1, at === 0), el("span", { class: "range" }, `${from + 1}–${from + part.length}`),
+        arrow("Next neighbours", ">", at + 1, at >= pages - 1)),
+      ...part.map((n) => el("div", { class: "nbr" }, ...neighborLines(n), neighborActions(sw, p, n, found, discover))));
   };
   // all VLANs of a port, by ID, paged; using the controls also keeps this port selected
   const vlanList = (p) => {
@@ -964,17 +1036,26 @@ function renderSwitch(sites, sw) {
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN")),
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
 
+  const neighborCell = (p) => {
+    if (p.neighbors.length > 1) {
+      return el("td", { title: p.neighbors.map((n) => neighbor(n)).join(", ") }, `${p.neighbors.length} neighbours`);
+    }
+    const n = p.neighbors[0];
+    if (!n) return el("td", {});
+    return el("td", { title: neighborRaw(n) }, n.switch_id ? switchLink(n.switch_id, neighbor(n) || "known switch") : neighbor(n));
+  };
   const row = (p) => {
     const tr = el("tr", { class: p.oper === "up" ? "" : "down", onclick: () => select(p.port, true) },
       el("td", { class: "num" }, String(p.port)),
-      el("td", {}, dot(p.oper === "up" ? "ok" : "none"), ` ${speed(p)}`),
+      el("td", {}, dot(p.oper === "up" ? "ok" : "none"), ` ${speed(p)}`,
+        p.stp === "blocked" ? el("span", { class: "stp", title: "Spanning tree does not forward on this port" }, "blocked (STP)") : null),
       el("td", { class: "descr", title: p.alias || "" }, p.alias || ""),
       el("td", {}, ...(p.untagged.length ? p.untagged.map((v) => chip(v, names)) : [p.pvid && !p.tagged.length ? `PVID ${p.pvid}` : "–"])),
       el("td", {}, ...p.tagged.slice(0, VLANS_SHOWN).map((v) => chip(v, names, true)),
         p.tagged.length > VLANS_SHOWN ? el("span", { class: "chip rest", title: "Click the row: all VLANs are listed in the port details" },
           `+${p.tagged.length - VLANS_SHOWN}`) : null),
       el("td", { class: p.poe === "delivering" ? "poe" : "muted" }, p.poe === "delivering" ? "on" : p.poe === "fault" ? "fault" : ""),
-      el("td", { title: neighborRaw(p) }, p.lldp && p.lldp.switch_id ? switchLink(p.lldp.switch_id, neighbor(p) || "known switch") : neighbor(p)));
+      neighborCell(p));
     rows.set(p.port, tr);
     return tr;
   };
@@ -987,7 +1068,7 @@ function renderSwitch(sites, sw) {
     el("div", { class: "card-head" }, el("h2", {}, "Ports"), el("span", { class: "muted" },
       `${d.ports.length} ports · ${d.ports.filter((p) => p.oper === "up").length} up · ${d.ports.filter((p) => p.tagged.length).length} with tagged VLANs`),
       el("span", { class: "spacer" }),
-      me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => { if (!viewed.bulk || viewed.bulk.done) discoverAll(sw); } }, "Discover all neighbours") : null),
+      discover ? el("button", { class: "btn light", type: "button", onclick: () => { if (!viewed.bulk || viewed.bulk.done) discoverAll(sw); } }, "Discover all neighbours") : null),
     el("div", { id: "bulk" }),
     el("div", { class: half < d.ports.length ? "tables split" : "tables" },
       table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null)));
@@ -1014,59 +1095,81 @@ function parseExport(text) {
   return out;
 }
 
-let imported = new Map(), knownTypes = {};
+let imported = new Map(), knownTypes = {}, importData = { sites: [] };
 const swatch = (c) => { const s = el("span", { class: "box" }); if (c) s.style.background = c; return s; };
+const importSite = () => importData.sites.find((s) => s.id === $("#import-scope").value);
+const scopeName = () => (importSite() ? `the site ${importSite().name}` : "all sites");
 
-function openImport() {
+// data: /api/sites. Only administrators may choose "All sites".
+function openImport(data) {
+  importData = data;
   imported = new Map();
-  $("#import-file").value = ""; $("#import-preview").replaceChildren(); $("#import-msg").textContent = "";
-  $("#import-apply").disabled = true;
+  $("#import-file").value = "";
+  $("#import-scope").replaceChildren(...(me.admin ? [el("option", { value: "" }, "All sites")] : []),
+    ...data.sites.filter((s) => canOn(s, "colors")).map((s) => el("option", { value: s.id }, `Only ${s.name}${s.own_colors ? " (has its own)" : ""}`)));
+  previewImport();
   $("#import").showModal();
 }
 
-$("#import-file").addEventListener("change", async (ev) => {
-  const file = ev.target.files[0];
-  imported = new Map();
-  $("#import-preview").replaceChildren(); $("#import-apply").disabled = true;
-  if (!file) return;
-  if (file.size > 5 * 1024 * 1024) { $("#import-msg").textContent = "File is larger than 5 MB."; return; }
-  imported = parseExport(await file.text());
-  if (!imported.size) { $("#import-msg").textContent = "No VLAN colour lines found. Is this the text export of the switch?"; return; }
+// what the chosen scope shows now, next to what the file would set
+function previewImport() {
+  $("#import-preview").replaceChildren(); $("#import-msg").textContent = ""; $("#import-apply").disabled = true;
+  if (!imported.size) return;
+  const site = importSite(), source = site && site.own_colors ? site : importData;
+  const now = source.vlan_colors || {}, types = source.vlan_types || {};
   let changes = 0;
   const rows = [...imported].sort((a, b) => a[0] - b[0]).map(([vid, v]) => {
-    const old = colors[vid], changed = old !== v.color || (knownTypes[vid] || "") !== v.type;
+    const old = now[vid], changed = old !== v.color || (types[vid] || "") !== v.type;
     changes += changed ? 1 : 0;
+    const was = swatch(old);
     return el("tr", {}, el("td", { class: "num" }, String(vid)), el("td", {}, v.name), el("td", {}, v.type),
-      el("td", {}, swatch(color(vid)), old ? ` ${old}` : " automatic"),
+      el("td", {}, was, old ? ` ${old}` : " automatic"),
       el("td", {}, swatch(v.color), ` ${v.color}`), el("td", {}, changed ? "new" : "same"));
   });
   $("#import-preview").replaceChildren(el("table", { class: "ports" },
     el("thead", {}, el("tr", {}, ...["VLAN", "Name in export", "Type", "Now", "Import", ""].map((t) => el("th", {}, t)))),
     el("tbody", {}, ...rows)));
-  $("#import-msg").textContent = `${imported.size} VLANs found, ${changes} change(s).`;
+  const own = importData.sites.filter((s) => s.own_colors).map((s) => s.name);
+  $("#import-msg").textContent = `${imported.size} VLANs found, ${changes} change(s) for ${scopeName()}.`
+    + (!site && own.length ? ` ${own.join(", ")}: own colours stay on top.` : "");
   $("#import-apply").disabled = !changes;
+}
+$("#import-scope").addEventListener("change", previewImport);
+
+$("#import-file").addEventListener("change", async (ev) => {
+  const file = ev.target.files[0];
+  imported = new Map();
+  previewImport();
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) { $("#import-msg").textContent = "File is larger than 5 MB."; return; }
+  imported = parseExport(await file.text());
+  if (!imported.size) { $("#import-msg").textContent = "No VLAN colour lines found. Is this the text export of the switch?"; return; }
+  previewImport();
 });
 
-async function sendColors(options) {
+async function sendColors(path, options) {
   try {
-    await api("/api/vlan-colors", options);
+    await api(path, options);
     $("#import").close(); await render();
   } catch (e) { $("#import-msg").textContent = e.message; }
 }
-$("#import-apply").addEventListener("click", () => sendColors({ method: "POST",
-  body: JSON.stringify({ colors: Object.fromEntries([...imported].map(([vid, v]) => [vid, v.color])),
+$("#import-apply").addEventListener("click", () => sendColors("/api/vlan-colors", { method: "POST",
+  body: JSON.stringify({ site: $("#import-scope").value,
+    colors: Object.fromEntries([...imported].map(([vid, v]) => [vid, v.color])),
     types: Object.fromEntries([...imported].map(([vid, v]) => [vid, v.type])) }) }));
 $("#import-reset").addEventListener("click", () => {
-  if (window.confirm("Remove all imported colours for all users?")) sendColors({ method: "DELETE" });
+  if (window.confirm(`Remove the imported colours of ${scopeName()}, for all users?`)) {
+    sendColors(`/api/vlan-colors?site=${encodeURIComponent($("#import-scope").value)}`, { method: "DELETE" });
+  }
 });
 $("#import-cancel").addEventListener("click", () => $("#import").close());
 
 // --- users (admins) and own password ------------------------------------------------
-const SOURCE = { local: "created here", htpasswd: "server file (htpasswd)", ldap: "directory (LDAP)" };
+const SOURCE = { local: "created here", htpasswd: "server file (htpasswd)", ldap: "directory (LDAP)", oidc: "single sign-on" };
 let userTask = null;
 
 // mode: add | edit | delete | mine
-function openUser(mode, user = null, ldap = false, sites = []) {
+function openUser(mode, user = null, directories = {}, sites = []) {
   userTask = { mode, user };
   $("#user form").reset();
   $("#user-sites").replaceChildren(...sites.map((s) => {
@@ -1078,7 +1181,11 @@ function openUser(mode, user = null, ldap = false, sites = []) {
     : mode === "delete" ? `Delete ${user.username}` : `Edit ${user.username}`;
   const local = mode === "add" || mode === "mine" || (user && user.source === "local");
   $("#user-name-row").hidden = mode !== "add";
-  $("#user-type-row").hidden = mode !== "add" || !ldap;
+  $("#user-type-row").hidden = mode !== "add" || !(directories.ldap || directories.sso);
+  $('#user-type option[value="ldap"]').hidden = !directories.ldap;
+  $('#user-type option[value="oidc"]').hidden = !directories.sso;
+  $("#user-own-row").hidden = !!me.sso;             // SSO users confirm by signing in again
+  $("#user-own").required = !me.sso;
   $("#user-role-row").hidden = mode === "delete" || mode === "mine";
   $("#user-role").value = user ? user.role : "viewer";
   $("#user-role").disabled = !!(user && user.from_config);
@@ -1095,10 +1202,10 @@ function siteChoice() {          // only viewers are limited to sites
 $("#user-role").addEventListener("change", siteChoice);
 function userFields() {
   siteChoice();
-  const ldapUser = userTask.mode === "add" && $("#user-type").value === "ldap";
-  if (userTask.mode === "add") $("#user-pass-rows").hidden = ldapUser;
+  const external = userTask.mode === "add" && $("#user-type").value !== "local";
+  if (userTask.mode === "add") $("#user-pass-rows").hidden = external;
   $("#user-name").required = userTask.mode === "add";
-  $("#user-pass").required = (userTask.mode === "add" && !ldapUser) || userTask.mode === "mine";
+  $("#user-pass").required = (userTask.mode === "add" && !external) || userTask.mode === "mine";
 }
 $("#user-type").addEventListener("change", userFields);
 $("#user form").addEventListener("submit", async (ev) => {
@@ -1116,12 +1223,104 @@ $("#user form").addEventListener("submit", async (ev) => {
   try {
     await api(url, { method: "POST", body: JSON.stringify(body) });
     $("#user").close(); await render();
-  } catch (e) { $("#user-msg").textContent = e.message; }
+  } catch (e) { adminError($("#user-msg"), e); }
 });
 $("#user-cancel").addEventListener("click", () => $("#user").close());
 $("#my-password").addEventListener("click", () => openUser("mine"));
 
-function renderUsers(data) {
+function loginTextCard() {
+  const input = (max) => el("input", { maxlength: String(max), autocomplete: "off" });
+  const heading = input(64), subtitle = input(160), msg = el("span", { class: "muted", role: "status" });
+  const show = (text) => { heading.value = text.heading; subtitle.value = text.subtitle; };
+  api("/api/login-page").then(show).catch((e) => { msg.textContent = e.message; });
+  const form = el("form", { class: "login-text" }, el("label", {}, "Heading", heading), el("label", {}, "Subtitle", subtitle),
+    el("button", { class: "btn primary", type: "submit" }, "Save"), msg);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      show(await api("/api/login-page", { method: "POST", body: JSON.stringify({ heading: heading.value, subtitle: subtitle.value }) }));
+      msg.textContent = "Saved.";
+    } catch (e) { msg.textContent = e.message; }
+  });
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Login page"),
+    el("span", { class: "muted" }, "Visible before logging in. Empty = default text.")), form);
+}
+
+// a SSO admin without a recent sign-in gets a link to confirm
+function adminError(out, e) {
+  out.textContent = e.message;
+  if (me.sso && /sign in again/.test(e.message)) out.append(" ", el("a", { class: "nlink", href: "/api/sso/login?confirm=1" }, "Sign in again"));
+}
+
+const RIGHT = { switches: "disable and enable switches", discover: "discover, add and move switches", colors: "set VLAN colours of the site" };
+
+// roles = /api/roles, users = /api/users
+function rolesCard(roles, users) {
+  const msg = el("p", { class: "muted", role: "status" });
+  const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password" });
+  const send = async (path, body) => {
+    try {
+      await api(path, { method: "POST", body: JSON.stringify({ ...body, own_password: own.value }) });
+      await render();
+    } catch (e) { adminError(msg, e); }
+  };
+  const act = (label, onclick) => el("button", { class: "btn light", type: "button", onclick }, label);
+  const check = (value, label) => {
+    const box = el("input", { type: "checkbox", value });
+    return el("label", { class: "check" }, box, ` ${label}`);
+  };
+  const ticked = (form) => [...form.querySelectorAll("input:checked")].map((i) => i.value);
+  const table = (head, rows) => el("table", { class: "ports" },
+    el("thead", {}, el("tr", {}, ...head.map((t) => el("th", {}, t)))), el("tbody", {}, ...rows));
+
+  const name = el("input", { maxlength: "64", required: "", autocomplete: "off" });
+  const rights = el("div", { class: "checks" }, ...roles.rights.map((r) => check(r, RIGHT[r])));
+  const roleForm = el("form", { class: "admin-form" }, el("label", {}, "Role name", name), rights,
+    el("button", { class: "btn primary", type: "submit" }, "Save role"));
+  roleForm.addEventListener("submit", (ev) => { ev.preventDefault(); send("/api/roles", { name: name.value, rights: ticked(rights) }); });
+
+  const kinds = [...Object.keys(SOURCE).filter((s) => users.users.some((u) => u.source === s)).map((s) => [`user ${s}`, `User, ${SOURCE[s]}`]),
+    ...roles.group_sources.map((s) => [`group ${s}`, `Group, ${SOURCE[s]}`])];
+  const kind = el("select", {}, ...kinds.map(([value, label]) => el("option", { value }, label)));
+  const names = el("datalist", { id: "grant-names" });
+  const who = el("input", { maxlength: "512", required: "", autocomplete: "off", list: "grant-names" });
+  const suggest = () => {
+    const [what, source] = kind.value.split(" ");
+    names.replaceChildren(...(what === "user" ? users.users.filter((u) => u.source === source) : []).map((u) => el("option", { value: u.username })));
+    who.placeholder = what === "user" ? "user name" : source === "ldap" ? "CN=…,DC=… of the group" : "group ID or role as in the token";
+  };
+  kind.addEventListener("change", suggest);
+  suggest();
+  const role = el("select", {}, ...roles.roles.map((r) => el("option", { value: r.name }, r.name)));
+  const sites = el("div", { class: "checks" }, ...roles.sites.map((s) => check(s.id, s.name)));
+  const grantForm = el("form", { class: "admin-form" }, el("label", {}, "Who", kind), el("label", {}, "Name", who, names),
+    el("label", {}, "Role", role), sites, el("button", { class: "btn primary", type: "submit" }, "Assign"));
+  grantForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const [what, source] = kind.value.split(" "), chosen = ticked(sites);
+    if (!chosen.length) { msg.textContent = "Tick at least one site."; return; }
+    send("/api/grants", { kind: what, source, name: who.value, role: role.value, sites: chosen });
+  });
+
+  const siteName = (id) => roles.sites.find((s) => s.id === id)?.name || id;
+  return el("div", { class: "card roles" },
+    el("div", { class: "card-head" }, el("h2", {}, "Roles"),
+      el("span", { class: "muted" }, "Everybody else only looks. A role also lets its holder see the site.")),
+    me.sso ? null : el("div", { class: "admin-form" }, el("label", {}, "Your own password, to change roles", own)), msg,
+    table(["Role", "May", ""], roles.roles.map((r) => el("tr", {}, el("td", { class: "num" }, r.name),
+      el("td", {}, r.rights.map((x) => RIGHT[x]).join(", ") || "look only"),
+      el("td", { class: "choices" }, act("Delete", () => {
+        if (window.confirm(`Delete the role ${r.name} and all its assignments?`)) send("/api/roles/delete", { name: r.name });
+      }))))),
+    roleForm,
+    table(["Who", "Role", "Sites", ""], roles.grants.map((g) => el("tr", {},
+      el("td", {}, el("b", {}, g.name), el("span", { class: "muted" }, ` · ${g.kind}, ${SOURCE[g.source]}`)),
+      el("td", {}, g.role), el("td", {}, g.sites.map(siteName).join(", ")),
+      el("td", { class: "choices" }, act("Remove", () => send("/api/grants", { kind: g.kind, source: g.source, name: g.name, role: g.role, sites: [] })))))),
+    roles.roles.length ? grantForm : el("p", { class: "trace-note" }, "Create a role first, then assign it."));
+}
+
+function renderUsers(data, roles) {
   const may = (u) => {
     if (u.role === "admin" || u.from_config) return "all";
     const names = data.sites.filter((s) => u.sites.includes(s.id)).map((s) => s.name);
@@ -1130,15 +1329,16 @@ function renderUsers(data) {
   const row = (u) => el("tr", {}, el("td", { class: "num" }, u.username, u.me ? " (you)" : ""), el("td", {}, SOURCE[u.source]),
     el("td", {}, u.from_config ? "admin (config.yaml)" : u.role), el("td", {}, may(u)),
     el("td", { class: "choices" },
-      u.me || (u.from_config && u.source !== "local") ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("edit", u, false, data.sites) }, "Edit"),
+      u.me || (u.from_config && u.source !== "local") ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("edit", u, {}, data.sites) }, "Edit"),
       u.me || u.source === "htpasswd" ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("delete", u) }, "Delete")));
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Users"),
     el("a", { class: "nlink", href: "#/" }, "← Sites"), el("span", { class: "spacer" }),
-    el("button", { class: "btn primary", type: "button", onclick: () => openUser("add", null, data.ldap, data.sites) }, "Add user")),
+    el("button", { class: "btn primary", type: "button", onclick: () => openUser("add", null, data, data.sites) }, "Add user")),
     el("div", { class: "card discovered" }, el("table", { class: "ports" },
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
-    el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory users can log in without an entry here, as viewers who see no site until you add them."));
+    el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
+    rolesCard(roles, data), loginTextCard());
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -1170,8 +1370,8 @@ async function render() {
       return;
     }
     if (location.hash === "#/users" && me.admin) {
-      const users = await api("/api/users");
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users); }
+      const [users, roles] = await Promise.all([api("/api/users"), api("/api/roles")]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles); }
       return;
     }
     if (match && !$("#switch").childElementCount) $("#switch").replaceChildren(el("p", { class: "content" }, "Loading ..."));
@@ -1233,7 +1433,7 @@ $("#version").addEventListener("click", async () => {
     const r = await api("/api/update-check", { method: "POST" });
     if (r.newer && r.url.startsWith("https://github.com/")) {
       out.replaceChildren(el("a", { href: r.url, target: "_blank", rel: "noopener noreferrer",
-        title: "To update, on the server: sudo git -C /opt/switch-overview pull && sudo /opt/switch-overview/install.sh" },
+        title: "To update, on the server: sudo /opt/switch-overview/install.sh" },
         `${r.latest} is available ↗`));
     } else out.textContent = r.latest ? "up to date" : "no release found";
   } catch (e) { out.textContent = e.message; }

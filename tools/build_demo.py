@@ -56,8 +56,8 @@ def poller(cfg: config.AppCfg):
     def link(port: dict, to, port_id: str) -> None:
         port.update(oper="up", speed=10000, alias="Uplink", pvid=40, untagged=[40],
                     tagged=[10, 11, 20, 30, 50],
-                    lldp={"sys_name": to.name.replace(" ", "-"), "port_desc": port_id,
-                          "port_id": port_id, "address": to.host})
+                    neighbors=[{"sys_name": to.name.replace(" ", "-"), "port_desc": port_id,
+                                "port_id": port_id, "address": to.host}])
 
     async def poll(sw):
         snap = await demo.poll_switch(sw)
@@ -102,7 +102,7 @@ def record(cfg: config.AppCfg) -> dict:
 
         for i in ids:
             get(f"/api/switches/{i}")
-        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans"):
+        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles"):
             get(path)
         for site in ["", *(s.id for s in cfg.sites)]:
             get(f"/api/topology?site={site}")

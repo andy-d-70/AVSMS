@@ -1,5 +1,6 @@
 """Authentication: htpasswd users (bcrypt), users created in the web UI (bcrypt, in the
-database) and optional LDAP / Active Directory. Roles: admin or viewer.
+database), optional LDAP / Active Directory and single sign-on (sso.py). A user is
+administrator or viewer; roles.py gives viewers more rights on chosen sites.
 
 Sessions are server-side: the browser gets a random token, the database stores
 only its SHA-256 hash. Logout and expiry therefore really end a session.
@@ -21,6 +22,7 @@ from typing import Any
 
 import bcrypt
 
+from . import sso as ssomod
 from .config import ConfigError
 from .store import Store
 
@@ -60,8 +62,8 @@ def hash_password(password: str) -> str:
 
 
 def name_key(source: str, username: str) -> str:
-    """Directory names are case-insensitive, local names are not."""
-    return username.casefold() if source == "ldap" else username
+    """Directory and SSO names are case-insensitive, local names are not."""
+    return username.casefold() if source in ("ldap", "oidc") else username
 
 
 # --- htpasswd ----------------------------------------------------------------
@@ -215,8 +217,9 @@ class LdapAuth:
             conn.start_tls()
         return conn
 
-    def verify(self, username: str, password: str) -> bool:
-        """Blocking; call in a worker thread. Never accepts empty passwords
+    def verify(self, username: str, password: str, groups: list[str] | None = None) -> bool:
+        """Blocking; call in a worker thread. Fills 'groups' with the DNs of the user's
+        direct groups (needs user_base; for role assignments). Never accepts empty passwords
         (an empty password would be an 'unauthenticated bind' that succeeds)."""
         if not password:
             return False
@@ -232,6 +235,8 @@ class LdapAuth:
                     return False
                 flt = c.user_filter.replace("{username}", escape_filter_chars(username))
                 svc.search(c.user_base, flt, attributes=["distinguishedName"], size_limit=2)
+                if len(svc.entries) == 1 and groups is not None:
+                    groups.extend(self._groups(svc, svc.entries[0].entry_dn))
                 if len(svc.entries) != 1:
                     svc.unbind()
                     return False
@@ -252,11 +257,25 @@ class LdapAuth:
                 flt = c.user_filter.replace("{username}", escape_filter_chars(username))
                 conn.search(c.user_base, flt, attributes=["distinguishedName"], size_limit=2)
                 ok = len(conn.entries) == 1 and self._in_group(conn, conn.entries[0].entry_dn)
+            if ok and groups is not None and not c.bind_dn and c.user_base:
+                flt = c.user_filter.replace("{username}", escape_filter_chars(username))
+                conn.search(c.user_base, flt, attributes=["distinguishedName"], size_limit=2)
+                if len(conn.entries) == 1:
+                    groups.extend(self._groups(conn, conn.entries[0].entry_dn))
             conn.unbind()
             return ok
         except Exception as exc:  # network, TLS, server errors -> deny
             log.error("LDAP error: %s", exc.__class__.__name__)
             return False
+
+    def _groups(self, conn, user_dn: str) -> list[str]:
+        try:
+            conn.search(user_dn, "(objectClass=*)", search_scope=self._ldap3.BASE, attributes=["memberOf"])
+            values = conn.entries[0].entry_attributes_as_dict.get("memberOf") or []
+            return [str(v).casefold() for v in values][:500]
+        except Exception as exc:        # no groups is no reason to refuse the login
+            log.warning("LDAP: could not read the groups: %s", exc.__class__.__name__)
+            return []
 
     def _in_group(self, conn, user_dn: str) -> bool:
         from ldap3.utils.conv import escape_filter_chars
@@ -305,47 +324,70 @@ class AuthCfg:
     session_hours: float = 12.0
     idle_minutes: float = 30.0             # logout after this long without activity; 0 = never
     idle_exempt: tuple[str, ...] = ()      # users who stay logged in (e.g. a wall display)
+    oidc: ssomod.OidcCfg | None = None
 
 
 def parse(raw: dict[str, Any]) -> AuthCfg:
-    unknown = set(raw) - {"htpasswd", "ldap", "session_hours", "idle_minutes", "idle_exempt"}
+    unknown = set(raw) - {"htpasswd", "ldap", "oidc", "session_hours", "idle_minutes", "idle_exempt"}
     if unknown:
         raise ConfigError(f"unknown auth option(s): {', '.join(sorted(unknown))}")
     cfg = AuthCfg(htpasswd=raw.get("htpasswd"), ldap=parse_ldap(raw.get("ldap")),
                   session_hours=float(raw.get("session_hours", 12)),
-                  idle_minutes=float(raw.get("idle_minutes", 30)))
+                  idle_minutes=float(raw.get("idle_minutes", 30)),
+                  oidc=ssomod.parse(raw.get("oidc")))
     exempt = raw.get("idle_exempt") or []
     if not isinstance(exempt, list) or not all(isinstance(n, str) and n for n in exempt):
         raise ConfigError("auth.idle_exempt must be a list of user names, e.g. [display]")
     cfg.idle_exempt = tuple(exempt)
     if not 0 <= cfg.idle_minutes <= 1440:
         raise ConfigError("auth.idle_minutes must be between 0 (never) and 1440")
-    if not cfg.htpasswd and not cfg.ldap:
-        raise ConfigError("auth: configure 'htpasswd' and/or 'ldap' (login is always required)")
+    if not cfg.htpasswd and not cfg.ldap and not cfg.oidc:
+        raise ConfigError("auth: configure 'htpasswd', 'ldap' and/or 'oidc' (login is always required)")
     if not 0.1 <= cfg.session_hours <= 168:
         raise ConfigError("auth.session_hours must be between 0.1 and 168")
     return cfg
 
 
 class Authenticator:
-    def __init__(self, cfg: AuthCfg, store: Store, ldap: LdapAuth | None = None):
+    def __init__(self, cfg: AuthCfg, store: Store, ldap: LdapAuth | None = None,
+                 sso: ssomod.Oidc | None = None):
         self.cfg = cfg
         self.store = store
         self.htpasswd = Htpasswd(cfg.htpasswd)
         self.ldap = ldap or (LdapAuth(cfg.ldap) if cfg.ldap else None)
+        self.sso = sso or (ssomod.Oidc(cfg.oidc) if cfg.oidc else None)
         self.limiter = RateLimiter()
+
+    async def sso_login(self, identity: dict[str, Any], client_ip: str) -> str:
+        """A session for a user the provider has signed in. Denied if the name is taken."""
+        name = identity["username"]
+        if not await asyncio.to_thread(self.store.sso_bind, name, identity["subject"]):
+            raise ssomod.Denied(f"{name} now belongs to another account at the provider; "
+                                "an administrator has to delete the old user first")
+        await asyncio.to_thread(self.store.user_ensure, "oidc", name)
+        until = time.time() + ssomod.FRESH_S * 2 if identity["confirmed"] else 0
+        return await self._session_new(name, "oidc", identity["groups"], until, client_ip)
+
+    async def _session_new(self, username: str, source: str, groups: list[str], confirmed: float,
+                           client_ip: str) -> str:
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        await asyncio.to_thread(self.store.session_create, _hash(token), username, source,
+                                now, now + self.cfg.session_hours * 3600, groups, confirmed)
+        log.info("login %s (%s) from %s", username, source, client_ip)
+        return token
 
     async def login(self, username: str, password: str, client_ip: str) -> str | None:
         """Returns a new session token, or None. Raises PermissionError if rate limited."""
         ip_key, user_key = f"ip:{client_ip}", f"user:{username.lower()}"
         if self.limiter.blocked(ip_key) or self.limiter.blocked(user_key):
             raise PermissionError("too many failed logins, try again later")
-        source = None
+        source, groups = None, []
         if USERNAME_RE.match(username) and 0 < len(password) <= MAX_PASSWORD:
             source = await asyncio.to_thread(self._verify_local, username, password)
             if source:
                 pass
-            elif self.ldap and await asyncio.to_thread(self.ldap.verify, username, password):
+            elif self.ldap and await asyncio.to_thread(self.ldap.verify, username, password, groups):
                 source = "ldap"
         if not source:
             self.limiter.fail(ip_key)
@@ -353,12 +395,7 @@ class Authenticator:
             log.warning("login failed for user %r from %s", username[:64], client_ip)
             return None
         self.limiter.reset(user_key)
-        token = secrets.token_urlsafe(32)
-        now = time.time()
-        await asyncio.to_thread(self.store.session_create, _hash(token), username, source,
-                                now, now + self.cfg.session_hours * 3600)
-        log.info("login %s (%s) from %s", username, source, client_ip)
-        return token
+        return await self._session_new(username, source, groups, 0, client_ip)
 
     def _verify_local(self, username: str, password: str) -> str | None:
         """htpasswd file first (it wins), then users created in the UI. Exactly one
@@ -396,6 +433,8 @@ class Authenticator:
     def idle_limit(self, s: dict[str, Any]) -> float:
         """Seconds without activity after which this session ends; 0 = no such limit."""
         name = name_key(s["source"], s["username"])
+        if s["source"] == "oidc":           # as in the other config lists: "sso:name"
+            name = f"sso:{name}"
         exempt = any(name == name_key(s["source"], n) for n in self.cfg.idle_exempt)
         return 0 if exempt else self.cfg.idle_minutes * 60
 
@@ -417,6 +456,10 @@ class Authenticator:
         # local user removed from htpasswd -> session ends immediately
         if s and s["source"] == "htpasswd" and not self.htpasswd.has_user(s["username"]):
             await asyncio.to_thread(self.store.session_delete_user, "htpasswd", s["username"])
+            return None
+        if s and s["source"] == "oidc" and (not self.sso or not await asyncio.to_thread(
+                self.store.user_get, "oidc", s["username"])):   # SSO switched off, or user deleted
+            await asyncio.to_thread(self.store.session_delete_user, "oidc", s["username"])
             return None
         if s and s["source"] == "local" and not await asyncio.to_thread(
                 self.store.user_get, "local", s["username"]):

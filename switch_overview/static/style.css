@@ -279,3 +279,54 @@ th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; te
 .name-row { display:grid; grid-template-columns:minmax(180px, 1fr) auto minmax(110px, auto); align-items:center; gap:12px; padding:6px 2px; border-bottom:1px solid var(--line); font-size:13px; }
 .name-row input { border:1px solid #cfd4da; border-radius:6px; padding:7px 10px; font:inherit; min-width:0; }
 .name-row .note { text-align:right; }
+
+/* spanning tree, several neighbours on a port, login page text */
+.stp { margin-left:8px; color:var(--bad); font-size:12px; font-weight:700; white-space:nowrap; }
+.map .link.blocked .wire, .map .device.blocked .stub { stroke-dasharray:8 7; }
+.neighbors { margin-top:10px; }
+.neighbors .nbr { border-top:1px solid #374151; padding:6px 0; }
+.login-text { display:flex; flex-wrap:wrap; align-items:flex-end; gap:14px; padding:14px 20px; }
+.login-text label { display:flex; flex-direction:column; gap:6px; flex:1 1 220px; font-size:13px; font-weight:700; }
+.login-text input { border:1px solid #cfd4da; border-radius:6px; padding:8px 12px; font:inherit; }
+
+/* disabled switches, single sign-on, roles */
+.tile.disabled { filter:grayscale(1); opacity:.55; background:var(--bg); }
+.sidebar .swname.off { color:var(--muted); font-style:italic; }
+.alert.off { background:#e9ebef; border-color:#c5cad1; color:var(--text); }
+.alert.off .btn { margin-left:14px; }
+.map .switch-node.disabled { opacity:.4; }
+.map .switch-node.disabled .led { fill:#8d949d; }
+.submit.sso { display:block; box-sizing:border-box; margin-top:10px; text-align:center; text-decoration:none; background:var(--bar); }
+.submit.sso[hidden] { display:none; }
+.card.roles { margin:14px 0; }
+.card.roles > p { margin:6px 20px; }
+.admin-form { display:flex; flex-wrap:wrap; align-items:flex-end; gap:14px; padding:12px 20px; }
+.admin-form label:not(.check) { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:700; }
+.admin-form input:not([type=checkbox]), .admin-form select { border:1px solid #cfd4da; border-radius:6px; padding:7px 10px; font:inherit; min-width:200px; }
+.checks { display:flex; flex-wrap:wrap; gap:6px 16px; padding-bottom:8px; }
+
+/* dark mode: the same page on dark surfaces. The front panels and the map are dark anyway. */
+.login-page { position:relative; }
+.theme.corner { position:absolute; top:16px; right:16px; color:#e8ecf3; }
+:root[data-theme="dark"] { color-scheme:dark; --bg:#12151c; --surface:#1b2029; --line:#2e3542; --text:#e3e7ee; --muted:#939cab; --bar:#0d1018;
+  --accent:#8466e8; --ok:#3fbf57; --bad:#ff6b6b; }
+:root[data-theme="dark"] .dialog { background:var(--surface); color:var(--text); }
+:root[data-theme="dark"] .tile, :root[data-theme="dark"] table.ports th, :root[data-theme="dark"] .card.discovered tr.onboarded td { background:#202632; }
+:root[data-theme="dark"] .tile.offline { background:#2b1d22; border-color:#6e343a; }
+:root[data-theme="dark"] .tile.disabled { background:var(--bg); }
+:root[data-theme="dark"] table.ports td { border-bottom-color:#262d39; }
+:root[data-theme="dark"] table.ports tr.selected td, :root[data-theme="dark"] .sidebar .sw.active, :root[data-theme="dark"] .menu button:hover, :root[data-theme="dark"] .menu button:focus-visible,
+:root[data-theme="dark"] .hit.on, :root[data-theme="dark"] .hit:hover { background:#2c2750; }
+:root[data-theme="dark"] .sidebar .sw.active, :root[data-theme="dark"] .sside .goto:hover, :root[data-theme="dark"] .nlink, :root[data-theme="dark"] .btn.toggle[aria-pressed="true"],
+:root[data-theme="dark"] .found-row .choices .btn { color:#b9a6ff; }
+:root[data-theme="dark"] .alert { background:#2b1d22; border-color:#6e343a; color:#ffb4b4; }
+:root[data-theme="dark"] .alert.off { background:#232a36; border-color:var(--line); color:var(--text); }
+:root[data-theme="dark"] .chip.rest { background:#2e3542; color:var(--text); }
+:root[data-theme="dark"] .card.not-here { background:#171b23; color:var(--muted); }
+:root[data-theme="dark"] .card.not-here h2, :root[data-theme="dark"] .card.not-here .trace-note { color:var(--muted); }
+:root[data-theme="dark"] .login input, :root[data-theme="dark"] .dialog label input, :root[data-theme="dark"] .dialog label select, :root[data-theme="dark"] .name-row input, :root[data-theme="dark"] .login-text input,
+:root[data-theme="dark"] .admin-form input:not([type=checkbox]), :root[data-theme="dark"] .admin-form select, :root[data-theme="dark"] .search, :root[data-theme="dark"] .pick {
+  background:#12151c; color:var(--text); border-color:#3a4352; }
+:root[data-theme="dark"] .login-page { background:linear-gradient(160deg,#0d1018,#171f31); }
+:root[data-theme="dark"] .submit.sso { background:#2b3348; }
+:root[data-theme="dark"] .detail, :root[data-theme="dark"] .map-wrap { border:1px solid var(--line); }

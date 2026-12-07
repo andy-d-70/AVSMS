@@ -47,8 +47,9 @@ def scrub(cfg: AppCfg, seen: AppCfg, switch_id: str, snapshot: dict[str, Any] | 
     if seen is cfg:
         return
     for port in (snapshot or {}).get("ports") or []:
-        if port.get("lldp") and hides(cfg, seen, switch_id, port["lldp"], names):
-            port["lldp"] = None
+        found = neighbors.of(port)
+        port.pop("lldp", None)
+        port["neighbors"] = [n for n in found if not hides(cfg, seen, switch_id, n, names)]
 
 
 def rows_for(cfg: AppCfg, seen: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
