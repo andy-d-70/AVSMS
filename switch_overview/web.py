@@ -23,6 +23,7 @@ from . import __version__
 from . import auth as authmod
 from . import access, admin, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, preview, removal, roles, scan, snmp, sso as ssomod, status, topology, update, vlans
 from .worker import Worker
+from .models import is_switch
 from .poller import Poller
 from .store import SCANNED, Store
 
@@ -421,7 +422,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         user = await user_of(request, active=False)
         shown = [s.id for s in access.view(cfg, user).all_switches() if s.id not in cfg.disabled]
         failing = await asyncio.to_thread(state["store"].failing)
-        return {"switches": len(shown), "offline": sum(1 for i in shown if i in failing),     # server: admins only
+        polled = await asyncio.to_thread(state["store"].polled)
+        return {"switches": len(shown), "offline": sum(1 for i in shown if i in failing),
+                "waiting": sum(1 for i in shown if i not in polled),            # server below: admins only
                 "warnings": await asyncio.to_thread(state["status_warnings"]) if user["admin"] else []}
 
     @app.post("/api/session", dependencies=[Depends(same_origin)])
@@ -613,6 +616,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         where = seen.name if seen else row["seen_on"] if mine is cfg else "another site"
         return {"host": row["host"], "name": row["found_name"], "model": row["model"],
                 "descr": row["descr"], "found_at": row["found_at"],
+                "switch": is_switch(row["model"], row["descr"]),
                 "ptr": row["ptr"], "ptr_ok": bool(row["ptr_ok"]),
                 "seen_on": {"name": where, "port": row["seen_port"], "ports": seen_ports(
                     row, (polled.get(seen.id) or {}).get("snapshot") if seen else None)}

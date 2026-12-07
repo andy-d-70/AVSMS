@@ -275,6 +275,11 @@ class Store:
         with self._lock:
             return {r[0] for r in self._db.execute("SELECT switch_id FROM switch_state WHERE error IS NOT NULL")}
 
+    def polled(self) -> set[str]:
+        """Switches that have been polled at least once, successfully or not."""
+        with self._lock:
+            return {r[0] for r in self._db.execute("SELECT switch_id FROM switch_state")}
+
     def status_all(self) -> dict[str, dict[str, Any]]:
         """Lightweight status of all switches (summary only, no snapshots)."""
         with self._lock:

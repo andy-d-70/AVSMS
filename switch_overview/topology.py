@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import access, neighbors
 from .config import AppCfg
+from .models import is_switch
 
 log = logging.getLogger("switch_overview.topology")
 
@@ -119,7 +120,8 @@ def add_found(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, Any]]
             added[host] = nodes[f"found:{host}"] = {
                 "id": f"found:{host}", "name": e["found_name"] or host, "host": host, "model": e["model"],
                 "site_id": node["site_id"], "site_name": node["site_name"], "external": False,
-                "found": True, "state": "found", "vlans": []}
+                "found": True, "state": "found", "vlans": [],
+                "other": not is_switch(e["model"], e.get("descr"))}
         links.setdefault((parent, host), {
             "a": parent, "b": f"found:{host}", "a_port": port or None, "b_port": None,
             "speed": about.get("speed") or 0, "up": about.get("oper", "up") == "up",

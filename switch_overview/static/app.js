@@ -670,7 +670,11 @@ function openPick(site, discovered) {
     return { e, check, name, note, row: el("label", { class: "pick-row" }, check, el("span", {}, el("b", {}, name), ` ${e.host} · ${e.model || "unknown model"}`), note) };
   }) };
   $("#pick-title").textContent = `Add switches to ${site.name}`;
-  for (const r of picking.rows) r.row.classList.toggle("onboarded", dimAdded && onboarded(r.e));
+  for (const r of picking.rows) {
+    r.row.classList.toggle("onboarded", dimAdded && onboarded(r.e));
+    r.row.classList.toggle("other", otherDevice(r.e));
+    if (otherDevice(r.e)) r.note.textContent = "not a switch";
+  }
   $("#pick-list").replaceChildren(...newFirst(picking.rows, (r) => r.e).map((r) => r.row));
   $("#pick-msg").textContent = entries.length ? ""
     : "Nothing to add: the discovered list has no other switches. Use “Add switch” or discover neighbours first.";
@@ -692,12 +696,15 @@ const discChosen = new Set();         // hosts
 
 const defaultName = (e) => (e.name || e.ptr.split(".")[0] || e.host).slice(0, 64);
 const fixedEntry = (e) => e.switch_id && !e.added;      // set in config.yaml: cannot be moved or removed
-const entryStatus = (e) => (e.switch_id ? (e.added ? "added here" : "in config.yaml") : e.added ? "added, inactive" : "not added");
+const entryStatus = (e) => (e.switch_id ? (e.added ? "added here" : "in config.yaml") : e.added ? "added, inactive" : e.switch ? "not added" : "not a switch");
 
 // Switches that already have a site step back: greyed and below the others. On by default.
 let dimAdded = true;
 const onboarded = (e) => !!(e.switch_id || e.added);
-const newFirst = (list, entry = (x) => x) => (dimAdded ? [...list].sort((a, b) => onboarded(entry(a)) - onboarded(entry(b))) : list);
+// Routers, servers and other devices that answered are always greyed and come last.
+const otherDevice = (e) => !e.switch && !onboarded(e);
+const newFirst = (list, entry = (x) => x) => [...list].sort((a, b) => otherDevice(entry(a)) - otherDevice(entry(b))
+  || (dimAdded ? onboarded(entry(a)) - onboarded(entry(b)) : 0));
 
 // add or move one entry to a site; target = { site_id } or { site_name } for a new one
 async function placeEntry(e, target, name) {
@@ -800,11 +807,16 @@ function discoveredCard(entries, sites) {
   let shown = entries;
   const count = el("span", {});
   const all = el("input", { type: "checkbox", "aria-label": "Select all shown", onchange: () => {
-    for (const e of shown) if (!fixedEntry(e)) { if (all.checked) discChosen.add(e.host); else discChosen.delete(e.host); }
+    for (const e of selectable()) if (all.checked) discChosen.add(e.host); else discChosen.delete(e.host);
     draw();
   } });
+  // "all" leaves out other devices, unless the list shows nothing else
+  const selectable = () => {
+    const free = shown.filter((e) => !fixedEntry(e)), switches = free.filter((e) => !otherDevice(e));
+    return switches.length ? switches : free;
+  };
   const tick = () => {
-    const n = discChosen.size, can = shown.filter((e) => !fixedEntry(e));
+    const n = discChosen.size, can = selectable();
     count.textContent = n ? `${n} selected` : "";
     bar.hidden = !n;
     all.checked = can.length > 0 && can.every((e) => discChosen.has(e.host));
@@ -829,7 +841,7 @@ function discoveredCard(entries, sites) {
         title: fixedEntry(e) ? "Set in config.yaml" : "", onchange: () => { if (check.checked) discChosen.add(e.host); else discChosen.delete(e.host); tick(); } });
       check.checked = discChosen.has(e.host);
       check.disabled = !!fixedEntry(e);
-      return el("tr", { class: dimAdded && onboarded(e) ? "onboarded" : "" }, el("td", {}, check),
+      return el("tr", { class: otherDevice(e) ? "other" : dimAdded && onboarded(e) ? "onboarded" : "" }, el("td", {}, check),
         el("td", { class: "num", title: e.descr || "" }, e.name || "–"), el("td", {}, e.model || "–"), el("td", {}, e.host),
         el("td", { title: dnsText(e) }, e.ptr ? `${e.ptr}${e.ptr_ok ? "" : " ⚠"}` : "–"),
         el("td", {}, seenText(e)), el("td", {}, age(e.found_at)), el("td", {}, entryStatus(e)),
@@ -863,7 +875,10 @@ function seenText(e) {
 // request: {site} or {nodes: [...]} for the server to work out, or {targets} that are known.
 // quiet: no window when there is nothing to ask.
 let exploring = null;
-const exploreLine = (...content) => $("#explore-list").append(el("div", { class: "found-row" }, ...content));
+const exploreRow = (cls, ...content) => $("#explore-list").append(el("div", { class: cls }, ...content));
+const exploreLine = (...content) => exploreRow("found-row", ...content);
+const deviceRow = (isSwitch, name, details, ...more) => exploreRow(isSwitch ? "found-row" : "found-row other",
+  el("b", {}, name), el("span", {}, details), ...(isSwitch ? [] : [el("span", {}, "not a switch")]), ...more);
 
 // -> the answer; {ok: false} if refused; null if the login ended
 async function askOne(t) {
@@ -872,7 +887,7 @@ async function askOne(t) {
       ? await api("/api/explore/probe", { method: "POST", body: JSON.stringify({ host: t.from.slice(6), port: t.port, address: t.address }) })
       : await api(discoverPath({ id: t.from }, t.port, t.address), { method: "POST" });
     if (r.ok) {
-      exploreLine(el("b", {}, r.entry.name || r.address), el("span", {}, `${r.entry.model || "unknown model"} · ${r.address}`),
+      deviceRow(r.entry.switch, r.entry.name || r.address, `${r.entry.model || "unknown model"} · ${r.address}`,
         el("span", { class: "muted" }, `${t.from_name} port ${t.port}`));
     } else exploreLine(el("span", { class: "muted" }, `${t.address} did not answer`));
     return r;
@@ -883,18 +898,29 @@ async function askOne(t) {
   }
 }
 
+// why neighbours are not asked: "3 already in the overview, 2 outside discovery.networks (…)"
+function skipped(plan) {
+  const outside = [...new Set(plan.outside_addresses || [])].slice(0, 5);
+  return [plan.in_overview ? `${plan.in_overview} already in the overview` : "",
+    plan.known ? `${plan.known} already discovered` : "",
+    plan.no_address ? `${plan.no_address} announce no IPv4 management address` : "",
+    plan.outside ? `${plan.outside} outside discovery.networks (${outside.join(", ")}${plan.outside > outside.length ? ", …" : ""})` : ""]
+    .filter(Boolean).join(", ");
+}
+
 // The server reads at most 20 not-added devices per request, so long lists go in parts.
 async function neighbourPlan(request, progress) {
   const parts = [];
   for (let i = 0; request.nodes && i < request.nodes.length; i += 20) parts.push({ ...request, nodes: request.nodes.slice(i, i + 20) });
-  const plan = { targets: [], known: 0, outside: 0, failed: [], listed: [] };
+  const plan = { targets: [], known: 0, outside: 0, in_overview: 0, no_address: 0, outside_addresses: [], failed: [], listed: [] };
   const asked = new Set();
   for (const [i, part] of (parts.length ? parts : [request]).entries()) {
     if (exploring.stop) break;
     if (parts.length > 1) progress(`${i * 20} of ${request.nodes.length}`);
     const p = await api("/api/explore/targets", { method: "POST", body: JSON.stringify(part) });
     for (const t of p.targets) if (!asked.has(t.address)) { asked.add(t.address); plan.targets.push(t); }
-    plan.known += p.known; plan.outside += p.outside;
+    for (const key of ["known", "outside", "in_overview", "no_address"]) plan[key] += p[key];
+    plan.outside_addresses.push(...p.outside_addresses);
     plan.failed.push(...p.failed); plan.listed.push(...p.listed);
   }
   return plan;
@@ -914,7 +940,7 @@ async function explore(title, request, quiet = false) {
       : await neighbourPlan(request, (done) => { stop.hidden = false; head.textContent = `Looking for neighbours … (${done})`; open(); });
     stop.hidden = true;
     if (run.stop) return;
-    const aside = [plan.known ? `${plan.known} already discovered` : "", plan.outside ? `${plan.outside} outside discovery.networks` : ""].filter(Boolean).join(", ");
+    const aside = skipped(plan);
     for (const f of plan.failed) exploreLine(el("span", { class: "muted" }, `${f.name} could not be read: ${f.reason}`));
     const n = plan.targets.length;
     if (!n) {
@@ -950,7 +976,6 @@ async function explore(title, request, quiet = false) {
 }
 // --- autodiscover -------------------------------------------------------------------
 const CRAWL_MAX = 300;             // addresses asked in one run
-const looksLikeSwitch = (d) => !!d.model || /switch/i.test(d.descr || "");
 
 // from all switches along the neighbours, going on through everything that is a switch
 async function crawl(depth) {
@@ -962,6 +987,7 @@ async function crawl(depth) {
   $("#explore-list").replaceChildren(); stop.hidden = false;
   $("#explore").showModal();
   const visited = new Set();
+  let first = null;                                      // what your own switches report
   let answered = 0, hop = 0, frontier = null;            // null: all switches of the overview
   try {
     while (hop < depth && !run.stop && run.asked < CRAWL_MAX) {
@@ -975,14 +1001,15 @@ async function crawl(depth) {
         head.textContent = `Hop ${hop}: reading neighbours … (${run.asked} asked, ${answered} answered)`;
         const plan = await api("/api/explore/targets", { method: "POST", body: JSON.stringify(request) });
         for (const f of plan.failed) exploreLine(el("span", { class: "muted" }, `${f.name} could not be read: ${f.reason}`));
-        for (const d of plan.listed) if (looksLikeSwitch(d)) walk(d.host);
+        first = first || plan;
+        for (const d of plan.listed) if (d.switch) walk(d.host);
         for (const t of plan.targets) {
           if (run.stop || run.asked >= CRAWL_MAX) break;
           head.textContent = `Hop ${hop}: asking ${t.address} … (${run.asked} asked, ${answered} answered)`;
           run.asked++;
           const r = await askOne(t);
           if (r === null) return;
-          if (r.ok) { answered++; if (looksLikeSwitch(r.entry)) walk(r.address); }
+          if (r.ok) { answered++; if (r.entry.switch) walk(r.address); }
         }
       }
       if (!next.length) break;
@@ -990,6 +1017,13 @@ async function crawl(depth) {
     }
     head.textContent = `${run.stop ? "Stopped" : run.asked >= CRAWL_MAX ? `Limit of ${CRAWL_MAX} reached` : "Done"}: `
       + `${run.asked} asked, ${answered} answered, ${hop} hop(s).`;
+    if (first) {
+      const why = skipped(first);
+      exploreLine(el("span", {}, why ? `Neighbours of your switches that were not asked: ${why}.`
+        : first.targets.length ? "" : "Your switches report no neighbours (LLDP)."));
+      if (!run.asked && (first.no_address || !why)) exploreLine(el("span", {}, "“Scan a network” finds devices without LLDP information."));
+      if (first.outside) exploreLine(el("span", {}, "To ask other networks: sudo ./install.sh --setup discovery"));
+    }
   } catch (e) {
     if (!(e instanceof LoginRequired)) head.textContent = e.message;
   } finally {
@@ -1013,7 +1047,7 @@ async function followScan() {
       if (run.stop) { run.stop = false; await api("/api/scan", { method: "DELETE" }); }
       ({ job } = await api("/api/scan"));
       if (!job || run.closed) break;
-      for (const f of job.found.slice(shown)) exploreLine(el("b", {}, f.name || f.host), el("span", {}, `${f.model || "unknown model"} · ${f.host}`));
+      for (const f of job.found.slice(shown)) deviceRow(f.switch, f.name || f.host, `${f.model || "unknown model"} · ${f.host}`);
       shown = job.found.length;
       head.textContent = `${job.running ? "Scanning" : job.done < job.total ? "Stopped" : "Done"} ${job.network}: ${job.done} of ${job.total} asked, ${shown} answered.`;
       if (!job.running) break;
@@ -1837,7 +1871,11 @@ async function heartbeat() {
   try {
     const h = await api("/api/health");
     state = h.offline ? "warn" : h.warnings.length ? "amber" : "";
-    text = [h.offline ? `${h.offline} of ${h.switches} switches do not answer` : "Running: all switches answer", ...h.warnings].join(" · ");
+    const switches = !h.switches ? "Running: no switches to poll yet"
+      : h.offline ? `${h.offline} of ${h.switches} switches do not answer`
+      : h.waiting ? `Running: ${h.waiting} of ${h.switches} switches not polled yet`
+      : h.switches === 1 ? "Running: the switch answers" : `Running: all ${h.switches} switches answer`;
+    text = [switches, ...h.warnings].join(" · ");
   } catch (e) {
     if (e instanceof LoginRequired) return;
     state = "dead";

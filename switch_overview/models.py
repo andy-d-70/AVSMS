@@ -27,6 +27,13 @@ KNOWN = {"M4300-48X": ["copper"] * 44 + ["combo"] * 4}
 _TOKEN_RE = re.compile(r"(\d+)(XF|G|M|X|F|V|C)")
 
 
+def is_switch(model: str | None, descr: str | None) -> bool:
+    """Whether a device that answered SNMP is a switch: a supported model, or its own
+    description says so. Anything else (router, server, ...) is greyed out in the UI."""
+    return bool(_MODEL_RE.search(f"{model or ''} {descr or ''}")
+                or re.search(r"\bswitch(es|ing)?\b", descr or "", re.I))
+
+
 def detect_model(*texts: str | None) -> str | None:
     for t in texts:
         if not t:

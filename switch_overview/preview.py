@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from . import access, inventory, neighbors
 from .config import AppCfg, slug
+from .models import is_switch
 from .poller import POLL_TIMEOUT_S
 
 log = logging.getLogger("switch_overview.preview")
@@ -119,6 +120,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
         sys_names = {sid: (st.get("summary") or {}).get("sys_name") for sid, st in status.items()}
         hosts = {s.host for s in cfg.all_switches()}
         found, seen, known, outside, failed = [], set(), set(), set(), []
+        own_switches, silent = set(), set()               # neighbours skipped, for the explanation
         behind = [listed.get(s[len(FOUND):]) for s in dict.fromkeys(sources) if s.startswith(FOUND)]
         behind = [r for r in behind if r and visible(r, user)]
 
@@ -147,9 +149,14 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
                 data, own, name = ((await store.aget(sw.id)) or {}).get("snapshot"), sw.id, sw.name
             access.scrub(cfg, mine, own, data, sys_names)
             for port in (data or {}).get("ports") or []:
-                for n in neighbors.of(port):
+                for i, n in enumerate(neighbors.of(port)):
                     address = n.get("address")
-                    if not address or address in hosts or neighbors.known_switch(cfg, own, n, sys_names):
+                    same = neighbors.known_switch(cfg, own, n, sys_names)
+                    if same or address in hosts:
+                        own_switches.add(same or address)
+                        continue
+                    if not address:
+                        silent.add((n.get("sys_name") or f"{source} {port['port']} {i}").casefold())
                         continue
                     if address in listed:
                         known.add(address)
@@ -162,9 +169,10 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
                         seen.add(address)
                         found.append({"from": source, "from_name": name, "port": port["port"],
                                       "address": address, "name": n.get("sys_name") or ""})
-        again = [{"host": a, "model": listed[a]["model"], "descr": listed[a]["descr"]}
+        again = [{"host": a, "switch": is_switch(listed[a]["model"], listed[a]["descr"])}
                  for a in sorted(known) if visible(listed[a], user)]
         return {"targets": found, "known": len(known), "listed": again, "outside": len(outside),
+                "in_overview": len(own_switches), "no_address": len(silent), "outside_addresses": sorted(outside)[:10],
                 "failed": failed, "skipped": max(0, len(behind) - PER_REQUEST)}
 
     @app.post("/api/explore/probe", dependencies=[Depends(same_origin)])

@@ -167,6 +167,23 @@ class ExploreTest(Base):
         self.assertEqual(client.post("/api/explore/targets", json={},
                                      headers={"Origin": "https://evil.example"}).status_code, 403)
 
+    def test_says_why_neighbours_are_not_asked(self):
+        client = self.begin(admin=True)
+        client.get("/api/switches/sw-1")
+        store = Store(self.cfg.database)
+        snapshot = store.get("sw-1")["snapshot"]
+        quiet, far = {"sys_name": "quiet"}, {"sys_name": "far", "address": "198.51.100.9"}
+        for port in snapshot["ports"]:
+            port.pop("lldp", None)
+            port["neighbors"] = []
+        snapshot["ports"][0]["neighbors"] = [quiet, far]
+        snapshot["ports"][1]["neighbors"] = [quiet, {"address": self.cfg.switch("sw-2").host}]
+        store.save_ok("sw-1", time.time(), snapshot)
+        store.close()
+        plan = self.targets(client, nodes=["sw-1"])
+        self.assertEqual((plan["targets"], plan["no_address"], plan["outside"], plan["in_overview"]), ([], 1, 1, 1))
+        self.assertEqual(plan["outside_addresses"], ["198.51.100.9"])
+
     def test_needs_the_right_to_discover(self):
         client = self.begin(users=())
         self.assertEqual(client.post("/api/explore/targets", json={}).status_code, 403)
@@ -211,6 +228,17 @@ class ProxyHostTest(Base):
         post = lambda extra: proxy.post("/api/explore/targets", json={}, headers={**forwarded, **cookies, **extra}).status_code
         self.assertEqual(post({}), 200)
         self.assertEqual(post({"Origin": "https://evil.example"}), 403)
+
+
+class SwitchOrNotTest(unittest.TestCase):
+    def test_is_switch(self):
+        from switch_overview.models import detect_model, is_switch
+        for descr in ("M4300-48X ProSAFE 44-port 10GBASE-T and 4-port 10G combo", "M4250-10G2XF-PoE+ (demo)",
+                      "Some Vendor 24-Port Gigabit Smart Switch", "L2 switching platform"):
+            self.assertTrue(is_switch(detect_model(descr), descr), descr)
+        for descr in ("Linux host 6.1.0 x86_64", "RouterOS CCR2004", "Hardware: Intel64 - Software: Windows",
+                      "Open vSwitch on a hypervisor", ""):
+            self.assertFalse(is_switch(detect_model(descr), descr), descr)
 
 
 class ScanTest(Base):
@@ -265,10 +293,14 @@ class ScanTest(Base):
 class HealthTest(Base):
     def test_health_counts_what_the_user_sees_and_is_no_activity(self):
         client = self.begin(admin=True)
-        self.assertEqual(client.get("/api/health").json()["switches"], 2)
+        first = client.get("/api/health").json()
+        self.assertEqual((first["switches"], first["offline"]), (2, 0))
         store = Store(self.cfg.database)
         store.save_error("sw-1", time.time(), "no answer")
-        self.assertEqual(client.get("/api/health").json(), {"switches": 2, "offline": 1, "warnings": []})
+        health = client.get("/api/health").json()
+        self.assertEqual((health["switches"], health["offline"], health["warnings"]), (2, 1, []))
+        store.save_error("sw-2", time.time(), "no answer")
+        self.assertEqual(client.get("/api/health").json()["waiting"], 0)
         def last_seen():
             return store._db.execute("SELECT max(last_seen) FROM sessions").fetchone()[0]
         store._db.execute("UPDATE sessions SET last_seen=?", (time.time() - 600,))

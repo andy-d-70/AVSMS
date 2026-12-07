@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from . import inventory, neighbors
 from .config import AppCfg
+from .models import is_switch
 from .store import SCANNED
 
 log = logging.getLogger("switch_overview.scan")
@@ -83,7 +84,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         await asyncio.to_thread(
             state["store"].discovered_save, address, found.get("name", ""), found.get("model", ""),
             found.get("descr", ""), SCANNED, 0, template.id, time.time(), ptr, ptr_ok)
-        job["found"].append({"host": address, "name": found.get("name", ""), "model": found.get("model", "")})
+        job["found"].append({"host": address, "name": found.get("name", ""), "model": found.get("model", ""),
+                             "switch": is_switch(found.get("model"), found.get("descr"))})
 
     async def ask(template, address: str, gate: asyncio.Semaphore, lookups: asyncio.Semaphore) -> None:
         async with gate:

@@ -538,10 +538,11 @@ function renderMap(full, site, extra) {
       if (tint && lit) box.style.stroke = tint;
       svg("circle", { cx: x - MAP.w / 2 + 16, cy: y - 8, r: 5, class: "led" }, g);
       svg("text", { x: x - MAP.w / 2 + 28, y: y - 3, class: "title" }, g).textContent = n.name.length > 17 ? `${n.name.slice(0, 16)}…` : n.name;
-      svg("text", { x: x - MAP.w / 2 + 14, y: y + 17, class: "sub" }, g).textContent = n.found ? `not added · ${n.host}`
+      if (n.other) g.classList.add("other");
+      svg("text", { x: x - MAP.w / 2 + 14, y: y + 17, class: "sub" }, g).textContent = n.found ? `${n.other ? "not a switch" : "not added"} · ${n.host}`
         : n.state === "disabled" ? "disabled" : n.model || n.host;
       if (mapCentre && mapCentre.id === n.id) g.classList.add("centre");
-      g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, n.found ? "discovered, not added to a site"
+      g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, n.found ? (n.other ? "discovered, not a switch" : "discovered, not added to a site")
         : n.state === "disabled" ? "disabled: not polled" : n.model || "no data yet", ...(n.found ? [] : [vlanText(n.vlans)])));
       g.addEventListener("pointerleave", hide);
       movable(g, () => [n.id], () => { if (n.found) lookAt(n.host); else location.hash = `#/switch/${encodeURIComponent(n.id)}`; });

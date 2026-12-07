@@ -157,6 +157,10 @@ a.btn { text-decoration:none; display:inline-block; }
 .bulk { padding:12px 20px; border-bottom:1px solid var(--line); font-size:13px; }
 .bulk-head, .found-row { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:4px 0; }
 .found-row .num { min-width:62px; font-weight:700; }
+/* devices that answered SNMP but are not switches */
+.found-row.other, .found-row.other .muted, .pick-row.other, .pick-row.other .muted { color:var(--muted); opacity:.65; }
+.found-row.other b, .pick-row.other b { font-weight:400; }
+.card.discovered tr.other td, .card.discovered tr.other td.num { color:var(--muted); font-weight:400; opacity:.65; }
 .found-row .choices .btn { margin-bottom:0; border-color:var(--accent); color:var(--accent); }
 .pick { border:1px solid var(--line); border-radius:6px; padding:7px 10px; font:inherit; background:var(--surface); }
 .check { font-size:13px; white-space:nowrap; }
@@ -392,3 +396,4 @@ th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; te
 .status .errors p { margin:0; padding:3px 20px; font-size:12px; overflow-wrap:anywhere; }
 .status .per-switch { overflow:auto; }
 .status .per-switch td.failed { color:var(--bad); white-space:normal; }
+.map .switch-node.found.other { opacity:.45; }

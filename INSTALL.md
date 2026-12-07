@@ -448,7 +448,11 @@ discovery:
   is, the new site is kept in the database (move it back to forget that).
 - **Autodiscover** (administrators, button on the Sites page):
   - *Follow the neighbours:* from all switches, up to 5 hops, going on through every device
-    that turns out to be a switch; at most 300 addresses per run. Keep the window open.
+    that turns out to be a switch; at most 300 addresses per run. Keep the window open. It ends
+    with why neighbours were not asked (already known, no IPv4 management address, outside
+    `discovery.networks`).
+  - Devices that answered but are not switches (routers, servers) are greyed and listed last.
+    A switch of another make counts only if its SNMP description says "switch".
   - *Scan a network:* asks **every address** of a range inside `discovery.networks` (at most
     a /22; a /24 takes about 2 minutes), also finding switches no neighbour reports. Every
     device in the range receives the SNMP credentials; with v2c the community is readable on
