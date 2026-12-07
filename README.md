@@ -1,6 +1,6 @@
 # Switch Overview
 
-Read-only web overview of NETGEAR AV line switches (M4250, M4350):
+Read-only web overview of NETGEAR AV line switches (M4250, M4350; M4300 partly):
 which port is patched to which VLAN (untagged and tagged), grouped into sites.
 
 - Basic configuration in one YAML text file; in the UI admins manage users and sites,
@@ -20,18 +20,30 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Several LLDP neighbours per port; ports blocked by spanning tree are marked (dashed on the map)
 - Find a device by name, IP address or port description as you type
 - Disable a switch that is offline on purpose: it is not polled and shown greyed
+- Discover all neighbours of a site, or step by step from the map: found devices are drawn
+  around the switch that sees them, hop by hop
+- Autodiscover on click: follow neighbours hop by hop, or scan a network range
+- Look at a discovered switch without adding it; remove sites and switches of the config file
+  from the overview (and restore them) without editing the file
+- Heartbeat line next to the version: green, red when a switch does not answer, amber for
+  server problems; click it (administrators) for the Status page: polling time per switch,
+  CPU, memory, disk, certificate and login figures with a week of history, kept locally
 - Light and dark mode; log file with rotation set up by the installer
+- Optional password reset by mail (SMTP or Microsoft 365) for users created in the app:
+  [docs/MAIL.md](docs/MAIL.md)
 - Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on
   (OpenID Connect, e.g. Microsoft Entra ID)
 - Users only look, and only at their sites. Admins can define roles and assign them per site
   to users or directory groups
 
-> **Status: BETA 0.1.3.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
-> port, VLAN and neighbor data, SNMP v2c, server on Debian 13) and an M4350. Not yet
+> **Status: BETA 0.1.3. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> port, VLAN and neighbor data, SNMP v2c) and an M4350. M4300-48X: model and ports checked from
+> its SNMP answers; VLANs, neighbours and spanning tree not yet. Not yet
 > verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,
 > spanning tree state and several neighbours per port, single sign-on (tested against a
 > made-up provider only), roles, disabled switches, the installer's release choice and log
-> rotation (not yet run on a real server).
+> rotation (not yet run on a real server), password reset with a real mail server, network scan,
+> autodiscover, discovery from the map and the outbound proxy (demo data and test servers only).
 
 ## Install and update
 
@@ -58,7 +70,7 @@ hatched = tagged only. Sources in [`docs/mockups/`](docs/mockups/).
 
 ## Requirements
 
-- Linux (Debian / Ubuntu Server), Python 3.11+, `python3-venv`
+- Debian 13 (well tested); Debian 12 and Ubuntu Server should work. Python 3.11+, `python3-venv`
 - SNMP v2c or v3 read access from the server to the switches
 
 ## Demo
@@ -88,7 +100,7 @@ after updates. To look locally: `python3 -m http.server -d dist/demo -b 127.0.0.
 
 ## Login
 
-A login is always required. Users come from
+A login is always required. New passwords need at least 14 characters. Users come from
 
 - an htpasswd file with **bcrypt** entries (`htpasswd -B -C 12 FILE USER` or the `passwd`
   command); other hash types are ignored. Removing a user ends their sessions.
@@ -105,7 +117,7 @@ per client IP or username, logins are blocked for 5 minutes.
 
 Either behind a reverse proxy such as Caddy (app on `127.0.0.1:8080`), or built in
 on port 8443 with a self-signed certificate (created and renewed automatically) or
-your own certificate files. TLS 1.2+ only. See [INSTALL.md](INSTALL.md).
+your own certificate files. Built-in HTTPS: TLS 1.3 only. See [INSTALL.md](INSTALL.md).
 
 Server installation: see [INSTALL.md](INSTALL.md).
 

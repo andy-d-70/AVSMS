@@ -46,16 +46,16 @@ class Poller:
         async with self.sem:
             if sw.id in self.cfg.disabled:       # also one that was waiting for its turn
                 return False
-            when = time.time()
+            when, begun = time.time(), time.monotonic()
             try:
                 snap = await asyncio.wait_for(self.poll_fn(sw), POLL_TIMEOUT_S)
             except Exception as exc:  # unreachable, timeout, bad community ...
                 msg = str(exc) or exc.__class__.__name__
                 log.warning("poll %s failed: %s", sw.id, msg)
-                await self.store.asave_error(sw.id, when, msg)
+                await self.store.asave_error(sw.id, when, msg, time.monotonic() - begun)
                 ok = False
             else:
-                await self.store.asave_ok(sw.id, when, snap)
+                await self.store.asave_ok(sw.id, when, snap, time.monotonic() - begun)
                 log.debug("poll %s ok in %s ms", sw.id, snap.get("poll_ms"))
                 ok = True
         self.next_due[sw.id] = when + self.cfg.poll_interval_s

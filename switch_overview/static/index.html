@@ -9,6 +9,7 @@
 <script src="/static/names.js" defer></script>
 <script src="/static/map.js" defer></script>
 <script src="/static/vlans.js" defer></script>
+<script src="/static/status.js" defer></script>
 <script src="/static/app.js" defer></script>
 <script src="/static/find.js" defer></script>
 </head>
@@ -16,7 +17,13 @@
 <div id="app" hidden>
   <header class="topbar">
     <a class="brand" href="#/"><span class="logo"></span><span id="title">Switch Overview</span></a>
-    <button id="version" class="version" type="button"></button><span id="update" class="update" role="status"></span>
+    <button id="version" class="version" type="button"></button><button id="pulse-button" class="pulse-button" type="button" disabled><svg id="pulse" class="pulse" viewBox="0 0 60 16" width="60" height="16" role="img" aria-label="status">
+      <title></title>
+      <path class="base" d="M1 8H13l3-2.5L19 8h4l2 3 3.500-10 3.500 13 2.500-6H40l3.500-3.500L47 8h5"/>
+      <path class="trace" pathLength="100" d="M1 8H13l3-2.5L19 8h4l2 3 3.500-10 3.500 13 2.500-6H40l3.500-3.500L47 8h5"/>
+      <path class="flat" d="M1 8H52"/>
+      <circle class="halo" cx="55" cy="8" r="3.200"/><circle class="dot" cx="55" cy="8" r="3.200"/>
+    </svg></button><span id="update" class="update" role="status"></span>
     <nav id="crumb" class="crumb"></nav>
     <span class="spacer"></span>
     <span id="fresh" class="fresh"></span>
@@ -93,6 +100,34 @@
     </div>
   </form>
 </dialog>
+<dialog id="auto" class="dialog narrow">
+  <form>
+    <h2>Autodiscover switches</h2>
+    <label class="pick-row"><input type="radio" name="auto-mode" value="follow" checked> Follow the neighbours of your switches</label>
+    <label id="auto-depth-row">How many hops <select id="auto-depth">
+      <option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+    <label class="pick-row"><input type="radio" name="auto-mode" value="scan"> Scan a network (also switches no neighbour reports)</label>
+    <label id="auto-net-row">Network <input id="auto-net" list="auto-nets" maxlength="64" placeholder="192.0.2.0/24"><datalist id="auto-nets"></datalist></label>
+    <label id="auto-snmp-row">SNMP settings <select id="auto-snmp"></select></label>
+    <p id="auto-note" class="muted"></p>
+    <p id="auto-msg" class="error"></p>
+    <div class="buttons">
+      <span class="spacer"></span>
+      <button id="auto-cancel" class="btn light" type="button">Cancel</button>
+      <button class="btn primary" type="submit">Start</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="explore" class="dialog">
+  <h2 id="explore-title">Discover neighbours</h2>
+  <p id="explore-head" role="status"></p>
+  <div id="explore-list" class="bulk"></div>
+  <div class="buttons">
+    <button id="explore-stop" class="btn light" type="button">Stop</button>
+    <span class="spacer"></span>
+    <button id="explore-close" class="btn primary" type="button">Close</button>
+  </div>
+</dialog>
 <dialog id="add" class="dialog narrow">
   <form>
     <h2 id="add-title">Add switch</h2>
@@ -104,6 +139,7 @@
     <p id="add-snmp-note">It will be polled with the SNMP settings that were just used to reach it.</p>
     <p id="add-msg" class="error"></p>
     <div class="buttons">
+      <button id="add-look" class="btn light" type="button">Look at it first</button>
       <span class="spacer"></span>
       <button id="add-cancel" class="btn light" type="button">Cancel</button>
       <button id="add-ok" class="btn primary" type="submit">Add</button>
@@ -129,6 +165,7 @@
     <h2 id="user-title">User</h2>
     <label id="user-name-row">User name <input id="user-name" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label id="user-type-row">Type <select id="user-type"><option value="local">Password stored here</option><option value="ldap">Directory (LDAP) user: role only</option><option value="oidc">Single sign-on user: role only</option></select></label>
+    <label id="user-email-row">Mail address, for password reset (optional) <input id="user-email" type="email" maxlength="254" autocomplete="off"></label>
     <label id="user-role-row">Role <select id="user-role"><option value="viewer">viewer: look only, at selected sites</option><option value="admin">admin: everything</option></select></label>
     <fieldset id="user-sites-row"><legend>May see these sites</legend><div id="user-sites" class="pick-list"></div></fieldset>
     <div id="user-pass-rows">
@@ -152,8 +189,26 @@
     <label>Username <input name="username" autocomplete="username" required maxlength="64"></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
     <button type="submit" class="submit">Log in</button>
+    <button id="forgot-link" class="linklike" type="button" hidden>Forgot password?</button>
     <a id="sso" class="submit sso" href="/api/sso/login" hidden></a>
     <p id="login-error" class="error"></p>
+  </form>
+  <form id="forgot" class="login" hidden>
+    <div class="brand"><span class="logo"></span><span>Forgot password</span></div>
+    <p class="sub">For users created in this app. A link to set a new password is sent to your mail address.</p>
+    <label>Username <input name="username" autocomplete="username" required maxlength="64"></label>
+    <button type="submit" class="submit">Send link</button>
+    <button id="forgot-back" class="linklike" type="button">Back to log in</button>
+    <p id="forgot-msg" class="muted" role="status"></p>
+  </form>
+  <form id="reset" class="login" hidden>
+    <div class="brand"><span class="logo"></span><span>New password</span></div>
+    <p class="sub">At least 14 characters.</p>
+    <label>New password <input name="password" type="password" autocomplete="new-password" required minlength="14" maxlength="72"></label>
+    <label>New password again <input name="again" type="password" autocomplete="new-password" required minlength="14" maxlength="72"></label>
+    <button type="submit" class="submit">Set password</button>
+    <button id="reset-back" class="linklike" type="button">Back to log in</button>
+    <p id="reset-msg" class="error" role="status"></p>
   </form>
 </main>
 </body>

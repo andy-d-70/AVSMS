@@ -1,8 +1,9 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.1.3 beta. Tested on: Debian 13 with the guided install and systemd; switches: M4250 and M4350. **Not yet tested:** Ubuntu,
-pm2, `--user`, `--uninstall`, and new in 0.1.3: single sign-on, choosing a release in the installer,
-the log files and their rotation.
+Version 0.1.3 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
+switches. The older M4300-48X is recognised (ports 45-48 shown as combo), its data not yet checked. **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
+with a real provider. Newer functions (network scan, autodiscover, map discovery, the outbound
+proxy and the installer's newest questions) are tested with demo data and test servers only.
 All commands as an admin user with `sudo`. The app itself never runs as root.
 
 ## Update (already installed)
@@ -13,23 +14,27 @@ sudo /opt/switch-overview/install.sh
 
 If there is a newer release, the installer lists it: **Enter installs the newest**, a number
 picks another, `0` stays (use that when you run it only to apply a config change). It only
-goes forward. Without questions: `install.sh --version v0.1.3-beta`.
+goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.1.3-beta`).
 
 Coming from 0.1.2 or earlier, once: `sudo git -C /opt/switch-overview pull`, then the installer.
 
 That is usually all. The installer keeps config, users and data, repairs common mistakes in
-the config (asking first), asks about new optional features once (e.g. single sign-on),
-restarts and checks that the app answers.
+the config (asking first), asks once about what is not set up yet (reverse proxy on another
+host, outbound proxy, discovery networks, LDAP, single sign-on), restarts and checks that the app answers.
 
 Administrators can click the version number (top left) to look for a newer release. Only
 then does the server contact `api.github.com`; nothing is installed by itself.
+*GitHub could not be reached:* the server needs HTTPS to `api.github.com`, directly or through a
+proxy (`install.sh --setup proxy`). The reason is in `app.log` (`update check failed`).
 
 ## Before you start
 
-**Server:** Debian 12/13 or Ubuntu Server 24.04+ (Python 3.11 or newer), 2 vCPU, 2 GB RAM, 20 GB disk (estimate), NTP on.
+**Server:** Debian 13 (tested); Debian 12 or Ubuntu Server 24.04+ should work (untested). Python 3.11+, NTP on. **Size:** 1 vCPU, 1 GB RAM and 20 GB disk run an
+installation with 60 switches (a virtual machine).
 
 **Network:** server -> switches UDP 161; clients -> server TCP 8443; during install and
-update, internet access to the package mirrors, github.com and PyPI.
+update, internet access to the package mirrors, github.com and PyPI, directly or through an
+HTTP proxy (see *Behind an outbound proxy*).
 
 **Software:**
 
@@ -57,17 +62,32 @@ usermod -aG sudo YOUR_USER                        # then log in again
 | What | Details | Used in |
 |---|---|---|
 | Server admin | root or a `sudo` user | install, update |
-| Web users | user name and password, you choose them | `htpasswd` |
+| Web users | user name and password (new ones: at least 14 characters) | `htpasswd` |
 | Switch list | per switch: site, display name, management IP | `config.yaml` |
 | SNMP v2c | read-only community | `config.yaml` |
 | or SNMPv3 | user, auth protocol + key, privacy protocol + key (keys: 8+ characters) | `config.yaml` |
 | Switch admin login | to enable SNMP on each switch; the app does not need it | switch web UI |
 | Allowed clients | IPs or networks that may open the web UI | `web.allowed_clients` |
+| Switch networks | for discovery and scans, e.g. the management network | `discovery.networks` |
+| Outbound proxy (if any) | `http://host:port`, user and password | asked by the installer |
 | Server name / IP | for the certificate | `web.tls.hostnames` |
 | Own certificate (optional) | certificate and key file | `web.tls` |
 | LDAP / AD (optional) | server URL, bind account + password, user search base, group | `auth.ldap` |
 
 The repository is public: no GitHub account is needed.
+
+### Behind an outbound proxy
+
+The installer asks for it first and uses it for packages and releases; the app uses it for the
+update check, single sign-on and Microsoft 365 mail (not for SNMP, LDAP or SMTP, which connect
+directly). It is stored in `/etc/switch-overview/proxy.env` (root only). Only the steps before
+the installer need it by hand:
+
+```bash
+export http_proxy=http://proxy.example.org:3128 https_proxy=http://proxy.example.org:3128
+sudo -E apt update && sudo -E apt install -y git
+sudo -E git clone https://github.com/andy-d-70/netgear-avline-visualizer.git /opt/switch-overview
+```
 
 ## 1. Install
 
@@ -80,10 +100,14 @@ sudo /opt/switch-overview/install.sh
 The installer asks for what is missing and ends with a **running, checked** web
 server (`RUNNING ...`), or with an error that says why (`NOT RUNNING: ...`):
 
-1. systemd (recommended) or pm2; a missing pm2 can be installed for you
-2. first switch: site, name, IP, SNMP v2c community or SNMPv3 user and keys
-3. web access: built-in HTTPS on 8443 or local reverse proxy, allowed clients
-4. first web user and password
+1. outbound HTTP proxy, if the server needs one for the internet
+2. systemd (recommended) or pm2; a missing pm2 can be installed for you
+3. name of the web page; first switch (site, name, IP) or none; SNMP v2c community or SNMPv3
+   user and keys; poll interval; the networks your switches are in (needed to find switches)
+4. web access: built-in HTTPS on 8443 (self-signed or your certificate), a reverse proxy on
+   this server or on another host; allowed clients
+5. first web user and password, and who is administrator; days to keep logs
+6. optional: LDAP / Active Directory, single sign-on
 
 It installs the packages, **creates a system user and a group** (see below), writes
 `/etc/switch-overview/config.yaml`, tests the switch, starts the app and enables it
@@ -91,6 +115,20 @@ at boot. A switch that does not answer gives a warning only.
 
 Options: `--systemd` or `--pm2`, `--user NAME`, `--non-interactive` (asks nothing;
 needs an existing config).
+
+**Change settings later** (only that line of the config changes, comments stay, a backup is
+kept; backups contain the SNMP credentials):
+
+```bash
+sudo /opt/switch-overview/install.sh --setup web         # allowed clients, proxy, certificate names
+sudo /opt/switch-overview/install.sh --setup snmp        # default SNMP settings
+sudo /opt/switch-overview/install.sh --setup discovery   # networks for finding switches
+sudo /opt/switch-overview/install.sh --setup proxy       # outbound HTTP proxy
+sudo /opt/switch-overview/install.sh --setup ldap        # LDAP / Active Directory
+```
+
+Also `--setup sso` and `--setup logs`. Users, mail, VLAN colours, sites and switches are
+managed in the web page.
 
 ### Service account
 
@@ -102,6 +140,7 @@ By default `install.sh` creates the system user **and** group `switchoverview`
 | `/opt/switch-overview` | whoever cloned it (use `sudo`: root) | read |
 | `/etc/switch-overview/` | root : service group, 750 | read |
 | `config.yaml`, `htpasswd` | root : service group, 640 | read |
+| `proxy.env` (only with a proxy) | root, 600 | not read; systemd passes it on |
 | `/var/lib/switch-overview/` | service user, 700 | read and write |
 
 To use an **existing user** instead (its primary group is used, nothing is created):
@@ -137,6 +176,10 @@ sudo /opt/switch-overview/install.sh           # checks the config, restarts, ve
 sudo htpasswd -B -C 12 /etc/switch-overview/htpasswd USERNAME     # add / change a web user
 sudo ls -l /etc/switch-overview                # sudo needed to look inside
 ```
+
+New passwords need **at least 14 characters**. The installer, the web UI and the `passwd`
+command check this; the `htpasswd` tool does not, so keep to it yourself. Existing passwords
+keep working. Changing a password ends that user's sessions.
 
 ## 3. Test switches
 
@@ -179,10 +222,32 @@ p restart switch-overview
 pm2 does not rotate logs by itself (`p install pm2-logrotate`), and the sandboxing of
 the systemd service does not apply.
 
+**Status page** (administrators): click the heartbeat line next to the version. Polling time per
+switch, host, database and log size, logins, certificate date, and a week of CPU, memory and
+polling history (one figure every 5 minutes). Nothing is sent anywhere. The line turns **amber**
+below 10 % free disk or memory, when a polling round needs over 80 % of the interval, or when the
+certificate has under 30 days left. Failed logins and errors are counted since the last start.
+
 ## 5. Access and HTTPS
 
 `web.allowed_clients` is empty by default: **nobody** can open the web interface
 until you add the client IPs or networks, e.g. `allowed_clients: [192.0.2.0/24]`.
+
+The built-in HTTPS speaks **TLS 1.3 only**. Behind a reverse proxy, the proxy decides what
+browsers may use: set TLS 1.3 there too.
+
+**Behind a reverse proxy:** put its IP in `web.trusted_proxies` (otherwise every user looks
+like the proxy: allowlist and login blocking no longer work per user), let it pass the `Host`
+header unchanged (or send the browser's name in `X-Forwarded-Host`, as Caddy does) and send
+`X-Forwarded-For` (Caddy does; nginx: `proxy_set_header Host $host;` and
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`), and use its address as base URL
+for mail and as SSO redirect URI.
+
+**Proxy answers 502:** on the app server, `sudo ss -ltnp | grep -E '8080|8443'` must show the
+service on an address the proxy can reach (`127.0.0.1` only works for a proxy on the same
+host; no line: not installed or not running, see section 4). With built-in HTTPS the proxy
+must speak `https` and TLS 1.3 to it (nginx: `proxy_pass https://...;` and
+`proxy_ssl_protocols TLSv1.3;`) - with `tls.mode: "off"` plain `http`.
 
 Choose one HTTPS variant (users may also use both, see C):
 
@@ -191,6 +256,9 @@ Choose one HTTPS variant (users may also use both, see C):
 
 ```
 switches.example.org {
+    tls {
+        protocols tls1.3
+    }
     reverse_proxy 127.0.0.1:8080
 }
 ```
@@ -219,14 +287,23 @@ is checked). Copy `/var/lib/switch-overview/tls/cert.pem` to the proxy host and 
 
 ```
 switches.example.org {
+    tls {
+        protocols tls1.3
+    }
     reverse_proxy https://192.0.2.10:8443 {
         transport http {
-            tls_trusted_ca_certs /etc/caddy/switch-overview.pem
+            tls_trust_pool file /etc/caddy/switch-overview.pem   # before 2.8: tls_trusted_ca_certs FILE
             tls_server_name 192.0.2.10   # a name/IP from web.tls.hostnames
         }
     }
 }
 ```
+
+"cross-origin request refused" at login: the app got neither the browser's name as `Host` nor,
+from an address in `trusted_proxies`, as `X-Forwarded-Host`.
+
+The self-signed certificate is renewed after about two years, or when `hostnames` change:
+copy it to the proxy again then.
 
 Firewall: only the clients and the proxy need TCP 8443.
 
@@ -234,7 +311,7 @@ Firewall: only the clients and the proxy need TCP 8443.
 
 **Automatic logout** after 30 minutes without activity (`auth.idle_minutes`, `0` = never).
 For a wall display add its user to `auth.idle_exempt: [name]`; the login still ends after
-`auth.session_hours` (12). After updating to 0.1.1 everybody logs in once again.
+`auth.session_hours` (12). After updating from 0.1.3 or earlier everybody logs in once again.
 
 **Viewers see only the sites selected for them** (Users page, *Edit*) - none until then, also
 after an update from an earlier version. Administrators see everything.
@@ -249,6 +326,11 @@ only direct memberships count and `auth.ldap.user_base` is needed. `color_editor
 **Disable a switch** that is offline on purpose (☰ on its tile or page): it is not polled
 until enabled again, shown greyed, and its ports are left out of VLAN list and search.
 
+**Remove what `config.yaml` lists** (administrators): *Remove from overview* in the ☰ of a
+switch, *Remove site from overview* in the ☰ of a site. The file stays as it is; the switch is
+not polled, its port data is deleted, and *Restore* under *Removed* (bottom of the Sites page)
+brings it back. Its SNMP settings stay in use for switches added with them.
+
 `install.sh` asks which web user is administrator and writes `admins: ["name"]` to
 `config.yaml`. An administrator can:
 
@@ -257,6 +339,8 @@ until enabled again, shown greyed, and its ports are left out of VLAN list and s
   file stay there (your way in if the database is lost); LDAP users only get a role.
 - **Arrange** (Sites page): drag sites and switches into order, for all users.
 - Import VLAN colours and use discovery (see below; discovery still needs `networks`).
+- **Mail** (Users page): lets users created here reset a forgotten password by mail, via
+  SMTP or Microsoft 365: [docs/MAIL.md](docs/MAIL.md).
 - **Login page** (bottom of the Users page): own heading and subtitle. Everybody who may
   connect sees them before logging in.
 
@@ -264,6 +348,13 @@ until enabled again, shown greyed, and its ports are left out of VLAN list and s
 VLAN, show end devices, link speeds or ⚠ VLAN mismatches (off by default), drag switches or whole sites (by the frame) to arrange;
 drag outside the sites, or with Shift, to move the map. Administrators can *Save view* for everyone.
 Dashed links are blocked by spanning tree; they are left out of the VLAN highlight.
+
+With discovery rights, discovered switches that are not added appear on the map as dashed
+boxes. The **☰ in a box** centres the map there, discovers from it, opens, looks at or adds it.
+*Centre on* with **hops** 0-5 shows only what is that near; **+** also offers to ask the
+neighbours at that distance that are not known yet. *Discover neighbours* does this for
+everything shown. Devices not added are read once for this; their data is kept in memory for
+30 minutes at most.
 
 Map, VLANs and search show a viewer only their sites; neighbors pointing to other sites are
 removed. VLAN colours and types set for all sites are seen by everybody (numbers and types,
@@ -354,20 +445,34 @@ discovery:
   menu adds one to any existing site or to a new one, without `config.yaml` editing, and
   moves an added switch to another site. *Remove from <site>* undoes a wrong add (the entry
   stays in the list). Switches from `config.yaml` can be moved too; `config.yaml` stays as it
-  is, the new site is kept in the database (move it back to forget that). Only added ones
-  can be removed.
+  is, the new site is kept in the database (move it back to forget that).
+- **Autodiscover** (administrators, button on the Sites page):
+  - *Follow the neighbours:* from all switches, up to 5 hops, going on through every device
+    that turns out to be a switch; at most 300 addresses per run. Keep the window open.
+  - *Scan a network:* asks **every address** of a range inside `discovery.networks` (at most
+    a /22; a /24 takes about 2 minutes), also finding switches no neighbour reports. Every
+    device in the range receives the SNMP credentials; with v2c the community is readable on
+    the network. It runs on the server and can be stopped. Results are listed as *network
+    scan* and are visible to users who see all sites.
+
+  Neither runs by itself, and nothing is added to a site without you.
+- **A whole site:** ☰ next to its name > *Discover all neighbours of this site*. It lists what
+  it would ask and waits for your yes. One hop; add what you find and run it again.
+- **Looking without adding:** *Look at it* (☰ in the list, or after *Add switch*) reads the
+  switch once and shows its page. Nothing is saved or polled.
 - **Moving:** the ☰ on a switch tile (Sites page) or next to its name on its own page.
   *Added ones last* above the discovered list greys out switches that already have a site.
 - **Adding several:** from the ☰ above the list, on a ticked row or on a site name, a dialog
   asks for each new switch's name and shows what worked.
 - **Sites:** the ☰ next to a site name renames it, adds several discovered switches at once,
-  or deletes it (sites created in the web UI only; their switches stay in the list). Added switches are kept
+  or deletes it (their added switches stay in the list; for a site of `config.yaml` see
+  *Remove what `config.yaml` lists* above). Added switches are kept
   in the database, use the SNMP settings of the switch that saw them, and become inactive
   if that switch leaves `config.yaml` or the address leaves `discovery.networks`.
 
 ## Switches
 
-On each M4250/M4350 enable SNMP **read-only** access for the server's IP
+On each M4250/M4350 (or M4300) enable SNMP **read-only** access for the server's IP
 (web UI: *System > SNMP*): a v2c community, or better an SNMPv3 user with
 authentication and encryption (e.g. SHA + AES). Enter the same values in the config.
 

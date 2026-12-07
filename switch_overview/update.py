@@ -68,7 +68,8 @@ def register(app: FastAPI, require_user, same_origin, fetch: Callable[[], Any] |
                     cache.update(tag=newest(await asyncio.to_thread(fetch)), at=time.monotonic())
                 except (OSError, ValueError, http.client.HTTPException) as exc:
                     log.warning("update check failed: %s", exc)
-                    raise HTTPException(502, "GitHub could not be reached from this server")
+                    raise HTTPException(502, "GitHub could not be reached from this server. Behind a proxy: "
+                                             "sudo ./install.sh --setup proxy")
         tag = cache["tag"]
         return {"current": __version__, "latest": tag.removeprefix("v"), "url": PAGE + tag if tag else "",
                 "newer": bool(tag) and version_key(tag) > version_key(__version__)}

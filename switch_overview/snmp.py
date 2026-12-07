@@ -1,4 +1,4 @@
-"""Read-only SNMP (v2c or v3) polling of NETGEAR M4250 / M4350 switches.
+"""Read-only SNMP (v2c or v3) polling of NETGEAR M4250 / M4350 (and M4300) switches.
 
 Standard MIBs, except one NETGEAR table for spanning tree. There is no SET code in
 this project on purpose.

@@ -6,6 +6,8 @@ Wants=network-online.target
 [Service]
 User=switchoverview
 Group=switchoverview
+# outbound HTTP proxy, if install.sh set one (optional file)
+EnvironmentFile=-/etc/switch-overview/proxy.env
 WorkingDirectory=/opt/switch-overview
 ExecStart=/opt/switch-overview/venv/bin/python -m switch_overview --config /etc/switch-overview/config.yaml --log-level info serve --log-file /var/log/switch-overview/app.log
 Restart=on-failure

@@ -103,6 +103,48 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> di
             "devices": [d for d in devices if d["switch"] in inside]}
 
 
+def add_found(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, Any]],
+              entries: list[dict[str, Any]]) -> None:
+    """Discovered devices that are not added, linked to the switch (or found device) that
+    reports them. Only those that hang off a switch of this map."""
+    waiting = {e["host"]: e for e in entries}
+    nodes = {n["id"]: n for n in data["nodes"]}
+    added: dict[str, dict[str, Any]] = {}
+    links: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def link(parent: str, host: str, port: int, about: dict[str, Any]) -> None:
+        node = nodes[parent]
+        if host not in added:
+            e = waiting[host]
+            added[host] = nodes[f"found:{host}"] = {
+                "id": f"found:{host}", "name": e["found_name"] or host, "host": host, "model": e["model"],
+                "site_id": node["site_id"], "site_name": node["site_name"], "external": False,
+                "found": True, "state": "found", "vlans": []}
+        links.setdefault((parent, host), {
+            "a": parent, "b": f"found:{host}", "a_port": port or None, "b_port": None,
+            "speed": about.get("speed") or 0, "up": about.get("oper", "up") == "up",
+            "vlans": sorted(_vlans(about)), "blocked": about.get("stp") == "blocked",
+            "off": parent in cfg.disabled, "mismatch": False})
+
+    for sw in cfg.all_switches():
+        if sw.id not in nodes or nodes[sw.id]["external"]:
+            continue
+        for port in ((rows.get(sw.id) or {}).get("snapshot") or {}).get("ports") or []:
+            for lldp in neighbors.of(port):
+                if lldp.get("address") in waiting:
+                    link(sw.id, lldp["address"], port["port"], port)
+    more = True
+    while more:                                     # chains behind found devices
+        more = False
+        for host, e in waiting.items():
+            if host not in added and e["via"] in added:
+                link(f"found:{e['via']}", host, e["via_port"], {})
+                more = True
+    data["nodes"] += added.values()
+    data["links"] += links.values()
+    data["devices"] = [d for d in data["devices"] if d["address"] not in added]
+
+
 class Layout(BaseModel):
     """A saved view: node positions, visible area and filters."""
     site: str = Field("", max_length=255)
@@ -124,7 +166,7 @@ class Layout(BaseModel):
 
 
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, same_origin,
-             vlan_colors) -> None:
+             vlan_colors, found_for) -> None:
     def admin(user=Depends(require_user)):
         if not user["admin"]:
             raise HTTPException(403, "only administrators may save the map for everyone")
@@ -142,6 +184,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         store = state["store"]
         rows = access.rows_for(cfg, seen, await asyncio.to_thread(store.snapshots_all))
         data = build(seen, rows, site)
+        add_found(data, seen, rows, await found_for(user))
         data["sites"] = [{"id": s.id, "name": s.name} for s in seen.sites]
         data["vlan_colors"] = await vlan_colors(site)
         layout = await asyncio.to_thread(store.layout_get, site)

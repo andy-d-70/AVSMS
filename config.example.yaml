@@ -55,7 +55,7 @@ auth:
   session_hours: 12                 # a login never lasts longer than this
   idle_minutes: 30                  # logout after this long without activity; 0 = never
   # idle_exempt: [display]          # users who stay logged in, e.g. a wall display
-  # Local users, bcrypt only. Create with:
+  # Local users, bcrypt only; at least 14 characters. Create with:
   #   htpasswd -B -C 12 /etc/switch-overview/htpasswd USER   (apache2-utils; -C 12 = cost)
   #   python -m switch_overview passwd USER
   htpasswd: /etc/switch-overview/htpasswd

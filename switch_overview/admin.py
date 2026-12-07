@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
-from . import roles
+from . import mail, reset, roles
 
 log = logging.getLogger("switch_overview.admin")
 
@@ -39,12 +39,14 @@ class NewUser(Confirm):
     role: Role = "viewer"
     password: str = Password
     sites: list[str] = Field(default_factory=list, max_length=1000)    # what a viewer may see
+    email: str = Field("", max_length=254)                             # local users: password reset
 
 
 class Change(Confirm):
     role: Role
     password: str = Password          # empty = unchanged
     sites: list[str] | None = Field(None, max_length=1000)             # None = unchanged
+    email: str | None = Field(None, max_length=254)                    # None = unchanged
 
 
 class OwnPassword(Confirm):
@@ -81,6 +83,14 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
             return await asyncio.to_thread(authmod.hash_password, password)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
+
+    def address(email: str, source: str) -> str:
+        email = email.strip()
+        if email and source != "local":
+            raise HTTPException(422, "only users created here get a reset mail")
+        if email and not mail.valid_address(email):
+            raise HTTPException(422, "this is not a mail address")
+        return email
 
     async def run(fn, *args):
         return await asyncio.to_thread(fn, *args)
@@ -137,12 +147,15 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
             hashed = None
         else:
             hashed = await new_hash(body.password)
+        email = address(body.email, body.source)
         local = ("local", "htpasswd")                # these two share one login form
         taken = {u["username"].casefold() for u in await everyone()
                  if (u["source"] in local if body.source in local else u["source"] == body.source)}
         if name.casefold() in taken:
             raise HTTPException(409, "this user exists already")
         await run(state["store"].user_put, body.source, name, body.role, hashed)
+        if email:
+            await run(state["store"].user_email, name, email)
         await grant(body.source, name, body.sites)
         log.warning("user %s added %s user %s (%s)", user["username"], body.source, name, body.role)
         return {"ok": True}
@@ -152,14 +165,22 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         await confirm(user, body.own_password)
         target = await existing(source, username)
         name = target["username"]
+        email = None if body.email is None else address(body.email, source)
         if is_me(user, source, name):
-            raise HTTPException(422, "you cannot change your own role; use 'Change password' for that")
+            # the own mail address only: role and password have their own rules
+            if email is None or body.password or body.sites is not None or body.role != target["role"]:
+                raise HTTPException(422, "you cannot change your own role; use 'Change password' for that")
+            await run(state["store"].user_email, name, email)
+            log.warning("user %s changed their mail address", user["username"])
+            return {"ok": True}
         if body.password and source != "local":
             raise HTTPException(422, "this password cannot be changed here")
         if target["from_config"] and body.role != "admin":
             raise HTTPException(422, "admin by config.yaml (admins); change it there")
         hashed = await new_hash(body.password) if body.password else None
         await run(state["store"].user_put, source, name, body.role, hashed)
+        if email is not None and source == "local" and email != target.get("email"):
+            await run(state["store"].user_email, name, email)
         if body.sites is not None:
             await grant(source, name, body.sites)
         if hashed:
@@ -191,10 +212,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         await run(state["store"].user_put, "local", user["username"], row["role"], hashed)
         keep = authmod.token_hash(request.cookies.get(cookie) or "")
         await run(state["store"].session_delete_user, "local", user["username"], keep)
+        await run(state["store"].session_stamp, keep, authmod.stamp_of(hashed))     # this one stays
         log.warning("user %s changed their password", user["username"])
         return {"ok": True}
 
     roles.register(app, state, cfg, admin, confirm, same_origin)
+    reset.register(app, state, admin, confirm, same_origin)
 
     @app.post("/api/order", dependencies=[Depends(same_origin)])
     async def order(body: Order, user=Depends(admin)):

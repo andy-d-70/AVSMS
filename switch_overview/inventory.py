@@ -3,7 +3,8 @@
 The database holds only name, address, site and which SNMP settings are used: those of
 a config.yaml switch, or snmp_defaults - never credentials. An added switch is active
 only while those settings exist and the address is inside discovery.networks.
-config.yaml wins: an address configured there is never added a second time.
+config.yaml wins: an address configured there is never added a second time. Sites and
+switches of the file can be removed in the web UI (see removal.py); their ids stay taken.
 """
 from __future__ import annotations
 
@@ -31,8 +32,15 @@ def template(cfg: AppCfg, snmp_from: str) -> SwitchCfg | None:
     """A switch carrying the chosen SNMP settings; None if they are gone."""
     if snmp_from == DEFAULTS:
         return SwitchCfg(id=DEFAULTS, name="", host="", site_id="", snmp=cfg.snmp_defaults)
-    sw = cfg.switch(snmp_from)
+    sw = cfg.switch(snmp_from) or next(               # a removed one keeps its settings
+        (s for _site, switches in cfg.file_layout or [] for s in switches if s.id == snmp_from), None)
     return sw if sw and not sw.snmp_from else None
+
+
+def file_ids(cfg: AppCfg) -> tuple[set[str], set[str]]:
+    """-> (switch ids, site ids) of config.yaml, removed ones included."""
+    layout = cfg.file_layout or []
+    return {sw.id for _site, switches in layout for sw in switches}, {site.id for site, _switches in layout}
 
 
 def home(cfg: AppCfg, switch_id: str) -> SiteCfg | None:
@@ -41,14 +49,18 @@ def home(cfg: AppCfg, switch_id: str) -> SiteCfg | None:
                  if any(sw.id == switch_id for sw in switches)), None)
 
 
-def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str, Any]] = ()) -> None:
-    """Rebuilds the sites: the file, plus the added switches in 'rows', then 'moves'
-    (config.yaml switches the web UI put into another site)."""
+def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str, Any]] = (),
+          removed: dict[tuple[str, str], float] | None = None) -> None:
+    """Rebuilds the sites: the file without removed switches, plus the added switches in
+    'rows', then 'moves' (config.yaml switches the web UI put into another site), then
+    without removed sites."""
     if cfg.file_layout is None:
         cfg.file_layout = [(site, list(site.switches)) for site in cfg.sites]
     cfg.sites = [site for site, _switches in cfg.file_layout]
+    cfg.removed = dict(removed or {})
     for site, switches in cfg.file_layout:
-        site.switches = list(switches)
+        site.switches = [sw for sw in switches if ("switch", sw.id) not in cfg.removed]
+    reserved = file_ids(cfg)[0]
     cfg._by_id = {sw.id: sw for site in cfg.sites for sw in site.switches}
     hosts = {sw.host for sw in cfg.all_switches()}
     for row in rows:
@@ -66,7 +78,7 @@ def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str,
         if not site:
             site = SiteCfg(id=row["site_id"], name=row["site_name"], added=True)
             cfg.sites.append(site)
-        sid = unique(row["switch_id"], set(cfg._by_id))
+        sid = unique(row["switch_id"], set(cfg._by_id) | reserved)
         sw = replace(parent, id=sid, name=row["switch_name"], host=row["host"], site_id=site.id,
                      model=None, fiber_ports=None, snmp_from=parent.id)
         site.switches.append(sw)
@@ -74,13 +86,16 @@ def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str,
         hosts.add(sw.host)
     for move in moves:
         _move(cfg, move)
+    cfg.sites = [s for s in cfg.sites if s.added or ("site", s.id) not in cfg.removed]
+    cfg._by_id = {sw.id: sw for s in cfg.sites for sw in s.switches}
 
 
 def placement(cfg: AppCfg, name: str, site_name: str) -> tuple[str, str, str]:
     """-> (switch id, site id, site name). A site with the same name is reused."""
     site = next((s for s in cfg.sites if s.name.casefold() == site_name.casefold()), None)
-    site_id = site.id if site else unique(slug(site_name), {s.id for s in cfg.sites})
-    return unique(slug(name), set(cfg._by_id)), site_id, site.name if site else site_name
+    switch_ids, site_ids = file_ids(cfg)
+    site_id = site.id if site else unique(slug(site_name), {s.id for s in cfg.sites} | site_ids)
+    return unique(slug(name), set(cfg._by_id) | switch_ids), site_id, site.name if site else site_name
 
 
 def _move(cfg: AppCfg, move: dict[str, Any]) -> None:

@@ -13,6 +13,7 @@ import asyncio
 import logging
 import logging.handlers
 import os
+import ssl
 import sys
 import time
 
@@ -63,7 +64,7 @@ def cmd_check_config(cfg: config.AppCfg, _args) -> int:
 def _open_store(cfg: config.AppCfg) -> Store:
     """Opens the database and adds the switches that were added in the web UI."""
     store = Store(cfg.database)
-    inventory.apply(cfg, store.discovered_all(), store.moves_all())
+    inventory.apply(cfg, store.discovered_all(), store.moves_all(), store.removed_all())
     return store
 
 
@@ -146,7 +147,6 @@ def tls_files(cfg: config.AppCfg, web) -> tuple[str | None, str | None]:
 
 
 def cmd_serve(cfg: config.AppCfg, args) -> int:
-    import ssl
 
     import uvicorn
 
@@ -168,7 +168,8 @@ def cmd_serve(cfg: config.AppCfg, args) -> int:
                 proxy_headers=False,  # X-Forwarded-For is handled in web.py (trusted_proxies)
                 server_header=False,
                 ssl_certfile=cert, ssl_keyfile=key, ssl_version=ssl.PROTOCOL_TLS_SERVER,
-                ssl_ciphers="ECDHE+AESGCM:ECDHE+CHACHA20")
+                ssl_context_factory=_tls13 if cert else None,
+                timeout_graceful_shutdown=10)   # a restart does not wait longer for open connections
     return 0
 
 
@@ -182,6 +183,13 @@ class _NoQuery(logging.Filter):
             args[2] = str(args[2]).split("?", 1)[0]
             record.args = tuple(args)
         return True
+
+
+def _tls13(_config, default_context):
+    """Built-in HTTPS speaks TLS 1.3 only."""
+    context = default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    return context
 
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -213,8 +221,8 @@ def cmd_passwd(cfg: config.AppCfg | None, args) -> int:
         print(f"removed {args.username} from {path} (their sessions end on next request)")
         return 0
     pw = getpass.getpass("Password: ")
-    if len(pw) < 10:
-        print("password too short (min. 10 characters)", file=sys.stderr)
+    if len(pw) < auth.MIN_PASSWORD:
+        print(f"password too short (min. {auth.MIN_PASSWORD} characters)", file=sys.stderr)
         return 2
     if pw != getpass.getpass("Repeat:   "):
         print("passwords do not match", file=sys.stderr)

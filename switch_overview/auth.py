@@ -17,6 +17,7 @@ import ssl
 import tempfile
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -49,7 +50,7 @@ def _pw_bytes(password: str) -> bytes:
     return password.encode("utf-8")[:BCRYPT_MAX]
 
 
-MIN_PASSWORD = 10               # for passwords set by us
+MIN_PASSWORD = 14               # for new passwords; existing ones keep working
 
 
 def hash_password(password: str) -> str:
@@ -59,6 +60,13 @@ def hash_password(password: str) -> str:
     if len(password.encode("utf-8")) > BCRYPT_MAX:
         raise ValueError(f"the password is too long (at most {BCRYPT_MAX} bytes)")
     return bcrypt.hashpw(_pw_bytes(password), bcrypt.gensalt(DEFAULT_ROUNDS)).decode()
+
+
+def stamp_of(hashed: str | bytes | None) -> str:
+    """Changes with the password, without telling anything about it."""
+    if not hashed:
+        return ""
+    return hashlib.sha256(hashed if isinstance(hashed, bytes) else hashed.encode()).hexdigest()[:16]
 
 
 def name_key(source: str, username: str) -> str:
@@ -107,6 +115,9 @@ class Htpasswd:
 
     def has_user(self, username: str) -> bool:
         return username in self._load()
+
+    def stamp(self, username: str) -> str:
+        return stamp_of(self._load().get(username))
 
     def names(self) -> list[str]:
         return list(self._load())
@@ -357,6 +368,7 @@ class Authenticator:
         self.ldap = ldap or (LdapAuth(cfg.ldap) if cfg.ldap else None)
         self.sso = sso or (ssomod.Oidc(cfg.oidc) if cfg.oidc else None)
         self.limiter = RateLimiter()
+        self._attempts = {kind: deque(maxlen=10000) for kind in ("failed", "blocked")}     # Status page
 
     async def sso_login(self, identity: dict[str, Any], client_ip: str) -> str:
         """A session for a user the provider has signed in. Denied if the name is taken."""
@@ -373,7 +385,8 @@ class Authenticator:
         token = secrets.token_urlsafe(32)
         now = time.time()
         await asyncio.to_thread(self.store.session_create, _hash(token), username, source,
-                                now, now + self.cfg.session_hours * 3600, groups, confirmed)
+                                now, now + self.cfg.session_hours * 3600, groups, confirmed,
+                                await asyncio.to_thread(self.password_stamp, source, username))
         log.info("login %s (%s) from %s", username, source, client_ip)
         return token
 
@@ -381,6 +394,7 @@ class Authenticator:
         """Returns a new session token, or None. Raises PermissionError if rate limited."""
         ip_key, user_key = f"ip:{client_ip}", f"user:{username.lower()}"
         if self.limiter.blocked(ip_key) or self.limiter.blocked(user_key):
+            self._attempts["blocked"].append(time.time())
             raise PermissionError("too many failed logins, try again later")
         source, groups = None, []
         if USERNAME_RE.match(username) and 0 < len(password) <= MAX_PASSWORD:
@@ -390,12 +404,27 @@ class Authenticator:
             elif self.ldap and await asyncio.to_thread(self.ldap.verify, username, password, groups):
                 source = "ldap"
         if not source:
+            self._attempts["failed"].append(time.time())
             self.limiter.fail(ip_key)
             self.limiter.fail(user_key)
             log.warning("login failed for user %r from %s", username[:64], client_ip)
             return None
         self.limiter.reset(user_key)
         return await self._session_new(username, source, groups, 0, client_ip)
+
+    def attempts(self, kind: str) -> int:
+        """Failed or refused password logins of the last 24 hours (since the start)."""
+        since = time.time() - 86400
+        return sum(1 for when in list(self._attempts[kind]) if when >= since)
+
+    def password_stamp(self, source: str, username: str) -> str:
+        """"" where the password is not ours (directory, SSO) or the user is gone."""
+        if source == "htpasswd":
+            return self.htpasswd.stamp(username)
+        if source == "local":
+            row = self.store.user_get("local", username)
+            return stamp_of(row["hash"]) if row else ""
+        return ""
 
     def _verify_local(self, username: str, password: str) -> str | None:
         """htpasswd file first (it wins), then users created in the UI. Exactly one
@@ -453,17 +482,15 @@ class Authenticator:
                 return None
             if active and now - s["last_seen"] > min(15, limit / 4 or 15):   # not a write per request
                 await asyncio.to_thread(self.store.session_touch, _hash(token), now)
-        # local user removed from htpasswd -> session ends immediately
-        if s and s["source"] == "htpasswd" and not self.htpasswd.has_user(s["username"]):
-            await asyncio.to_thread(self.store.session_delete_user, "htpasswd", s["username"])
-            return None
+        # user removed, or the password changed (also in the htpasswd file): the session ends
+        if s and s["source"] in ("htpasswd", "local"):
+            stamp = await asyncio.to_thread(self.password_stamp, s["source"], s["username"])
+            if not stamp or stamp != s["stamp"]:
+                await asyncio.to_thread(self.store.session_delete, _hash(token))
+                return None
         if s and s["source"] == "oidc" and (not self.sso or not await asyncio.to_thread(
                 self.store.user_get, "oidc", s["username"])):   # SSO switched off, or user deleted
             await asyncio.to_thread(self.store.session_delete_user, "oidc", s["username"])
-            return None
-        if s and s["source"] == "local" and not await asyncio.to_thread(
-                self.store.user_get, "local", s["username"]):
-            await asyncio.to_thread(self.store.session_delete_user, "local", s["username"])
             return None
         return s
 

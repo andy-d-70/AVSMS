@@ -262,7 +262,7 @@ class ApiTest(unittest.TestCase):
         for bad in ({"heading": "x" * 65}, {"subtitle": "x" * 161}, {"other": "x"}):
             self.assertEqual(client.post("/api/login-page", json=bad).status_code, 422, bad)
         self.assertEqual(client.post("/api/login-page", json=body).json(),
-                         {"heading": "Town Hall[31m", "subtitle": "AV network", "sso": ""})
+                         {"heading": "Town Hall[31m", "subtitle": "AV network", "sso": "", "reset": False})
         self.assertEqual(client.post("/api/login-page", json={"heading": "", "subtitle": ""}).json(), default)
 
     def test_login_page_text_admins_only(self):
@@ -433,7 +433,6 @@ class ApiTest(unittest.TestCase):
         for site in ("roof", "site-a"):
             self.assertEqual(client.post(f"/api/sites/{site}", json={"name": f"New {site}"}).status_code, 200)
         self.assertEqual(names(), [("site-a", "New site-a", False), ("roof", "New roof", True)])
-        self.assertEqual(client.delete("/api/sites/site-a").status_code, 422)     # from config.yaml
         client.get("/api/switches/n")
         self.assertEqual(client.delete("/api/sites/roof").status_code, 200)
         self.assertEqual(names(), [("site-a", "New site-a", False)])

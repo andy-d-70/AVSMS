@@ -102,7 +102,7 @@ def record(cfg: config.AppCfg) -> dict:
 
         for i in ids:
             get(f"/api/switches/{i}")
-        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles"):
+        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status"):
             get(path)
         for site in ["", *(s.id for s in cfg.sites)]:
             get(f"/api/topology?site={site}")

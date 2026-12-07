@@ -59,11 +59,17 @@ for (const kind of ["pointerdown", "pointermove", "keydown", "wheel", "touchstar
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) stillLoggedIn(); });
 
+let resetToken = null;           // from a link in a reset mail
+function loginForm(id) {
+  for (const form of ["login", "forgot", "reset"]) $(`#${form}`).hidden = form !== id;
+}
+
 function showLogin() {
   watchIdle(0);
   navigation++;                       // drop answers that are still on their way
   viewed = newView(null);
   findItems = []; findLoaded = 0; wantPort = null; wantSite = null; discFilter = ""; discChosen.clear(); vlanSites.clear();
+  mapCentre = null; mapKept = null;
   openSites.clear(); sitesInitialised = false; filterText = "";
   $("#find").value = ""; $("#find-results").replaceChildren(); $("#pick-list").replaceChildren(); $("#several-list").replaceChildren();
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
@@ -71,6 +77,7 @@ function showLogin() {
   $("#app").hidden = true;
   $("#sites").replaceChildren(); $("#switch").replaceChildren(); $("#crumb").replaceChildren();
   $("#login-page").hidden = false;
+  loginForm(resetToken ? "reset" : "login");
   loginText();
   const result = new URLSearchParams(location.search).get("sso");      // back from the provider
   if (result) {
@@ -85,6 +92,7 @@ async function loginText() {
   if (!text) return;
   $("#login-heading").textContent = text.heading; $("#login-sub").textContent = text.subtitle;
   $("#sso").textContent = text.sso || ""; $("#sso").hidden = !text.sso;
+  $("#forgot-link").hidden = !text.reset;
 }
 
 function age(ts) {
@@ -309,7 +317,7 @@ function renderSites(data, discovered = []) {
       const section = el("section", { class: open ? "site-row open" : "site-row", "data-id": site.id },
         handle, el("div", { class: "headline" },
           head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name" }, site.name)),
-          ...(me.can_discover && canOn(site, "discover") && !arranging ? siteMenu(site, discovered) : []),
+          ...((me.admin || (me.can_discover && canOn(site, "discover"))) && !arranging ? siteMenu(site, discovered) : []),
           head("rest", el("span", { class: "muted" }, site.description || ""),
             el("span", { class: "stats" }, `${site.switches.length} switch${site.switches.length === 1 ? "" : "es"}`,
               off ? el("span", {}, `${off} disabled`) : null,
@@ -340,9 +348,11 @@ function renderSites(data, discovered = []) {
   const main = el("div", { class: "dash-main" }, el("div", { class: "toolbar" }, el("h1", {}, "Sites"),
     el("span", { class: "muted" }, `${data.sites.length} sites · ${all.length} switches · ${unreachable(all)} unreachable`),
     search, me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => openManual(managed(data.sites)) }, "Add switch") : null,
+    me.admin && me.can_discover ? button("Autodiscover", openAuto) : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
     me.can_edit_colors && (me.admin || data.sites.some((s) => canOn(s, "colors"))) ? el("button", { class: "btn light", type: "button", onclick: () => openImport(data) }, "Import VLAN colours") : null),
-    !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", list, discoveredCard(discovered, managed(data.sites)) || "");
+    !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", list, discoveredCard(discovered, managed(data.sites)) || "",
+    removedCard(data.removed) || "");
   $("#sites").replaceChildren(el("div", { class: "layout dash" }, side.node, main));
   if (wantSite) { showSite(wantSite); wantSite = null; }
 }
@@ -375,7 +385,8 @@ async function refreshFound() {
 function entryActions(e) {
   if (e.switch_id) return [switchLink(e.switch_id, "Open this switch →"), e.added ? removeButton(e.host, e.site.name) : null];
   return [e.this_site ? el("button", { class: "btn act", type: "button", onclick: () => openAdd(e, "this") }, `Add to ${e.this_site.name}`) : null,
-    me.admin ? el("button", { class: "btn act", type: "button", onclick: () => openAdd(e, "new") }, "Add to new site") : null];
+    me.admin ? el("button", { class: "btn act", type: "button", onclick: () => openAdd(e, "new") }, "Add to new site") : null,
+    el("button", { class: "btn act", type: "button", onclick: () => lookAt(e.host) }, "Look at it")];
 }
 
 function discoveryResult(r) {
@@ -406,6 +417,7 @@ function openAdd(entry, where, site = null, sites = []) {
   $("#add-choice").replaceChildren(...sites.map((s) => el("option", { value: s.id }, s.name)),
     ...(me.admin ? [el("option", { value: "" }, "New site …")] : []));
   $("#add-choice-row").hidden = where !== "choose";
+  $("#add-look").hidden = moving || location.hash.startsWith("#/look/");
   $("#add-site").value = "";
   siteFields();
   $("#add-msg").textContent = "";
@@ -432,9 +444,13 @@ $("#add form").addEventListener("submit", async (ev) => {
       : await api(`${base}/add`, { method: "POST",
         body: JSON.stringify({ name: $("#add-name").value, site: where, site_id: siteId, site_name: siteName }) });
     openSites.add(r.site_id);
-    $("#add").close(); await render();
+    $("#add").close();
+    if (location.hash.startsWith("#/look/")) location.hash = `#/switch/${encodeURIComponent(r.switch_id)}`;
+    else await render();
   } catch (e) { $("#add-msg").textContent = e.message; }
 });
+const lookAt = (host) => { location.hash = `#/look/${encodeURIComponent(host)}`; };
+$("#add-look").addEventListener("click", () => { $("#add").close(); lookAt(adding.entry.host); });
 $("#add-cancel").addEventListener("click", () => $("#add").close());
 
 // --- switch entered by hand ---------------------------------------------------------
@@ -485,9 +501,14 @@ async function setEnabled(sw, enabled) {
   } catch (err) { window.alert(err.message); }
 }
 
+async function readAgain(sw) {
+  lookAgain = sw.host;
+  await render();
+}
+
 // "☰" of a switch, on its tile and on its page: only what is possible for this one
-function switchMenu(sw, site, sites, { onPage = false } = {}) {
-  const menu = el("div", { class: "menu", popover: "auto" });
+function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
+  const menu = into || el("div", { class: "menu", popover: "auto" });
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
   const url = `/api/switches/${encodeURIComponent(sw.id)}/move`;
   const move = async (body) => {
@@ -499,7 +520,11 @@ function switchMenu(sw, site, sites, { onPage = false } = {}) {
   if (canOn(site, "switches")) {
     menu.append(item(sw.disabled ? "Enable (poll again)" : "Disable (stop polling)", () => setEnabled(sw, !!sw.disabled)));
   }
-  if (!me.can_discover || !canOn(site, "discover")) return menu;
+  const removing = me.admin && !sw.added ? [item("Remove from overview", () => removeSwitch(sw))] : [];
+  if (!me.can_discover || !canOn(site, "discover")) {
+    if (removing.length) menu.append(el("hr"), ...removing);
+    return menu;
+  }
   if (canOn(site, "switches")) menu.append(el("hr"));
   const others = managed(sites).filter((s) => s.id !== site.id);
   menu.append(el("h4", {}, "Move to site"), ...others.map((s) =>
@@ -515,7 +540,31 @@ function switchMenu(sw, site, sites, { onPage = false } = {}) {
     })));
   } else if (!others.length) menu.append(el("p", {}, "No other site to move to."));
   if (sw.added) menu.append(el("hr"), item(`Remove from ${site.name}`, () => removeFromSite(sw.host, site.name)));
+  else if (removing.length) menu.append(el("hr"), ...removing);
   return menu;
+}
+
+// a switch listed in config.yaml: kept out of the overview until restored (administrators)
+async function removeSwitch(sw) {
+  if (!window.confirm(`Remove ${sw.name} from the overview? It is not polled any more and its port data is deleted. config.yaml stays as it is; you can restore it at the bottom of the Sites page.`)) return;
+  try {
+    await api(`/api/switches/${encodeURIComponent(sw.id)}/remove`, { method: "POST" });
+    if (location.hash.startsWith("#/switch/")) location.hash = "#/";          // its page is gone
+    else await render();
+  } catch (err) { window.alert(err.message); }
+}
+
+function removedCard(removed) {
+  if (!removed || !removed.length) return null;
+  const restore = async (r) => {
+    try { await api("/api/removed/restore", { method: "POST", body: JSON.stringify({ kind: r.kind, id: r.id }) }); await render(); }
+    catch (e) { window.alert(e.message); }
+  };
+  return el("div", { class: "card discovered" },
+    el("div", { class: "card-head" }, el("h2", {}, "Removed"), el("span", { class: "muted" }, "Listed in config.yaml, but taken out of the overview")),
+    el("table", { class: "ports" }, el("tbody", {}, ...removed.map((r) => el("tr", {}, el("td", { class: "num" }, r.name),
+      el("td", { class: "muted" }, r.detail),
+      el("td", { class: "choices" }, el("button", { class: "btn light", type: "button", onclick: () => restore(r) }, "Restore")))))));
 }
 
 // "☰" menu of one row. A popover lies above the table, so it is never clipped.
@@ -542,7 +591,8 @@ function entryItems(menu, e, sites) {
         ...(me.admin ? [item("New site …", () => openAdd(e, "move"))] : []), el("hr"));
     } else menu.append(el("p", {}, `In ${e.site.name}, listed in config.yaml: move it with the ☰ on its tile or page.`));
   } else if (!e.added) {
-    menu.append(el("h4", {}, "Add to site"), ...sites.map((s) =>
+    menu.append(item("Look at it (without adding)", () => lookAt(e.host)), el("hr"),
+      el("h4", {}, "Add to site"), ...sites.map((s) =>
       item(e.this_site && e.this_site.id === s.id ? `${s.name} (seen here)` : s.name, () => openAdd(e, "existing", s))),
       ...(me.admin ? [item("New site …", () => openAdd(e, "new"))] : []), el("hr"));
   }
@@ -564,12 +614,15 @@ function burger(menu, what, look = "btn light burger") {
 }
 
 // --- site menu --------------------------------------------------------------------
-function siteMenu(site, discovered) {
+function siteMenu(site, discovered) {          // only for who may discover there
   const menu = el("div", { class: "menu", popover: "auto" });
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
-  menu.append(item("Rename site …", () => openRename(site)),
-    item("Add switches from the discovered list …", () => openPick(site, discovered)), el("hr"),
-    site.added ? item("Delete site", () => deleteSite(site)) : el("p", {}, "Set in config.yaml: it can only be deleted there."));
+  menu.append(item("Rename site …", () => openRename(site)));
+  if (me.can_discover) menu.append(item("Add switches from the discovered list …", () => openPick(site, discovered)));
+  if (me.can_discover && canOn(site, "discover")) menu.append(item("Discover all neighbours of this site …", () => explore(`Discover neighbours: ${site.name}`, { site: site.id })));
+  menu.append(el("hr"), site.added ? item("Delete site", () => deleteSite(site))
+    : me.admin ? item("Remove site from overview", () => removeSite(site))
+      : el("p", {}, "Set in config.yaml: only an administrator can remove it."));
   return burger(menu, site.name);
 }
 
@@ -594,6 +647,11 @@ $("#rename form").addEventListener("submit", async (ev) => {
 });
 $("#rename-cancel").addEventListener("click", () => $("#rename").close());
 
+async function removeSite(site) {
+  if (!window.confirm(`Remove the site ${site.name} from the overview? Its switches from config.yaml are not polled any more and their port data is deleted. Switches added here go back to the discovered list, moved-in ones to their own site. You can restore the site at the bottom of this page.`)) return;
+  try { await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "DELETE" }); await render(); }
+  catch (err) { window.alert(err.message); }
+}
 async function deleteSite(site) {
   const n = site.switches.length;
   if (!window.confirm(`Delete the site ${site.name}? ${n === 1 ? "Its switch stays" : `Its ${n} switches stay`} in the discovered list, as "not added". Switches from config.yaml go back to their own site.`)) return;
@@ -794,10 +852,229 @@ function discoveredCard(entries, sites) {
 
 // "Core, ports 31, 32 (blocked)": forwarding ports come first
 function seenText(e) {
+  if (e.via) return `via ${e.via.host}, port ${e.via.port}`;
+  if (e.scanned) return "network scan";
   if (!e.seen_on) return "entered by hand";
   const ports = e.seen_on.ports;
   return `${e.seen_on.name}, port${ports.length > 1 ? "s" : ""} ${ports.map((p) => `${p.port}${p.blocked ? " (blocked)" : ""}`).join(", ")}`;
 }
+
+// Neighbours of many switches or of one device: list them, ask for a yes, then one by one.
+// request: {site} or {nodes: [...]} for the server to work out, or {targets} that are known.
+// quiet: no window when there is nothing to ask.
+let exploring = null;
+const exploreLine = (...content) => $("#explore-list").append(el("div", { class: "found-row" }, ...content));
+
+// -> the answer; {ok: false} if refused; null if the login ended
+async function askOne(t) {
+  try {
+    const r = t.from.startsWith("found:")
+      ? await api("/api/explore/probe", { method: "POST", body: JSON.stringify({ host: t.from.slice(6), port: t.port, address: t.address }) })
+      : await api(discoverPath({ id: t.from }, t.port, t.address), { method: "POST" });
+    if (r.ok) {
+      exploreLine(el("b", {}, r.entry.name || r.address), el("span", {}, `${r.entry.model || "unknown model"} · ${r.address}`),
+        el("span", { class: "muted" }, `${t.from_name} port ${t.port}`));
+    } else exploreLine(el("span", { class: "muted" }, `${t.address} did not answer`));
+    return r;
+  } catch (e) {
+    if (e instanceof LoginRequired) { $("#explore").close(); return null; }
+    exploreLine(el("span", { class: "muted" }, `${t.address}: ${e.message}`));
+    return { ok: false };
+  }
+}
+
+// The server reads at most 20 not-added devices per request, so long lists go in parts.
+async function neighbourPlan(request, progress) {
+  const parts = [];
+  for (let i = 0; request.nodes && i < request.nodes.length; i += 20) parts.push({ ...request, nodes: request.nodes.slice(i, i + 20) });
+  const plan = { targets: [], known: 0, outside: 0, failed: [], listed: [] };
+  const asked = new Set();
+  for (const [i, part] of (parts.length ? parts : [request]).entries()) {
+    if (exploring.stop) break;
+    if (parts.length > 1) progress(`${i * 20} of ${request.nodes.length}`);
+    const p = await api("/api/explore/targets", { method: "POST", body: JSON.stringify(part) });
+    for (const t of p.targets) if (!asked.has(t.address)) { asked.add(t.address); plan.targets.push(t); }
+    plan.known += p.known; plan.outside += p.outside;
+    plan.failed.push(...p.failed); plan.listed.push(...p.listed);
+  }
+  return plan;
+}
+
+async function explore(title, request, quiet = false) {
+  if (exploring) return;
+  const run = exploring = { stop: false, asked: 0 };
+  const head = $("#explore-head"), list = $("#explore-list"), stop = $("#explore-stop");
+  const open = () => { if (!$("#explore").open) $("#explore").showModal(); };
+  $("#explore-title").textContent = title;
+  list.replaceChildren(); stop.hidden = true;
+  head.textContent = "Looking for neighbours …";
+  if (!quiet) open();
+  try {
+    const plan = request.targets ? { targets: request.targets, known: 0, outside: 0, failed: [] }
+      : await neighbourPlan(request, (done) => { stop.hidden = false; head.textContent = `Looking for neighbours … (${done})`; open(); });
+    stop.hidden = true;
+    if (run.stop) return;
+    const aside = [plan.known ? `${plan.known} already discovered` : "", plan.outside ? `${plan.outside} outside discovery.networks` : ""].filter(Boolean).join(", ");
+    for (const f of plan.failed) exploreLine(el("span", { class: "muted" }, `${f.name} could not be read: ${f.reason}`));
+    const n = plan.targets.length;
+    if (!n) {
+      head.textContent = `No new neighbour to ask.${aside ? ` (${aside})` : ""}`;
+      if (plan.failed.length) open();
+      return;
+    }
+    const names = plan.targets.slice(0, 20).map((t) => `${t.address}  (${t.from_name} port ${t.port}${t.name ? `, calls itself ${deviceName(t.name)}` : ""})`);
+    if (!window.confirm(`Ask ${n} neighbour(s)?\n\nSNMP credentials are sent to each of these addresses, whatever kind of device it is:\n\n${names.join("\n")}${n > 20 ? `\n… and ${n - 20} more` : ""}`)) {
+      $("#explore").close();
+      return;
+    }
+    open(); stop.hidden = false;
+    let answered = 0;
+    for (const t of plan.targets) {
+      if (run.stop) break;
+      head.textContent = `Asking ${run.asked + 1} of ${n}: ${t.address} …`;
+      run.asked++;
+      const r = await askOne(t);
+      if (r === null) return;
+      if (r.ok) answered++;
+    }
+    head.textContent = `${run.stop ? "Stopped" : "Done"}: ${run.asked} of ${n} asked, ${answered} answered.${aside ? ` (${aside})` : ""}`
+      + (answered ? " They are listed under “Discovered switches” and drawn on the map." : "");
+  } catch (e) {
+    head.textContent = e.message;
+    open();
+  } finally {
+    stop.hidden = true;
+    exploring = null;
+    if (!$("#explore").open && run.asked) render();
+  }
+}
+// --- autodiscover -------------------------------------------------------------------
+const CRAWL_MAX = 300;             // addresses asked in one run
+const looksLikeSwitch = (d) => !!d.model || /switch/i.test(d.descr || "");
+
+// from all switches along the neighbours, going on through everything that is a switch
+async function crawl(depth) {
+  if (exploring) return;
+  if (!window.confirm(`Follow the neighbours of all switches, up to ${depth} hop(s)?\n\nEvery address a switch reports inside discovery.networks receives SNMP credentials, whatever kind of device it is. At most ${CRAWL_MAX} addresses; you can stop at any time. Nothing is added to a site.`)) return;
+  const run = exploring = { stop: false, asked: 0 };
+  const head = $("#explore-head"), stop = $("#explore-stop");
+  $("#explore-title").textContent = "Autodiscover: following neighbours";
+  $("#explore-list").replaceChildren(); stop.hidden = false;
+  $("#explore").showModal();
+  const visited = new Set();
+  let answered = 0, hop = 0, frontier = null;            // null: all switches of the overview
+  try {
+    while (hop < depth && !run.stop && run.asked < CRAWL_MAX) {
+      hop++;
+      const next = [];
+      const walk = (host) => { if (!visited.has(host)) { visited.add(host); next.push(`found:${host}`); } };
+      const requests = frontier ? [] : [{ site: "" }];
+      for (let i = 0; frontier && i < frontier.length; i += 20) requests.push({ nodes: frontier.slice(i, i + 20) });
+      for (const request of requests) {
+        if (run.stop) break;
+        head.textContent = `Hop ${hop}: reading neighbours … (${run.asked} asked, ${answered} answered)`;
+        const plan = await api("/api/explore/targets", { method: "POST", body: JSON.stringify(request) });
+        for (const f of plan.failed) exploreLine(el("span", { class: "muted" }, `${f.name} could not be read: ${f.reason}`));
+        for (const d of plan.listed) if (looksLikeSwitch(d)) walk(d.host);
+        for (const t of plan.targets) {
+          if (run.stop || run.asked >= CRAWL_MAX) break;
+          head.textContent = `Hop ${hop}: asking ${t.address} … (${run.asked} asked, ${answered} answered)`;
+          run.asked++;
+          const r = await askOne(t);
+          if (r === null) return;
+          if (r.ok) { answered++; if (looksLikeSwitch(r.entry)) walk(r.address); }
+        }
+      }
+      if (!next.length) break;
+      frontier = next;
+    }
+    head.textContent = `${run.stop ? "Stopped" : run.asked >= CRAWL_MAX ? `Limit of ${CRAWL_MAX} reached` : "Done"}: `
+      + `${run.asked} asked, ${answered} answered, ${hop} hop(s).`;
+  } catch (e) {
+    if (!(e instanceof LoginRequired)) head.textContent = e.message;
+  } finally {
+    stop.hidden = true;
+    exploring = null;
+    if (!$("#explore").open && run.asked) render();
+  }
+}
+
+// the scan runs on the server; closing the window does not stop it
+async function followScan() {
+  if (exploring) return;
+  const run = exploring = { stop: false, closed: false, scan: true };
+  const head = $("#explore-head"), stop = $("#explore-stop");
+  $("#explore-title").textContent = "Autodiscover: scanning";
+  $("#explore-list").replaceChildren(); stop.hidden = false; head.textContent = "…";
+  $("#explore").showModal();
+  let shown = 0, job = null;
+  try {
+    for (;;) {
+      if (run.stop) { run.stop = false; await api("/api/scan", { method: "DELETE" }); }
+      ({ job } = await api("/api/scan"));
+      if (!job || run.closed) break;
+      for (const f of job.found.slice(shown)) exploreLine(el("b", {}, f.name || f.host), el("span", {}, `${f.model || "unknown model"} · ${f.host}`));
+      shown = job.found.length;
+      head.textContent = `${job.running ? "Scanning" : job.done < job.total ? "Stopped" : "Done"} ${job.network}: ${job.done} of ${job.total} asked, ${shown} answered.`;
+      if (!job.running) break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  } catch (e) {
+    if (!(e instanceof LoginRequired)) head.textContent = e.message;
+  } finally {
+    stop.hidden = true;
+    exploring = null;
+    if (!$("#explore").open) render();
+  }
+}
+
+const autoMode = () => document.querySelector('input[name="auto-mode"]:checked').value;
+function autoFields() {
+  const scan = autoMode() === "scan";
+  $("#auto-depth-row").hidden = scan;
+  $("#auto-net-row").hidden = $("#auto-snmp-row").hidden = !scan;
+  $("#auto-net").required = scan;
+  $("#auto-note").textContent = scan ? "Sends the SNMP credentials to every address of the range, inside discovery.networks, at most a /22."
+    : "Asks what your switches report as neighbours. Results go to the discovered list; nothing is added.";
+}
+async function openAuto() {
+  try {
+    const { networks, job } = await api("/api/scan");
+    if (job && job.running) { await followScan(); return; }
+    $("#auto form").reset();
+    $("#auto-nets").replaceChildren(...networks.map((n) => el("option", { value: n })));
+    $("#auto-net").value = networks[0] || "";
+    $("#auto-snmp").replaceChildren(...snmpSources.map((s) => el("option", { value: s.id }, s.name)));
+    $("#auto-msg").textContent = "";
+    autoFields();
+    $("#auto").showModal();
+  } catch (e) { window.alert(e.message); }
+}
+for (const radio of document.querySelectorAll('input[name="auto-mode"]')) radio.addEventListener("change", autoFields);
+$("#auto-cancel").addEventListener("click", () => $("#auto").close());
+$("#auto form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  if (autoMode() === "follow") {
+    $("#auto").close();
+    await crawl(Number($("#auto-depth").value));
+    return;
+  }
+  const network = $("#auto-net").value.trim();
+  if (!window.confirm(`Send the SNMP credentials to every address of ${network}, whatever sits there?`)) return;
+  try {
+    await api("/api/scan", { method: "POST", body: JSON.stringify({ network, snmp_from: $("#auto-snmp").value }) });
+    $("#auto").close();
+    await followScan();
+  } catch (e) { $("#auto-msg").textContent = e.message; }
+});
+
+$("#explore-stop").addEventListener("click", () => { if (exploring) exploring.stop = true; });
+$("#explore-close").addEventListener("click", () => $("#explore").close());
+$("#explore").addEventListener("close", () => {
+  if (exploring && exploring.scan) exploring.closed = true;
+  else if (exploring) exploring.stop = true;     // it redraws when its last question is answered
+  else if ($("#explore-list").childElementCount) render();
+});
 
 const foundKey = (port, n) => `${port} ${n.address || ""}`;
 
@@ -806,7 +1083,8 @@ function neighborActions(sw, port, n, found, allowed) {
     return el("div", { class: "actions" }, switchLink(n.switch_id, "Open this switch →"),
       n.added && allowed ? el("div", {}, removeButton(n.added.host, n.added.site)) : null);
   }
-  if (!allowed) return el("div", { class: "actions faint" }, sw.disabled ? "Disabled: nothing is asked." : "You may not discover here.");
+  if (!allowed) return el("div", { class: "actions faint" }, sw.preview ? "Add the switch to a site to discover its neighbours."
+    : sw.disabled ? "Disabled: nothing is asked." : "You may not discover here.");
   const key = foundKey(port.port, n);
   const out = el("div", {}, found.has(key) ? discoveryResult(found.get(key)) : null);
   const button = el("button", { class: "btn", type: "button", onclick: async () => {
@@ -911,23 +1189,28 @@ function sidebar(data, activeId, on) {
 function renderSwitch(sites, sw) {
   colors = sw.vlan_colors || {};
   const d = sw.data;
-  $("#crumb").replaceChildren(el("a", { href: "#/" }, sw.site.name), el("span", { class: "sep" }, "›"),
+  $("#crumb").replaceChildren(el("a", { href: "#/" }, sw.preview ? "Not added" : sw.site.name), el("span", { class: "sep" }, "›"),
     el("b", {}, sw.name), el("span", { class: "ip" }, sw.host), el("span", { class: "model" }, d ? d.model || "" : ""));
   $("#fresh").replaceChildren(dot(sw.disabled ? "none" : sw.error ? "bad" : "ok"),
-    sw.disabled ? "disabled" : sw.error ? (sw.last_ok ? `last poll failed · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
+    sw.preview ? (sw.error ? "no answer" : `read ${age(sw.last_ok)}`) : sw.disabled ? "disabled" : sw.error ? (sw.last_ok ? `last poll failed · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
     sw.refreshing ? " · updating …" : "");
   const content = el("main", { class: "content" });
-  if (viewed.id !== sw.id) openSites.add(sw.site.id);             // the shown switch is visible in the list
-  const side = sidebar(sites, sw.id, {
+  if (viewed.id !== sw.id && !sw.preview) openSites.add(sw.site.id);             // the shown switch is visible in the list
+  const side = sidebar(sites, sw.preview ? null : sw.id, {
     toggled: () => side.draw(),
     site: (id) => { openSites.add(id); wantSite = id; sitesInitialised = true; filterText = ""; location.hash = "#/"; },
   });
   $("#switch").replaceChildren(side.node, content);
-  const site = sites.sites.find((s) => s.id === sw.site.id), listed = site?.switches.find((s) => s.id === sw.id);
+  const site = sw.preview ? null : sites.sites.find((s) => s.id === sw.site.id), listed = site?.switches.find((s) => s.id === sw.id);
   if (listed && (canOn(site, "switches") || (me.can_discover && canOn(site, "discover")))) {
     $("#crumb").querySelector(".ip").before(...burger(switchMenu(listed, site, sites.sites, { onPage: true }), sw.name, "btn burger"));
   }
   const discover = me.can_discover && canOn(site, "discover") && !sw.disabled;
+  if (sw.preview) {
+    content.append(el("p", { class: "alert off" }, "Not added to a site: read on request, nothing is saved or polled.",
+      el("button", { class: "btn light", type: "button", onclick: () => readAgain(sw) }, "Read again"),
+      el("button", { class: "btn light", type: "button", onclick: () => openAdd(sw.entry, "choose", null, managed(sites.sites)) }, "Add to site …")));
+  }
   if (sw.disabled) {
     content.append(el("p", { class: "alert off" }, `Disabled ${age(sw.disabled)}: not polled.`,
       sw.last_ok ? ` The data below is from ${age(sw.last_ok)}.` : "",
@@ -952,7 +1235,7 @@ function renderSwitch(sites, sw) {
     const several = p.neighbors.length > 1, only = several ? null : p.neighbors[0];
     detail.replaceChildren(el("h4", {}, `Port ${p.port}`),
       several ? "" : el("div", { class: "nbr" }, ...neighborLines(only)),
-      line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : ""}`),
+      line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : p.media === "combo" ? " · combo port (copper or SFP+)" : ""}`),
       p.stp ? line("Spanning tree", p.stp === "blocked" ? "blocked (STP)" : p.stp) : "",
       line("Description", p.alias),
       line("PoE", p.poe), line("ifName", p.name), vlanList(p),
@@ -1009,7 +1292,7 @@ function renderSwitch(sites, sw) {
           el("span", { class: how === "untagged" ? "how u" : "how", title: how }, how === "untagged" ? "U" : "T"));
       })));
   };
-  front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber", up: p.oper === "up",
+  front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber" || p.media === "combo", up: p.oper === "up",
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged })), { onSelect: select });
 
   const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
@@ -1178,6 +1461,7 @@ function openUser(mode, user = null, directories = {}, sites = []) {
     return el("label", { class: "pick-row" }, check, el("span", {}, s.name));
   }));
   $("#user-title").textContent = mode === "add" ? "Add user" : mode === "mine" ? "Change my password"
+    : mode === "email" ? "My mail address"
     : mode === "delete" ? `Delete ${user.username}` : `Edit ${user.username}`;
   const local = mode === "add" || mode === "mine" || (user && user.source === "local");
   $("#user-name-row").hidden = mode !== "add";
@@ -1186,22 +1470,26 @@ function openUser(mode, user = null, directories = {}, sites = []) {
   $('#user-type option[value="oidc"]').hidden = !directories.sso;
   $("#user-own-row").hidden = !!me.sso;             // SSO users confirm by signing in again
   $("#user-own").required = !me.sso;
-  $("#user-role-row").hidden = mode === "delete" || mode === "mine";
+  $("#user-role-row").hidden = mode === "delete" || mode === "mine" || mode === "email";
+  $("#user-email").value = (user && user.email) || "";
   $("#user-role").value = user ? user.role : "viewer";
   $("#user-role").disabled = !!(user && user.from_config);
   if (user && user.from_config) $("#user-role").value = "admin";
-  $("#user-pass-rows").hidden = mode === "delete" || !local;
-  $("#user-pass-label").textContent = mode === "edit" ? "New password (leave empty to keep it)" : "New password, 10+ characters";
+  $("#user-pass-rows").hidden = mode === "delete" || mode === "email" || !local;
+  $("#user-pass-label").textContent = mode === "edit" ? "New password, 14+ characters (empty = keep)" : "New password, 14+ characters";
   $("#user-msg").textContent = "";
   userFields();
   $("#user").showModal();
 }
 function siteChoice() {          // only viewers are limited to sites
-  $("#user-sites-row").hidden = userTask.mode === "delete" || userTask.mode === "mine" || $("#user-role").value !== "viewer";
+  $("#user-sites-row").hidden = ["delete", "mine", "email"].includes(userTask.mode) || $("#user-role").value !== "viewer";
 }
 $("#user-role").addEventListener("change", siteChoice);
 function userFields() {
   siteChoice();
+  const { mode, user } = userTask;
+  $("#user-email-row").hidden = !(mode === "email" || (mode === "edit" && user.source === "local")
+    || (mode === "add" && $("#user-type").value === "local"));
   const external = userTask.mode === "add" && $("#user-type").value !== "local";
   if (userTask.mode === "add") $("#user-pass-rows").hidden = external;
   $("#user-name").required = userTask.mode === "add";
@@ -1216,8 +1504,10 @@ $("#user form").addEventListener("submit", async (ev) => {
   const own = $("#user-own").value, role = $("#user-role").value;
   const sites = [...document.querySelectorAll("#user-sites input:checked")].map((i) => i.value);
   const path = user ? `/api/users/${user.source}/${encodeURIComponent(user.username)}` : "/api/users";
-  const [url, body] = mode === "add" ? [path, { username: $("#user-name").value.trim(), source: $("#user-type").value, role, password, sites, own_password: own }]
-    : mode === "edit" ? [path, { role, password, sites: role === "viewer" ? sites : null, own_password: own }]
+  const email = $("#user-email-row").hidden ? null : $("#user-email").value.trim();
+  const [url, body] = mode === "add" ? [path, { username: $("#user-name").value.trim(), source: $("#user-type").value, role, password, sites, email: email || "", own_password: own }]
+    : mode === "edit" ? [path, { role, password, sites: role === "viewer" ? sites : null, email, own_password: own }]
+      : mode === "email" ? [path, { role: user.role, email, own_password: own }]
       : mode === "delete" ? [`${path}/delete`, { own_password: own }]
         : ["/api/me/password", { password, own_password: own }];
   try {
@@ -1227,6 +1517,66 @@ $("#user form").addEventListener("submit", async (ev) => {
 });
 $("#user-cancel").addEventListener("click", () => $("#user").close());
 $("#my-password").addEventListener("click", () => openUser("mine"));
+
+// mail for password resets; administrators only
+function mailCard() {
+  const msg = el("p", { class: "muted trace-note", role: "status" });
+  const input = (type, extra = {}) => el("input", { type, maxlength: "500", autocomplete: type === "password" ? "new-password" : "off", ...extra });
+  const choice = (options) => el("select", {}, ...options.map(([value, label]) => el("option", { value }, label)));
+  const f = {
+    method: choice([["off", "Off"], ["smtp", "SMTP server"], ["m365", "Microsoft 365"]]),
+    base_url: input("url", { placeholder: location.origin }),
+    sender: input("email", { placeholder: "overview@example.org" }),
+    smtp_host: input("text", { placeholder: "mail.example.org" }),
+    smtp_port: input("number", { min: "1", max: "65535" }),
+    smtp_security: choice([["starttls", "STARTTLS"], ["tls", "TLS"]]),
+    smtp_user: input("text"), smtp_password: input("password"),
+    tenant: input("text"), client_id: input("text"), client_secret: input("password"),
+  };
+  const own = input("password", { autocomplete: "current-password" });
+  const label = (text, field) => el("label", {}, text, field);
+  const smtp = el("div", { class: "admin-form" }, label("Server", f.smtp_host), label("Port", f.smtp_port),
+    label("Encryption", f.smtp_security), label("User (empty = no login)", f.smtp_user), label("Password", f.smtp_password));
+  const m365 = el("div", { class: "admin-form" }, label("Directory (tenant) ID", f.tenant),
+    label("Application (client) ID", f.client_id), label("Client secret", f.client_secret));
+  const common = el("div", { class: "admin-form" }, label("Base URL of this app (or reverse proxy)", f.base_url), label("Sender address", f.sender));
+  const toggle = () => {
+    smtp.hidden = f.method.value !== "smtp"; m365.hidden = f.method.value !== "m365"; common.hidden = f.method.value === "off";
+  };
+  f.method.addEventListener("change", toggle);
+  const show = (values) => {
+    for (const [key, field] of Object.entries(f)) if (key in values) field.value = values[key];
+    for (const key of ["smtp_password", "client_secret"]) {
+      f[key].value = "";
+      f[key].placeholder = values[`has_${key}`] ? "stored (empty = keep)" : "";
+    }
+    toggle();
+  };
+  api("/api/mail").then(show).catch((e) => { msg.textContent = e.message; });
+  const form = el("form", {}, el("div", { class: "admin-form" }, label("Send mail by", f.method)), common, smtp, m365,
+    el("div", { class: "admin-form" }, me.sso ? null : label("Your own password, to confirm", own),
+      el("button", { class: "btn primary", type: "submit" }, "Save mail settings")));
+  const send = async (path, body, done) => {
+    msg.textContent = "…";
+    try {
+      const reply = await api(path, { method: "POST", body: JSON.stringify({ ...body, own_password: own.value }) });
+      msg.textContent = done;
+      return reply;
+    } catch (e) { adminError(msg, e); return null; }
+  };
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const values = Object.fromEntries(Object.entries(f).map(([key, field]) => [key, field.value]));
+    values.smtp_port = Number(values.smtp_port) || 587;
+    const saved = await send("/api/mail", values, "Saved.");
+    if (saved) show(saved);
+  });
+  const to = input("email", { placeholder: "you@example.org" });
+  const test = el("div", { class: "admin-form" }, label("Test: send to", to),
+    el("button", { class: "btn light", type: "button", onclick: () => send("/api/mail/test", { to: to.value.trim() }, "Test mail sent.") }, "Send test mail"));
+  return el("div", { class: "card roles" }, el("div", { class: "card-head" }, el("h2", {}, "Mail"),
+    el("span", { class: "muted" }, "Lets users created here reset their password. Save before testing.")), form, test, msg);
+}
 
 function loginTextCard() {
   const input = (max) => el("input", { maxlength: String(max), autocomplete: "off" });
@@ -1326,9 +1676,11 @@ function renderUsers(data, roles) {
     const names = data.sites.filter((s) => u.sites.includes(s.id)).map((s) => s.name);
     return names.join(", ") || "none ⚠";
   };
-  const row = (u) => el("tr", {}, el("td", { class: "num" }, u.username, u.me ? " (you)" : ""), el("td", {}, SOURCE[u.source]),
+  const row = (u) => el("tr", {}, el("td", { class: "num" }, u.username, u.me ? " (you)" : "",
+    u.email ? el("div", { class: "muted mail" }, u.email) : null), el("td", {}, SOURCE[u.source]),
     el("td", {}, u.from_config ? "admin (config.yaml)" : u.role), el("td", {}, may(u)),
     el("td", { class: "choices" },
+      u.me && u.source === "local" ? el("button", { class: "btn light", type: "button", onclick: () => openUser("email", u) }, "Mail address") : null,
       u.me || (u.from_config && u.source !== "local") ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("edit", u, {}, data.sites) }, "Edit"),
       u.me || u.source === "htpasswd" ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("delete", u) }, "Delete")));
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Users"),
@@ -1338,14 +1690,22 @@ function renderUsers(data, roles) {
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    rolesCard(roles, data), loginTextCard());
+    rolesCard(roles, data), mailCard(), loginTextCard());
 }
 
 // --- navigation ------------------------------------------------------------------
-let navigation = 0;
+let navigation = 0, lookAgain = "";
 async function render() {
+  const reset = /^#\/reset\/([A-Za-z0-9_-]+)$/.exec(location.hash);
+  if (reset) {                   // out of the address bar and history at once
+    resetToken = reset[1];
+    history.replaceState(null, "", "#/");
+  }
+  if (resetToken) { showLogin(); return; }
   const nav = ++navigation;
   const match = /^#\/switch\/(.+)$/.exec(location.hash);
+  const look = /^#\/look\/([^/?]+)$/.exec(location.hash);
+  const page = match || look;                     // both use the switch page
   const map = /^#\/map(?:\/(.+))?$/.exec(location.hash);
   const vlan = /^#\/vlans(?:\/(\d+))?$/.exec(location.hash);
   try {
@@ -1353,15 +1713,22 @@ async function render() {
     if (nav !== navigation) return;
     watchIdle(me.idle_minutes);
     document.title = me.title; $("#title").textContent = me.title; const version = $("#version");
+    queueMicrotask(heartbeat);                     // once the page is shown
     version.textContent = me.version; version.disabled = !me.admin;
+    $("#pulse-button").disabled = !me.admin;
     version.title = me.admin ? "Check for updates (asks github.com)" : ""; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
-    $("#sites").hidden = !!match; $("#switch").hidden = !match;
+    $("#sites").hidden = !!page; $("#switch").hidden = !page;
     $("#users-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password;
     if (map) {
       const site = map[1] ? decodeURIComponent(map[1]) : "";
-      const data = await api(`/api/topology?site=${encodeURIComponent(site)}`);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderMap(data, site); }
+      if (site) mapCentre = null;                     // hops are counted across all sites
+      const [data, sites, found] = await Promise.all([api(`/api/topology?site=${encodeURIComponent(site)}`),
+        api("/api/sites"), me.can_discover ? api("/api/discovered") : null]);
+      if (nav === navigation) {
+        $("#crumb").replaceChildren(); $("#fresh").replaceChildren();
+        renderMap(data, site, { sites: sites.sites, entries: found ? found.entries : [] });
+      }
       return;
     }
     if (vlan) {
@@ -1369,9 +1736,23 @@ async function render() {
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); (vlan[1] ? renderTrace : renderVlans)(data); }
       return;
     }
+    if (location.hash === "#/status" && me.admin) {
+      const data = await api("/api/status");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderStatus(data); }
+      return;
+    }
     if (location.hash === "#/users" && me.admin) {
       const [users, roles] = await Promise.all([api("/api/users"), api("/api/roles")]);
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles); }
+      return;
+    }
+    if (look) {
+      $("#switch").replaceChildren(el("p", { class: "content" }, "Reading the switch ..."));
+      const host = decodeURIComponent(look[1]), again = lookAgain === host;
+      lookAgain = "";
+      const [sites, sw] = await Promise.all([api("/api/sites"),
+        api(`/api/discovered/${look[1]}/look${again ? "?again=true" : ""}`, { method: "POST" })]);
+      if (nav === navigation) renderSwitch(sites, sw);
       return;
     }
     if (match && !$("#switch").childElementCount) $("#switch").replaceChildren(el("p", { class: "content" }, "Loading ..."));
@@ -1393,7 +1774,7 @@ async function render() {
     if (second.refreshing) follow(nav, match[1], sites, second.last_poll);
   } catch (e) {
     if (e instanceof LoginRequired || nav !== navigation) return;
-    const target = match ? $("#switch") : $("#sites");
+    const target = page ? $("#switch") : $("#sites");
     target.replaceChildren(el("p", { class: "alert content" }, `Could not load: ${e.message}`));
   }
 }
@@ -1418,6 +1799,27 @@ $("#login").addEventListener("submit", async (ev) => {
     form.reset(); await render();
   } catch (e) { $("#login-error").textContent = e.message; }
 });
+$("#forgot-link").addEventListener("click", () => { $("#forgot").reset(); $("#forgot-msg").textContent = ""; loginForm("forgot"); });
+$("#forgot-back").addEventListener("click", () => loginForm("login"));
+$("#forgot").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("/api/reset/request", { method: "POST", body: JSON.stringify({ username: new FormData(ev.target).get("username") }) });
+    $("#forgot-msg").textContent = "If this user has a mail address here, a link is on its way. It is valid for 30 minutes.";
+  } catch (e) { $("#forgot-msg").textContent = e.message; }
+});
+$("#reset-back").addEventListener("click", () => { resetToken = null; $("#reset").reset(); render(); });
+$("#reset").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = new FormData(ev.target), msg = $("#reset-msg");
+  if (f.get("password") !== f.get("again")) { msg.textContent = "The two passwords differ."; return; }
+  try {
+    await api("/api/reset", { method: "POST", body: JSON.stringify({ token: resetToken, password: f.get("password") }) });
+    resetToken = null; ev.target.reset(); msg.textContent = "";
+    showLogin();
+    $("#login-error").textContent = "Password changed. Log in with the new one.";
+  } catch (e) { msg.textContent = e.message; }
+});
 $("#logout").addEventListener("click", async () => {
   await api("/api/logout", { method: "POST" }).catch(() => {});
   openSites.clear(); sitesInitialised = false; filterText = ""; arranging = false;
@@ -1426,6 +1828,29 @@ $("#logout").addEventListener("click", async () => {
 });
 $("#refresh").addEventListener("click", render);
 // only on this click does the server ask GitHub
+// --- heartbeat -----------------------------------------------------------------------
+const HEARTBEAT_MS = 30000;
+async function heartbeat() {
+  if (document.hidden || $("#app").hidden) return;
+  const pulse = $("#pulse");
+  let state = "", text = "";
+  try {
+    const h = await api("/api/health");
+    state = h.offline ? "warn" : h.warnings.length ? "amber" : "";
+    text = [h.offline ? `${h.offline} of ${h.switches} switches do not answer` : "Running: all switches answer", ...h.warnings].join(" · ");
+  } catch (e) {
+    if (e instanceof LoginRequired) return;
+    state = "dead";
+    text = "No answer from the server";
+  }
+  pulse.setAttribute("class", `pulse ${state}`);
+  pulse.querySelector("title").textContent = me.admin ? `${text} (click: server status)` : text;
+  pulse.setAttribute("aria-label", text);
+}
+setInterval(heartbeat, HEARTBEAT_MS);
+$("#pulse-button").addEventListener("click", () => { location.hash = "#/status"; });
+document.addEventListener("visibilitychange", heartbeat);
+
 $("#version").addEventListener("click", async () => {
   const out = $("#update");
   out.textContent = "checking …";

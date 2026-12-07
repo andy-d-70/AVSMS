@@ -1,0 +1,148 @@
+"use strict";
+// Status page (administrators). Uses el(), svg(), age() and $ of app.js. No innerHTML.
+
+const GIB = 1073741824, MIB = 1048576;
+const bytes = (n) => (n === null || n === undefined ? "–" : n >= GIB ? `${(n / GIB).toFixed(1)} GB` : `${(n / MIB).toFixed(n >= 10 * MIB ? 0 : 1)} MB`);
+const forHow = (s) => (s === null || s === undefined ? "–" : s >= 172800 ? `${Math.floor(s / 86400)} days` : s >= 7200 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 60)} min`);
+const secs = (s) => (s === null || s === undefined ? "–" : s < 10 ? `${s.toFixed(1)} s` : `${Math.round(s)} s`);
+const percent = (v) => (v === null || v === undefined ? "–" : `${Math.round(v * 10) / 10} %`);
+const stamp = (t) => new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+const dayName = (t) => new Date(t * 1000).toLocaleDateString([], { weekday: "short", day: "numeric", month: "numeric" });
+
+function facts(title, rows) {
+  return el("section", { class: "card facts" }, el("div", { class: "card-head" }, el("h2", {}, title)),
+    el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+}
+
+// top of the y axis: a round number above the largest value
+function ceiling(max) {
+  return [10, 25, 50, 100].find((c) => max <= c) || Math.ceil(max / 100) * 100;
+}
+
+// About 200 points at most: each is the average of its stretch, which also keeps the highest.
+function condense(points, step) {
+  if (points.length <= 200) return { points: points.map(([t, v]) => [t, v, v]), width: step };
+  const width = Math.ceil((points[points.length - 1][0] - points[0][0]) / 200 / step) * step;
+  const out = [];
+  let key = null, sum = 0, count = 0;
+  for (const [t, v] of points) {
+    const k = Math.floor(t / width);
+    if (k !== key) { key = k; sum = 0; count = 0; out.push([t, v, v]); }
+    const bucket = out[out.length - 1];
+    sum += v; count++;
+    bucket[0] = (bucket[0] * (count - 1) + t) / count;
+    bucket[1] = sum / count;
+    bucket[2] = Math.max(bucket[2], v);
+  }
+  return { points: out, width };
+}
+
+// One measure over a week: a line, a crosshair with the value, and the days as a table.
+function timeChart(title, note, rows, column, history) {
+  const W = 520, H = 160, L = 38, R = 10, T = 8, B = 22;
+  const points = rows.map((r) => [r[0], r[column]]).filter((p) => p[1] !== null);
+  const card = el("section", { class: "card chart" }, el("div", { class: "card-head" }, el("h2", {}, title), el("span", { class: "muted" }, note)));
+  if (!points.length) {
+    card.append(el("p", { class: "muted empty" }, "No figures yet: the first one is taken half a minute after a start."));
+    return card;
+  }
+  const { points: line, width } = condense(points, history.step);
+  const from = history.now - history.span, top = ceiling(Math.max(...line.map((p) => p[1])));
+  const x = (t) => L + ((t - from) / history.span) * (W - L - R);
+  const y = (v) => T + (1 - v / top) * (H - T - B);
+  const plot = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "plot", role: "img", "aria-label": `${title}, last 7 days` });
+  for (const v of [0, top / 2, top]) {
+    svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "grid" }, plot);
+    svg("text", { x: L - 6, y: y(v) + 3.5, class: "axis", "text-anchor": "end" }, plot).textContent = `${v} %`;
+  }
+  const midnight = new Date(from * 1000);
+  midnight.setHours(24, 0, 0, 0);
+  for (let t = midnight.getTime() / 1000; t < history.now; t += 86400) {
+    svg("line", { x1: x(t), x2: x(t), y1: H - B, y2: H - B + 4, class: "grid" }, plot);
+    if (x(t) < W - R - 20) svg("text", { x: x(t), y: H - 6, class: "axis" }, plot).textContent = new Date(t * 1000).toLocaleDateString([], { weekday: "short" });
+  }
+  // a break in the line where the app did not run
+  let d = "", last = null;
+  for (const [t, v] of line) {
+    d += `${last === null || t - last > width * 2.5 ? "M" : "L"}${x(t).toFixed(1)} ${y(v).toFixed(1)}`;
+    last = t;
+  }
+  svg("path", { d, class: "line" }, plot);
+  const cross = svg("line", { y1: T, y2: H - B, class: "cross", visibility: "hidden" }, plot);
+  const dot = svg("circle", { r: 4, class: "mark", visibility: "hidden" }, plot);
+  const newest = points[points.length - 1], end = line[line.length - 1];
+  svg("circle", { cx: x(end[0]), cy: y(end[1]), r: 4, class: "mark" }, plot);
+  const reading = el("p", { class: "reading" }, el("b", {}, percent(newest[1])), el("span", { class: "muted" }, " now"));
+  const show = (p, word) => reading.replaceChildren(el("b", {}, percent(p[1])), el("span", { class: "muted" }, ` ${word}`));
+  const leave = () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); show(newest, "now"); };
+  plot.addEventListener("pointermove", (ev) => {
+    const box = plot.getBoundingClientRect();
+    const t = from + (((ev.clientX - box.left) / box.width) * W - L) / (W - L - R) * history.span;
+    let low = 0, high = line.length - 1;
+    while (low < high) { const mid = (low + high) >> 1; if (line[mid][0] < t) low = mid + 1; else high = mid; }
+    const p = low && t - line[low - 1][0] < line[low][0] - t ? line[low - 1] : line[low];
+    for (const [k, v] of [["x1", x(p[0])], ["x2", x(p[0])], ["visibility", "visible"]]) cross.setAttribute(k, v);
+    for (const [k, v] of [["cx", x(p[0])], ["cy", y(p[1])], ["visibility", "visible"]]) dot.setAttribute(k, v);
+    show(p, `${stamp(p[0])}${width > history.step ? ` · average, highest ${percent(p[2])}` : ""}`);
+  });
+  plot.addEventListener("pointerleave", leave);
+
+  const days = new Map();
+  for (const [t, v] of points) {
+    const key = dayName(t);
+    const day = days.get(key) || days.set(key, []).get(key);
+    day.push(v);
+  }
+  const table = el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...["Day", "Average", "Highest"].map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...[...days].map(([name, v]) => el("tr", {}, el("td", {}, name),
+      el("td", {}, percent(v.reduce((a, b) => a + b, 0) / v.length)), el("td", {}, percent(Math.max(...v)))))));
+  card.append(reading, plot, el("details", {}, el("summary", {}, "As a table"), table));
+  return card;
+}
+
+function renderStatus(data) {
+  const { polling, host, app, access, history, warnings } = data;
+  const cert = access.certificate;
+  const certText = cert.expires ? `${new Date(cert.expires * 1000).toLocaleDateString()} (${cert.mode})`
+    : cert.mode === "off" ? "none here: the reverse proxy has it" : "cannot be read";
+  const failed = polling.switches.filter((s) => s.error).length;
+
+  const switches = el("table", { class: "ports" },
+    el("thead", {}, el("tr", {}, ...["Switch", "Site", "Last poll took", "Last poll", "Result"].map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...polling.switches.map((s) => el("tr", { onclick: () => { location.hash = `#/switch/${encodeURIComponent(s.id)}`; } },
+      el("td", {}, el("a", { href: `#/switch/${encodeURIComponent(s.id)}` }, s.name)), el("td", {}, s.site), el("td", { class: "num" }, secs(s.seconds)),
+      el("td", {}, age(s.last_poll)),
+      el("td", { class: s.error ? "failed" : "" }, s.error ? `⚠ ${s.error}` : s.last_poll ? "answered" : "not polled yet")))));
+
+  $("#sites").replaceChildren(el("div", { class: "status" },
+    el("div", { class: "toolbar" }, el("h1", {}, "Status"), el("span", { class: "muted" }, "of this server and its polling; the figures stay here")),
+    warnings.length ? el("div", { class: "card warnings", role: "alert" }, ...warnings.map((w) => el("p", {}, `⚠ ${w}`))) : null,
+    el("div", { class: "grid-cards" },
+      facts("Polling", [
+        ["Interval", forHow(polling.interval)],
+        ["One round takes about", polling.round === null ? "–" : `${secs(polling.round)} (${percent(polling.busy)} of the interval)`],
+        ["Switches polled", `${polling.switches.length}, ${polling.parallel} at a time`],
+        ["Do not answer", String(failed)], ["Disabled", String(polling.disabled)]]),
+      facts("Host", [
+        ["System", `${host.system}, Python ${host.python}`],
+        ["CPU", `${host.cpus} core${host.cpus === 1 ? "" : "s"}, load ${host.load.join(" / ")}`],
+        ["Memory", `${percent(host.memory)} used of ${bytes(host.memory_total)}`],
+        ["of that, this app", bytes(host.app_memory)],
+        ["Disk (data)", `${bytes(host.disk_free)} free of ${bytes(host.disk_total)}`],
+        ["Up for", forHow(host.uptime)]]),
+      facts("App", [
+        ["Version", app.version], ["Running for", forHow(history.now - app.started)],
+        ["Database", bytes(app.database)], ["Log files", app.log === null ? "no log file" : bytes(app.log)],
+        ["Errors, last 24 h", String(app.errors.length)]]),
+      facts("Access", [
+        ["Logged in now", String(access.sessions)], ["Failed logins, 24 h", String(access.failed)],
+        ["Refused as too many", String(access.blocked)], ["Certificate until", certText]])),
+    el("div", { class: "grid-charts" },
+      timeChart("CPU load", "of all cores, 5-minute average", history.rows, 1, history),
+      timeChart("Memory used", "of the whole host", history.rows, 2, history),
+      timeChart("Polling", "one round, of the interval", history.rows, 3, history)),
+    app.errors.length ? el("details", { class: "card errors" }, el("summary", {}, `Errors of the last 24 hours (${app.errors.length}, since the start)`),
+      ...app.errors.slice().reverse().map((e) => el("p", {}, el("span", { class: "muted" }, `${stamp(e.when)} · ${e.source} · `), e.text))) : null,
+    el("section", { class: "card per-switch" }, el("div", { class: "card-head" }, el("h2", {}, "Per switch"),
+      el("span", { class: "muted" }, "not answering first, then the slowest")), switches)));
+}

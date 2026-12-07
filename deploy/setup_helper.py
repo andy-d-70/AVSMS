@@ -16,35 +16,57 @@ import urllib.request
 import yaml
 
 
-def write(path):
-    """Write a first config (one site, one switch) to an existing file."""
+CREDENTIALS = ("version", "community", "user", "auth_protocol", "auth_key", "priv_protocol", "priv_key")
+
+
+def snmp_settings():
     env = os.environ
-    if env["SO_SNMP_VERSION"] == "3":
-        snmp = {"version": 3, "user": env["SO_V3_USER"]}
-        for kind in ("auth", "priv"):
-            proto = env.get(f"SO_V3_{kind.upper()}_PROTO", "none")
-            if proto.lower() != "none":
-                snmp[f"{kind}_protocol"] = proto
-                snmp[f"{kind}_key"] = env.get(f"SO_V3_{kind.upper()}_KEY", "")
-    else:
-        snmp = {"version": "2c", "community": env["SO_COMMUNITY"]}
+    if env["SO_SNMP_VERSION"] != "3":
+        return {"version": "2c", "community": env["SO_COMMUNITY"]}
+    snmp = {"version": 3, "user": env["SO_V3_USER"]}
+    for kind in ("auth", "priv"):
+        proto = env.get(f"SO_V3_{kind.upper()}_PROTO", "none")
+        if proto.lower() != "none":
+            snmp[f"{kind}_protocol"] = proto
+            snmp[f"{kind}_key"] = env.get(f"SO_V3_{kind.upper()}_KEY", "")
+    return snmp
+
+
+def words(text):
+    """"a, b c" -> a list; "none" empties it."""
+    return [] if text.strip().lower() == "none" else text.replace(",", " ").split()
+
+
+def write(path):
+    """Write a first config to an existing file: with one site and switch, or without any
+    and then with the networks in which switches are added in the web UI."""
+    env = os.environ
+    snmp = snmp_settings()
 
     if env["SO_PROXY"] == "1":
         web = {"listen": "127.0.0.1", "tls": {"mode": "off"}}
+    elif env.get("SO_CERT"):
+        web = {"listen": "0.0.0.0", "tls": {"mode": "files", "cert_file": env["SO_CERT"], "key_file": env["SO_KEY"]}}
     else:
         names = env["SO_HOSTNAMES"].replace(",", " ").split()
         web = {"listen": "0.0.0.0", "tls": {"mode": "self-signed", "hostnames": names}}
-    web["allowed_clients"] = env["SO_CLIENTS"].replace(",", " ").split()
+    web["allowed_clients"] = words(env["SO_CLIENTS"])
+    if env.get("SO_PROXIES"):
+        web["trusted_proxies"] = words(env["SO_PROXIES"])
 
     cfg = {
-        "title": "AV Switch Overview",
+        "title": env.get("SO_TITLE") or "AV Switch Overview",
+        "poll_interval_minutes": int(env.get("SO_POLL_MINUTES") or 15),
         "database": env["SO_DATABASE"],
         "snmp_defaults": snmp,
         "web": web,
         "auth": {"htpasswd": env["SO_HTPASSWD"]},
-        "sites": [{"name": env["SO_SITE"],
-                   "switches": [{"name": env["SO_SWITCH_NAME"], "host": env["SO_SWITCH_HOST"]}]}],
     }
+    if env.get("SO_SWITCH_HOST"):
+        cfg["sites"] = [{"name": env["SO_SITE"],
+                         "switches": [{"name": env["SO_SWITCH_NAME"], "host": env["SO_SWITCH_HOST"]}]}]
+    if env.get("SO_NETWORKS"):
+        cfg["discovery"] = {"networks": words(env["SO_NETWORKS"])}
     with open(path, "w", encoding="utf-8") as f:
         f.write("# Created by install.sh. All options: config.example.yaml\n")
         yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
@@ -146,6 +168,119 @@ def sso_check(path):
     print(f"the provider answers: {found}")
 
 
+def _pair(node, key):
+    return next(((k, v) for k, v in node.value if k.value == key), None) \
+        if isinstance(node, yaml.MappingNode) else None
+
+
+def _block_end(lines, start, column):
+    """First line after the block of the key on line 'start' (blank and comment lines at
+    its end stay outside)."""
+    end = start + 1
+    for n in range(start + 1, len(lines)):
+        bare = lines[n].strip()
+        if not bare or bare.startswith("#"):
+            continue
+        indent = len(lines[n]) - len(lines[n].lstrip(" "))
+        if indent > column or (indent == column and bare.startswith("- ")):
+            end = n + 1
+        else:
+            break
+    return end
+
+
+def _dump(key, value, column):
+    text = yaml.safe_dump({key: value}, default_flow_style=False, sort_keys=False, allow_unicode=True)
+    return [f"{' ' * column}{line}\n" for line in text.splitlines()]
+
+
+def set_value(text, keys, value):
+    """The config with one setting changed or added; comments elsewhere stay. ValueError if
+    the file is written in a way this cannot change safely."""
+    wanted = yaml.safe_load(text) or {}
+    node = wanted
+    for key in keys[:-1]:
+        if not isinstance(node.get(key), dict):
+            node[key] = {}
+        node = node[key]
+    node[keys[-1]] = value
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    node, parent = yaml.compose(text, Loader=yaml.SafeLoader), None
+    for depth, key in enumerate(keys):
+        pair = _pair(node, key)
+        if not pair:
+            break
+        parent, node = pair[0], pair[1]
+    else:
+        depth = len(keys) - 1
+        start, column = parent.start_mark.line, parent.start_mark.column
+        lines[start:_block_end(lines, start, column)] = _dump(keys[-1], value, column)
+        pair = True
+    if pair is not True:
+        nested = value
+        for key in reversed(keys[depth + 1:]):
+            nested = {key: nested}
+        if depth == 0:
+            lines += _dump(keys[0], nested, 0)
+        else:
+            column = node.value[0][0].start_mark.column if isinstance(node, yaml.MappingNode) and node.value \
+                else parent.start_mark.column + 2
+            lines[parent.start_mark.line + 1:parent.start_mark.line + 1] = _dump(keys[depth], nested, column)
+    new = "".join(lines)
+    try:
+        if yaml.safe_load(new) != wanted:
+            raise ValueError
+    except (yaml.YAMLError, ValueError):
+        raise ValueError(f"cannot change {'.'.join(keys)} in this file: edit it by hand") from None
+    return new
+
+
+def get(path, key):
+    """Print one setting, lists separated by spaces; nothing if it is not there."""
+    with open(path, encoding="utf-8") as f:
+        node = yaml.safe_load(f) or {}
+    for part in key.split("."):
+        node = node.get(part) if isinstance(node, dict) else None
+    if node is not None:
+        print(" ".join(map(str, node)) if isinstance(node, list) else node)
+
+
+def change(path, out):
+    """Write a copy of the config to the existing file 'out' with what the environment
+    gives: SO_CLIENTS, SO_PROXIES, SO_HOSTNAMES, SO_NETWORKS, SO_SNMP_VERSION (+ keys)."""
+    env = os.environ
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    changes = [(keys, words(env[name])) for name, keys in (
+        ("SO_CLIENTS", ("web", "allowed_clients")), ("SO_PROXIES", ("web", "trusted_proxies")),
+        ("SO_HOSTNAMES", ("web", "tls", "hostnames")), ("SO_NETWORKS", ("discovery", "networks")))
+        if env.get(name)]
+    if env.get("SO_SNMP_VERSION"):
+        old = (yaml.safe_load(text) or {}).get("snmp_defaults") or {}
+        keep = {k: v for k, v in old.items() if k not in CREDENTIALS}
+        changes.append((("snmp_defaults",), {**snmp_settings(), **keep}))
+    if env.get("SO_LDAP_URL"):
+        url = env["SO_LDAP_URL"].strip()
+        ldap = {"url": url}
+        if url.startswith("ldap://"):
+            ldap["start_tls"] = True
+        for name, key in (("SO_LDAP_CA", "ca_file"), ("SO_LDAP_BIND_DN", "bind_dn"),
+                          ("SO_LDAP_BIND_PASSWORD", "bind_password"), ("SO_LDAP_BASE", "user_base"),
+                          ("SO_LDAP_TEMPLATE", "user_template"), ("SO_LDAP_GROUP", "required_group")):
+            if env.get(name):
+                ldap[key] = env[name]
+        changes.append((("auth", "ldap"), ldap))
+    try:
+        for keys, value in changes:
+            text = set_value(text, keys, value)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    with open(out, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
 def web(path):
     """Print: scheme, address to probe, port, listens-on-loopback (0/1), has-clients (0/1)."""
     with open(path, encoding="utf-8") as f:
@@ -196,5 +331,5 @@ def network(cidr):
 
 if __name__ == "__main__":
     commands = {"write": write, "web": web, "portfree": portfree, "probe": probe, "network": network,
-                "brackets": brackets, "sso": sso, "has_sso": has_sso, "sso_check": sso_check}
+                "brackets": brackets, "get": get, "change": change, "sso": sso, "has_sso": has_sso, "sso_check": sso_check}
     commands[sys.argv[1]](*sys.argv[2:])

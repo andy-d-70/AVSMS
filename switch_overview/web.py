@@ -21,10 +21,10 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, config, demo, dns as dnslib, find, inventory, neighbors, netaccess, roles, snmp, sso as ssomod, topology, update, vlans
+from . import access, admin, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, preview, removal, roles, scan, snmp, sso as ssomod, status, topology, update, vlans
 from .worker import Worker
 from .poller import Poller
-from .store import Store
+from .store import SCANNED, Store
 
 log = logging.getLogger("switch_overview.web")
 STATIC = Path(__file__).parent / "static"
@@ -219,11 +219,11 @@ def listed(user: dict[str, Any], names: tuple[str, ...]) -> bool:
 
 
 def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dns=None, releases_fn=None,
-               sso=None) -> FastAPI:
+               sso=None, mail_fn=None) -> FastAPI:
     web = WebCfg(**cfg.web)
     auth_cfg = authmod.parse(cfg.auth)
     cookie = "__Host-session" if web.secure else "session"
-    state: dict[str, Any] = {}
+    state: dict[str, Any] = {"mail": mail_fn}
     identify = identify_fn or (demo.identify if cfg.demo else snmp.identify)
     dns = dns or dnslib                   # needs resolve() and reverse()
     probe_lock = asyncio.Lock()           # one probe at a time
@@ -240,11 +240,13 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_switch)))
         state.update(store=store, poller=poller,
                      auth=authmod.Authenticator(auth_cfg, store, ldap, sso))
-        inventory.apply(cfg, store.discovered_all(), store.moves_all())   # before start(): it prunes unknown ids
-        for site_id, name in store.site_names().items():      # renamed in the web UI
-            if (site := cfg.site(site_id)) and not site.added:
-                site.name = name
+        inventory.apply(cfg, store.discovered_all(), store.moves_all(),     # before start(): it prunes unknown ids
+                        store.removed_all())
+        names_set = store.site_names()                        # renamed in the web UI, removed ones too
+        for site, _switches in cfg.file_layout:
+            site.name = names_set.get(site.id, site.name)
         await poller.start()
+        await state["status_start"]()
 
         async def fill_names() -> None:        # entries without a DNS name, e.g. from before there was one
             for row in await asyncio.to_thread(store.discovered_all):
@@ -257,6 +259,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         finally:
             names.cancel()
             await asyncio.gather(names, return_exceptions=True)
+            await state["scan_stop"]()
+            await state["status_stop"]()
             await poller.stop()
             await asyncio.to_thread(worker.stop)
             store.close()
@@ -264,7 +268,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     async def reapply() -> None:               # after any change to switches or sites
         store = state["store"]
         inventory.apply(cfg, await asyncio.to_thread(store.discovered_all),
-                        await asyncio.to_thread(store.moves_all))
+                        await asyncio.to_thread(store.moves_all), await asyncio.to_thread(store.removed_all))
 
     async def reverse_checked(address: str) -> tuple[str, bool]:
         """PTR name, and whether its A record points back to the address."""
@@ -288,6 +292,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         xff = ",".join(request.headers.getlist("x-forwarded-for")) or None
         ip = netaccess.client_ip(request.client.host if request.client else None, xff, trusted)
         request.state.client_ip = str(ip) if ip else "unknown"
+        # the name the browser used, if a trusted proxy replaced the Host header
+        peer = netaccess.client_ip(request.client.host if request.client else None, None, [])
+        request.state.forwarded_host = (request.headers.get("x-forwarded-host")
+                                        if netaccess.allowed(peer, trusted) else None)
         if not netaccess.allowed(ip, allowlist):
             if refused_log.should_log(request.state.client_ip):   # no log flooding by scanners
                 log.warning("refused %s %r from %s (not in web.allowed_clients; "
@@ -310,7 +318,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return request.state.client_ip      # set by the middleware (proxy-aware)
 
     async def require_user(request: Request) -> dict[str, Any]:
-        s = await state["auth"].session(request.cookies.get(cookie))      # counts as activity
+        return await user_of(request, active=True)          # counts as activity
+
+    async def user_of(request: Request, active: bool) -> dict[str, Any]:
+        s = await state["auth"].session(request.cookies.get(cookie), active=active)
         if not s:
             raise HTTPException(401, "login required")
         oidc = state["auth"].cfg.oidc
@@ -323,7 +334,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     def same_origin(request: Request) -> None:
         """CSRF guard for POSTs, in addition to SameSite=Strict cookies."""
         origin = request.headers.get("origin")
-        if origin and origin.split("://", 1)[-1] != request.headers.get("host"):
+        if origin and origin.split("://", 1)[-1] not in (request.headers.get("host"),
+                                                         request.state.forwarded_host):
             raise HTTPException(403, "cross-origin request refused")
 
     # --- auth --------------------------------------------------------------
@@ -403,6 +415,15 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             raise HTTPException(401, "login required")
         return {"ok": True}
 
+    # For the heartbeat in the top bar. Like the check above it is not activity.
+    @app.get("/api/health")
+    async def health(request: Request):
+        user = await user_of(request, active=False)
+        shown = [s.id for s in access.view(cfg, user).all_switches() if s.id not in cfg.disabled]
+        failing = await asyncio.to_thread(state["store"].failing)
+        return {"switches": len(shown), "offline": sum(1 for i in shown if i in failing),     # server: admins only
+                "warnings": await asyncio.to_thread(state["status_warnings"]) if user["admin"] else []}
+
     @app.post("/api/session", dependencies=[Depends(same_origin)])
     async def session_active(_user=Depends(require_user)):
         return {"ok": True}
@@ -436,7 +457,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         stored = await asyncio.to_thread(state["store"].settings_get)
         provider = state["auth"].cfg.oidc
         return {**{key: stored.get(f"login_{key}") or default for key, default in LOGIN_DEFAULTS.items()},
-                "sso": provider.button if provider else ""}
+                "sso": provider.button if provider else "",
+                "reset": mail.load(stored.get("mail"))["method"] != "off"}
 
     @app.post("/api/login-page", dependencies=[Depends(same_origin)])
     async def set_login_page(body: LoginText, user=Depends(require_user)):
@@ -471,6 +493,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             return [r for r in roles.RIGHTS if user["admin"] or site_id in user["rights"][r]]
 
         return {
+            **({"removed": removal.listing(cfg)} if user["admin"] else {}),
             "title": cfg.title,
             "poll_interval_s": cfg.poll_interval_s,
             "vlan_colors": await vlan_colors(), "vlan_types": await vlan_types(),
@@ -484,6 +507,21 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             } for site in ordered("site", seen.sites)],
         }
 
+    async def decorate(own_id: str, snapshot: dict[str, Any], seen: config.AppCfg) -> None:
+        """Neighbours of a snapshot, as this user may see them, with links to known switches."""
+        status = await state["store"].astatus_all()
+        sys_names = {sid: (st.get("summary") or {}).get("sys_name") for sid, st in status.items()}
+        access.scrub(cfg, seen, own_id, snapshot, sys_names)
+        for port in snapshot.get("ports") or []:
+            port["neighbors"] = neighbors.of(port)
+            port.pop("lldp", None)
+            for lldp in port["neighbors"]:
+                other_id = neighbors.known_switch(cfg, own_id, lldp, sys_names)
+                lldp["switch_id"] = other_id
+                other = seen.switch(other_id) if other_id else None
+                if other and other.snmp_from:           # added in the UI: can be taken out again
+                    lldp["added"] = {"host": other.host, "site": seen.site(other.site_id).name}
+
     @app.get("/api/switches/{switch_id}")
     async def switch(switch_id: str, user=Depends(require_user)):
         seen = access.view(cfg, user)
@@ -495,18 +533,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         site = cfg.site(sw.site_id)
         snapshot = row.get("snapshot")
         if snapshot:
-            status = await state["store"].astatus_all()
-            sys_names = {sid: (st.get("summary") or {}).get("sys_name") for sid, st in status.items()}
-            access.scrub(cfg, seen, sw.id, snapshot, sys_names)
-            for port in snapshot.get("ports") or []:
-                port["neighbors"] = neighbors.of(port)
-                port.pop("lldp", None)
-                for lldp in port["neighbors"]:
-                    other_id = neighbors.known_switch(cfg, sw.id, lldp, sys_names)
-                    lldp["switch_id"] = other_id
-                    other = seen.switch(other_id) if other_id else None
-                    if other and other.snmp_from:           # added in the UI: can be taken out again
-                        lldp["added"] = {"host": other.host, "site": seen.site(other.site_id).name}
+            await decorate(sw.id, snapshot, seen)
         return {"id": sw.id, "name": sw.name, "host": sw.host,
                 "site": {"id": site.id, "name": site.name},
                 **placed(sw, seen),
@@ -589,8 +616,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "ptr": row["ptr"], "ptr_ok": bool(row["ptr_ok"]),
                 "seen_on": {"name": where, "port": row["seen_port"], "ports": seen_ports(
                     row, (polled.get(seen.id) or {}).get("snapshot") if seen else None)}
-                           if row["seen_on"] else None,
+                           if row["seen_on"] not in ("", SCANNED) else None,
+                "scanned": row["seen_on"] == SCANNED and not row["via"],
                 "this_site": {"id": site.id, "name": site.name} if site else None,
+                "via": {"host": row["via"], "port": row["via_port"]} if row["via"] else None,
                 "switch_id": current.id if current else None,    # shown and polled now
                 "site": {"id": current.site_id, "name": cfg.site(current.site_id).name} if current else None,
                 "added": bool(row["site_id"])}                   # added in the web UI
@@ -620,13 +649,15 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "snmp_sources": [{"id": inventory.DEFAULTS, "name": "Default SNMP settings"}] + [
                     {"id": s.id, "name": f"Same as {s.name}"} for s in access.view(cfg, user).all_switches() if not s.snmp_from]}
 
-    async def probe(template: config.SwitchCfg, address: str, user: dict, seen_on: str, port: int):
+    async def probe(template: config.SwitchCfg, address: str, user: dict, seen_on: str, port: int,
+                    via: str = "", via_port: int = 0):
         """Ask one device for name and model and remember it. 'address' is already checked."""
         if probe_lock.locked() or time.monotonic() - probed.get(address, -DISCOVER_MIN_S) < DISCOVER_MIN_S:
             raise HTTPException(429, "discovery is busy, try again in a few seconds")
         async with probe_lock:
             probed[address] = time.monotonic()
             log.warning("user %s probes %s (%s)", user["username"], address,
+                        f"seen by {via} port {via_port}" if via else
                         f"seen on {seen_on} port {port}" if seen_on else "entered by hand")
             try:
                 found = await asyncio.wait_for(state["identify"](neighbors.target(template, address)), 20)
@@ -636,7 +667,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         await asyncio.to_thread(
             state["store"].discovered_save, address, found.get("name", ""), found.get("model", ""),
             found.get("descr", ""), seen_on, port, template.id if template.id == inventory.DEFAULTS
-            else template.snmp_from or template.id, time.time(), ptr, ptr_ok)
+            else template.snmp_from or template.id, time.time(), ptr, ptr_ok, via, via_port)
         return {"ok": True, "address": address, "entry": await described(address, user)}
 
     @app.post("/api/discovered/check", dependencies=[Depends(same_origin)])
@@ -795,8 +826,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             site = access.view(cfg, user).site(site_id)
             if not site:
                 raise HTTPException(404, "unknown site")
-            if not site.added:
-                raise HTTPException(422, "this site is set in config.yaml: remove it there")
+            if not site.added:                              # in config.yaml: administrators
+                await state["remove_site"](site_id, user)
+                return {"ok": True}
             ids = [sw.id for sw in site.switches if sw.snmp_from]   # config ones keep their data
             store = state["store"]
             await asyncio.to_thread(store.site_delete, site_id, ids)
@@ -885,8 +917,22 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             raise HTTPException(422, str(exc))
         return await probe(sw, address, user, switch_id, port)
 
+    status.register(app, state, cfg, web, require_user)
+    scan.register(app, state, cfg, require_user, same_origin, reverse_checked)
+    removal.register(app, state, cfg, require_user, same_origin, inventory_lock, reapply)
+    preview.register(app, state, cfg, discoverer, same_origin, entry, described, decorate,
+                     vlan_colors, vlan_types, probe, visible)
     admin.register(app, state, cfg, cookie, require_user, same_origin, listed)
-    topology.register(app, state, cfg, require_user, same_origin, vlan_colors)
+    async def found_for(user: dict[str, Any]) -> list[dict[str, Any]]:
+        """Discovered, not added devices this user may see: drawn on the map."""
+        if not (cfg.discovery_networks and (roles.may(user, "discover") or listed(user, cfg.discovery_users))):
+            return []
+        mine = roles.narrowed(user, "discover")
+        hosts = {s.host for s in cfg.all_switches()}
+        rows = await asyncio.to_thread(state["store"].discovered_all)
+        return [r for r in rows if r["host"] not in hosts and visible(r, mine)]
+
+    topology.register(app, state, cfg, require_user, same_origin, vlan_colors, found_for)
     vlans.register(app, state, cfg, require_user, vlan_colors, vlan_types)
     find.register(app, state, cfg, require_user)
     update.register(app, require_user, same_origin, releases_fn)

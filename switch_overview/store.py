@@ -6,10 +6,12 @@ lock and executed in a worker thread so the event loop never blocks on disk.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import sqlite3
 import threading
+import time
 from typing import Any
 
 SCHEMA = """
@@ -53,6 +55,18 @@ CREATE TABLE IF NOT EXISTS disabled (        -- switches taken out of polling in
     switch_id TEXT PRIMARY KEY,
     since     REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS resets (          -- pending password reset links
+    token_hash TEXT PRIMARY KEY,
+    username   TEXT NOT NULL,
+    stamp      TEXT NOT NULL,
+    until      REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS samples (         -- Status page: a week of figures
+    at      REAL PRIMARY KEY,
+    cpu     REAL,                            -- percent of the cores, 5 minute load
+    memory  REAL,                            -- percent used
+    polling REAL                             -- percent of the poll interval one round needs
+);
 CREATE TABLE IF NOT EXISTS settings (        -- set by administrators in the web UI
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -68,6 +82,12 @@ CREATE TABLE IF NOT EXISTS switch_sites (  -- config.yaml switches moved in the 
     site_id    TEXT NOT NULL,
     site_name  TEXT NOT NULL,
     added      INTEGER NOT NULL           -- 1: a site created in the web UI
+);
+CREATE TABLE IF NOT EXISTS removed (       -- config.yaml sites and switches removed in the web UI
+    kind  TEXT NOT NULL,                   -- 'site' or 'switch'
+    id    TEXT NOT NULL,
+    since REAL NOT NULL,
+    PRIMARY KEY (kind, id)
 );
 CREATE TABLE IF NOT EXISTS site_names (
     id   TEXT PRIMARY KEY,          -- a config.yaml site renamed in the web UI
@@ -87,13 +107,16 @@ CREATE TABLE IF NOT EXISTS discovered (
     site_id     TEXT,
     site_name   TEXT,
     ptr         TEXT NOT NULL DEFAULT '',    -- DNS name of the address
-    ptr_ok      INTEGER NOT NULL DEFAULT 0   -- that name resolves back to the address
+    ptr_ok      INTEGER NOT NULL DEFAULT 0,  -- that name resolves back to the address
+    via         TEXT NOT NULL DEFAULT '',    -- reported by this not-added device, port below;
+    via_port    INTEGER NOT NULL DEFAULT 0   -- seen_on is then where that chain started
 );
 CREATE TABLE IF NOT EXISTS users (
     source     TEXT NOT NULL,       -- local (created in the UI) | htpasswd | ldap
     username   TEXT NOT NULL,       -- ldap: lower case
     hash       TEXT,                -- bcrypt, only for local users
     role       TEXT NOT NULL,       -- admin | viewer
+    email      TEXT NOT NULL DEFAULT '',   -- local users: where a password reset goes
     PRIMARY KEY (source, username)
 );
 CREATE TABLE IF NOT EXISTS ordering (
@@ -114,7 +137,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires    REAL NOT NULL,
     last_seen  REAL NOT NULL DEFAULT 0,    -- last activity, for the idle logout
     groups     TEXT NOT NULL DEFAULT '[]', -- directory groups at login, for role assignments
-    confirmed  REAL NOT NULL DEFAULT 0     -- SSO: until when changes to users are confirmed
+    confirmed  REAL NOT NULL DEFAULT 0,    -- SSO: until when changes to users are confirmed
+    stamp      TEXT NOT NULL DEFAULT ''    -- of the password at login: a new one ends it
 );
 """
 
@@ -127,10 +151,13 @@ def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
             "ports_up": sum(1 for p in ports if p.get("oper") == "up"),
             # compact per-port data for the small front panel in the site list:
             # [port, fiber 0/1, 2 up | 1 down | 0 disabled, untagged VLAN, tagged VLANs (max 8)]
-            "panel": [[p.get("port"), int(p.get("media") == "fiber"),
+            "panel": [[p.get("port"), int(p.get("media") in ("fiber", "combo")),
                        0 if p.get("admin") == "down" else 2 if p.get("oper") == "up" else 1,
                        (p.get("untagged") or [None])[0], (p.get("tagged") or [])[:8]]
                       for p in ports]}
+
+
+SCANNED = "(scan)"        # discovered.seen_on of what a network scan found
 
 
 class Store:
@@ -150,12 +177,18 @@ class Store:
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(switch_state)")}
             if "summary" not in cols:  # upgrade from first schema
                 self._db.execute("ALTER TABLE switch_state ADD COLUMN summary TEXT")
+            if "took" not in cols:
+                self._db.execute("ALTER TABLE switch_state ADD COLUMN took REAL")
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(sessions)")}
             if "last_seen" not in cols:         # older sessions count as idle: log in again
                 self._db.execute("ALTER TABLE sessions ADD COLUMN last_seen REAL NOT NULL DEFAULT 0")
             if "groups" not in cols:
                 self._db.execute("ALTER TABLE sessions ADD COLUMN groups TEXT NOT NULL DEFAULT '[]'")
                 self._db.execute("ALTER TABLE sessions ADD COLUMN confirmed REAL NOT NULL DEFAULT 0")
+            if "stamp" not in cols:             # password logins from before: log in again
+                self._db.execute("ALTER TABLE sessions ADD COLUMN stamp TEXT NOT NULL DEFAULT ''")
+            if "email" not in {r[1] for r in self._db.execute("PRAGMA table_info(users)")}:
+                self._db.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''")
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(vlan_colors)")}
             if "type" not in cols:
                 self._db.execute("ALTER TABLE vlan_colors ADD COLUMN type TEXT NOT NULL DEFAULT ''")
@@ -163,6 +196,9 @@ class Store:
             if "ptr" not in cols:
                 self._db.execute("ALTER TABLE discovered ADD COLUMN ptr TEXT NOT NULL DEFAULT ''")
                 self._db.execute("ALTER TABLE discovered ADD COLUMN ptr_ok INTEGER NOT NULL DEFAULT 0")
+            if "via" not in {r[1] for r in self._db.execute("PRAGMA table_info(discovered)")}:
+                self._db.execute("ALTER TABLE discovered ADD COLUMN via TEXT NOT NULL DEFAULT ''")
+                self._db.execute("ALTER TABLE discovered ADD COLUMN via_port INTEGER NOT NULL DEFAULT 0")
             self._upgrade_summaries()
 
     def _upgrade_summaries(self) -> None:
@@ -175,29 +211,69 @@ class Store:
                              (json.dumps(summarize(json.loads(snapshot)), separators=(",", ":")),
                               switch_id))
 
+    @contextlib.contextmanager
+    def _transaction(self):
+        """All statements inside, or none: a failure never leaves a transaction open."""
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                yield
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+
     def close(self) -> None:
         with self._lock:
             self._db.close()
 
     # --- sync API (used from worker threads / CLI) ---------------------------
-    def save_ok(self, switch_id: str, when: float, snapshot: dict[str, Any]) -> None:
+    def save_ok(self, switch_id: str, when: float, snapshot: dict[str, Any], took: float | None = None) -> None:
         data = json.dumps(snapshot, separators=(",", ":"))
         summary = json.dumps(summarize(snapshot), separators=(",", ":"))
         with self._lock:
             self._db.execute(
-                "INSERT INTO switch_state (switch_id, last_poll, last_ok, error, snapshot, summary) "
-                "VALUES (?, ?, ?, NULL, ?, ?) ON CONFLICT(switch_id) DO UPDATE SET "
+                "INSERT INTO switch_state (switch_id, last_poll, last_ok, error, snapshot, summary, took) "
+                "VALUES (?, ?, ?, NULL, ?, ?, ?) ON CONFLICT(switch_id) DO UPDATE SET "
                 "last_poll=excluded.last_poll, last_ok=excluded.last_ok, error=NULL, "
-                "snapshot=excluded.snapshot, summary=excluded.summary",
-                (switch_id, when, when, data, summary))
+                "snapshot=excluded.snapshot, summary=excluded.summary, took=excluded.took",
+                (switch_id, when, when, data, summary, took))
 
-    def save_error(self, switch_id: str, when: float, error: str) -> None:
+    def save_error(self, switch_id: str, when: float, error: str, took: float | None = None) -> None:
         # keeps the last good snapshot, only records the failed attempt
         with self._lock:
             self._db.execute(
-                "INSERT INTO switch_state (switch_id, last_poll, error) VALUES (?, ?, ?) "
+                "INSERT INTO switch_state (switch_id, last_poll, error, took) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(switch_id) DO UPDATE SET last_poll=excluded.last_poll, "
-                "error=excluded.error", (switch_id, when, error[:500]))
+                "error=excluded.error, took=excluded.took", (switch_id, when, error[:500], took))
+
+    def poll_times(self) -> dict[str, float | None]:
+        """Seconds the last poll of each switch took."""
+        with self._lock:
+            return dict(self._db.execute("SELECT switch_id, took FROM switch_state"))
+
+    # --- status history ----------------------------------------------------------
+    def sample_add(self, when: float, cpu: float | None, memory: float | None, polling: float | None,
+                   keep_s: float) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO samples VALUES (?, ?, ?, ?)", (when, cpu, memory, polling))
+            self._db.execute("DELETE FROM samples WHERE at < ?", (when - keep_s,))
+
+    def samples(self, since: float) -> list[tuple]:
+        with self._lock:
+            return self._db.execute("SELECT at, cpu, memory, polling FROM samples WHERE at >= ? ORDER BY at",
+                                    (since,)).fetchall()
+
+    def session_count(self, now: float, idle_s: float) -> int:
+        """Logins that are neither over nor idle too long."""
+        with self._lock:
+            return self._db.execute("SELECT count(*) FROM sessions WHERE expires > ? AND last_seen > ?",
+                                    (now, now - idle_s if idle_s else 0)).fetchone()[0]
+
+    def failing(self) -> set[str]:
+        """Switches whose last poll failed."""
+        with self._lock:
+            return {r[0] for r in self._db.execute("SELECT switch_id FROM switch_state WHERE error IS NOT NULL")}
 
     def status_all(self) -> dict[str, dict[str, Any]]:
         """Lightweight status of all switches (summary only, no snapshots)."""
@@ -294,7 +370,7 @@ class Store:
 
     # --- discovered / added switches --------------------------------------------
     _DISCOVERED = ("host", "found_name", "model", "descr", "seen_on", "seen_port", "snmp_from",
-                   "found_at", "switch_id", "switch_name", "site_id", "site_name", "ptr", "ptr_ok")
+                   "found_at", "switch_id", "switch_name", "site_id", "site_name", "ptr", "ptr_ok", "via", "via_port")
 
     def discovered_all(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -304,21 +380,28 @@ class Store:
 
     def discovered_save(self, host: str, found_name: str, model: str, descr: str,
                         seen_on: str, seen_port: int, snmp_from: str, when: float,
-                        ptr: str = "", ptr_ok: bool = False) -> None:
-        # an added switch keeps the SNMP settings it was added with; a check by hand
-        # ('' as seen_on) keeps what is known about where it was seen
+                        ptr: str = "", ptr_ok: bool = False, via: str = "", via_port: int = 0) -> None:
+        # an added switch keeps the SNMP settings it was added with. Where it was seen only
+        # changes with news (not by a check by hand), and a sighting by a switch of the
+        # overview is not replaced by one through a device that is not added.
+        # A scan says nothing about where a device is, so it replaces no sighting.
+        moved = ("(excluded.seen_on!='' OR excluded.via!='') AND "
+                 f"(excluded.via='' OR discovered.via!='' OR discovered.seen_on IN ('', '{SCANNED}')) AND "
+                 f"NOT (excluded.seen_on='{SCANNED}' AND excluded.via='' AND "
+                 "(discovered.seen_on!='' OR discovered.via!=''))")
+        where = ", ".join(f"{c}=CASE WHEN {moved} THEN excluded.{c} ELSE discovered.{c} END"
+                          for c in ("seen_on", "seen_port", "via", "via_port"))
         with self._lock:
             self._db.execute(
                 "INSERT INTO discovered (host, found_name, model, descr, seen_on, seen_port, "
-                "snmp_from, found_at, ptr, ptr_ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "snmp_from, found_at, ptr, ptr_ok, via, via_port) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(host) DO UPDATE SET found_name=excluded.found_name, "
                 "model=excluded.model, descr=excluded.descr, found_at=excluded.found_at, "
-                "ptr=excluded.ptr, ptr_ok=excluded.ptr_ok, "
-                "seen_on=CASE WHEN excluded.seen_on='' THEN discovered.seen_on ELSE excluded.seen_on END, "
-                "seen_port=CASE WHEN excluded.seen_on='' THEN discovered.seen_port ELSE excluded.seen_port END, "
+                f"ptr=excluded.ptr, ptr_ok=excluded.ptr_ok, {where}, "
                 "snmp_from=CASE WHEN discovered.site_id IS NULL THEN excluded.snmp_from "
                 "ELSE discovered.snmp_from END",
-                (host, found_name, model, descr, seen_on, seen_port, snmp_from, when, ptr, int(ptr_ok)))
+                (host, found_name, model, descr, seen_on, seen_port, snmp_from, when, ptr, int(ptr_ok),
+                 via, via_port))
 
     def discovered_dns(self, host: str, ptr: str, ptr_ok: bool) -> None:
         with self._lock:
@@ -362,6 +445,26 @@ class Store:
         """Back to the site config.yaml says."""
         with self._lock:
             self._db.execute("DELETE FROM switch_sites WHERE switch_id=?", (switch_id,))
+    def removed_all(self) -> dict[tuple[str, str], float]:
+        with self._lock:
+            return {(k, i): s for k, i, s in self._db.execute("SELECT kind, id, since FROM removed")}
+
+    def remove(self, kind: str, ident: str, switch_ids: list[str]) -> None:
+        """A config.yaml site or switch. Permissions, colours and map of a site are kept for a
+        restore; switches added into it go back to the list, moved-in ones go home."""
+        with self._transaction():
+            self._db.execute("INSERT OR REPLACE INTO removed VALUES (?, ?, ?)", (kind, ident, time.time()))
+            if kind == "site":
+                self._db.execute("UPDATE discovered SET switch_id=NULL, switch_name=NULL, site_id=NULL, "
+                                 "site_name=NULL WHERE site_id=?", (ident,))
+                self._db.execute("DELETE FROM switch_sites WHERE site_id=?", (ident,))
+            self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM disabled WHERE switch_id=?", [(i,) for i in switch_ids])
+
+    def restore(self, kind: str, ident: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM removed WHERE kind=? AND id=?", (kind, ident))
+
     def site_names(self) -> dict[str, str]:
         with self._lock:
             return dict(self._db.execute("SELECT id, name FROM site_names"))
@@ -376,8 +479,7 @@ class Store:
 
     def site_delete(self, site_id: str, switch_ids: list[str]) -> None:
         """Its switches go back to 'not added' in the list; their port data is dropped."""
-        with self._lock:
-            self._db.execute("BEGIN")
+        with self._transaction():
             self._db.execute("UPDATE discovered SET switch_id=NULL, switch_name=NULL, site_id=NULL, "
                              "site_name=NULL WHERE site_id=?", (site_id,))
             self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
@@ -387,20 +489,19 @@ class Store:
             self._db.execute("DELETE FROM site_vlan_colors WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM user_sites WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM grants WHERE site=?", (site_id,))
-            self._db.execute("COMMIT")
 
     # --- users and roles --------------------------------------------------------
     def user_get(self, source: str, username: str) -> dict[str, Any] | None:
         with self._lock:
-            row = self._db.execute("SELECT hash, role FROM users WHERE source=? AND username=?",
+            row = self._db.execute("SELECT hash, role, email FROM users WHERE source=? AND username=?",
                                    (source, username)).fetchone()
-        return {"hash": row[0], "role": row[1]} if row else None
+        return {"hash": row[0], "role": row[1], "email": row[2]} if row else None
 
     def user_all(self) -> list[dict[str, Any]]:
         with self._lock:
-            rows = self._db.execute("SELECT source, username, role FROM users "
+            rows = self._db.execute("SELECT source, username, role, email FROM users "
                                     "ORDER BY username COLLATE NOCASE").fetchall()
-        return [{"source": r[0], "username": r[1], "role": r[2]} for r in rows]
+        return [{"source": r[0], "username": r[1], "role": r[2], "email": r[3]} for r in rows]
 
     def user_put(self, source: str, username: str, role: str, hashed: str | None = None) -> None:
         """Creates or updates; a missing hash keeps the stored one."""
@@ -410,9 +511,39 @@ class Store:
                 "ON CONFLICT(source, username) DO UPDATE SET role=excluded.role, "
                 "hash=COALESCE(excluded.hash, users.hash)", (source, username, hashed, role))
 
+    def user_email(self, username: str, email: str) -> None:
+        """Address of a user created here; links sent to the old one stop working."""
+        with self._lock:
+            self._db.execute("UPDATE users SET email=? WHERE source='local' AND username=?", (email, username))
+            self._db.execute("DELETE FROM resets WHERE username=?", (username,))
+
+    # --- password reset links --------------------------------------------------
+    def reset_put(self, token_hash: str, username: str, stamp: str, until: float) -> None:
+        """One link per user: a new one replaces the old."""
+        with self._lock:
+            self._db.execute("DELETE FROM resets WHERE username=? OR until < ?", (username, time.time()))
+            self._db.execute("INSERT INTO resets (token_hash, username, stamp, until) VALUES (?, ?, ?, ?)",
+                             (token_hash, username, stamp, until))
+
+    def reset_get(self, token_hash: str, now: float) -> tuple[str, str] | None:
+        with self._lock:
+            row = self._db.execute("SELECT username, stamp FROM resets WHERE token_hash=? AND until > ?",
+                                   (token_hash, now)).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def reset_take(self, token_hash: str) -> bool:
+        with self._lock:
+            return self._db.execute("DELETE FROM resets WHERE token_hash=?", (token_hash,)).rowcount == 1
+
+    def reset_delete(self) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM resets")
+
     def user_delete(self, source: str, username: str) -> None:
         with self._lock:
             self._db.execute("DELETE FROM users WHERE source=? AND username=?", (source, username))
+            if source == "local":
+                self._db.execute("DELETE FROM resets WHERE username=?", (username,))
             self._db.execute("DELETE FROM user_sites WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM grants WHERE kind='user' AND source=? AND name=?", (source, username))
             if source == "oidc":
@@ -457,13 +588,11 @@ class Store:
         return [dict(zip(("kind", "source", "name", "role"), k), sites=v) for k, v in found.items()]
 
     def grant_set(self, kind: str, source: str, name: str, role: str, sites: list[str]) -> None:
-        with self._lock:
-            self._db.execute("BEGIN")
+        with self._transaction():
             self._db.execute("DELETE FROM grants WHERE kind=? AND source=? AND name=? AND role=?",
                              (kind, source, name, role))
             self._db.executemany("INSERT OR IGNORE INTO grants VALUES (?, ?, ?, ?, ?)",
                                  [(kind, source, name, role, s) for s in sites])
-            self._db.execute("COMMIT")
 
     def grants_of(self, source: str, username: str, groups: list[str]) -> list[tuple[list[str], str]]:
         """[(rights, site)] of a user, directly and through their groups."""
@@ -488,12 +617,10 @@ class Store:
         return found
 
     def sites_set(self, source: str, username: str, sites: list[str]) -> None:
-        with self._lock:
-            self._db.execute("BEGIN")
+        with self._transaction():
             self._db.execute("DELETE FROM user_sites WHERE source=? AND username=?", (source, username))
             self._db.executemany("INSERT OR IGNORE INTO user_sites VALUES (?, ?, ?)",
                                  [(source, username, s) for s in sites])
-            self._db.execute("COMMIT")
 
     def site_forget_grants(self, site_id: str) -> None:
         """A site id that is gone, or used anew, must not carry old permissions."""
@@ -509,11 +636,9 @@ class Store:
 
     def order_set(self, rows: list[tuple[str, str, int]]) -> None:
         """Replaces the whole order; [] = order of the configuration again."""
-        with self._lock:
-            self._db.execute("BEGIN")
+        with self._transaction():
             self._db.execute("DELETE FROM ordering")
             self._db.executemany("INSERT OR REPLACE INTO ordering VALUES (?, ?, ?)", rows)
-            self._db.execute("COMMIT")
 
     # --- topology map -------------------------------------------------------------
     def snapshots_all(self) -> dict[str, dict[str, Any]]:
@@ -537,25 +662,29 @@ class Store:
     # --- sessions -------------------------------------------------------------
     def session_create(self, token_hash: str, username: str, source: str,
                        now: float, expires: float, groups: list[str] | None = None,
-                       confirmed: float = 0) -> None:
+                       confirmed: float = 0, stamp: str = "") -> None:
         with self._lock:
             self._db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
             self._db.execute("INSERT INTO sessions (token_hash, username, source, created, expires, "
-                             "last_seen, groups, confirmed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                             "last_seen, groups, confirmed, stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                              (token_hash, username, source, now, expires, now,
-                              json.dumps(groups or []), confirmed))
+                              json.dumps(groups or []), confirmed, stamp))
 
     def session_get(self, token_hash: str, now: float) -> dict[str, Any] | None:
         with self._lock:
             row = self._db.execute(
-                "SELECT username, source, expires, last_seen, groups, confirmed FROM sessions "
+                "SELECT username, source, expires, last_seen, groups, confirmed, stamp FROM sessions "
                 "WHERE token_hash = ? AND expires > ?", (token_hash, now)).fetchone()
         return {"username": row[0], "source": row[1], "expires": row[2], "last_seen": row[3],
-                "groups": json.loads(row[4]), "confirmed": row[5]} if row else None
+                "groups": json.loads(row[4]), "confirmed": row[5], "stamp": row[6]} if row else None
 
     def session_touch(self, token_hash: str, now: float) -> None:
         with self._lock:
             self._db.execute("UPDATE sessions SET last_seen=? WHERE token_hash=?", (now, token_hash))
+
+    def session_stamp(self, token_hash: str, stamp: str) -> None:
+        with self._lock:
+            self._db.execute("UPDATE sessions SET stamp=? WHERE token_hash=?", (stamp, token_hash))
 
     def session_delete_user(self, source: str, username: str, keep: str = "") -> None:
         """Ends the sessions of one user, optionally except one (token hash)."""

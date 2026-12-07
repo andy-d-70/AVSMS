@@ -7,7 +7,7 @@
 #   --user NAME          run as an existing user instead of creating
 #                        the user and group "switchoverview"
 #   --non-interactive    ask nothing
-#   --setup sso|logs     ask about single sign-on / log retention again
+#   --setup WHAT         ask again: web, snmp, discovery, proxy (outbound), ldap, sso, logs
 #   --version TAG        switch to this newer release, then install it
 #   --uninstall          remove the service; asks before deleting anything else
 #   --uninstall --purge  remove service, config, users, data, account and app
@@ -23,6 +23,7 @@ LOG_DIR=/var/log/switch-overview
 INSTALL_LOG=/var/log/switch-overview-install.log
 LOGROTATE=/etc/logrotate.d/switch-overview
 DEFAULT_USER=switchoverview
+MIN_PASSWORD=14
 UNIT=switch-overview
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -43,7 +44,7 @@ ask() {
 ask_secret() {
     local answer=
     while [[ -z $answer ]]; do
-        read -r -s -p "$2 (hidden): " answer || die "no input"
+        IFS= read -r -s -p "$2 (hidden): " answer || die "no input"
         echo
     done
     printf -v "$1" '%s' "$answer"
@@ -52,6 +53,24 @@ no_yes() {   # no_yes "question" - default no
     local answer
     read -r -p "$1 [y/N]: " answer || die "no input"
     [[ $answer == [Yy]* ]]
+}
+# a new web password, typed twice. Existing passwords are never checked or changed.
+ask_password() {
+    local first again
+    echo "The password needs at least $MIN_PASSWORD characters."
+    while true; do
+        ask_secret first "Password"
+        if ((${#first} < MIN_PASSWORD)); then
+            echo "too short: at least $MIN_PASSWORD characters"
+        elif (($(printf '%s' "$first" | wc -c) > 72)); then
+            echo "too long: at most 72 bytes"
+        else
+            ask_secret again "Password again"
+            [[ $first == "$again" ]] && break
+            echo "the two differ"
+        fi
+    done
+    printf -v "$1" '%s' "$first"
 }
 yes_no() {   # yes_no "question" - default yes
     local answer
@@ -67,6 +86,26 @@ confirm_delete() {   # default no; --purge means yes, without a terminal means n
 }
 
 helper() { venv/bin/python -I deploy/setup_helper.py "$@"; }
+# A slow step: after a few seconds show that it is still going. The command itself stays
+# in the foreground, so Ctrl-C works as usual.
+busy() {
+    local rc=0 ticker=
+    if [[ -t 1 ]]; then
+        (t=0
+         while sleep 1 && kill -0 $$ 2>/dev/null; do
+             t=$((t + 1))
+             ((t < 3)) || printf '\r  still working ... %ss ' "$t"
+         done) &
+        ticker=$!
+    fi
+    "$@" || rc=$?
+    if [[ -n $ticker ]]; then
+        kill "$ticker" 2>/dev/null || true
+        wait "$ticker" 2>/dev/null || true
+        printf '\r\033[K'
+    fi
+    return "$rc"
+}
 
 is_running() {
     if [[ $mode == systemd ]]; then
@@ -104,7 +143,7 @@ app() { (umask 077; as_user venv/bin/python -m switch_overview --config "$1" "${
 # pm2 always runs as the service user, with its own home directory
 as_pm2() { as_user env HOME="$STATE_DIR" PM2_HOME="$STATE_DIR/.pm2" pm2 "$@"; }
 
-usage="usage: sudo ./install.sh [--systemd|--pm2] [--user NAME] [--setup sso|logs] [--version TAG] [--non-interactive] | --uninstall [--purge]"
+usage="usage: sudo ./install.sh [--systemd|--pm2] [--user NAME] [--setup web|snmp|discovery|proxy|ldap|sso|logs] [--version TAG] [--non-interactive] | --uninstall [--purge]"
 uninstall=0
 purge=0
 mode=
@@ -120,7 +159,7 @@ while (($#)); do
         --pm2) mode=pm2 ;;
         --user) [[ -n ${2-} ]] || die "$usage"; want_user=$2; shift ;;
         --non-interactive) interactive=0 ;;
-        --setup) [[ ${2-} == @(sso|logs) ]] || die "$usage"; setup=$2; shift ;;
+        --setup) [[ ${2-} == @(web|snmp|discovery|proxy|ldap|sso|logs) ]] || die "$usage"; setup=$2; shift ;;
         --version) [[ ${2-} =~ ^v[0-9][A-Za-z0-9._-]*$ ]] || die "$usage"; want_version=$2; shift ;;
         --uninstall) uninstall=1 ;;
         --purge) purge=1 ;;
@@ -144,6 +183,107 @@ if [[ -z ${SO_LOGGING-} ]]; then
     set +e
     SO_LOGGING=1 bash "$APP_DIR/install.sh" ${args[@]+"${args[@]}"} 2>&1 | tee -ia "$INSTALL_LOG"
     exit "${PIPESTATUS[0]}"
+fi
+
+# optional features are asked about once; this remembers which
+ASKED=$ETC_DIR/.asked
+asked() { grep -qsxF "$1" "$ASKED"; }
+remember() { asked "$1" || echo "$1" >>"$ASKED"; }
+
+ask_optional() {   # ask_optional VAR "question" "value if the answer is empty"
+    local answer=
+    read -r -p "$2${3:+ [$3]}: " answer || die "no input"
+    printf -v "$1" '%s' "${answer:-${3-}}"
+}
+
+# --- outbound proxy ----------------------------------------------------------
+# For servers that reach the internet only through an HTTP proxy. Kept in a file of its
+# own (root only, it may hold a password): used by this script for packages and releases,
+# and given to the app by systemd (pm2 takes it from this script).
+PROXY_ENV=$ETC_DIR/proxy.env
+
+load_proxy() {
+    local key value
+    [[ -r $PROXY_ENV ]] || return 0
+    while IFS='=' read -r key value; do
+        case $key in
+            http_proxy | https_proxy | no_proxy) export "$key=$value" "${key^^}=$value" ;;
+        esac
+    done <"$PROXY_ENV"
+}
+
+urlencode() {
+    local LC_ALL=C text=$1 out='' c i code
+    for ((i = 0; i < ${#text}; i++)); do
+        c=${text:i:1}
+        if [[ $c == [A-Za-z0-9._~-] ]]; then
+            out+=$c
+        else
+            printf -v code '%d' "'$c"
+            printf -v c '%%%02X' $((code & 255))
+            out+=$c
+        fi
+    done
+    printf '%s' "$out"
+}
+
+setup_proxy() {
+    local url='' current shown user='' password='' direct=''
+    current=$(sed -n 's/^https_proxy=//p' "$PROXY_ENV" 2>/dev/null) || current=
+    shown=$current
+    [[ $current != *@* ]] || shown="http://***@${current##*@}"       # never print a password
+    if [[ $setup != proxy ]]; then
+        if [[ -n $current ]] || asked proxy; then return 0; fi
+        step "Internet access"
+        echo "Packages, new releases, single sign-on and Microsoft 365 mail need the internet."
+        if ! no_yes "Does this server reach the internet through an HTTP proxy?"; then
+            install -d -m 750 "$ETC_DIR"
+            remember proxy
+            return 0
+        fi
+    else
+        step "Outbound proxy"
+        echo "current: ${shown:-none}"
+    fi
+    while true; do
+        ask_optional url "Proxy, e.g. http://proxy.example.org:3128${current:+ (empty = keep, none = remove)}" \
+            "$([[ -n $current ]] || printf '%s' "${https_proxy-}")"
+        if [[ -z $url && -n $current ]]; then return 0; fi
+        [[ $url == none ]] && break
+        [[ $url =~ ^http://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):[0-9]{1,5}/?$ ]] && break
+        echo "as http://host:port (user and password are asked next)"
+    done
+    install -d -m 750 "$ETC_DIR"
+    if [[ $url == none ]]; then
+        rm -f -- "$PROXY_ENV"
+        unset http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY
+    else
+        url=${url%/}
+        ask_optional user "Proxy user (empty = no login)" ""
+        if [[ -n $user ]]; then
+            ask_secret password "Proxy password"
+            url="http://$(urlencode "$user"):$(urlencode "$password")@${url#http://}"
+        fi
+        ask_optional direct "Hosts to reach directly, e.g. an internal sign-on server (empty = none)" ""
+        direct="localhost,127.0.0.1,::1,$(hostname)${direct:+,${direct//[[:space:]]/,}}"
+        (umask 077
+         printf 'http_proxy=%s\nhttps_proxy=%s\nno_proxy=%s\n' "$url" "$url" "$direct" >"$PROXY_ENV")
+        chmod 600 "$PROXY_ENV"
+        echo "written: $PROXY_ENV"
+    fi
+    remember proxy
+}
+
+if ((!uninstall)); then
+    # also after switching to a newer release: it is asked only once, but not twice for
+    # --setup proxy
+    if ((interactive)) && ! { [[ -n ${SO_UPDATED-} && $setup == proxy ]]; }; then
+        load_proxy
+        setup_proxy
+    elif [[ $setup == proxy ]] && ((!interactive)); then
+        die "--setup needs a terminal"
+    fi
+    load_proxy
 fi
 
 # --- newer release -----------------------------------------------------------
@@ -367,18 +507,14 @@ install -d -m 750 -o "$SVC_USER" -g "$SVC_GROUP" "$LOG_DIR"
 
 step "Python environment"
 [[ -x venv/bin/python ]] || python3 -m venv venv
-venv/bin/pip install --disable-pip-version-check -q -r requirements.txt
+busy venv/bin/pip install --disable-pip-version-check -q -r requirements.txt
 as_user venv/bin/python -c 'import switch_overview' \
     || die "user $SVC_USER cannot load the app; check permissions of $APP_DIR"
 
 # --- configuration -----------------------------------------------------------
-first_switch() {
-    local site name host version community= v3_user= auth= auth_key= priv= priv_key=
-    local proxy=0 hostnames= clients cidr ip= net=
-    echo "First switch (add more later in $CONFIG)."
-    ask site "Site name" "Main site"
-    ask name "Switch name" "Switch 1"
-    ask host "Switch management IP or host name"
+# optional features are asked about once; this remembers which
+# sets version, community or v3_user, auth, auth_key, priv, priv_key of the caller
+ask_snmp() {
     ask version "SNMP version, 2c or 3" 2c
     if [[ $version == 3 ]]; then
         ask v3_user "SNMPv3 user"
@@ -392,26 +528,74 @@ first_switch() {
         version=2c
         ask_secret community "SNMP read-only community"
     fi
+}
+
+first_switch() {
+    local site= name= host= networks= version community= v3_user= auth= auth_key= priv= priv_key=
+    local proxy=0 proxies= way hostnames= clients cidr ip= net= title= minutes= cert= key=
+    ask title "Name shown at the top of the web page" "AV Switch Overview"
+    echo
+    echo "Switches."
+    if yes_no "Enter a first switch now (n = add all switches later in the web page)?"; then
+        ask site "Site name" "Main site"
+        ask name "Switch name" "Switch 1"
+        ask host "Switch management IP or host name"
+    fi
+    echo "SNMP read access of your switches."
+    ask_snmp
+    while true; do
+        ask minutes "Read the switches every how many minutes" 15
+        [[ $minutes =~ ^[1-9][0-9]{0,2}$ ]] && break
+    done
 
     echo
-    echo "Web access."
-    if yes_no "Built-in HTTPS on port 8443 (n = behind a reverse proxy on this server)?"; then
+    echo "Finding switches: the web page can follow neighbours and scan networks. It sends these"
+    echo "SNMP credentials, but only inside the networks given here, e.g. 192.0.2.0/24."
+    if [[ -n $host ]]; then
+        ask_optional networks "Networks your switches are in, for discovery and scans (empty = off)"
+    else
+        ask networks "Networks your switches are in, for discovery and scans"
+    fi
+
+    echo
+    echo "How do users reach the web page?"
+    echo "  1) directly, built-in HTTPS on port 8443"
+    echo "  2) through a reverse proxy on this server"
+    echo "  3) through a reverse proxy on another host"
+    echo "  4) directly, built-in HTTPS with your own certificate"
+    while true; do
+        ask way "Choose 1, 2, 3 or 4" 1
+        [[ $way == [1234] ]] && break
+    done
+    if [[ $way == 2 ]]; then
+        proxy=1
+    else
         cidr=$(ip -o -4 addr show scope global 2>/dev/null | awk '{print $4; exit}') || cidr=
         if [[ -n $cidr ]]; then
             ip=${cidr%/*}
             net=$(helper network "$cidr")
         fi
-        ask hostnames "Names/IPs of this server for the certificate" "$(hostname)${ip:+ $ip}"
-    else
-        proxy=1
+        if [[ $way == 4 ]]; then
+            echo "PEM files, readable by the user $SVC_USER; the certificate with its full chain."
+            while true; do
+                ask cert "Certificate file"
+                ask key "Key file"
+                as_user test -r "$cert" && as_user test -r "$key" && break
+                echo "the user $SVC_USER cannot read both files"
+            done
+        else
+            ask hostnames "Names/IPs of this server for the certificate" "$(hostname)${ip:+ $ip}"
+        fi
+        [[ $way != 3 ]] || ask proxies "IP address of the proxy"
     fi
-    echo "Which clients may open the web page? IPs or networks, e.g. 192.0.2.0/24"
+    echo "Which clients may open the web page? Your users' IPs or networks, e.g. 192.0.2.0/24"
     ask clients "Allowed clients" "$net"
 
-    SO_SITE=$site SO_SWITCH_NAME=$name SO_SWITCH_HOST=$host SO_SNMP_VERSION=$version \
+    SO_TITLE=$title SO_POLL_MINUTES=$minutes SO_CERT=$cert SO_KEY=$key \
+    SO_SITE=$site SO_SWITCH_NAME=$name SO_SWITCH_HOST=$host SO_NETWORKS=$networks SO_SNMP_VERSION=$version \
     SO_COMMUNITY=$community SO_V3_USER=$v3_user SO_V3_AUTH_PROTO=${auth:-none} \
     SO_V3_AUTH_KEY=$auth_key SO_V3_PRIV_PROTO=${priv:-none} SO_V3_PRIV_KEY=$priv_key \
-    SO_PROXY=$proxy SO_HOSTNAMES=$hostnames SO_CLIENTS=$clients \
+    SO_PROXY=$proxy SO_PROXIES=$proxies SO_HOSTNAMES=$hostnames SO_CLIENTS=$clients \
     SO_DATABASE=$STATE_DIR/data.db SO_HTPASSWD=$USERS \
         helper write "$tmp_config"
 }
@@ -432,6 +616,8 @@ else
     done
     mv "$tmp_config" "$CONFIG"
     tmp_config=
+    remember web
+    remember discovery
     echo "written: $CONFIG"
 fi
 as_user test -r "$CONFIG" || die "user $SVC_USER cannot read $CONFIG; run: sudo chgrp $SVC_GROUP $CONFIG"
@@ -451,10 +637,10 @@ elif ((interactive)); then
         [[ $web_user =~ ^[A-Za-z0-9_][A-Za-z0-9._@-]{0,63}$ ]] && break
         echo "use letters, digits and . _ @ -"
     done
-    for attempt in 1 2 3; do
-        (umask 027; htpasswd -B -C 12 -c "$USERS" "$web_user") && break
-        [[ $attempt -lt 3 ]] || die "NOT RUNNING: no web user created"
-    done
+    ask_password web_pass
+    (umask 027; printf '%s' "$web_pass" | htpasswd -i -B -C 12 -c "$USERS" "$web_user") \
+        || die "NOT RUNNING: no web user created"
+    web_pass=
 else
     echo "WARNING: no local web user; login only works if LDAP is configured"
 fi
@@ -480,11 +666,151 @@ if ((interactive)) && ! grep -qE '^admins:' "$CONFIG"; then
 fi
 
 # --- optional features -------------------------------------------------------
-# One question per feature, asked once, also after an update that brought it. A new
-# feature gets a setup_NAME function and a line below. --setup NAME asks again.
-ASKED=$ETC_DIR/.asked
-asked() { grep -qsxF "$1" "$ASKED"; }
-remember() { asked "$1" || echo "$1" >>"$ASKED"; }
+# One question per feature, asked once, also after an update that brought it; what is set
+# already is not asked. A new feature gets a setup_NAME function and a line below.
+# --setup NAME asks again.
+
+# writes what the SO_* variables say into the config (checked first, old file kept)
+apply_change() {
+    local backup
+    tmp_config=$(mktemp "$ETC_DIR/.config.XXXXXX")
+    chgrp "$SVC_GROUP" "$tmp_config"
+    chmod 640 "$tmp_config"
+    if ! helper change "$CONFIG" "$tmp_config" || ! app "$tmp_config" check-config >/dev/null; then
+        rm -f -- "$tmp_config"
+        tmp_config=
+        return 1
+    fi
+    if cmp -s "$CONFIG" "$tmp_config"; then
+        echo "nothing changed"
+    else
+        backup=$CONFIG.bak-$(date +%Y%m%d-%H%M%S)
+        cp -p -- "$CONFIG" "$backup"
+        cat -- "$tmp_config" >"$CONFIG"      # keeps owner and permissions
+        echo "changed $CONFIG; the old file is $backup"
+    fi
+    rm -f -- "$tmp_config"
+    tmp_config=
+}
+
+setup_web() {
+    local proxies clients names new_clients new_proxies new_names=
+    proxies=$(helper get "$CONFIG" web.trusted_proxies)
+    if [[ $setup != web ]]; then
+        if [[ -n $proxies ]] || ((loopback)); then
+            remember web
+            return
+        fi
+        step "Reverse proxy (optional)"
+        if no_yes "Do users reach this app through a reverse proxy on another host?"; then
+            while true; do
+                ask new_proxies "IP address of that proxy"
+                SO_PROXIES=$new_proxies apply_change && break
+            done
+            echo "web.allowed_clients must list your users' addresses, not the proxy's."
+        fi
+        remember web
+        return
+    fi
+    step "Web access"
+    clients=$(helper get "$CONFIG" web.allowed_clients)
+    names=$(helper get "$CONFIG" web.tls.hostnames)
+    while true; do
+        ask new_clients "Allowed clients (your users' IPs or networks)" "$clients"
+        ask_optional new_proxies "IP of a reverse proxy on another host (none = no proxy)" "${proxies:-none}"
+        if [[ $(helper get "$CONFIG" web.tls.mode) == self-signed ]]; then
+            ask new_names "Names/IPs in the certificate" "${names:-$(hostname)}"
+        fi
+        # only what differs is written
+        [[ $new_clients != "$clients" ]] || new_clients=
+        [[ $new_proxies != "${proxies:-none}" ]] || new_proxies=
+        [[ $new_names != "$names" ]] || new_names=
+        if [[ -z $new_clients$new_proxies$new_names ]]; then
+            echo "nothing changed"
+            break
+        fi
+        SO_CLIENTS=$new_clients SO_PROXIES=$new_proxies SO_HOSTNAMES=$new_names apply_change && break
+        yes_no "Enter them again?" || break
+    done
+    remember web
+}
+
+setup_discovery() {
+    local current networks empty="no discovery"
+    current=$(helper get "$CONFIG" discovery.networks)
+    if [[ $setup != discovery && -n $current ]]; then
+        remember discovery
+        return
+    fi
+    step "Discovery of switches (optional)"
+    echo "The web page finds switches (neighbours, network scan) and sends them your SNMP"
+    echo "credentials, but only inside the networks given here, e.g. 192.0.2.0/24."
+    while true; do
+        [[ -z $current ]] || empty=keep
+        ask_optional networks "Networks your switches are in (empty = $empty)" "$current"
+        [[ -n $networks && $networks != "$current" ]] || break
+        SO_NETWORKS=$networks apply_change && break
+    done
+    remember discovery
+}
+
+setup_snmp() {
+    local version community= v3_user= auth= auth_key= priv= priv_key=
+    step "Default SNMP settings"
+    echo "Used by every switch without settings of its own, and when you add or scan switches."
+    while true; do
+        ask_snmp
+        SO_SNMP_VERSION=$version SO_COMMUNITY=$community SO_V3_USER=$v3_user \
+        SO_V3_AUTH_PROTO=${auth:-none} SO_V3_AUTH_KEY=$auth_key \
+        SO_V3_PRIV_PROTO=${priv:-none} SO_V3_PRIV_KEY=$priv_key apply_change && break
+        yes_no "Enter them again?" || break
+    done
+}
+
+setup_ldap() {
+    local url ca='' way bind_dn='' bind_password='' base='' template='' group=''
+    if [[ $setup != ldap ]]; then
+        if [[ -n $(helper get "$CONFIG" auth.ldap.url) ]]; then
+            remember ldap
+            return
+        fi
+        step "LDAP / Active Directory (optional)"
+        if ! no_yes "Should users also log in with their LDAP / Active Directory account?"; then
+            remember ldap
+            return
+        fi
+    else
+        step "LDAP / Active Directory"
+        echo "This replaces the auth.ldap settings."
+    fi
+    while true; do
+        ca='' bind_dn='' bind_password='' base='' template='' group=''
+        ask url "LDAP server, e.g. ldaps://dc1.example.org (ldap:// uses STARTTLS)"
+        ask_optional ca "CA certificate file, if this system does not trust the server's (empty = none)" ""
+        echo "  1) find users with a service account (usual for Active Directory)"
+        echo "  2) log in directly with a name pattern"
+        while true; do
+            ask way "Choose 1 or 2" 1
+            [[ $way == [12] ]] && break
+        done
+        if [[ $way == 1 ]]; then
+            ask bind_dn "DN of the service account"
+            ask_secret bind_password "Its password"
+            ask base "Where users are searched (DN)"
+        else
+            ask template "Name pattern, e.g. {username}@example.org"
+        fi
+        ask_optional group "Only members of this group may log in (DN, empty = every user)" ""
+        [[ -z $group || -n $base ]] || ask base "Where users are searched (DN), needed for the group"
+        if SO_LDAP_URL=$url SO_LDAP_CA=$ca SO_LDAP_BIND_DN=$bind_dn SO_LDAP_BIND_PASSWORD=$bind_password \
+            SO_LDAP_BASE=$base SO_LDAP_TEMPLATE=$template SO_LDAP_GROUP=$group apply_change; then
+            echo "Try a login in the web page; assign rights there under Users."
+            break
+        fi
+        yes_no "Enter the LDAP settings again?" || break
+    done
+    remember ldap
+}
 
 setup_sso() {
     local issuer client_id secret base admin_group backup
@@ -576,10 +902,19 @@ if [[ $setup == logs || ! -e $LOGROTATE ]]; then
 fi
 
 if ((interactive)); then
-    if [[ $setup == sso ]] || { [[ -z $setup ]] && ! asked sso; }; then setup_sso; fi
+    if [[ -z $setup ]]; then
+        asked web || setup_web
+        asked discovery || setup_discovery
+        asked ldap || setup_ldap
+        asked sso || setup_sso
+    elif [[ $setup != @(logs|proxy) ]]; then     # those two are handled where they are needed
+        "setup_$setup"
+    fi
 elif [[ -n $setup ]]; then
     die "--setup needs a terminal"
 fi
+settings=$(helper web "$CONFIG")       # the questions above may have changed them
+read -r scheme probe_host port loopback has_clients <<<"$settings"
 
 # --- start and verify --------------------------------------------------------
 running=0
@@ -588,7 +923,7 @@ is_running && running=1
 if ((!running)); then
     helper portfree "$probe_host" "$port" || die "NOT RUNNING: port $port is already in use"
     step "Switch test"
-    app "$CONFIG" poll || echo "WARNING: not every switch answered; check IP and SNMP settings. Installing anyway."
+    busy app "$CONFIG" poll || echo "WARNING: not every switch answered; check IP and SNMP settings. Installing anyway."
 fi
 
 failed() {
@@ -608,22 +943,23 @@ if [[ $mode == systemd ]]; then
     chmod 644 "$unit_file"
     systemctl daemon-reload
     systemctl enable "$UNIT"
-    systemctl restart "$UNIT" || failed "systemd could not start the service"
+    ((!running)) || echo "Stopping the running version, then starting the new one."
+    busy systemctl restart "$UNIT" || failed "systemd could not start the service"
 else
     # always started anew: "pm2 restart" would keep the start options of the old version
     as_pm2 delete "$UNIT" >/dev/null 2>&1 || true
-    as_pm2 start deploy/ecosystem.config.js || failed "pm2 could not start the app"
+    busy as_pm2 start deploy/ecosystem.config.js || failed "pm2 could not start the app"
     as_pm2 save
     if [[ $current != pm2 ]]; then
         pm2 startup systemd -u "$SVC_USER" --hp "$STATE_DIR"
         # hand over to the boot service now, which also proves that it works
         as_pm2 kill
-        systemctl restart "pm2-$SVC_USER" || failed "the pm2 boot service did not start"
+        busy systemctl restart "pm2-$SVC_USER" || failed "the pm2 boot service did not start"
     fi
 fi
 
 step "Check"
-helper probe "$scheme" "$probe_host" "$port" || failed "the web server does not answer"
+busy helper probe "$scheme" "$probe_host" "$port" || failed "the web server does not answer"
 sleep 3   # catch a crash right after start
 if [[ $mode == systemd ]]; then
     systemctl is-active --quiet "$UNIT" || failed "the service stopped again"
@@ -649,3 +985,5 @@ fi
 ((has_clients)) || echo "WARNING: web.allowed_clients is empty, so NOBODY can open the page. Edit $CONFIG."
 echo "Config: $CONFIG (more switches, VLAN colors)"
 echo "Logs:   $LOG_DIR/app.log (app), $INSTALL_LOG (installer)"
+echo "In the web page, as administrator: add switches (Autodiscover), users and roles,"
+echo "mail for password reset (Users > Mail), VLAN colours."
