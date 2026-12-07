@@ -1,9 +1,9 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.1.3 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
+Version 0.1.4 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
 switches. The older M4300-48X is recognised (ports 45-48 shown as combo), its data not yet checked. **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
-with a real provider. Newer functions (network scan, autodiscover, map discovery, the outbound
-proxy and the installer's newest questions) are tested with demo data and test servers only.
+with a real provider. Newer functions (network scan, autodiscover, map discovery, device search, hardware health,
+several sites, the outbound proxy and the installer's newest questions) are tested with demo data and test servers only.
 All commands as an admin user with `sudo`. The app itself never runs as root.
 
 ## Update (already installed)
@@ -14,7 +14,7 @@ sudo /opt/switch-overview/install.sh
 
 If there is a newer release, the installer lists it: **Enter installs the newest**, a number
 picks another, `0` stays (use that when you run it only to apply a config change). It only
-goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.1.3-beta`).
+goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.1.4-beta`).
 
 Coming from 0.1.2 or earlier, once: `sudo git -C /opt/switch-overview pull`, then the installer.
 
@@ -226,6 +226,13 @@ the systemd service does not apply.
 rest behind. A click opens a switch in a window over the map. **Arrow keys:** one switch in the
 centre, **← →** choose a link (port order), **↑** go there, **↓** back, **Enter** look, **Esc** leave.
 "Tidy up" returns to the default arrangement on screen; "Reset" (administrators) removes the saved view.
+
+**Several sites:** ☰ on a switch → **Also show in** (administrators). Users of those sites see it
+(⇄ mark); disabling, moving and discovery stay with its home site.
+
+**Core and health:** switches with an RSTP bridge priority below 32768 are the core (0 primary,
+8192 secondary); without, it is guessed from the links. A site's map shows the core and the way to
+it (**Show core**). ⚠ marks a fan, power supply or temperature problem; SFP values are in the port details.
 
 **Subsites** (administrators): "New site" on the Sites page, then "New subsite" or "Move under"
 in a site's ☰. One level. Access given for a site includes its subsites.

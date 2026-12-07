@@ -8,6 +8,7 @@ is removed. user["sites"]: None = all, else a set of site ids.
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from typing import Any
 
 from . import neighbors
@@ -20,7 +21,18 @@ def view(cfg: AppCfg, user: dict[str, Any]) -> AppCfg:
     if allowed is None:
         return cfg
     seen = copy.copy(cfg)
-    seen.sites = [s for s in cfg.sites if s.id in allowed]
+    seen.sites = [replace(s, switches=[replace(sw, also=tuple(a for a in sw.also if a in allowed)) for sw in s.switches])
+                  if s.id in allowed else None for s in cfg.sites]
+    seen.sites = [s for s in seen.sites if s]
+    # A switch of a hidden site that is also shown in a visible one appears there, and its home
+    # is not told. Not for actions ("home_only"): managing follows the home site alone.
+    if not user.get("home_only"):
+        by_id = {s.id: s for s in seen.sites}
+        for site in cfg.sites:
+            for sw in [] if site.id in allowed else site.switches:
+                shown = [a for a in sw.also if a in by_id]
+                if shown:
+                    by_id[shown[0]].switches.append(replace(sw, site_id=shown[0], also=tuple(shown[1:])))
     seen._by_id = {sw.id: sw for s in seen.sites for sw in s.switches}
     return seen
 

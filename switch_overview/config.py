@@ -78,6 +78,7 @@ class SwitchCfg:
     model: str | None = None              # override auto-detected model
     fiber_ports: tuple[int, ...] | None = None  # override which ports are drawn as SFP
     snmp_from: str | None = None          # added from discovery: config switch whose SNMP settings it uses
+    also: tuple[str, ...] = ()            # further sites it is shown in (site_id stays its home)
 
 
 @dataclass

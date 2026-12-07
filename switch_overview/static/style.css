@@ -426,8 +426,16 @@ th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; te
 @media (prefers-reduced-motion:reduce) { .map .drift { animation:none; } .map .depth, .map .switch-node .recede { transition:none; } }
 /* arrow keys: the chosen switch and its neighbours in front, the map steps back */
 .map .backdrop { opacity:.13; filter:blur(2px); pointer-events:none; }
-.map .walk .wire { stroke:#56658a; stroke-width:2.5; }
-.map .walk .wire.lit { stroke:#d6c8ff; stroke-width:6; }
+.map .walk .wire { stroke:#c3b1ff; stroke-width:2.5; }
+.map .walk .wire.lv0 { stroke:#f1ebff; stroke-width:3.5; }
+.map .walk .wire.lv2 { stroke:#8f7bd6; }
+.map .walk .wire.lv3 { stroke:#6b7aa6; }
+.map .walk .wire.stp-blocked { stroke:#e0a94a; stroke-dasharray:9 8; }
+.map .walk .wire.stp-blocked.lv0 { stroke:#ffd27a; }
+.map .walk .wire.stp-blocked.lv2 { stroke:#b3812f; }
+.map .walk .wire.stp-blocked.lv3 { stroke:#8a652a; }
+.map .walk .wire.gone { stroke-dasharray:3 7; }
+.map .walk .wire.lit { stroke-width:7; filter:drop-shadow(0 0 7px rgba(255,255,255,.75)); }
 .map .walk .near .body { stroke:#7d8bb0; }
 .map .walk .chosen .body { fill:#37305c; stroke:#d6c8ff; stroke-width:3.5; }
 .map .walk .port-dot.on { fill:#6a4fd0; stroke:#fff; }
@@ -441,3 +449,15 @@ th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; te
 .peek-inner { padding:16px 20px; }
 .peek-head { display:flex; align-items:center; gap:14px; }
 .peek-head h2 { margin:0; flex:1; font-size:17px; }
+.map .far .node-menu text { font-size:13px; text-anchor:middle; }
+.map .node-hw { fill:#ffb020; font-size:15px; text-anchor:middle; }
+.map .node-also { fill:#c3b1ff; font-size:14px; text-anchor:middle; }
+/* a switch in several sites, and hardware problems */
+.also { color:var(--accent); font-size:12px; font-weight:700; margin-left:6px; }
+.hw { color:#c77700; font-size:12px; font-weight:700; }
+.tile .t4 { display:flex; gap:8px; justify-content:space-between; font-size:12px; }
+.tile .t4 .also { margin-left:auto; }
+.card.health { display:flex; flex-wrap:wrap; align-items:center; gap:6px 22px; padding:12px 24px; font-size:13px; }
+.card.health.failing { border-color:var(--bad); border-left-width:5px; }
+.card.health .fact.bad, .card.health .problem { color:var(--bad); font-weight:700; }
+.detail .row.bad span:last-child { color:#ff8a8a; font-weight:700; }

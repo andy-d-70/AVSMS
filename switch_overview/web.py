@@ -149,6 +149,12 @@ class LoginText(BaseModel):
         return snmp.text(v)
 
 
+class AlsoIn(BaseModel):
+    sites: list[str] = Field(max_length=100)
+
+    model_config = {"extra": "forbid"}
+
+
 class Enabled(BaseModel):
     enabled: bool
 
@@ -244,7 +250,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         state.update(store=store, poller=poller,
                      auth=authmod.Authenticator(auth_cfg, store, ldap, sso))
         inventory.apply(cfg, store.discovered_all(), store.moves_all(),     # before start(): it prunes unknown ids
-                        store.removed_all(), store.sites_created(), store.site_parents())
+                        store.removed_all(), store.sites_created(), store.site_parents(), store.also_all())
         cfg.discovery_added = tuple(store.networks_all())
         names_set = store.site_names()                        # renamed in the web UI, removed ones too
         for site, _switches in cfg.file_layout:
@@ -275,7 +281,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         store = state["store"]
         inventory.apply(cfg, await asyncio.to_thread(store.discovered_all),
                         await asyncio.to_thread(store.moves_all), await asyncio.to_thread(store.removed_all),
-                        await asyncio.to_thread(store.sites_created), await asyncio.to_thread(store.site_parents))
+                        await asyncio.to_thread(store.sites_created), await asyncio.to_thread(store.site_parents),
+                        await asyncio.to_thread(store.also_all))
 
     async def reverse_checked(address: str) -> tuple[str, bool]:
         """PTR name, and whether its A record points back to the address."""
@@ -428,8 +435,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         user = await user_of(request, active=False)
         shown = [s.id for s in access.view(cfg, user).all_switches() if s.id not in cfg.disabled]
         failing = await asyncio.to_thread(state["store"].failing)
+        status = await state["store"].astatus_all()
+        broken = sum(1 for i in shown if ((status.get(i) or {}).get("summary") or {}).get("problems"))
         polled = await asyncio.to_thread(state["store"].polled)
-        return {"switches": len(shown), "offline": sum(1 for i in shown if i in failing),
+        return {"switches": len(shown), "offline": sum(1 for i in shown if i in failing), "hardware": broken,
                 "waiting": sum(1 for i in shown if i not in polled),            # server below: admins only
                 "warnings": await asyncio.to_thread(state["status_warnings"]) if user["admin"] else []}
 
@@ -482,7 +491,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         """What the ☰ of a switch needs: added here, or moved away from its config.yaml site."""
         origin = inventory.home(cfg, sw.id)
         moved = origin and origin.id != sw.site_id and seen.site(origin.id)
-        return {"added": bool(sw.snmp_from), "home": {"id": origin.id, "name": origin.name} if moved else None}
+        shown = [seen.site(i) for i in (sw.site_id, *sw.also)]
+        return {"added": bool(sw.snmp_from), "home": {"id": origin.id, "name": origin.name} if moved else None,
+                "in_sites": [{"id": s.id, "name": seen.label(s)} for s in shown if s]}
 
     # --- data (read-only) ----------------------------------------------------
     @app.get("/api/sites")
@@ -512,8 +523,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "parent": site.parent if seen.site(site.parent) else "", "label": seen.label(site),
                 "can": can(site.id),
                 **colored.get(site.id, {}),
-                "switches": [{"id": sw.id, "name": sw.name, "host": sw.host, **placed(sw, seen),
-                              **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id)} for sw in ordered("switch", site.switches)],
+                "switches": [{"id": sw.id, "name": sw.name, "host": sw.host, **placed(sw, seen), "guest": cfg.switch(sw.id).site_id != site.id,
+                              **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id)}
+                             for sw in ordered("switch", site.switches + [s for s in seen.all_switches() if site.id in s.also])],
             } for site in ordered("site", seen.sites)],
         }
 
@@ -889,6 +901,23 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             await reapply()
             log.warning("user %s moved switch %s to site %s", user["username"], sw.id, site_id)
         return {"switch_id": sw.id, "site_id": site_id}
+
+    @app.post("/api/switches/{switch_id}/sites", dependencies=[Depends(same_origin)])
+    async def show_in(switch_id: str, body: AlsoIn, user=Depends(require_user)):
+        """Further sites a switch is shown in. Who sees a site then sees the switch, so this
+        is for administrators."""
+        if not user["admin"]:
+            raise HTTPException(403, "only administrators show a switch in several sites")
+        async with inventory_lock:
+            sw = cfg.switch(switch_id)
+            if not sw:
+                raise HTTPException(404, "unknown switch")
+            if any(not cfg.site(i) for i in body.sites):
+                raise HTTPException(422, "this site does not exist any more")
+            await asyncio.to_thread(state["store"].also_set, sw.id, sorted(set(body.sites) - {sw.site_id}))
+            await reapply()
+            log.warning("user %s shows switch %s also in: %s", user["username"], sw.id, ", ".join(body.sites) or "-")
+        return {"ok": True}
 
     @app.post("/api/switches/{switch_id}/enabled", dependencies=[Depends(same_origin)])
     async def enable_switch(switch_id: str, body: Enabled, user=Depends(operator)):

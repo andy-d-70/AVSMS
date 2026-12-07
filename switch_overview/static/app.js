@@ -216,6 +216,14 @@ const openSites = new Set();
 // sites with subsites (one level). A user may see a subsite without its parent: then it stands alone.
 const labelOf = (s) => s.label || s.name;
 const family = (sites, site) => [site, ...sites.filter((c) => c.parent === site.id)];
+// a switch can be listed in several sites: once for counting
+const distinct = (switches) => [...new Map(switches.map((s) => [s.id, s])).values()];
+const otherSites = (sw, here) => (sw.in_sites || []).filter((s) => s.id !== here).map((s) => s.name);
+const alsoMark = (sw, here, short = false) => {
+  const others = otherSites(sw, here);
+  return others.length ? el("span", { class: "also", title: `Also in ${others.join(", ")}` }, short ? "⇄" : `⇄ also in ${others.join(", ")}`) : null;
+};
+const hardware = (problems) => (problems?.length ? el("span", { class: "hw", title: problems.join("\n") }, "⚠ hardware") : null);
 const asTree = (sites) => sites.filter((s) => !s.parent).flatMap((s) => family(sites, s));
 // an open subsite means its parent is open too
 const reveal = (sites) => { for (const s of sites) if (s.parent && openSites.has(s.id)) openSites.add(s.parent); };
@@ -231,7 +239,7 @@ const managed = (sites) => sites.filter((s) => canOn(s, "discover"));
 const unreachable = (switches) => switches.filter((s) => s.error && !s.disabled).length;
 const dot = (kind) => el("span", { class: `dot ${kind}` });
 
-function tile(sw) {
+function tile(sw, here) {
   const sum = sw.summary || {};
   const ports = (sum.panel || []).map(([port, fiber, s, vid, tagged]) =>
     ({ port, fiber: !!fiber, up: s === 2, disabled: s === 0, vid, tagged }));
@@ -244,6 +252,7 @@ function tile(sw) {
     picture,
     el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname" }, sw.name)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
+    otherSites(sw, here).length || sum.problems?.length ? el("div", { class: "t4" }, hardware(sum.problems), alsoMark(sw, here)) : null,
     el("div", { class: "t3" }, el("span", {}, note),
       el("span", {}, sum.ports_total ? `${sum.ports_up}/${sum.ports_total} up` : "")));
 }
@@ -283,7 +292,7 @@ const sortLike = (items, ids) => items.sort((a, b) => ids.indexOf(a.id) - ids.in
 async function saveOrder(sites) {
   try {
     await api("/api/order", { method: "POST", body: JSON.stringify({ sites: sites.map((s) => s.id),
-      switches: sites.flatMap((s) => s.switches.map((w) => w.id)) }) });
+      switches: [...new Set(sites.flatMap((s) => s.switches.map((w) => w.id)))] }) });
     arranging = false; await render();
   } catch (e) { window.alert(e.message); }
 }
@@ -296,7 +305,7 @@ async function resetOrder() {
 function renderSites(data, discovered = []) {
   colors = data.vlan_colors || {};
   knownTypes = data.vlan_types || {};
-  const all = data.sites.flatMap((s) => s.switches);
+  const all = distinct(data.sites.flatMap((s) => s.switches));
   if (!sitesInitialised) { sitesInitialised = true; const [first] = asTree(data.sites); if (first) openSites.add(first.id); }
   const list = el("div");
   const draw = () => {
@@ -307,18 +316,18 @@ function renderSites(data, discovered = []) {
       if (q && !members.some((s) => hits(s).length)) return null;
       if (site.parent && !q && !arranging && !openSites.has(site.parent)) return null;
       const open = q ? true : openSites.has(site.id);
-      const inside = members.flatMap((s) => s.switches);        // a parent sums up its subsites
+      const inside = distinct(members.flatMap((s) => s.switches));        // a parent sums up its subsites
       const bad = unreachable(inside), off = inside.filter((s) => s.disabled).length;
       colors = site.vlan_colors || data.vlan_colors || {};     // the panels of this site
       const tiles = open ? el("div", { class: "tiles" }, ...shown.map((sw) => {
-        const node = tile(sw);
+        const node = tile(sw, site.id);
         node.dataset.id = sw.id;
         if (arranging) {
           node.setAttribute("draggable", "false");        // no native link drag
           node.addEventListener("click", (e) => e.preventDefault());
           draggable(node, node, ".tile", (ids) => sortLike(site.switches, ids));
         }
-        if (arranging || !(canOn(site, "switches") || (me.can_discover && canOn(site, "discover")))) return node;
+        if (arranging || (sw.guest && !me.admin) || !(canOn(site, "switches") || (me.can_discover && canOn(site, "discover")))) return node;
         // a button cannot sit inside the tile's link, so it lies on top of it
         return el("div", { class: "tile-wrap" }, node,
           ...burger(switchMenu(sw, site, data.sites), sw.name, "btn light burger tile-menu"));
@@ -524,6 +533,17 @@ async function readAgain(sw) {
 function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   const menu = into || el("div", { class: "menu", popover: "auto" });
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
+  // opened where the switch is only a guest: managing is about its home site
+  site = (me.admin && sites.find((s) => s.id === sw.in_sites?.[0]?.id)) || site;
+  const showIn = () => {                      // further sites, ticked ones can be taken away
+    const also = (sw.in_sites || []).slice(1).map((s) => s.id), others = sites.filter((s) => s.id !== site.id);
+    if (!me.admin || !others.length) return;
+    menu.append(el("hr"), el("h4", {}, "Also show in"), ...others.map((s) => item(`${also.includes(s.id) ? "✓ " : ""}${labelOf(s)}`, async () => {
+      const next = also.includes(s.id) ? also.filter((id) => id !== s.id) : [...also, s.id];
+      try { await api(`/api/switches/${encodeURIComponent(sw.id)}/sites`, { method: "POST", body: JSON.stringify({ sites: next }) }); await render(); }
+      catch (e) { window.alert(e.message); }
+    })));
+  };
   const url = `/api/switches/${encodeURIComponent(sw.id)}/move`;
   const move = async (body) => {
     const r = await api(url, { method: "POST", body: JSON.stringify(body) });
@@ -536,6 +556,7 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   }
   const removing = me.admin && !sw.added ? [item("Remove from overview", () => removeSwitch(sw))] : [];
   if (!me.can_discover || !canOn(site, "discover")) {
+    showIn();
     if (removing.length) menu.append(el("hr"), ...removing);
     return menu;
   }
@@ -553,6 +574,7 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
       $("#rename").close();
     })));
   } else if (!others.length) menu.append(el("p", {}, "No other site to move to."));
+  showIn();
   if (sw.added) menu.append(el("hr"), item(`Remove from ${site.name}`, () => removeFromSite(sw.host, site.name)));
   else if (removing.length) menu.append(el("hr"), ...removing);
   return menu;
@@ -1280,10 +1302,34 @@ function sidebar(data, activeId, on) {
       el("small", {}, String(family(data.sites, site).reduce((n, s) => n + s.switches.length, 0)))),
     ...(open ? site.switches : []).map((sw) => el("a", { class: `sw${site.parent ? " sub" : ""}${sw.id === activeId ? " active" : ""}`, href: `#/switch/${encodeURIComponent(sw.id)}` },
       dot(state(sw)), el("span", { class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name),
+      alsoMark(sw, site.id, true), sw.summary?.problems?.length ? el("span", { class: "hw", title: sw.summary.problems.join("\n") }, "⚠") : null,
       el("span", { class: "ip" }, sw.host)))];
   }));
   draw();
   return { node: el("aside", { class: "sidebar" }, list), draw };
+}
+
+// temperature, fans and power supplies, as the switch reports them
+function healthCard(h) {
+  const count = (list) => [...list.reduce((m, s) => m.set(s, (m.get(s) || 0) + 1), new Map())].map(([s, n]) => `${n} ${s}`).join(", ");
+  const fact = (name, value, bad) => (value ? el("span", { class: bad ? "fact bad" : "fact" }, el("b", {}, `${name} `), value) : null);
+  const failed = (what) => h.problems.some((p) => p.startsWith(what));
+  const rpm = h.fans.map((f) => Number(f.rpm)).filter((n) => n > 0);
+  return el("div", { class: h.problems.length ? "card health failing" : "card health" },
+    dot(h.problems.length ? "bad" : "ok"),
+    fact("Temperature", h.temp === null ? "" : `${h.temp} °C`, failed("Temperature")),
+    fact("Fans", h.fans.length ? `${count(h.fans.map((f) => f.state))}${rpm.length ? ` · ${[...new Set([Math.min(...rpm), Math.max(...rpm)])].join("–")} rpm` : ""}` : "", failed("Fan")),
+    fact("Power", count(h.psus), failed("Power")),
+    ...h.problems.map((p) => el("span", { class: "problem" }, `⚠ ${p}`)));
+}
+// the SFP module of a port, if the switch reports on it
+function opticLines(o) {
+  if (!o) return [];
+  const row = (k, v, bad) => el("div", { class: bad ? "row bad" : "row" }, el("span", {}, k), el("span", {}, v));
+  const power = (v) => (v === null || v === undefined ? "no light" : `${v.toFixed(1)} dBm`);
+  return [row("SFP receive", `${power(o.rx)}${o.los ? " · signal lost" : ""}`, o.los), row("SFP transmit", power(o.tx)),
+    row("SFP module", [o.temp !== undefined ? `${o.temp} °C` : "", o.volt !== undefined ? `${o.volt.toFixed(2)} V` : "",
+      o.fault && o.fault !== "No Fault" ? o.fault : ""].filter(Boolean).join(" · ") || "–")];
 }
 
 // peek: only the front panel and port details, into the window over the map
@@ -1304,10 +1350,11 @@ function renderSwitch(sites, sw, peek = null) {
   });
   $("#switch").replaceChildren(side.node, content);
   const own = sw.preview ? null : sites.sites.find((s) => s.id === sw.site.id), listed = own?.switches.find((s) => s.id === sw.id);
-  if (listed && (canOn(own, "switches") || (me.can_discover && canOn(own, "discover")))) {
+  if (listed && (me.admin || !listed.guest) && (canOn(own, "switches") || (me.can_discover && canOn(own, "discover")))) {
     $("#crumb").querySelector(".ip").before(...burger(switchMenu(listed, own, sites.sites, { onPage: true }), sw.name, "btn burger"));
   }
   }
+  if (!peek && otherSites(sw, sw.site.id).length) $("#crumb").append(alsoMark(sw, sw.site.id));
   const site = peek || sw.preview ? null : sites.sites.find((s) => s.id === sw.site.id);
   const discover = !peek && me.can_discover && canOn(site, "discover") && !sw.disabled;
   if (sw.preview && !peek) {
@@ -1321,6 +1368,8 @@ function renderSwitch(sites, sw, peek = null) {
       canOn(site, "switches") ? el("button", { class: "btn light", type: "button", onclick: () => setEnabled(sw, true) }, "Enable") : null));
   } else if (sw.error) content.append(el("p", { class: "alert" }, `Switch did not answer: ${sw.error}`));
   if (!d) { content.append(el("p", {}, "No data from this switch yet.")); return; }
+  if (peek && otherSites(sw, sw.site.id).length) content.append(el("p", {}, alsoMark(sw, sw.site.id)));
+  if (d.health) content.append(healthCard(d.health));
 
   const names = d.vlans || {}, types = sw.vlan_types || {};
   const detail = el("div", { class: "detail" });
@@ -1343,7 +1392,7 @@ function renderSwitch(sites, sw, peek = null) {
       line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : p.media === "combo" ? " · combo port (copper or SFP+)" : ""}`),
       p.stp ? line("Spanning tree", p.stp === "blocked" ? "blocked (STP)" : p.stp) : "",
       line("Description", p.alias),
-      line("PoE", p.poe), line("ifName", p.name), vlanList(p),
+      line("PoE", p.poe), line("ifName", p.name), ...opticLines(p.optic), vlanList(p),
       several ? neighborList(p) : (only && actions(sw, p, only, found, discover)) || "");
   };
   const line = (k, v, hover) => el("div", { class: "row", title: hover || "" }, el("span", {}, k), el("span", {}, v || "–"));
@@ -2009,12 +2058,12 @@ async function heartbeat() {
   let state = "", text = "";
   try {
     const h = await api("/api/health");
-    state = h.offline ? "warn" : h.warnings.length ? "amber" : "";
+    state = h.offline ? "warn" : h.warnings.length || h.hardware ? "amber" : "";
     const switches = !h.switches ? "Running: no switches to poll yet"
       : h.offline ? `${h.offline} of ${h.switches} switches do not answer`
       : h.waiting ? `Running: ${h.waiting} of ${h.switches} switches not polled yet`
       : h.switches === 1 ? "Running: the switch answers" : `Running: all ${h.switches} switches answer`;
-    text = [switches, ...h.warnings].join(" · ");
+    text = [switches, ...(h.hardware ? [`${h.hardware} with a hardware problem`] : []), ...h.warnings].join(" · ");
   } catch (e) {
     if (e instanceof LoginRequired) return;
     state = "dead";

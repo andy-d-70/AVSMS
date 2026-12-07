@@ -68,7 +68,7 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> di
                     pair = tuple(sorted((sw.id, other)))
                     seen.setdefault(pair, {pair[0]: [], pair[1]: []})[sw.id].append({**port, "lldp": lldp})
     wanted = cfg.within(site_id) if site_id else set()
-    inside = {s.id for s in cfg.all_switches() if not site_id or s.site_id in wanted}
+    inside = {s.id for s in cfg.all_switches() if not site_id or s.site_id in wanted or wanted & set(s.also)}
     links = []
     for (a, b), ports in seen.items():
         for pa, pb in _pair(ports[a], ports[b]):
@@ -95,7 +95,10 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> di
                       "model": (row.get("snapshot") or {}).get("model") or "",
                       "state": "disabled" if sw.id in cfg.disabled else
                                "bad" if row.get("error") else "ok" if row.get("snapshot") else "none",
-                      "vlans": sorted(carried.get(sw.id, ()))})
+                      "vlans": sorted(carried.get(sw.id, ())),
+                      "priority": ((row.get("snapshot") or {}).get("rstp") or {}).get("priority"),
+                      "problems": ((row.get("snapshot") or {}).get("health") or {}).get("problems") or [],
+                      "also": [cfg.label(s) for s in map(cfg.site, sw.also) if s]})
     return {"nodes": nodes, "links": links, "vlan_names": names,
             "devices": [d for d in devices if d["switch"] in inside]}
 
@@ -149,6 +152,7 @@ class Layout(BaseModel):
     positions: dict[str, tuple[float, float]] = Field(max_length=5000)
     view: tuple[float, float, float, float]
     devices: bool = False
+    core: bool = True                    # a site's map shows the core and the way to it
     speed: bool = False                  # link speed labels
     warn: bool = False                   # mark links with differing VLAN settings
     vlan: int | None = Field(None, ge=1, le=4094)

@@ -22,9 +22,16 @@ function stepsFrom(near, starts) {
   return dist;
 }
 
-// the core of a connected group: the switch nearest to all others, and its twin if there is
-// a second one linked to it that serves at least half of the same switches
+const DEFAULT_PRIORITY = 32768;
+let rstpPriority = new Map();       // switch id -> RSTP bridge priority, set by the map
+
+// the core of a connected group. Said by spanning tree where priorities were lowered (the
+// lowest, and a second one up to 8192); else guessed from the cabling: the switch nearest to
+// all others, and its twin if one linked to it serves at least half of the same switches.
 function coreOf(group, near) {
+  const set = group.filter((id) => rstpPriority.get(id) < DEFAULT_PRIORITY)
+    .sort((a, b) => rstpPriority.get(a) - rstpPriority.get(b) || near.get(b).size - near.get(a).size || a.localeCompare(b));
+  if (set.length) return set.slice(0, set.length > 1 && rstpPriority.get(set[1]) <= 8192 ? 2 : 1);
   const far = new Map(group.map((id) => [id, [...stepsFrom(near, [id]).values()].reduce((a, b) => a + b, 0)]));
   const order = (a, b) => far.get(a) - far.get(b) || near.get(b).size - near.get(a).size || a.localeCompare(b);
   const first = [...group].sort(order)[0];

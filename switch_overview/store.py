@@ -119,6 +119,11 @@ CREATE TABLE IF NOT EXISTS switch_sites (  -- config.yaml switches moved in the 
     site_name  TEXT NOT NULL,
     added      INTEGER NOT NULL           -- 1: a site created in the web UI
 );
+CREATE TABLE IF NOT EXISTS switch_also (   -- further sites a switch is shown in
+    switch_id  TEXT NOT NULL,
+    site_id    TEXT NOT NULL,
+    PRIMARY KEY (switch_id, site_id)
+);
 CREATE TABLE IF NOT EXISTS removed (       -- config.yaml sites and switches removed in the web UI
     kind  TEXT NOT NULL,                   -- 'site' or 'switch'
     id    TEXT NOT NULL,
@@ -182,6 +187,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
     ports = snapshot.get("ports") or []
     return {"model": snapshot.get("model"),
+            "problems": ((snapshot.get("health") or {}).get("problems") or [])[:5],
             "sys_name": (snapshot.get("sys") or {}).get("name"),
             "ports_total": len(ports),
             "ports_up": sum(1 for p in ports if p.get("oper") == "up"),
@@ -546,6 +552,7 @@ class Store:
             if switch_id:
                 self._db.execute("DELETE FROM switch_state WHERE switch_id = ?", (switch_id,))
                 self._db.execute("DELETE FROM clients WHERE switch_id=?", (switch_id,))
+                self._db.execute("DELETE FROM switch_also WHERE switch_id=?", (switch_id,))
                 self._db.execute("DELETE FROM disabled WHERE switch_id = ?", (switch_id,))
 
     def discovered_unplace(self, host: str, switch_id: str) -> None:
@@ -555,6 +562,7 @@ class Store:
                              "site_name=NULL WHERE host=?", (host,))
             self._db.execute("DELETE FROM switch_state WHERE switch_id=?", (switch_id,))
             self._db.execute("DELETE FROM clients WHERE switch_id=?", (switch_id,))
+            self._db.execute("DELETE FROM switch_also WHERE switch_id=?", (switch_id,))
             self._db.execute("DELETE FROM disabled WHERE switch_id=?", (switch_id,))
 
     # --- sites -----------------------------------------------------------------
@@ -567,6 +575,19 @@ class Store:
         with self._lock:
             self._db.execute("INSERT OR REPLACE INTO switch_sites VALUES (?, ?, ?, ?)",
                              (switch_id, site_id, site_name, int(added)))
+
+    def also_all(self) -> dict[str, list[str]]:
+        with self._lock:
+            rows = self._db.execute("SELECT switch_id, site_id FROM switch_also").fetchall()
+        found: dict[str, list[str]] = {}
+        for switch_id, site_id in rows:
+            found.setdefault(switch_id, []).append(site_id)
+        return found
+
+    def also_set(self, switch_id: str, site_ids: list[str]) -> None:
+        with self._transaction():
+            self._db.execute("DELETE FROM switch_also WHERE switch_id=?", (switch_id,))
+            self._db.executemany("INSERT INTO switch_also VALUES (?, ?)", [(switch_id, s) for s in site_ids])
 
     def move_clear(self, switch_id: str) -> None:
         """Back to the site config.yaml says."""
@@ -585,8 +606,10 @@ class Store:
                 self._db.execute("UPDATE discovered SET switch_id=NULL, switch_name=NULL, site_id=NULL, "
                                  "site_name=NULL WHERE site_id=?", (ident,))
                 self._db.execute("DELETE FROM switch_sites WHERE site_id=?", (ident,))
+                self._db.execute("DELETE FROM switch_also WHERE site_id=?", (ident,))
             self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM clients WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM switch_also WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM disabled WHERE switch_id=?", [(i,) for i in switch_ids])
 
     def restore(self, kind: str, ident: str) -> None:
@@ -637,8 +660,10 @@ class Store:
                              "site_name=NULL WHERE site_id=?", (site_id,))
             self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM clients WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM switch_also WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM disabled WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.execute("DELETE FROM switch_sites WHERE site_id=?", (site_id,))   # config ones go home
+            self._db.execute("DELETE FROM switch_also WHERE site_id=?", (site_id,))
             self._db.execute("DELETE FROM layouts WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM site_vlan_colors WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM user_sites WHERE site=?", (site_id,))

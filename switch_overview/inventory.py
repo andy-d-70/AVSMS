@@ -51,7 +51,8 @@ def home(cfg: AppCfg, switch_id: str) -> SiteCfg | None:
 
 def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str, Any]] = (),
           removed: dict[tuple[str, str], float] | None = None,
-          created: Iterable[tuple[str, str]] = (), parents: dict[str, str] | None = None) -> None:
+          created: Iterable[tuple[str, str]] = (), parents: dict[str, str] | None = None,
+          also: dict[str, list[str]] | None = None) -> None:
     """Rebuilds the sites: the file without removed switches, plus the added switches in
     'rows', then 'moves' (config.yaml switches the web UI put into another site), then
     without removed sites. 'created' are web UI sites that exist even while empty,
@@ -92,8 +93,11 @@ def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str,
     for move in moves:
         _move(cfg, move)
     cfg.sites = [s for s in cfg.sites if s.added or ("site", s.id) not in cfg.removed]
-    cfg._by_id = {sw.id: sw for s in cfg.sites for sw in s.switches}
     parents, there = parents or {}, {s.id for s in cfg.sites}
+    for site in cfg.sites:
+        site.switches = [replace(sw, also=tuple(sorted((set((also or {}).get(sw.id, ())) & there) - {site.id})))
+                         for sw in site.switches]
+    cfg._by_id = {sw.id: sw for s in cfg.sites for sw in s.switches}
     for site in cfg.sites:              # one level: the parent must not be a subsite itself
         parent = parents.get(site.id, "")
         site.parent = parent if parent in there and parent != site.id and parents.get(parent) not in there else ""

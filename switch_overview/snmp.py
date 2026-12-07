@@ -77,6 +77,23 @@ MAX_MACS = 20000
 CLIENT_TIMEOUT_S = 25                             # never at the cost of the poll itself
 collect_clients = True                            # off with client_search_days: 0
 
+# --- NETGEAR spanning tree bridge values (instance 0), scalars -------------------
+# .2 own priority, .3 own bridge id, .4 root bridge id, .5 root path cost. Seen on two M4350.
+NETGEAR_CIST = "1.3.6.1.4.1.4526.10.1.2.15.10.1"
+# --- NETGEAR box services: fans, power supplies, temperature, SFP optics ----------
+# Meaning inferred from one M4350; power supply 2 = operational, 11 = standby confirmed
+# with the switch's web UI. Failure codes are UNVERIFIED.
+BOX = "1.3.6.1.4.1.4526.10.43.1"
+FAN_STATE, FAN_RPM = f"{BOX}.6.1.3", f"{BOX}.6.1.4"
+PSU_STATE = f"{BOX}.7.1.3"
+TEMP_STATE, TEMP_C = f"{BOX}.8.1.4", f"{BOX}.8.1.5"
+SFP_TEMP, SFP_VOLT, SFP_BIAS, SFP_TX, SFP_RX, SFP_LOS, SFP_FAULT = (f"{BOX}.18.1.{n}" for n in (2, 3, 4, 5, 6, 8, 9))
+FAN_STATES = {1: "not present", 2: "ok"}
+PSU_STATES = {1: "not present", 2: "ok", 11: "standby"}
+NO_LIGHT = -40000
+HEALTH_COLUMNS = [NETGEAR_CIST, FAN_STATE, FAN_RPM, PSU_STATE, TEMP_STATE, TEMP_C,
+                  SFP_TEMP, SFP_VOLT, SFP_BIAS, SFP_TX, SFP_RX, SFP_LOS, SFP_FAULT]
+
 REQUIRED = {IF_OPER, IF_NAME}
 TEXT_COLUMNS = {IF_NAME, IF_ALIAS, ENT_MODEL, Q_VLAN_NAME,
                 LLDP_REM_PORT_ID, LLDP_REM_PORT_DESC, LLDP_REM_SYS_NAME}
@@ -84,7 +101,7 @@ COLUMNS = [IF_TYPE, IF_ADMIN, IF_OPER, IF_NAME, IF_HIGH_SPEED, IF_ALIAS, ENT_MOD
            BASEPORT_IFINDEX, Q_PVID, Q_VLAN_NAME, Q_CUR_EGRESS, Q_CUR_UNTAGGED,
            Q_STATIC_EGRESS, Q_STATIC_UNTAGGED, PETH_DETECT,
            LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID, LLDP_REM_PORT_ID_SUBTYPE,
-           LLDP_REM_MAN_ADDR, LLDP_REM_CHASSIS_ID, NETGEAR_STP_STATE]
+           LLDP_REM_MAN_ADDR, LLDP_REM_CHASSIS_ID, NETGEAR_STP_STATE, *HEALTH_COLUMNS]
 
 ETHERNET_IFTYPES = {6, 62, 69, 117}
 OPER_STATES = {1: "up", 2: "down", 3: "testing", 4: "unknown", 5: "dormant",
@@ -418,6 +435,60 @@ async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     return snapshot
 
 
+def _ordered(table: dict[str, Any]) -> list[tuple[str, Any]]:
+    """Rows of a table indexed {unit}.{n}, in that order."""
+    return sorted(table.items(), key=lambda kv: [int(x) if x.isdigit() else 0 for x in kv[0].split(".")])
+
+
+def health(w: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """Temperature, fans and power supplies; None if the switch reports none of them."""
+    problems: list[str] = []
+
+    def states(column: str, known: dict[int, str], what: str) -> list[str]:
+        out = []
+        for n, (_index, code) in enumerate(_ordered(w.get(column) or {}), start=1):
+            out.append(known.get(code, f"code {code}"))
+            if code not in known:
+                problems.append(f"{what} {n}: state code {code}")
+        return out
+
+    fans = states(FAN_STATE, FAN_STATES, "Fan")
+    rpm = [str(text(v)) for _i, v in _ordered(w.get(FAN_RPM) or {})]
+    psus = states(PSU_STATE, PSU_STATES, "Power supply")
+    degrees = dict(_ordered(w.get(TEMP_C) or {}))
+    temps = [v for v in degrees.values() if isinstance(v, int) and -40 < v < 200]
+    for n, (index, code) in enumerate(_ordered(w.get(TEMP_STATE) or {}), start=1):
+        if code != 1:
+            problems.append(f"Temperature sensor {n}: {degrees.get(index, '?')} \u00b0C, state code {code}")
+    if not (fans or psus or temps):
+        return None
+    return {"temp": max(temps) if temps else None, "fans": [{"state": s, "rpm": r} for s, r in zip(fans, rpm + [""] * len(fans))],
+            "psus": psus, "problems": problems[:20]}
+
+
+def optics(w: dict[str, dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """{ifIndex: diagnostics of the SFP module in that port}"""
+    scaled = {"temp": (SFP_TEMP, 10), "volt": (SFP_VOLT, 1000), "bias": (SFP_BIAS, 10), "tx": (SFP_TX, 1000), "rx": (SFP_RX, 1000)}
+    out: dict[int, dict[str, Any]] = {}
+    for key, (column, divide) in scaled.items():
+        for ifindex, v in _num(w.get(column) or {}).items():
+            if isinstance(v, int):
+                out.setdefault(ifindex, {})[key] = None if key in ("tx", "rx") and v <= NO_LIGHT else v / divide
+    los, fault = _num(w.get(SFP_LOS) or {}), _num(w.get(SFP_FAULT) or {})
+    for ifindex, values in out.items():
+        values["los"] = los.get(ifindex) == 1
+        values["fault"] = text(fault.get(ifindex))
+    return out
+
+
+def bridge(table: dict[str, Any]) -> dict[str, Any] | None:
+    """Own RSTP priority, and whether this switch is the root."""
+    priority, own, root = table.get("2.0"), table.get("3.0"), table.get("4.0")
+    if not isinstance(priority, int) or not 0 <= priority <= 61440:
+        return None
+    return {"priority": priority, "root": isinstance(own, bytes) and own == root}
+
+
 def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, Any]],
                    poll_ms: int) -> dict[str, Any]:
     """Pure function: raw SNMP tables -> snapshot dict (unit-testable)."""
@@ -454,6 +525,7 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
 
     lldp = lldp_neighbors(w)
     stp = _num(w.get(NETGEAR_STP_STATE, {}))
+    sfp = optics(w)
 
     names = {i: text(v) for i, v in _num(w[IF_NAME]).items()}
     types, admin, oper = _num(w[IF_TYPE]), _num(w[IF_ADMIN]), _num(w[IF_OPER])
@@ -491,11 +563,15 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             "neighbors": lldp.get(ifindex, []),
             # a port without link blocks nothing worth showing
             "stp": STP_STATES.get(stp.get(ifindex)) if oper.get(ifindex) == 1 else None,
+            **({"optic": sfp[ifindex]} if ifindex in sfp else {}),
         })
     ports.sort(key=lambda p: p["port"])
 
     uptime = sysv.get(SYS_UPTIME)
+    box, rstp = health(w), bridge(w.get(NETGEAR_CIST) or {})
     return {
+        **({"health": box} if box else {}),
+        **({"rstp": rstp} if rstp else {}),
         "model": model,
         "sys": {"name": text(sysv.get(SYS_NAME)), "descr": text(sysv.get(SYS_DESCR)),
                 "location": text(sysv.get(SYS_LOCATION)),

@@ -98,8 +98,9 @@ function renderMap(full, site, extra) {
       devices: full.devices.filter((d) => near(d.switch, mapCentre.hops - 1)) };
   }
   colors = data.vlan_colors || {};
+  rstpPriority = new Map(full.nodes.filter((n) => Number.isInteger(n.priority)).map((n) => [n.id, n.priority]));
   const saved = data.layout || {};
-  const st = { devices: !!saved.devices, speed: !!saved.speed, warn: !!saved.warn, vlan: mapVlan || saved.vlan || null, pos: {}, view: saved.view || null };
+  const st = { core: saved.core !== false, devices: !!saved.devices, speed: !!saved.speed, warn: !!saved.warn, vlan: mapVlan || saved.vlan || null, pos: {}, view: saved.view || null };
   mapVlan = null;
   const key = `${site}|${mapCentre ? `${mapCentre.id}|${mapCentre.hops}` : ""}`;
   const shownIds = data.nodes.map((n) => n.id).sort().join(" ");
@@ -117,8 +118,24 @@ function renderMap(full, site, extra) {
     : `VLANs: ${ids.map((v) => vlanName(v, data.vlan_names)).join(", ") || "none"}`);
   const nameOf = (id) => data.nodes.find((n) => n.id === id)?.name || id;
   const devices = () => (st.devices ? data.devices : []);
-  const front = () => data.nodes.filter((n) => !n.external);
-  const behind = () => data.nodes.filter((n) => n.external);
+  // a site's map: the core and the switches on the way to it come forward too
+  const spine = new Set();
+  if (data.nodes.some((n) => n.external)) {
+    const near = neighbourSets(data.nodes.map((n) => n.id), data.links), done = new Set();
+    for (const n of data.nodes) {
+      if (n.external || done.has(n.id)) continue;
+      const group = [...stepsFrom(near, [n.id]).keys()], tree = treeOf(group, near);
+      group.forEach((id) => done.add(id));
+      if (group.length < 3) continue;
+      tree.cores.forEach((id) => spine.add(id));
+      for (const own of group.filter((id) => !data.nodes.find((x) => x.id === id).external)) {
+        for (let at = tree.parent.get(own); at; at = tree.parent.get(at)) spine.add(at);
+      }
+    }
+  }
+  const shown = (n) => !n.external || (st.core && spine.has(n.id));
+  const front = () => data.nodes.filter(shown);
+  const behind = () => data.nodes.filter((n) => !shown(n));
   const screen = () => Math.max(1, Math.min(3, window.innerWidth / Math.max(400, window.innerHeight - 220)));
   let auto = null, back = {};                 // the default arrangement, and the places behind
   const place = () => {                       // saved positions first, the rest automatically
@@ -155,7 +172,7 @@ function renderMap(full, site, extra) {
   const applyView = () => {
     root.setAttribute("viewBox", st.view.join(" "));
     mapKept = { key, nodes: shownIds, pos: st.pos, view: st.view,
-      get toggles() { return { devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }; } };
+      get toggles() { return { core: st.core, devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }; } };
   };
   const fit = () => {
     const all = [...front(), ...devices()].map((n) => st.pos[n.id]).concat(Object.values(back), empty().map((e) => [e.x, e.y]));
@@ -308,7 +325,8 @@ function renderMap(full, site, extra) {
       const float = svg("g", { class: drift(n.id) }, g);
       svg("rect", { x: x - 66, y: y - 20, width: 132, height: 40, rx: 8, class: "body" }, float);
       svg("circle", { cx: x - 52, cy: y, r: 4, class: "led" }, float);
-      svg("text", { x: x - 42, y: y + 4 }, float).textContent = n.name.length > 14 ? `${n.name.slice(0, 13)}…` : n.name;
+      svg("text", { x: x - 42, y: y + 4 }, float).textContent = n.name.length > 12 ? `${n.name.slice(0, 11)}…` : n.name;
+      burgerAt(float, x + 52, y, n.name, switchItems(n));
       g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, "Click to look at it."));
       g.addEventListener("pointerleave", hide);
       g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); peek(n.id); });
@@ -345,8 +363,8 @@ function renderMap(full, site, extra) {
   };
   const nodeOf = (id) => data.nodes.find((n) => n.id === id);
   const walking = () => (mapWalk && mapWalk.key === key && nodeOf(mapWalk.id) ? mapWalk : null);
-  const cables = (id) => data.links.flatMap((l) => (l.a === id ? [{ other: l.b, port: l.a_port, far: l.b_port }]
-    : l.b === id ? [{ other: l.a, port: l.b_port, far: l.a_port }] : []))
+  const cables = (id) => data.links.flatMap((l) => (l.a === id ? [{ other: l.b, port: l.a_port, far: l.b_port, blocked: l.blocked, up: l.up }]
+    : l.b === id ? [{ other: l.a, port: l.b_port, far: l.a_port, blocked: l.blocked, up: l.up }] : []))
     .filter((c) => c.other !== id && nodeOf(c.other))
     .sort((a, b) => (a.port ?? 1e9) - (b.port ?? 1e9) || nameOf(a.other).localeCompare(nameOf(b.other), undefined, { numeric: true }));
 
@@ -356,7 +374,7 @@ function renderMap(full, site, extra) {
   const enter = (id, from, trail, back) => redraw(() => {
     const list = cables(id);
     // otherwise pre-select a cable that leads further out
-    let at = list.findIndex((c) => (back ? c.other === from : c.other !== from && depthOf(c.other) > depthOf(id)));
+    let at = list.findIndex((c) => (back ? c.other === from : c.other !== from && !c.blocked && depthOf(c.other) > depthOf(id)));
     if (at < 0) at = list.findIndex((c) => c.other !== from);
     unpin();
     mapWalk = { key, id, link: Math.max(0, at), trail };
@@ -384,14 +402,21 @@ function renderMap(full, site, extra) {
     root.append(behindIt);
     root.setAttribute("viewBox", `${-wide} ${-high} ${2 * wide} ${2 * high}`);
 
+    // lighter the higher the spanning tree priority (the lower the number) of the far switch
+    const level = (id) => {
+      if (!rstpPriority.size) return "lv1";
+      const p = rstpPriority.get(id) ?? DEFAULT_PRIORITY;
+      return p === 0 ? "lv0" : p <= 8192 ? "lv1" : p < DEFAULT_PRIORITY ? "lv2" : "lv3";
+    };
     const layer = svg("g", { class: "walk" }, root), chosen = list[walk.link], seen = new Map(), tags = [];
     list.forEach((c, i) => {
       const [x, y] = pos[c.other], n = seen.get(c.other) || 0;
       seen.set(c.other, n + 1);
       const off = (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 40;
       const points = curve([0, 0], [x, y]).map(([px, py]) => (Math.abs(y) > MAP.h + 20 ? [px + off / 2, py] : [px, py + off / 3]));
-      const path = svg("path", { d: `M ${points[0]} C ${points[1]} ${points[2]} ${points[3]}`, class: i === walk.link ? "wire lit" : "wire" }, layer);
-      const tag = y ? [x + off, y - Math.sign(y) * MAP.h / 2] : [x - Math.sign(x) * MAP.w / 2, y + off / 2];
+      const path = svg("path", { d: `M ${points[0]} C ${points[1]} ${points[2]} ${points[3]}`,
+        class: `wire ${level(c.other)}${c.blocked ? " stp-blocked" : ""}${c.up ? "" : " gone"}${i === walk.link ? " lit" : ""}` }, layer);
+      const tag = y ? [x + off, y - Math.sign(y) * (MAP.h / 2 + (y < 0 ? -11 : 0))] : [x - Math.sign(x) * MAP.w / 2, y + off / 2];
       tags.push([tag, c.port, i === walk.link]);
       if (i === walk.link) layer.append(path);
     });
@@ -403,10 +428,12 @@ function renderMap(full, site, extra) {
       const title = svg("text", { x: x - w / 2 + 28 * size, y: y - 3 * size, class: "title" }, g);
       title.textContent = n.name.length > 17 ? `${n.name.slice(0, 16)}…` : n.name;
       const sub = svg("text", { x: x - w / 2 + 14 * size, y: y + 17 * size, class: "sub" }, g);
-      sub.textContent = n.site_name.length > 27 ? `${n.site_name.slice(0, 26)}…` : n.site_name;
+      const where = n.priority < DEFAULT_PRIORITY ? `${n.site_name.slice(0, 17)} · STP ${n.priority}` : n.site_name;
+      sub.textContent = where.length > 29 ? `${where.slice(0, 28)}…` : where;
       title.style.fontSize = `${14 * size}px`;
       sub.style.fontSize = `${11 * size}px`;
       g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); openSwitch(n); });
+      burgerAt(g, x + w / 2 - 16, y - h / 2 + 16, n.name, n.found ? foundItems(n) : switchItems(n));
     };
     for (const id of ids) box(nodeOf(id), pos[id], chosen && chosen.other === id ? "near chosen" : "near", 1);
     box(nodeOf(walk.id), [0, 0], "cursor-node", 1.4);
@@ -417,7 +444,8 @@ function renderMap(full, site, extra) {
     }
     pinned = false;
     show(nameOf(walk.id), chosen ? `${chosen.port === null ? "Link" : `Port ${chosen.port}`} → ${nameOf(chosen.other)}`
-      + `${chosen.far === null ? "" : ` port ${chosen.far}`} (${walk.link + 1} of ${list.length})` : "No links to other switches.",
+      + `${chosen.far === null ? "" : ` port ${chosen.far}`} (${walk.link + 1} of ${list.length})`
+      + `${chosen.blocked ? " · blocked by spanning tree" : chosen.up ? "" : " · down"}` : "No links to other switches.",
     "← → choose a link · ↑ go there · ↓ back · Enter look · Esc leave");
   }
 
@@ -431,8 +459,9 @@ function renderMap(full, site, extra) {
     if (ev.key === "Enter" && walk && !ev.target.closest("button, a")) { openSwitch(nodeOf(walk.id)); return; }
     if (!ev.key.startsWith("Arrow")) return;
     ev.preventDefault();
-    if (!walk) {               // the first press goes to the core, or to the top of what is shown
-      const top = [...front()].sort((a, b) => (auto.tier.get(a.id) ?? 9) - (auto.tier.get(b.id) ?? 9) || st.pos[a.id][1] - st.pos[b.id][1])[0];
+    if (!walk) {               // the first press goes to the primary core, or to the top of what is shown
+      const rank = (n) => rstpPriority.get(n.id) ?? DEFAULT_PRIORITY;
+      const top = [...front()].sort((a, b) => (auto.tier.get(a.id) ?? 9) - (auto.tier.get(b.id) ?? 9) || rank(a) - rank(b) || st.pos[a.id][1] - st.pos[b.id][1])[0];
       if (top) enter(top.id, null, [], false);
       return;
     }
@@ -463,7 +492,7 @@ function renderMap(full, site, extra) {
     const sites = new Map();
     for (const n of [...front(), ...devices()]) {
       const node = n.switch ? nodeOf(n.switch) : n;
-      if (!node || node.external || !st.pos[n.id]) continue;
+      if (!node || !shown(node) || !st.pos[n.id]) continue;
       if (!sites.has(node.site_id)) sites.set(node.site_id, { name: node.site_name, points: [] });
       sites.get(node.site_id).points.push([...st.pos[n.id], n.id]);
     }
@@ -594,8 +623,11 @@ function renderMap(full, site, extra) {
         : framed.has(n.site_id) ? n.model || n.host : n.site_name;
       svg("text", { x: x - MAP.w / 2 + 14, y: y + 17, class: "sub" }, g).textContent = about.length > 27 ? `${about.slice(0, 26)}…` : about;
       if (mapCentre && mapCentre.id === n.id) outer.classList.add("centre");
+      if (n.problems?.length) svg("text", { x: x + MAP.w / 2 - 16, y: y + 19, class: "node-hw" }, g).textContent = "⚠";
+      if (n.also?.length) svg("text", { x: x + MAP.w / 2 - (n.problems?.length ? 36 : 16), y: y + 19, class: "node-also" }, g).textContent = "⇄";
       g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, n.found ? (n.other ? "discovered, not a switch" : "discovered, not added to a site")
-        : n.state === "disabled" ? "disabled: not polled" : n.model || "no data yet", ...(n.found ? [] : [vlanText(n.vlans)])));
+        : n.state === "disabled" ? "disabled: not polled" : n.model || "no data yet", ...(n.found ? [] : [vlanText(n.vlans)]),
+        ...(n.also?.length ? [`⇄ also in ${n.also.join(", ")}`] : []), ...(n.problems || []).map((p) => `⚠ ${p}`)));
       g.addEventListener("pointerleave", hide);
       movable(g, () => [n.id], () => openSwitch(n));
       burgerAt(g, x + MAP.w / 2 - 16, y - 9, n.name, n.found ? foundItems(n) : switchItems(n));
@@ -649,6 +681,8 @@ function renderMap(full, site, extra) {
   vlanSelect.value = used.includes(st.vlan) ? String(st.vlan) : "";
   const check = el("input", { type: "checkbox", onchange: (e) => { st.devices = e.target.checked; st.pos = {}; place(); fit(); draw(); } });
   check.checked = st.devices;
+  const coreCheck = el("input", { type: "checkbox", onchange: (e) => { redraw(() => { mapWalk = null; st.core = e.target.checked; st.pos = {}; saved.positions = {}; place(); fit(); }); } });
+  coreCheck.checked = st.core;
   const speedCheck = el("input", { type: "checkbox", onchange: (e) => { st.speed = e.target.checked; draw(); } });
   speedCheck.checked = st.speed;
   const mismatches = data.links.filter((l) => l.mismatch).length;
@@ -658,7 +692,7 @@ function renderMap(full, site, extra) {
     const keep = new Set([...data.nodes, ...data.devices].map((n) => n.id));
     const positions = Object.fromEntries(Object.entries({ ...(saved.positions || {}), ...st.pos }).filter(([id]) => keep.has(id)));
     try {
-      await api("/api/layout", { method: "POST", body: JSON.stringify({ site, positions, view: st.view.map(Math.round), devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }) });
+      await api("/api/layout", { method: "POST", body: JSON.stringify({ site, positions, view: st.view.map(Math.round), core: st.core, devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }) });
       saved.positions = positions; msg.textContent = "Saved for all users.";
     } catch (e) { msg.textContent = e.message; }
   };
@@ -723,6 +757,7 @@ function renderMap(full, site, extra) {
     : explore(`Discover neighbours: ${site ? data.sites.find((s) => s.id === site)?.name : "all sites"}`, { site }));
   $("#sites").replaceChildren(
     el("div", { class: "toolbar" }, el("h1", {}, "Map"), el("a", { class: "nlink", href: "#/" }, "← Sites"), scopeSelect, centreSelect, hops, vlanSelect,
+      site && spine.size ? el("label", { class: "check", title: "Show the core switches and the way to them" }, coreCheck, " Show core") : null,
       el("label", { class: "check" }, check, " End devices"), el("label", { class: "check" }, speedCheck, " Link speed"),
       el("label", { class: "check", title: "Mark links whose two ends have different VLAN settings" }, warnCheck, " ⚠ VLAN mismatches"), el("span", { class: "spacer" }), msg,
       me.can_discover ? button("Discover neighbours", discoverShown) : null,

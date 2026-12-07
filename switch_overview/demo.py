@@ -56,6 +56,7 @@ async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
         raise ConnectionError("No SNMP response received before timeout (demo)")
     rnd = random.Random(sw.id)
     model = sw.model or rnd.choice(_MODELS)
+    broken = sw.name == "Floor 2"            # demo: one switch with a failed fan
     return {
         "model": model,
         "sys": {"name": sw.name.replace(" ", "-"), "descr": f"{model} (demo)",
@@ -64,6 +65,11 @@ async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
         "ports": (ports := _ports(sw, rnd, model)),
         "poll_ms": rnd.randint(40, 180),
         "seen": _seen(sw, rnd, ports),
+        "rstp": {"priority": 0 if "Core" in sw.name else 8192 if "FOH" in sw.name else 32768, "root": "Core" in sw.name},
+        "health": {"temp": rnd.randint(31, 52), "psus": ["ok", "standby"] if "Core" in sw.name else ["ok"],
+                   "fans": [{"state": "code 3" if broken and n == 1 else "ok", "rpm": "0" if broken and n == 1 else str(rnd.randint(4100, 4700))}
+                            for n in range(2)],
+                   "problems": ["Fan 2: state code 3"] if broken else []},
     }
 
 

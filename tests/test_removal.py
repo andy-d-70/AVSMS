@@ -496,3 +496,42 @@ class SubsiteTest(Base):
         sites, rights = of("avb")
         self.assertEqual((sites, rights["switches"], rights["discover"]), ({"avb", "site-a"}, {"avb", "site-a"}, set()))
         self.assertEqual(of("site-a")[0], {"site-a"})                    # not upwards
+
+
+class SeveralSitesTest(Base):
+    def show_in(self, client, switch, sites):
+        return client.post(f"/api/switches/{switch}/sites", json={"sites": sites}).status_code
+
+    def test_shown_in_both(self):
+        client = self.begin(admin=True)
+        client.post("/api/sites", json={"name": "AVB", "parent": ""})
+        self.assertEqual(self.show_in(client, "sw-1", ["avb"]), 200)
+        self.assertEqual(self.show_in(client, "sw-1", ["nope"]), 422)
+        self.restart(client)
+        self.assertEqual(self.shown(client)["avb"], ["sw-1"])
+        self.assertIn("sw-1", self.shown(client)["site-a"])
+        listed = next(s for s in client.get("/api/sites").json()["sites"] if s["id"] == "avb")["switches"][0]
+        self.assertEqual((listed["guest"], [s["id"] for s in listed["in_sites"]]), (True, ["site-a", "avb"]))
+        nodes = client.get("/api/topology?site=avb").json()["nodes"]
+        self.assertEqual([n["id"] for n in nodes if not n["external"] and not n.get("found")], ["sw-1"])
+        self.assertEqual([n["id"] for n in nodes].count("sw-1"), 1)
+        self.assertEqual(client.delete("/api/sites/avb").status_code, 200)       # takes the mark along
+        self.assertNotIn("avb", self.shown(client))
+
+    def test_only_administrators(self):
+        client = self.begin()
+        self.assertEqual(self.show_in(client, "sw-1", []), 403)
+
+    def test_seen_there_but_managed_at_home_only(self):
+        from switch_overview import access, roles
+        client = self.begin(admin=True)
+        client.post("/api/sites", json={"name": "AVB", "parent": ""})
+        self.show_in(client, "sw-1", ["avb"])
+        user = {"admin": False, "sites": {"avb"}, "rights": {"switches": {"avb"}}}
+        seen = access.view(self.cfg, user)
+        sw = seen.switch("sw-1")
+        self.assertEqual((sw.site_id, sw.also), ("avb", ()))                  # the home site is not told
+        self.assertEqual([s.id for s in seen.sites], ["avb"])
+        self.assertIsNone(access.view(self.cfg, roles.narrowed(user, "switches")).switch("sw-1"))
+        self.assertEqual(self.cfg.switch("sw-1").site_id, "site-a")           # the real one is untouched
+        self.assertEqual(self.cfg.site("avb").switches, [])

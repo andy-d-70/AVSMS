@@ -19,6 +19,8 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - VLAN list and tracer: which sites, switches and ports a VLAN is on
 - Several LLDP neighbours per port; ports blocked by spanning tree are marked (dashed on the map)
 - Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
+- Hardware health: temperature, fans, power supplies and SFP optics (M4350; others untested)
+- A switch can be shown in several sites
 - Disable a switch that is offline on purpose: it is not polled and shown greyed
 - Discover all neighbours of a site, or step by step from the map: found devices are drawn
   around the switch that sees them, hop by hop
@@ -36,7 +38,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Users only look, and only at their sites. Admins can define roles and assign them per site
   to users or directory groups
 
-> **Status: BETA 0.1.3. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> **Status: BETA 0.1.4. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
 > port, VLAN and neighbor data, SNMP v2c) and an M4350. M4300-48X: model and ports checked from
 > its SNMP answers; VLANs, neighbours and spanning tree not yet. Not yet
 > verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,
@@ -44,6 +46,8 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 > made-up provider only), roles, disabled switches, the installer's release choice and log
 > rotation (not yet run on a real server), password reset with a real mail server, network scan,
 > autodiscover, discovery from the map and the outbound proxy (demo data and test servers only).
+> Device search, hardware health, the core from spanning tree priority and switches in several
+> sites are new: their SNMP tables were seen on M4350 answers, the functions not yet on hardware.
 
 ## Install and update
 
@@ -137,7 +141,8 @@ communities.
 | PoE | `pethPsePortDetectionStatus` |
 | Device search | `dot1qTpFdbPort`, `dot1qVlanFdbId`, `ipNetToMediaPhysAddress`, `ipNetToPhysicalPhysAddress` (untested on gateways) |
 | Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemChassisId`, `lldpRemManAddrTable` |
-| Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15.11.1.1` (port state; meaning inferred, unverified) |
+| Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15.11.1.1` (port state; meaning inferred, unverified), `…15.10.1` (bridge priority) |
+| Health | NETGEAR box services `1.3.6.1.4.1.4526.10.43.1`: fans, power supplies, temperature, SFP diagnostics (failure codes unverified) |
 
 ## Tests
 

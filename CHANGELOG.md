@@ -2,11 +2,14 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.1.4-beta (2026-12-07)
 
 ```
 Features added:
 + Find client devices by MAC, IP, name or vendor: switch, port, VLAN
++ Hardware health (temperature, fans, power, SFP optics)
++ A switch can be shown in several sites
++ Core switches from RSTP priority; "Show core" in site maps; blocked links in the arrow-key view
 + Sites with subsites; "New site" for empty sites
 + Map: tiered layout, depth view for sites, walk the cables with the arrow keys, full screen
 + Autodiscover: follow neighbours or scan a network, add a private subnet
