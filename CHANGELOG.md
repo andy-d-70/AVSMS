@@ -2,6 +2,13 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
+Changes:
+~ Updated libraries: cryptography 51.0.1, fastapi 0.165.1, idna 3.21, bcrypt 5.1.0
+```
+
 ## 0.1.4-beta (2026-12-07)
 
 ```
