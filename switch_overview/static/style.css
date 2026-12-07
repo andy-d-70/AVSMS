@@ -424,9 +424,20 @@ th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; te
 @keyframes drift { from { transform:translate(-5px,-4px); } to { transform:translate(5px,5px); } }
 .map-wrap:fullscreen { border-radius:0; }
 @media (prefers-reduced-motion:reduce) { .map .drift { animation:none; } .map .depth, .map .switch-node .recede { transition:none; } }
-/* arrow keys: the chosen switch in the very front, everything else steps back */
-.map.focus > .switch-node, .map.focus > .link, .map.focus > .device { opacity:.28; }
-.map.focus > .depth { opacity:.2; }
-.map .cursor-layer .lit { stroke:#c3b1ff; }
-.map .cursor-layer .near .body { stroke:#c3b1ff; }
-.map .cursor-layer .cursor-node .body { fill:#4a3d80; stroke:#fff; stroke-width:3; filter:drop-shadow(0 0 22px rgba(165,140,255,.95)); }
+/* arrow keys: the chosen switch and its neighbours in front, the map steps back */
+.map .backdrop { opacity:.13; filter:blur(2px); pointer-events:none; }
+.map .walk .wire { stroke:#56658a; stroke-width:2.5; }
+.map .walk .wire.lit { stroke:#d6c8ff; stroke-width:6; }
+.map .walk .near .body { stroke:#7d8bb0; }
+.map .walk .chosen .body { fill:#37305c; stroke:#d6c8ff; stroke-width:3.5; }
+.map .walk .port-dot.on { fill:#6a4fd0; stroke:#fff; }
+.map .walk .cursor-node .body { fill:#4a3d80; stroke:#fff; stroke-width:3; filter:drop-shadow(0 0 22px rgba(165,140,255,.95)); }
+.map .frame-name.small { font-size:12px; }
+.map .frame.bare { cursor:default; }
+.map .frame-note { fill:#66718c; font-size:12px; }
+/* the switch window over the map */
+.peek { width:min(1240px, 96vw); max-height:92vh; padding:0; border:0; border-radius:12px; background:var(--bg, #eef0f4); color:var(--text, inherit); box-shadow:0 24px 70px rgba(0,0,0,.5); }
+.peek::backdrop { background:rgba(10,14,26,.55); }
+.peek-inner { padding:16px 20px; }
+.peek-head { display:flex; align-items:center; gap:14px; }
+.peek-head h2 { margin:0; flex:1; font-size:17px; }

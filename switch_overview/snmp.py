@@ -68,6 +68,15 @@ MAX_NEIGHBORS = 64                    # devices kept per port
 NETGEAR_STP_STATE = "1.3.6.1.4.1.4526.10.1.2.15.11.1.1.0"
 STP_STATES = {1: "blocked", 3: "forwarding"}
 
+# --- for the device search -----------------------------------------------------
+Q_FDB_PORT = "1.3.6.1.2.1.17.7.1.2.2.1.2"         # dot1qTpFdbPort.{fdbId}.{6 octets of the MAC}
+Q_VLAN_FDB = "1.3.6.1.2.1.17.7.1.4.2.1.3"         # dot1qVlanFdbId.{timeMark}.{vlan}
+ARP_OLD = "1.3.6.1.2.1.4.22.1.2"                  # ipNetToMediaPhysAddress.{ifIndex}.{IPv4}
+ARP_NEW = "1.3.6.1.2.1.4.35.1.4"                  # ipNetToPhysicalPhysAddress.{ifIndex}.1.4.{IPv4}
+MAX_MACS = 20000
+CLIENT_TIMEOUT_S = 25                             # never at the cost of the poll itself
+collect_clients = True                            # off with client_search_days: 0
+
 REQUIRED = {IF_OPER, IF_NAME}
 TEXT_COLUMNS = {IF_NAME, IF_ALIAS, ENT_MODEL, Q_VLAN_NAME,
                 LLDP_REM_PORT_ID, LLDP_REM_PORT_DESC, LLDP_REM_SYS_NAME}
@@ -330,6 +339,60 @@ async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
         raise ConnectionError(explain(exc)) from None
 
 
+def arp_pairs(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, str]]:
+    """[(MAC as 12 hex digits, IPv4)] from either ARP table."""
+    found = set()
+    for table, start in ((old, ["*"]), (new, ["*", "1", "4"])):
+        for key, value in table.items():
+            parts = key.split(".")
+            if len(parts) != len(start) + 4 or (len(start) == 3 and parts[1:3] != ["1", "4"]):
+                continue
+            ip = parts[len(start):]
+            if isinstance(value, bytes) and len(value) == 6 and any(value) and all(x.isdigit() and int(x) < 256 for x in ip):
+                found.add((value.hex(), ".".join(ip)))
+    return sorted(found)[:MAX_MACS]
+
+
+def fdb_entries(fdb: dict[str, Any], vlan_fdb: dict[str, Any], bridge_ports: dict[str, Any],
+                ports: list[dict[str, Any]]) -> list[tuple[int, str, int]]:
+    """[(vlan, MAC, front panel port)]; addresses learned on LAGs or by the switch itself are left out."""
+    to_if = _num(bridge_ports)
+    number = {p["ifindex"]: p["port"] for p in ports}
+    vlan_of = {v: k for k, v in _last(vlan_fdb).items()}
+    found = []
+    for key, bridge_port in fdb.items():
+        parts = key.split(".")
+        if len(parts) != 7 or not all(x.isdigit() for x in parts) or not isinstance(bridge_port, int):
+            continue
+        port = number.get(to_if.get(bridge_port, bridge_port))
+        octets = [int(x) for x in parts[1:]]
+        if port is None or any(o > 255 for o in octets) or octets[0] & 1:       # not a single device
+            continue
+        found.append((vlan_of.get(int(parts[0]), int(parts[0])), bytes(octets).hex(), port))
+    return found[:MAX_MACS]
+
+
+async def _seen(s: Session, snapshot: dict[str, Any], w: dict[str, dict[str, Any]]) -> dict[str, list]:
+    fdb, vlan_fdb, old, new = await asyncio.gather(*[s.walk(c) for c in (Q_FDB_PORT, Q_VLAN_FDB, ARP_OLD, ARP_NEW)],
+                                                   return_exceptions=True)
+    fdb, vlan_fdb, old, new = ({} if isinstance(t, BaseException) else t for t in (fdb, vlan_fdb, old, new))
+    return {"macs": fdb_entries(fdb, vlan_fdb, w[BASEPORT_IFINDEX], snapshot["ports"]), "arp": arp_pairs(old, new)}
+
+
+async def arp_table(sw: SwitchCfg) -> list[tuple[str, str]]:
+    """The ARP table of an address source (a gateway)."""
+    try:
+        s = Session(sw)
+        await s.open()
+        await s.get([SYS_DESCR])
+        pairs = arp_pairs(await s.walk(ARP_OLD), await s.walk(ARP_NEW))
+    except (ConnectionError, OSError) as exc:
+        raise ConnectionError(explain(exc)) from None
+    if not pairs:
+        raise ConnectionError("it answers, but offers no ARP table over SNMP")
+    return pairs
+
+
 async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     t0 = time.monotonic()
     s = Session(sw)
@@ -345,7 +408,14 @@ async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
             log.info("%s: optional table %s not available: %s", sw.id, col, res)
             res = {}
         w[col] = res
-    return build_snapshot(sw, sysv, w, round((time.monotonic() - t0) * 1000))
+    snapshot = build_snapshot(sw, sysv, w, round((time.monotonic() - t0) * 1000))
+    if collect_clients:
+        try:             # taken out again before the snapshot is stored (poller.py)
+            snapshot["seen"] = await asyncio.wait_for(_seen(s, snapshot, w), CLIENT_TIMEOUT_S)
+        except Exception as exc:
+            log.info("%s: MAC and ARP tables not read: %s", sw.id, exc)
+        snapshot["poll_ms"] = round((time.monotonic() - t0) * 1000)
+    return snapshot
 
 
 def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, Any]],

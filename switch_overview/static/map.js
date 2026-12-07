@@ -7,7 +7,7 @@ const MAX_HOPS = 5;
 let mapCentre = null;          // { id, hops }: show only what is this near to one switch
 let mapKept = null;            // positions and area, so that a redraw does not reshuffle
 
-let mapCursor = null;          // the switch the arrow keys are on
+let mapWalk = null;            // arrow keys: { key, id, link, trail }
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 // where the switches are on screen now, to let them glide to their new place
 const mapSpots = () => new Map([...document.querySelectorAll("svg.map [data-node]")].map((g) => [g.dataset.node, g.getBoundingClientRect()]));
@@ -158,7 +158,7 @@ function renderMap(full, site, extra) {
       get toggles() { return { devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }; } };
   };
   const fit = () => {
-    const all = [...front(), ...devices()].map((n) => st.pos[n.id]).concat(Object.values(back));
+    const all = [...front(), ...devices()].map((n) => st.pos[n.id]).concat(Object.values(back), empty().map((e) => [e.x, e.y]));
     if (!all.length) { st.view = [0, 0, 800, 500]; return applyView(); }
     const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
     const x = Math.min(...xs) - 160, y = Math.min(...ys) - 110;
@@ -268,7 +268,7 @@ function renderMap(full, site, extra) {
     item(mapCentre && mapCentre.id === n.id ? "Show the whole map again" : "Centre here", () => centreOn(mapCentre && mapCentre.id === n.id ? null : n.id));
     const siteData = extra.sites.find((s) => s.id === n.site_id), sw = siteData?.switches.find((s) => s.id === n.id);
     if (canDiscover(n.site_id) && n.state !== "disabled") item("Discover from here …", () => explore(`Discover from ${n.name}`, { nodes: [n.id] }));
-    item("Open this switch", () => { location.hash = `#/switch/${encodeURIComponent(n.id)}`; });
+    item("Look at this switch", () => peek(n.id));
     if (sw && (canOn(siteData, "switches") || canDiscover(n.site_id) || me.admin)) {
       menu.append(el("hr"));
       switchMenu(sw, siteData, extra.sites, { onPage: true, into: menu });
@@ -279,7 +279,7 @@ function renderMap(full, site, extra) {
     item(mapCentre && mapCentre.id === n.id ? "Show the whole map again" : "Centre here", () => centreOn(mapCentre && mapCentre.id === n.id ? null : n.id));
     if (!entry) return;
     item("Discover from here …", () => explore(`Discover from ${n.name}`, { nodes: [n.id] }));
-    item("Look at it", () => lookAt(n.host));
+    item("Look at it", () => peek(null, { host: n.host }));
     menu.append(el("hr"));
     item("Add to site …", () => openAdd(entry, "choose", null, managed(extra.sites)));
     item("Remove from the list", () => forgetEntry(entry));
@@ -290,10 +290,10 @@ function renderMap(full, site, extra) {
       item("Discover this device …", () => explore("Discover a device", { targets: [{ from: d.switch, from_name: nameOf(d.switch), port: d.port, address: d.address, name: d.name }] }));
     }
     if (!d.address) menu.append(el("p", {}, "It reports no address, so it cannot be asked."));
-    item(`Open ${nameOf(d.switch)}`, () => { wantPort = { id: d.switch, port: d.port }; location.hash = `#/switch/${encodeURIComponent(d.switch)}`; });
+    item(`Look at ${nameOf(d.switch)}`, () => peek(d.switch, { port: d.port }));
   };
 
-  // the room behind: small, dim, blurred, floating; a click brings its site to the front
+  // the room behind: small, dim, blurred, floating
   function drawBehind() {
     const layer = svg("g", { class: "depth" }, root);
     const spot = (id) => back[id] || st.pos[id];
@@ -309,9 +309,9 @@ function renderMap(full, site, extra) {
       svg("rect", { x: x - 66, y: y - 20, width: 132, height: 40, rx: 8, class: "body" }, float);
       svg("circle", { cx: x - 52, cy: y, r: 4, class: "led" }, float);
       svg("text", { x: x - 42, y: y + 4 }, float).textContent = n.name.length > 14 ? `${n.name.slice(0, 13)}…` : n.name;
-      g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, "Click to bring its site to the front."));
+      g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, "Click to look at it."));
       g.addEventListener("pointerleave", hide);
-      g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); location.hash = `#/map/${encodeURIComponent(n.site_id)}`; });
+      g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); peek(n.id); });
     }
   }
 
@@ -327,12 +327,9 @@ function renderMap(full, site, extra) {
     return { d: `M ${p[0]} ${top} V ${top + 40} H ${lane} V ${c[1]} H ${edge}`, edge, lane };
   };
 
-  // --- arrow keys: walk through the topology ---------------------------------
-  let fan = {};                  // neighbours from behind, spread out in the front
-  const spotOf = (id) => fan[id] || back[id] || st.pos[id];
-  const linkedTo = (id) => data.links.flatMap((l) => (l.a === id ? [l.b] : l.b === id ? [l.a] : [])).filter((other) => spotOf(other));
-  // Up goes towards the core, Down away from it, whether the switch is in front or behind
-  // (inside a column: the one above or below). Left and Right: the next one in the same row.
+  // --- arrow keys: walk along the cables -------------------------------------
+  // One switch is in the centre, its neighbours around it: towards the core above, away from
+  // it below. Left/right choose a link (in port order), up follows it, down goes back.
   let depth = null;
   const depthOf = (id) => {
     if (!depth) {
@@ -346,114 +343,143 @@ function renderMap(full, site, extra) {
     }
     return depth.get(id) || 0;
   };
-  const nextTo = (id, key) => {
-    const here = spotOf(id);
-    const nearest = (list, cost) => list.map((other) => [other, cost(spotOf(other))]).sort((a, b) => a[1] - b[1])[0]?.[0];
-    const all = data.nodes.map((n) => n.id).filter((other) => other !== id && spotOf(other));
-    const aside = ([x, y]) => Math.abs(x - here[0]) + 6 * Math.abs(y - here[1]);
-    if (key === "ArrowLeft" || key === "ArrowRight") {
-      const side = key === "ArrowLeft" ? -1 : 1;
-      return nearest(all.filter((o) => !!back[o] === !!back[id] && (spotOf(o)[0] - here[0]) * side > 20 && Math.abs(spotOf(o)[1] - here[1]) < 45), aside);
-    }
-    const way = key === "ArrowUp" ? -1 : 1, above = back[id] ? undefined : auto.rail.get(id);
-    if (fan[id]) {
-      const next = Object.keys(fan).filter((o) => Math.abs(fan[o][0] - here[0]) < 20 && (fan[o][1] - here[1]) * way > 20);
-      if (next.length) return nearest(next, aside);
-    }
-    if (above) {
-      const column = all.filter((o) => !back[o] && auto.rail.get(o) === above && Math.abs(spotOf(o)[0] - here[0]) < 20 && (spotOf(o)[1] - here[1]) * way > 20);
-      return nearest(column, aside) || (way < 0 ? above : undefined);
-    }
-    const linked = linkedTo(id).filter((o) => (depthOf(o) - depthOf(id)) * way > 0);
-    const cost = ([x, y]) => Math.abs(x - here[0]) + Math.abs(y - here[1]);
-    const inFront = linked.filter((o) => !back[o]);
-    return nearest(inFront.length ? inFront : linked, cost);
-  };
-  const keepInView = () => {
-    const [x, y] = spotOf(mapCursor), [vx, vy, w, h] = st.view;
-    if (x > vx + 120 && x < vx + w - 120 && y > vy + 80 && y < vy + h - 80) return;
-    st.view = [x - w / 2, y - h / 2, w, h];
-    applyView();
-  };
-  // the chosen switch in the very front, with its links and neighbours lit
-  function spread() {
-    if (!mapCursor || !back[mapCursor] && !st.pos[mapCursor]) { fan = {}; return; }
-    if (fan[mapCursor]) return;                              // walking inside the fan
-    fan = {};
-    if (back[mapCursor]) return;
-    const hidden = [...new Set(data.links.flatMap((l) => (l.a === mapCursor ? [l.b] : l.b === mapCursor ? [l.a] : [])))]
-      .filter((id) => back[id]).sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true }));
-    const cols = Math.min(6, hidden.length), at = st.pos[mapCursor];
-    const below = Math.max(...front().map((n) => st.pos[n.id][1])) + 120;
-    hidden.forEach((id, i) => { fan[id] = [at[0] + (i % cols - (cols - 1) / 2) * (MAP.w + 24), below + Math.floor(i / cols) * 74]; });
-  }
-  function drawCursor() {
-    spread();
-    const node = data.nodes.find((n) => n.id === mapCursor);
-    root.classList.toggle("focus", !!node && !!spotOf(mapCursor));
-    if (!node || !spotOf(mapCursor)) return;
-    const layer = svg("g", { class: "cursor-layer" }, root), here = spotOf(node.id);
-    const box = (n, [x, y], cls, scale) => {
-      const g = svg("g", { class: `switch-node ${n.state} ${cls}` }, layer);
-      const w = MAP.w * scale, h = MAP.h * scale;
-      svg("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 9 * scale, class: "body" }, g);
-      svg("circle", { cx: x - w / 2 + 16 * scale, cy: y - 8 * scale, r: 5 * scale, class: "led" }, g);
-      const title = svg("text", { x: x - w / 2 + 28 * scale, y: y - 3 * scale, class: "title" }, g);
+  const nodeOf = (id) => data.nodes.find((n) => n.id === id);
+  const walking = () => (mapWalk && mapWalk.key === key && nodeOf(mapWalk.id) ? mapWalk : null);
+  const cables = (id) => data.links.flatMap((l) => (l.a === id ? [{ other: l.b, port: l.a_port, far: l.b_port }]
+    : l.b === id ? [{ other: l.a, port: l.b_port, far: l.a_port }] : []))
+    .filter((c) => c.other !== id && nodeOf(c.other))
+    .sort((a, b) => (a.port ?? 1e9) - (b.port ?? 1e9) || nameOf(a.other).localeCompare(nameOf(b.other), undefined, { numeric: true }));
+
+  const redraw = (change) => { const then = mapSpots(); change(); draw(); morph(then); };
+  const leave = () => redraw(() => { mapWalk = null; hide(); });
+  // from: where we come from; back: select the cable that leads there again
+  const enter = (id, from, trail, back) => redraw(() => {
+    const list = cables(id);
+    // otherwise pre-select a cable that leads further out
+    let at = list.findIndex((c) => (back ? c.other === from : c.other !== from && depthOf(c.other) > depthOf(id)));
+    if (at < 0) at = list.findIndex((c) => c.other !== from);
+    unpin();
+    mapWalk = { key, id, link: Math.max(0, at), trail };
+  });
+
+  function drawWalk(walk) {
+    // the map itself steps back, as it is
+    const [vx, vy, vw, vh] = st.view, list = cables(walk.id);
+    const ids = [...new Set(list.map((c) => c.other))], own = depthOf(walk.id);
+    const pos = { [walk.id]: [0, 0] }, step = MAP.w + 34, PER = 6;
+    const rows = (items, y, way) => items.forEach((id, i) => {
+      const row = Math.floor(i / PER), n = Math.min(PER, items.length - row * PER);
+      pos[id] = [(i % PER - (n - 1) / 2) * step, y + way * row * 100];
+    });
+    rows(ids.filter((id) => depthOf(id) < own), -190, -1);
+    ids.filter((id) => depthOf(id) === own).forEach((id, i) => { pos[id] = [(i % 2 ? -1 : 1) * (MAP.w + 170 + Math.floor(i / 2) * step), 0]; });
+    rows(ids.filter((id) => depthOf(id) > own), 190, 1);
+    const wide = Math.max(660, ...Object.values(pos).map((p) => Math.abs(p[0]) + 150));
+    const high = Math.max(340, ...Object.values(pos).map((p) => Math.abs(p[1]) + 90));
+    const behindIt = svg("g", { class: "backdrop" });
+    behindIt.append(...root.childNodes);
+    const scale = Math.min(2 * wide / vw, 2 * high / vh);
+    behindIt.setAttribute("transform", `scale(${scale}) translate(${-(vx + vw / 2)} ${-(vy + vh / 2)})`);
+    for (const g of behindIt.querySelectorAll("[data-node]")) g.removeAttribute("data-node");
+    root.append(behindIt);
+    root.setAttribute("viewBox", `${-wide} ${-high} ${2 * wide} ${2 * high}`);
+
+    const layer = svg("g", { class: "walk" }, root), chosen = list[walk.link], seen = new Map(), tags = [];
+    list.forEach((c, i) => {
+      const [x, y] = pos[c.other], n = seen.get(c.other) || 0;
+      seen.set(c.other, n + 1);
+      const off = (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 40;
+      const points = curve([0, 0], [x, y]).map(([px, py]) => (Math.abs(y) > MAP.h + 20 ? [px + off / 2, py] : [px, py + off / 3]));
+      const path = svg("path", { d: `M ${points[0]} C ${points[1]} ${points[2]} ${points[3]}`, class: i === walk.link ? "wire lit" : "wire" }, layer);
+      const tag = y ? [x + off, y - Math.sign(y) * MAP.h / 2] : [x - Math.sign(x) * MAP.w / 2, y + off / 2];
+      tags.push([tag, c.port, i === walk.link]);
+      if (i === walk.link) layer.append(path);
+    });
+    const box = (n, [x, y], cls, size) => {
+      const g = svg("g", { class: `switch-node ${n.state} ${cls}`, "data-node": n.id }, layer);
+      const w = MAP.w * size, h = MAP.h * size;
+      svg("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: 9 * size, class: "body" }, g);
+      svg("circle", { cx: x - w / 2 + 16 * size, cy: y - 8 * size, r: 5 * size, class: "led" }, g);
+      const title = svg("text", { x: x - w / 2 + 28 * size, y: y - 3 * size, class: "title" }, g);
       title.textContent = n.name.length > 17 ? `${n.name.slice(0, 16)}…` : n.name;
-      const sub = svg("text", { x: x - w / 2 + 14 * scale, y: y + 17 * scale, class: "sub" }, g);
+      const sub = svg("text", { x: x - w / 2 + 14 * size, y: y + 17 * size, class: "sub" }, g);
       sub.textContent = n.site_name.length > 27 ? `${n.site_name.slice(0, 26)}…` : n.site_name;
-      title.style.fontSize = `${14 * scale}px`;
-      sub.style.fontSize = `${11 * scale}px`;
-      g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); openCursor(n); });
+      title.style.fontSize = `${14 * size}px`;
+      sub.style.fontSize = `${11 * size}px`;
+      g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); openSwitch(n); });
     };
-    const mine = data.links.filter((l) => (l.a === node.id || l.b === node.id) && spotOf(l.a) && spotOf(l.b));
-    const pathOf = (l) => {
-      const run = column(l);
-      if (run) return columnPath(run).d;
-      const points = curve(spotOf(l.a), spotOf(l.b));
-      return `M ${points[0]} C ${points[1]} ${points[2]} ${points[3]}`;
-    };
-    for (const l of mine) svg("path", { d: pathOf(l), class: "wire lit", "stroke-width": 4 }, layer);
-    for (const id of new Set(linkedTo(node.id))) box(data.nodes.find((n) => n.id === id), spotOf(id), "near", 1);
-    for (const l of mine) {
-      const run = column(l), points = curve(spotOf(l.a), spotOf(l.b));
-      const route = run && columnPath(run);
-      let ends = [[l.a, l.a_port, 0.18], [l.b, l.b_port, 0.82]];
-      const out = fan[l.a] ? l.a : fan[l.b] ? l.b : null;       // fanned out: the chosen switch's port, on the box
-      if (out) ends = [[out, out === l.a ? l.b_port : l.a_port, 0]];
-      for (const [end, port, k] of ends) {
-        if (port === null) continue;
-        const [px, py] = out ? [fan[out][0], fan[out][1] - MAP.h / 2]
-          : route ? [end === run[0] ? route.edge - 11 : route.lane + 11, st.pos[run[0]][1]] : along(points, k);
-        svg("circle", { cx: px, cy: py, r: 11, class: "port-dot" }, layer);
-        svg("text", { x: px, y: py + 4, class: "port-no" }, layer).textContent = port;
-      }
+    for (const id of ids) box(nodeOf(id), pos[id], chosen && chosen.other === id ? "near chosen" : "near", 1);
+    box(nodeOf(walk.id), [0, 0], "cursor-node", 1.4);
+    for (const [[x, y], port, on] of tags) {
+      if (port === null) continue;
+      svg("circle", { cx: x, cy: y, r: 13, class: on ? "port-dot on" : "port-dot" }, layer);
+      svg("text", { x, y: y + 4, class: "port-no" }, layer).textContent = port;
     }
-    box(node, here, "cursor-node", 1.3);
+    pinned = false;
+    show(nameOf(walk.id), chosen ? `${chosen.port === null ? "Link" : `Port ${chosen.port}`} → ${nameOf(chosen.other)}`
+      + `${chosen.far === null ? "" : ` port ${chosen.far}`} (${walk.link + 1} of ${list.length})` : "No links to other switches.",
+    "← → choose a link · ↑ go there · ↓ back · Enter look · Esc leave");
   }
-  const openCursor = (n) => { if (n.found) lookAt(n.host); else location.hash = `#/switch/${encodeURIComponent(n.id)}`; };
+
+  const openSwitch = (n) => (n.found ? peek(null, { host: n.host }) : peek(n.id));
   const keys = (ev) => {
     if (!root.isConnected) { window.removeEventListener("keydown", keys); return; }
-    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.target.closest("input, select, textarea, dialog, [popover]") || document.querySelector("dialog[open]")) return;
-    const node = data.nodes.find((n) => n.id === mapCursor);
-    if (ev.key === "Escape" && node) { mapCursor = null; fan = {}; hide(); draw(); return; }
-    if (ev.key === "Enter" && node && !ev.target.closest("button, a")) { openCursor(node); return; }
+    if (!location.hash.startsWith("#/map") || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey
+      || ev.target.closest("input, select, textarea, dialog, [popover]") || document.querySelector("dialog[open]")) return;
+    const walk = walking();
+    if (ev.key === "Escape" && walk) { leave(); return; }
+    if (ev.key === "Enter" && walk && !ev.target.closest("button, a")) { openSwitch(nodeOf(walk.id)); return; }
     if (!ev.key.startsWith("Arrow")) return;
     ev.preventDefault();
-    // the first press goes to the core, or to the top of what is shown
-    const start = () => [...front()].sort((a, b) => (auto.tier.get(a.id) ?? 9) - (auto.tier.get(b.id) ?? 9) || st.pos[a.id][1] - st.pos[b.id][1])[0]?.id;
-    const next = node && spotOf(node.id) ? nextTo(node.id, ev.key) : start();
-    if (!next) return;
-    const then = mapSpots();
-    mapCursor = next;
-    keepInView();
-    draw();
-    morph(then);
-    const now = data.nodes.find((n) => n.id === next);
-    unpin();
-    show(now.name, `${now.site_name} · ${now.host}`, `${linkedTo(next).length} linked · Enter opens · Esc leaves`);
+    if (!walk) {               // the first press goes to the core, or to the top of what is shown
+      const top = [...front()].sort((a, b) => (auto.tier.get(a.id) ?? 9) - (auto.tier.get(b.id) ?? 9) || st.pos[a.id][1] - st.pos[b.id][1])[0];
+      if (top) enter(top.id, null, [], false);
+      return;
+    }
+    const list = cables(walk.id);
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+      if (list.length) redraw(() => { walk.link = (walk.link + (ev.key === "ArrowLeft" ? -1 : 1) + list.length) % list.length; });
+    } else if (ev.key === "ArrowUp") {
+      if (list.length) enter(list[walk.link].other, walk.id, [...walk.trail, walk.id].slice(-200), false);
+    } else {
+      const previous = walk.trail[walk.trail.length - 1] ?? list.find((c) => depthOf(c.other) < depthOf(walk.id))?.other;
+      if (previous && nodeOf(previous)) enter(previous, walk.id, walk.trail.slice(0, -1), true);
+    }
   };
   window.addEventListener("keydown", keys);
+
+  // sites without any switch, in a row below the rest (all sites only)
+  const empty = () => {
+    if (site || mapCentre) return [];
+    const bare = extra.sites.filter((s) => !s.switches.length && !extra.sites.some((c) => c.parent === s.id));
+    const all = front().map((n) => st.pos[n.id]);
+    const left = all.length ? Math.min(...all.map((p) => p[0])) : 0, below = all.length ? Math.max(...all.map((p) => p[1])) + 150 : 0;
+    return bare.map((s, i) => ({ id: s.id, name: data.sites.find((x) => x.id === s.id)?.name || s.name,
+      x: left + (i % 6) * 270, y: below + Math.floor(i / 6) * 90 }));
+  };
+
+  // every site is framed; where its switches are spread, each group gets a frame of its own
+  const frameGroups = () => {
+    const sites = new Map();
+    for (const n of [...front(), ...devices()]) {
+      const node = n.switch ? nodeOf(n.switch) : n;
+      if (!node || node.external || !st.pos[n.id]) continue;
+      if (!sites.has(node.site_id)) sites.set(node.site_id, { name: node.site_name, points: [] });
+      sites.get(node.site_id).points.push([...st.pos[n.id], n.id]);
+    }
+    const others = front().map((n) => [...st.pos[n.id], n.site_id]);
+    return [...sites].flatMap(([id, { name, points }]) => {
+      const groups = [];
+      for (const [x, y, member] of points.sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+        const grown = (g) => [Math.min(g.box[0], x), Math.min(g.box[1], y), Math.max(g.box[2], x), Math.max(g.box[3], y)];
+        const clean = ([x1, y1, x2, y2]) => !others.some(([ox, oy, os]) => os !== id && ox > x1 - 100 && ox < x2 + 100 && oy > y1 - 50 && oy < y2 + 40);
+        const home = groups.find((g) => clean(grown(g)));
+        if (home) { home.box = grown(home); home.ids.push(member); }
+        else groups.push({ box: [x, y, x, y], ids: [member] });
+      }
+      return groups.map((g) => ({ ...g, id, name, whole: groups.length === 1 }));
+    });
+  };
 
   function draw() {
     root.replaceChildren();
@@ -461,24 +487,22 @@ function renderMap(full, site, extra) {
     // a blocked link carries no VLAN, whatever is set on its ports
     const on = (vlans, silent) => !st.vlan || (!silent && vlans.includes(st.vlan));
     const tint = st.vlan ? color(st.vlan) : null;
-    // site frames, only where a frame holds nothing of another site
-    const frames = new Map();
-    for (const n of [...front(), ...devices()]) {
-      const node = n.switch ? data.nodes.find((x) => x.id === n.switch) : n;
-      if (!node || node.external) continue;
-      const [x, y] = st.pos[n.id], f = frames.get(node.site_id) || [x, y, x, y, node.site_name, node.site_id];
-      frames.set(node.site_id, [Math.min(f[0], x), Math.min(f[1], y), Math.max(f[2], x), Math.max(f[3], y), f[4], f[5]]);
-    }
     const framed = new Set();
-    for (const [x1, y1, x2, y2, label, id] of frames.values()) {
-      if (front().some((n) => n.site_id !== id && st.pos[n.id][0] > x1 - 100 && st.pos[n.id][0] < x2 + 100
-        && st.pos[n.id][1] > y1 - 50 && st.pos[n.id][1] < y2 + 40)) continue;
+    for (const { box: [x1, y1, x2, y2], ids, id, name, whole } of frameGroups()) {
       framed.add(id);
-      const box = svg("rect", { x: x1 - 115, y: y1 - 62, width: x2 - x1 + 230, height: y2 - y1 + 110, rx: 14, class: "frame" }, root);
-      movable(box, () => siteMembers(id), null);
-      const t = svg("text", { x: x1 - 100, y: y1 - 41, class: "frame-name" }, root);
-      t.textContent = label;
-      movable(t, () => siteMembers(id), () => { location.hash = `#/map/${encodeURIComponent(id)}`; });
+      // a group of a spread site gets a tight frame, so that it does not run into its neighbours
+      const [side, head, foot] = whole ? [115, 62, 48] : [MAP.w / 2 + 12, MAP.h / 2 + 24, MAP.h / 2 + 10];
+      const box = svg("rect", { x: x1 - side, y: y1 - head, width: x2 - x1 + 2 * side, height: y2 - y1 + head + foot, rx: 14, class: "frame" }, root);
+      const members = () => (whole ? siteMembers(id) : ids);
+      movable(box, members, null);
+      const t = svg("text", { x: x1 - side + (whole ? 15 : 10), y: y1 - head + (whole ? 21 : 16), class: whole ? "frame-name" : "frame-name small" }, root);
+      t.textContent = name;
+      movable(t, members, () => { location.hash = `#/map/${encodeURIComponent(id)}`; });
+    }
+    for (const e of empty()) {
+      svg("rect", { x: e.x - 115, y: e.y - 36, width: 250, height: 72, rx: 14, class: "frame bare" }, root);
+      svg("text", { x: e.x - 100, y: e.y - 10, class: "frame-name" }, root).textContent = e.name.length > 28 ? `${e.name.slice(0, 27)}…` : e.name;
+      svg("text", { x: e.x - 100, y: e.y + 16, class: "frame-note" }, root).textContent = "no switches";
     }
     // links between switches; several between the same two are drawn side by side
     const count = new Map();
@@ -573,16 +597,18 @@ function renderMap(full, site, extra) {
       g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, n.found ? (n.other ? "discovered, not a switch" : "discovered, not added to a site")
         : n.state === "disabled" ? "disabled: not polled" : n.model || "no data yet", ...(n.found ? [] : [vlanText(n.vlans)])));
       g.addEventListener("pointerleave", hide);
-      movable(g, () => [n.id], () => { if (n.found) lookAt(n.host); else location.hash = `#/switch/${encodeURIComponent(n.id)}`; });
+      movable(g, () => [n.id], () => openSwitch(n));
       burgerAt(g, x + MAP.w / 2 - 16, y - 9, n.name, n.found ? foundItems(n) : switchItems(n));
     }
-    drawCursor();
+    const walk = walking();
+    if (walk) drawWalk(walk); else if (st.view) root.setAttribute("viewBox", st.view.join(" "));
   }
 
   // pan with the background, zoom with the wheel or the buttons
   root.addEventListener("pointerdown", (ev) => {
     if (ev.button > 1) return;
     ev.preventDefault();
+    if (walking()) { leave(); return; }
     unpin();
     const scale = 1 / root.getScreenCTM().a, from = [...st.view];
     const move = (e) => { st.view = [from[0] - (e.clientX - ev.clientX) * scale, from[1] - (e.clientY - ev.clientY) * scale, from[2], from[3]]; applyView(); };
@@ -596,6 +622,7 @@ function renderMap(full, site, extra) {
     window.addEventListener("pointercancel", end);
   });
   const zoom = (factor, at) => {
+    if (walking()) { leave(); return; }
     const [x, y, w, h] = st.view;
     if ((factor < 1 && w < 300) || (factor > 1 && w > 80000)) return;
     const cx = at ? at.x : x + w / 2, cy = at ? at.y : y + h / 2;
@@ -606,9 +633,16 @@ function renderMap(full, site, extra) {
 
   const msg = el("span", { class: "muted" });
   const button = (label, onclick, primary) => el("button", { class: primary ? "btn primary" : "btn light", type: "button", onclick }, label);
-  const scopeSelect = el("select", { class: "pick", "aria-label": "Site", onchange: (e) => { mapCentre = null; location.hash = e.target.value ? `#/map/${encodeURIComponent(e.target.value)}` : "#/map"; } },
+  // centred on a switch only a part is shown: the list says so, and "All sites" leads back
+  const toSite = (value) => {
+    mapCentre = null; mapWalk = null;
+    const hash = value ? `#/map/${encodeURIComponent(value)}` : "#/map";
+    if (location.hash === hash) renderMap(full, site, extra); else location.hash = hash;
+  };
+  const scopeSelect = el("select", { class: "pick", "aria-label": "Site", onchange: (e) => toSite(e.target.value) },
+    mapCentre ? el("option", { value: "~" }, `Around ${nameOf(mapCentre.id)}`) : null,
     el("option", { value: "" }, "All sites"), ...data.sites.map((s) => el("option", { value: s.id }, s.name)));
-  scopeSelect.value = site;
+  scopeSelect.value = mapCentre ? "~" : site;
   const used = [...new Set(data.nodes.flatMap((n) => n.vlans))].sort((a, b) => a - b);
   const vlanSelect = el("select", { class: "pick", "aria-label": "Highlight VLAN", onchange: (e) => { const then = mapSpots(); st.vlan = Number(e.target.value) || null; draw(); morph(then); } },
     el("option", { value: "" }, "Highlight a VLAN …"), ...used.map((v) => el("option", { value: String(v) }, vlanName(v, data.vlan_names))));
@@ -628,7 +662,19 @@ function renderMap(full, site, extra) {
       saved.positions = positions; msg.textContent = "Saved for all users.";
     } catch (e) { msg.textContent = e.message; }
   };
-  const tidy = () => { const then = mapSpots(); st.pos = {}; saved.positions = {}; place(); fit(); draw(); morph(then); };
+  // back to the default: fresh arrangement, everything shown, nothing selected or highlighted
+  const tidy = () => {
+    mapWalk = null; unpin();
+    if (mapCentre) {
+      mapCentre = null; mapKept = null;
+      renderMap({ ...full, layout: null }, site, extra);
+      return;
+    }
+    const then = mapSpots();
+    st.pos = {}; st.vlan = null; saved.positions = {}; vlanSelect.value = "";
+    place(); fit(); draw(); morph(then);
+    msg.textContent = "Default arrangement.";
+  };
   const wrap = el("div", { class: "map-wrap" }, root, info);
   const fill_window = () => {                    // the map takes the rest of the window
     if (!wrap.isConnected) { window.removeEventListener("resize", fill_window); return; }
@@ -636,7 +682,7 @@ function renderMap(full, site, extra) {
     root.style.height = document.fullscreenElement === wrap ? "100vh" : `${Math.max(460, window.innerHeight - top - 26)}px`;
   };
   const fullScreen = () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen());
-  wrap.addEventListener("fullscreenchange", () => { fill_window(); fit(); });
+  wrap.addEventListener("fullscreenchange", () => { fill_window(); fit(); draw(); });
   wrap.addEventListener("pointermove", (ev) => {      // looking around: the room behind shifts a little
     const layer = root.querySelector(".depth");
     if (!layer || ev.buttons || calm()) return;
@@ -680,10 +726,10 @@ function renderMap(full, site, extra) {
       el("label", { class: "check" }, check, " End devices"), el("label", { class: "check" }, speedCheck, " Link speed"),
       el("label", { class: "check", title: "Mark links whose two ends have different VLAN settings" }, warnCheck, " ⚠ VLAN mismatches"), el("span", { class: "spacer" }), msg,
       me.can_discover ? button("Discover neighbours", discoverShown) : null,
-      button("−", () => zoom(1.25)), button("+", () => zoom(0.8)), button("Fit", fit),
+      button("−", () => zoom(1.25)), button("+", () => zoom(0.8)), button("Fit", () => redraw(() => { mapWalk = null; hide(); fit(); })),
       button("Tidy up", tidy), button("Full screen", fullScreen),
       me.admin && !mapCentre ? button("Reset", reset) : null, me.admin && !mapCentre ? button("Save view", save, true) : null),
-    el("p", { class: "muted" }, notes, `${data.links.length ? "." : ""} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to open it, or walk with the arrow keys.`),
+    el("p", { class: "muted" }, notes, `${data.links.length ? "." : ""} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to look at it, or walk the cables with the arrow keys.`),
     wrap);
   fill_window();
   window.addEventListener("resize", fill_window);

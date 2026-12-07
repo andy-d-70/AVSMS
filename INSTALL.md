@@ -222,9 +222,10 @@ p restart switch-overview
 pm2 does not rotate logs by itself (`p install pm2-logrotate`), and the sandboxing of
 the systemd service does not apply.
 
-**Map:** switches are arranged in tiers (core on top). Choosing a site puts it in front and the
-rest behind. Arrow keys walk through the links, Enter opens, Esc leaves. "Tidy up" arranges
-anew on screen; "Reset" (administrators) removes the saved view.
+**Map:** switches are arranged in tiers (core on top); choosing a site puts it in front and the
+rest behind. A click opens a switch in a window over the map. **Arrow keys:** one switch in the
+centre, **← →** choose a link (port order), **↑** go there, **↓** back, **Enter** look, **Esc** leave.
+"Tidy up" returns to the default arrangement on screen; "Reset" (administrators) removes the saved view.
 
 **Subsites** (administrators): "New site" on the Sites page, then "New subsite" or "Move under"
 in a site's ☰. One level. Access given for a site includes its subsites.
@@ -357,7 +358,7 @@ drag outside the sites, or with Shift, to move the map. Administrators can *Save
 Dashed links are blocked by spanning tree; they are left out of the VLAN highlight.
 
 With discovery rights, discovered switches that are not added appear on the map as dashed
-boxes. The **☰ in a box** centres the map there, discovers from it, opens, looks at or adds it.
+boxes. The **☰ in a box** centres the map there, discovers from it, looks at or adds it.
 *Centre on* with **hops** 0-5 shows only what is that near; **+** also offers to ask the
 neighbours at that distance that are not known yet. *Discover neighbours* does this for
 everything shown. Devices not added are read once for this; their data is kept in memory for
@@ -390,8 +391,13 @@ Click a VLAN to trace it: which switches have it, and on which ports. From the s
 
 - The list on the left: click a site to jump to it, a switch to open it; the arrow folds it.
 - Double-click the logo (top left) to fold all sites again.
-- **Find a device** (top bar, or press `/`): switch, neighbor name, IP address or port
-  description. Enter opens the switch with that port selected.
+- **Find a device** (top bar, or press `/`): switch, neighbour name, IP or MAC address, vendor
+  or port description. Enter opens the switch with that port selected.
+- **IP addresses** of client devices come from ARP tables. If your gateways are not switches of
+  the overview, add them under **Users → Device search** (inside `discovery.networks`, SNMP read
+  access). Dante and other unrouted VLANs often have none: those are found by MAC and vendor.
+- **Privacy:** seen addresses are kept `client_search_days` (7; `0` switches it off) and shown
+  only to users who see that switch. Check your organisation's rules.
 - **DNS names** are looked up with the server's resolver. Missing ones are retried at every
   start, or use *Look up DNS again* in a ☰ menu. Check on the server: `getent hosts <ip>`.
 - **Discovered switches:** filter, sort by any column, tick several and use the ☰ above the

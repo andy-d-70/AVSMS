@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, preview, removal, roles, scan, snmp, subsites, sso as ssomod, status, topology, update, vlans
+from . import access, admin, clients, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, preview, removal, roles, scan, snmp, subsites, sso as ssomod, status, topology, update, vlans
 from .worker import Worker
 from .models import is_switch
 from .poller import Poller
@@ -237,6 +237,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         snmp.reset_engines()
         worker = Worker()                  # SNMP decoding must not stall web requests
         state["identify"] = worker.wrap(identify)
+        snmp.collect_clients = cfg.client_search_days > 0
+        state["arp"] = worker.wrap(demo.arp_table if cfg.demo else snmp.arp_table)
         poller = Poller(cfg, store, worker.wrap(
             poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_switch)))
         state.update(store=store, poller=poller,
@@ -249,6 +251,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             site.name = names_set.get(site.id, site.name)
         await poller.start()
         await state["status_start"]()
+        await state["clients_start"]()
 
         async def fill_names() -> None:        # entries without a DNS name, e.g. from before there was one
             for row in await asyncio.to_thread(store.discovered_all):
@@ -263,6 +266,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             await asyncio.gather(names, return_exceptions=True)
             await state["scan_stop"]()
             await state["status_stop"]()
+            await state["clients_stop"]()
             await poller.stop()
             await asyncio.to_thread(worker.stop)
             store.close()
@@ -927,6 +931,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return await probe(sw, address, user, switch_id, port)
 
     status.register(app, state, cfg, web, require_user)
+    clients.register(app, state, cfg, require_user, same_origin, dns.reverse)
     scan.register(app, state, cfg, require_user, same_origin, reverse_checked)
     removal.register(app, state, cfg, require_user, same_origin, inventory_lock, reapply)
     subsites.register(app, state, cfg, require_user, same_origin, inventory_lock, reapply)

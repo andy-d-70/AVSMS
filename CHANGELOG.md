@@ -6,8 +6,9 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
 ```
 Features added:
++ Find client devices by MAC, IP, name or vendor: switch, port, VLAN
 + Sites with subsites; "New site" for empty sites
-+ Map: tiered layout, depth view for sites, arrow-key navigation, full screen
++ Map: tiered layout, depth view for sites, walk the cables with the arrow keys, full screen
 + Autodiscover: follow neighbours or scan a network, add a private subnet
 + Discover neighbours of a whole site or from the map
 + Look at a switch without adding it
@@ -26,5 +27,6 @@ Changes:
 ~ Built-in HTTPS accepts TLS 1.3 only
 ~ Access to a site includes its subsites
 ~ A site's map shows all other switches in the background
+~ A switch clicked on the map opens in a window; the map stays
 ~ Devices that are not switches are greyed in discovery results
 ```

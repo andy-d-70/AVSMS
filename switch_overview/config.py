@@ -22,7 +22,7 @@ _HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z
                           r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 _COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
-TOP_LEVEL_KEYS = {"title", "poll_interval_minutes", "refresh_on_view_seconds", "max_parallel_polls",
+TOP_LEVEL_KEYS = {"title", "poll_interval_minutes", "refresh_on_view_seconds", "max_parallel_polls", "client_search_days",
                   "database", "demo", "snmp_defaults", "vlan_colors", "auth", "web", "sites",
                   "color_editors", "discovery", "admins"}
 
@@ -96,6 +96,7 @@ class AppCfg:
     poll_interval_s: float = 900.0
     refresh_on_view_s: float = 60.0
     max_parallel_polls: int = 8
+    client_search_days: int = 7             # how long seen devices are kept; 0 = not collected
     database: str = "/var/lib/switch-overview/data.db"
     demo: bool = False
     # sites and switches exactly as in the file, kept by inventory.apply() before it moves any
@@ -293,6 +294,7 @@ def parse(raw: dict[str, Any]) -> AppCfg:
         poll_interval_s=_number(raw, "poll_interval_minutes", 15, 1, 1440) * 60,
         refresh_on_view_s=_number(raw, "refresh_on_view_seconds", 60, 0, 86400),
         max_parallel_polls=int(_number(raw, "max_parallel_polls", 8, 1, 64)),
+        client_search_days=int(_number(raw, "client_search_days", 7, 0, 90)),
         database=str(raw.get("database", AppCfg.database)),
         demo=bool(raw.get("demo", False)),
         auth=dict(raw.get("auth") or {}),

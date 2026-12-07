@@ -12,7 +12,7 @@ async function loadFind() {
   if (!devices) { findLoaded = 0; return; }
   const known = (found ? found.entries : []).filter((e) => !e.switch_id).map((e) => ({
     host: e.host, switch: null, port: null, name: e.name || e.host, site: "discovered, not added", words: [e.host, e.model, e.ptr] }));
-  findItems = [...devices.items, ...known].map((i) => ({ ...i, text: [i.name, ...i.words].join(" ").toLowerCase() }));
+  findItems = [...devices.items, ...known].map((i) => ({ ...i, text: [i.name, ...i.words, i.mac || ""].join(" ").toLowerCase() }));
   showFind();
 }
 
@@ -28,14 +28,18 @@ function showFind() {
   const box = $("#find-results"), words = $("#find").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   box.hidden = !words.length;
   if (!words.length) return;
-  const all = findItems.filter((i) => words.every((w) => i.text.includes(w)));
+  // a MAC address may be typed with any separators: 00:1b:..., 00-1B-..., 001b.2c3d.4e5f
+  const hex = (w) => (/^[0-9a-f]{2,4}([-.:][0-9a-f]{0,4})+$/.test(w) ? w.replace(/[-.:]/g, "") : "");
+  const all = findItems.filter((i) => words.every((w) => i.text.includes(w) || (i.mac && hex(w).length >= 4 && i.mac.includes(hex(w)))));
   findHits = all.slice(0, 12);
   findAt = Math.max(0, Math.min(findAt, findHits.length - 1));
   box.replaceChildren(...findHits.map((hit, n) => el("button", { type: "button", class: n === findAt ? "hit on" : "hit",
     onpointerdown: (e) => { e.preventDefault(); openHit(hit); }, onclick: () => openHit(hit) },
     el("b", {}, deviceName(hit.name)),
     el("span", {}, hit.port !== null ? `${hit.switch_name}, port ${hit.port} · ${hit.site}` : hit.site),
-    el("small", {}, hit.words.filter((w) => w && w !== hit.name && (readable(w) || HEX_ID.test(w))).join(" · ")))),
+    el("small", {}, [...hit.words.filter((w) => w && w !== hit.name && (readable(w) || HEX_ID.test(w))),
+      ...(hit.mac ? [hit.vlan ? `VLAN ${hit.vlan}` : "", hit.uplink ? "behind a link to another switch" : "", `seen ${age(hit.seen)}`] : [])]
+      .filter(Boolean).join(" · ")))),
     el("p", {}, !all.length ? "Nothing found." : all.length > findHits.length ? `${all.length - findHits.length} more: keep typing.` : ""));
 }
 

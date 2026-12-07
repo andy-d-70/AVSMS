@@ -61,6 +61,24 @@ async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
         "sys": {"name": sw.name.replace(" ", "-"), "descr": f"{model} (demo)",
                 "location": "Demo", "uptime_s": rnd.randint(100_000, 5_000_000)},
         "vlans": {str(k): v for k, v in _VLANS.items()},
-        "ports": _ports(sw, rnd, model),
+        "ports": (ports := _ports(sw, rnd, model)),
         "poll_ms": rnd.randint(40, 180),
+        "seen": _seen(sw, rnd, ports),
     }
+
+
+def _seen(sw: SwitchCfg, rnd: random.Random, ports: list[dict[str, Any]]) -> dict[str, list]:
+    """Made-up client devices (locally administered addresses) on some ports."""
+    macs, arp = [], []
+    for p in ports[:-2]:
+        if p["oper"] != "up" or rnd.random() < 0.4:
+            continue
+        mac = "02" + "".join(f"{rnd.randrange(256):02x}" for _ in range(5))
+        macs.append((p.get("pvid") or 1, mac, p["port"]))
+        arp.append((mac, f"198.18.{rnd.randrange(250)}.{rnd.randrange(1, 250)}"))
+    return {"macs": macs, "arp": arp}
+
+
+async def arp_table(sw: SwitchCfg) -> list[tuple[str, str]]:
+    await asyncio.sleep(0.05)
+    return [("020000000001", "198.18.0.1")]

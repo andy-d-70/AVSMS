@@ -1286,27 +1286,31 @@ function sidebar(data, activeId, on) {
   return { node: el("aside", { class: "sidebar" }, list), draw };
 }
 
-function renderSwitch(sites, sw) {
+// peek: only the front panel and port details, into the window over the map
+function renderSwitch(sites, sw, peek = null) {
   colors = sw.vlan_colors || {};
   const d = sw.data;
+  const content = peek || el("main", { class: "content" });
+  if (!peek) {
   $("#crumb").replaceChildren(el("a", { href: "#/" }, sw.preview ? "Not added" : sw.site.name), el("span", { class: "sep" }, "›"),
     el("b", {}, sw.name), el("span", { class: "ip" }, sw.host), el("span", { class: "model" }, d ? d.model || "" : ""));
   $("#fresh").replaceChildren(dot(sw.disabled ? "none" : sw.error ? "bad" : "ok"),
     sw.preview ? (sw.error ? "no answer" : `read ${age(sw.last_ok)}`) : sw.disabled ? "disabled" : sw.error ? (sw.last_ok ? `last poll failed · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
     sw.refreshing ? " · updating …" : "");
-  const content = el("main", { class: "content" });
   if (viewed.id !== sw.id && !sw.preview) openSites.add(sw.site.id);             // the shown switch is visible in the list
   const side = sidebar(sites, sw.preview ? null : sw.id, {
     toggled: () => side.draw(),
     site: (id) => { openSites.add(id); wantSite = id; sitesInitialised = true; filterText = ""; location.hash = "#/"; },
   });
   $("#switch").replaceChildren(side.node, content);
-  const site = sw.preview ? null : sites.sites.find((s) => s.id === sw.site.id), listed = site?.switches.find((s) => s.id === sw.id);
-  if (listed && (canOn(site, "switches") || (me.can_discover && canOn(site, "discover")))) {
-    $("#crumb").querySelector(".ip").before(...burger(switchMenu(listed, site, sites.sites, { onPage: true }), sw.name, "btn burger"));
+  const own = sw.preview ? null : sites.sites.find((s) => s.id === sw.site.id), listed = own?.switches.find((s) => s.id === sw.id);
+  if (listed && (canOn(own, "switches") || (me.can_discover && canOn(own, "discover")))) {
+    $("#crumb").querySelector(".ip").before(...burger(switchMenu(listed, own, sites.sites, { onPage: true }), sw.name, "btn burger"));
   }
-  const discover = me.can_discover && canOn(site, "discover") && !sw.disabled;
-  if (sw.preview) {
+  }
+  const site = peek || sw.preview ? null : sites.sites.find((s) => s.id === sw.site.id);
+  const discover = !peek && me.can_discover && canOn(site, "discover") && !sw.disabled;
+  if (sw.preview && !peek) {
     content.append(el("p", { class: "alert off" }, "Not added to a site: read on request, nothing is saved or polled.",
       el("button", { class: "btn light", type: "button", onclick: () => readAgain(sw) }, "Read again"),
       el("button", { class: "btn light", type: "button", onclick: () => openAdd(sw.entry, "choose", null, managed(sites.sites)) }, "Add to site …")));
@@ -1326,6 +1330,7 @@ function renderSwitch(sites, sw) {
   viewed.host = sw.host;
   if (wantPort && wantPort.id === sw.id) { viewed.pinned = wantPort.port; wantPort = null; }     // chosen in the search
   const found = viewed.found;         // discovery results by port
+  const actions = (...args) => (peek ? "" : neighborActions(...args));     // the window only shows
   const select = (n, click) => {
     const p = d.ports.find((q) => q.port === n);
     if (!p || (viewed.pinned !== null && !click)) return;   // hovering must not replace a clicked port
@@ -1339,7 +1344,7 @@ function renderSwitch(sites, sw) {
       p.stp ? line("Spanning tree", p.stp === "blocked" ? "blocked (STP)" : p.stp) : "",
       line("Description", p.alias),
       line("PoE", p.poe), line("ifName", p.name), vlanList(p),
-      several ? neighborList(p) : (only && neighborActions(sw, p, only, found, discover)) || "");
+      several ? neighborList(p) : (only && actions(sw, p, only, found, discover)) || "");
   };
   const line = (k, v, hover) => el("div", { class: "row", title: hover || "" }, el("span", {}, k), el("span", {}, v || "–"));
   const neighborLines = (n) => [line("Neighbor", n ? neighbor(n) : "", n ? neighborRaw(n) : ""),
@@ -1360,7 +1365,7 @@ function renderSwitch(sites, sw) {
       el("div", { class: "pager" }, el("b", {}, `Neighbours (${p.neighbors.length})`), el("span", { class: "spacer" }),
         arrow("Previous neighbours", "<", at - 1, at === 0), el("span", { class: "range" }, `${from + 1}–${from + part.length}`),
         arrow("Next neighbours", ">", at + 1, at >= pages - 1)),
-      ...part.map((n) => el("div", { class: "nbr" }, ...neighborLines(n), neighborActions(sw, p, n, found, discover))));
+      ...part.map((n) => el("div", { class: "nbr" }, ...neighborLines(n), actions(sw, p, n, found, discover))));
   };
   // all VLANs of a port, by ID, paged; using the controls also keeps this port selected
   const vlanList = (p) => {
@@ -1419,6 +1424,12 @@ function renderSwitch(sites, sw) {
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN")),
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
 
+  const firstPort = () => {
+    const p = d.ports.find((q) => q.port === viewed.pinned) || d.ports.find((q) => q.oper === "up") || d.ports[0];
+    if (p) select(p.port, p.port === viewed.pinned);
+  };
+  if (peek) { firstPort(); return; }
+
   const neighborCell = (p) => {
     if (p.neighbors.length > 1) {
       return el("td", { title: p.neighbors.map((n) => neighbor(n)).join(", ") }, `${p.neighbors.length} neighbours`);
@@ -1456,9 +1467,44 @@ function renderSwitch(sites, sw) {
     el("div", { class: half < d.ports.length ? "tables split" : "tables" },
       table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null)));
   drawBulk();
-  const first = d.ports.find((p) => p.port === viewed.pinned) || d.ports.find((p) => p.oper === "up") || d.ports[0];
-  if (first) select(first.port, first.port === viewed.pinned);
+  firstPort();
 }
+
+// --- a switch seen from the map: a window over it, the map stays as it is ------------
+let peeked = 0, peekColors = null;
+async function peek(id, { host = null, port = null } = {}) {
+  const box = $("#peek"), body = $("#peek-body"), mine = ++peeked;
+  if (!box.open) { peekColors = colors; box.showModal(); }
+  $("#peek-title").textContent = "Reading the switch …";
+  $("#peek-open").href = host ? `#/look/${encodeURIComponent(host)}` : `#/switch/${encodeURIComponent(id)}`;
+  body.replaceChildren();
+  const read = async (again) => {
+    try {
+      const sw = await (host ? api(`/api/discovered/${encodeURIComponent(host)}/look`, { method: "POST" })
+        : api(`/api/switches/${encodeURIComponent(id)}`));
+      if (mine !== peeked || !box.open) return;
+      $("#peek-title").textContent = [sw.name, sw.host, sw.data?.model].filter(Boolean).join(" · ");
+      body.replaceChildren(el("p", { class: "muted" }, dot(sw.disabled ? "none" : sw.error ? "bad" : "ok"),
+        ` ${sw.disabled ? "disabled" : sw.preview ? "not added" : sw.site.name} · ${sw.last_ok ? `data from ${age(sw.last_ok)}` : "no data yet"}`));
+      if (port !== null) wantPort = { id: sw.id, port };
+      renderSwitch({ sites: [] }, sw, body);
+      if (sw.refreshing && !again) setTimeout(() => { if (mine === peeked && box.open) read(true); }, 5000);
+    } catch (e) {
+      if (mine === peeked && !(e instanceof LoginRequired)) body.replaceChildren(el("p", { class: "alert" }, `Could not load: ${e.message}`));
+    }
+  };
+  await read(false);
+}
+$("#peek").addEventListener("close", () => { peeked++; if (peekColors) colors = peekColors; $("#peek-body").replaceChildren(); });
+$("#peek").addEventListener("click", (ev) => {
+  const link = ev.target.closest("a");
+  if (ev.target === ev.currentTarget || ev.target.id === "peek-close") ev.currentTarget.close();      // outside or ✕
+  else if (link?.id === "peek-open") ev.currentTarget.close();
+  else if (link?.getAttribute("href")?.startsWith("#/switch/")) {          // a neighbour: same window
+    ev.preventDefault();
+    peek(decodeURIComponent(link.getAttribute("href").slice("#/switch/".length)));
+  }
+});
 
 // --- VLAN colour import ------------------------------------------------------------
 // The switch export is read HERE, in the browser. It can contain passwords, so it is
@@ -1678,6 +1724,32 @@ function mailCard() {
     el("span", { class: "muted" }, "Lets users created here reset their password. Save before testing.")), form, test, msg);
 }
 
+// device search: gateways whose ARP table gives the IP addresses
+function sourcesCard() {
+  const msg = el("p", { class: "muted trace-note", role: "status" });
+  const host = el("input", { type: "text", maxlength: "64", placeholder: "192.0.2.1", autocomplete: "off", required: "" });
+  const snmp = el("select", {}, el("option", { value: "@defaults" }, "Default SNMP settings"));
+  const list = el("div"), note = el("span", { class: "muted" });
+  const show = (data) => {
+    note.textContent = data.days ? `Search finds devices by MAC, IP, name or vendor; kept ${data.days} days.${data.vendors ? "" : " Vendor names need the package ieee-data."}`
+      : "Switched off (client_search_days: 0).";
+    list.replaceChildren(el("table", { class: "ports" }, el("tbody", {}, ...data.sources.map((s) => el("tr", {},
+      el("td", { class: "num" }, s.host), el("td", { class: "muted" }, s.error || (s.last ? `${s.entries} addresses, ${age(s.last)}` : "not read yet")),
+      el("td", { class: "choices" }, el("button", { class: "btn light", type: "button", onclick: () => send("/api/arp-sources/remove", { host: s.host }) }, "Remove")))))));
+  };
+  const send = async (path, body) => {
+    msg.textContent = "…";
+    try { show(await api(path, { method: "POST", body: JSON.stringify(body) })); msg.textContent = ""; }
+    catch (e) { msg.textContent = e.message; }
+  };
+  const form = el("form", { class: "admin-form" }, el("label", {}, "Gateway address", host), el("label", {}, "SNMP settings", snmp),
+    el("button", { class: "btn primary", type: "submit" }, "Add address source"));
+  form.addEventListener("submit", async (ev) => { ev.preventDefault(); await send("/api/arp-sources", { host: host.value.trim(), snmp_from: snmp.value }); });
+  api("/api/arp-sources").then(show).catch((e) => { msg.textContent = e.message; });
+  api("/api/discovered").then((d) => snmp.replaceChildren(...d.snmp_sources.map((s) => el("option", { value: s.id }, s.name)))).catch(() => {});
+  return el("div", { class: "card roles" }, el("div", { class: "card-head" }, el("h2", {}, "Device search"), note), list, form, msg);
+}
+
 function loginTextCard() {
   const input = (max) => el("input", { maxlength: String(max), autocomplete: "off" });
   const heading = input(64), subtitle = input(160), msg = el("span", { class: "muted", role: "status" });
@@ -1790,7 +1862,7 @@ function renderUsers(data, roles) {
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    rolesCard(roles, data), mailCard(), loginTextCard());
+    rolesCard(roles, data), mailCard(), sourcesCard(), loginTextCard());
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -1808,6 +1880,7 @@ async function render() {
   const page = match || look;                     // both use the switch page
   const map = /^#\/map(?:\/(.+))?$/.exec(location.hash);
   const vlan = /^#\/vlans(?:\/(\d+))?$/.exec(location.hash);
+  if (!map) { mapWalk = null; $("#peek").close(); }
   try {
     me = await api("/api/me");
     if (nav !== navigation) return;

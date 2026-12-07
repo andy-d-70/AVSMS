@@ -55,7 +55,10 @@ class Poller:
                 await self.store.asave_error(sw.id, when, msg, time.monotonic() - begun)
                 ok = False
             else:
+                seen = snap.pop("seen", None)           # client devices have their own, short-lived tables
                 await self.store.asave_ok(sw.id, when, snap, time.monotonic() - begun)
+                if seen and self.cfg.client_search_days:
+                    await asyncio.to_thread(self.store.clients_save, sw.id, seen, when)
                 log.debug("poll %s ok in %s ms", sw.id, snap.get("poll_ms"))
                 ok = True
         self.next_due[sw.id] = when + self.cfg.poll_interval_s

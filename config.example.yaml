@@ -6,6 +6,7 @@ title: "AV Switch Overview"
 poll_interval_minutes: 15        # background poll of every switch
 refresh_on_view_seconds: 60      # opening a switch in the UI re-polls if data is older
 max_parallel_polls: 8            # switches polled at the same time
+client_search_days: 7            # device search: keep seen MAC/IP addresses this long (0-90, 0 = off)
 database: /var/lib/switch-overview/data.db
 demo: false                      # true = generated data, no SNMP
 

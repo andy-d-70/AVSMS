@@ -478,7 +478,7 @@ fi
 # --- software ----------------------------------------------------------------
 step "System packages"
 apt-get update -q
-apt-get install -y -q python3 python3-venv apache2-utils openssl logrotate
+apt-get install -y -q python3 python3-venv apache2-utils openssl logrotate ieee-data
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
     || die "Python 3.11 or newer is required, found: $(python3 --version)"
 

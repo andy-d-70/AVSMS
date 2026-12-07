@@ -15,6 +15,29 @@ import time
 from typing import Any
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS clients (         -- device search: kept client_search_days
+    mac        TEXT NOT NULL,
+    switch_id  TEXT NOT NULL,
+    vlan       INTEGER NOT NULL,
+    port       INTEGER NOT NULL,
+    peers      INTEGER NOT NULL,    -- addresses seen on that port: few = the device sits there
+    seen       REAL NOT NULL,
+    PRIMARY KEY (mac, switch_id, vlan)
+);
+CREATE TABLE IF NOT EXISTS client_addresses (
+    mac   TEXT NOT NULL,
+    ip    TEXT NOT NULL,
+    ptr   TEXT,                     -- NULL: not looked up yet
+    seen  REAL NOT NULL,
+    PRIMARY KEY (mac, ip)
+);
+CREATE TABLE IF NOT EXISTS arp_sources (     -- gateways whose ARP table is read
+    host       TEXT PRIMARY KEY,
+    snmp_from  TEXT NOT NULL,
+    last       REAL,
+    entries    INTEGER NOT NULL DEFAULT 0,
+    error      TEXT
+);
 CREATE TABLE IF NOT EXISTS sites (           -- created in the web UI, or put into a structure there
     id    TEXT PRIMARY KEY,
     name  TEXT NOT NULL
@@ -173,6 +196,9 @@ def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
 SCANNED = "(scan)"        # discovered.seen_on of what a network scan found
 
 
+MAX_CLIENT_ROWS = 300_000
+
+
 class Store:
     def __init__(self, path: str):
         self.path = path
@@ -305,6 +331,71 @@ class Store:
         with self._lock:
             return {r[0] for r in self._db.execute("SELECT switch_id FROM switch_state")}
 
+    # --- device search -------------------------------------------------------------
+    def clients_save(self, switch_id: str, seen: dict[str, list], when: float) -> None:
+        peers: dict[int, int] = {}
+        for _vlan, _mac, port in seen.get("macs") or []:
+            peers[port] = peers.get(port, 0) + 1
+        with self._transaction():
+            self._db.executemany("INSERT OR REPLACE INTO clients VALUES (?, ?, ?, ?, ?, ?)",
+                                 [(mac, switch_id, vlan, port, peers[port], when) for vlan, mac, port in seen.get("macs") or []])
+            self._addresses(seen.get("arp") or [], when)
+
+    def _addresses(self, pairs: list, when: float) -> None:
+        self._db.executemany("INSERT INTO client_addresses VALUES (?, ?, NULL, ?) ON CONFLICT(mac, ip) "
+                             "DO UPDATE SET seen=excluded.seen", [(mac, ip, when) for mac, ip in pairs])
+
+    def addresses_save(self, pairs: list, when: float) -> None:
+        with self._transaction():
+            self._addresses(pairs, when)
+
+    def clients_all(self) -> tuple[dict[str, list], dict[str, list]]:
+        """-> ({mac: [(switch, port, vlan, peers, seen)]}, {mac: [(ip, dns name)] newest first})"""
+        with self._lock:
+            rows = self._db.execute("SELECT mac, switch_id, port, vlan, peers, seen FROM clients").fetchall()
+            known = self._db.execute("SELECT mac, ip, ptr FROM client_addresses ORDER BY seen DESC").fetchall()
+        sightings: dict[str, list] = {}
+        addresses: dict[str, list] = {}
+        for mac, *rest in rows:
+            sightings.setdefault(mac, []).append(tuple(rest))
+        for mac, ip, ptr in known:
+            addresses.setdefault(mac, []).append((ip, ptr or ""))
+        return sightings, addresses
+
+    def addresses_unnamed(self, limit: int) -> list[str]:
+        with self._lock:
+            return [r[0] for r in self._db.execute(
+                "SELECT DISTINCT ip FROM client_addresses WHERE ptr IS NULL LIMIT ?", (limit,))]
+
+    def address_named(self, ip: str, ptr: str) -> None:
+        with self._lock:
+            self._db.execute("UPDATE client_addresses SET ptr=? WHERE ip=?", (ptr, ip))
+
+    def clients_expire(self, before: float) -> None:
+        with self._transaction():
+            self._db.execute("DELETE FROM clients WHERE seen < ?", (before,))
+            self._db.execute("DELETE FROM client_addresses WHERE seen < ?", (before,))
+            for table in ("clients", "client_addresses"):       # a flood of made-up addresses stays bounded
+                self._db.execute(f"DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} "
+                                 "ORDER BY seen DESC LIMIT -1 OFFSET ?)", (MAX_CLIENT_ROWS,))
+
+    def arp_sources(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT host, snmp_from, last, entries, error FROM arp_sources ORDER BY host").fetchall()
+        return [dict(zip(("host", "snmp_from", "last", "entries", "error"), r)) for r in rows]
+
+    def arp_source_set(self, host: str, snmp_from: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO arp_sources (host, snmp_from) VALUES (?, ?)", (host, snmp_from))
+
+    def arp_source_done(self, host: str, when: float, entries: int, error: str | None) -> None:
+        with self._lock:
+            self._db.execute("UPDATE arp_sources SET last=?, entries=?, error=? WHERE host=?", (when, entries, error, host))
+
+    def arp_source_delete(self, host: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM arp_sources WHERE host=?", (host,))
+
     def status_all(self) -> dict[str, dict[str, Any]]:
         """Lightweight status of all switches (summary only, no snapshots)."""
         with self._lock:
@@ -332,6 +423,10 @@ class Store:
                                  [(i,) for i in gone])
             self._db.executemany("DELETE FROM disabled WHERE switch_id = ?",
                                  [(r[0],) for r in self._db.execute("SELECT switch_id FROM disabled").fetchall()
+                                  if r[0] not in keep_ids])
+        with self._lock:
+            self._db.executemany("DELETE FROM clients WHERE switch_id = ?",
+                                 [(r[0],) for r in self._db.execute("SELECT DISTINCT switch_id FROM clients").fetchall()
                                   if r[0] not in keep_ids])
         return len(gone)
 
@@ -450,6 +545,7 @@ class Store:
             self._db.execute("DELETE FROM discovered WHERE host = ?", (host,))
             if switch_id:
                 self._db.execute("DELETE FROM switch_state WHERE switch_id = ?", (switch_id,))
+                self._db.execute("DELETE FROM clients WHERE switch_id=?", (switch_id,))
                 self._db.execute("DELETE FROM disabled WHERE switch_id = ?", (switch_id,))
 
     def discovered_unplace(self, host: str, switch_id: str) -> None:
@@ -458,6 +554,7 @@ class Store:
             self._db.execute("UPDATE discovered SET switch_id=NULL, switch_name=NULL, site_id=NULL, "
                              "site_name=NULL WHERE host=?", (host,))
             self._db.execute("DELETE FROM switch_state WHERE switch_id=?", (switch_id,))
+            self._db.execute("DELETE FROM clients WHERE switch_id=?", (switch_id,))
             self._db.execute("DELETE FROM disabled WHERE switch_id=?", (switch_id,))
 
     # --- sites -----------------------------------------------------------------
@@ -489,6 +586,7 @@ class Store:
                                  "site_name=NULL WHERE site_id=?", (ident,))
                 self._db.execute("DELETE FROM switch_sites WHERE site_id=?", (ident,))
             self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM clients WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM disabled WHERE switch_id=?", [(i,) for i in switch_ids])
 
     def restore(self, kind: str, ident: str) -> None:
@@ -538,6 +636,7 @@ class Store:
             self._db.execute("UPDATE discovered SET switch_id=NULL, switch_name=NULL, site_id=NULL, "
                              "site_name=NULL WHERE site_id=?", (site_id,))
             self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM clients WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM disabled WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.execute("DELETE FROM switch_sites WHERE site_id=?", (site_id,))   # config ones go home
             self._db.execute("DELETE FROM layouts WHERE site=?", (site_id,))

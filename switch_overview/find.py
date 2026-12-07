@@ -1,4 +1,4 @@
-"""Index for "find as you type": switches, LLDP neighbors and described ports.
+"""Index for "find as you type": switches, LLDP neighbors, described ports and client devices.
 
 From the stored poll data only. Names, addresses and descriptions are claims of the
 devices; the UI shows them as text.
@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from . import access, neighbors
+from . import access, clients, neighbors
 from .config import AppCfg
 
 
@@ -39,5 +39,10 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user) -> 
     @app.get("/api/devices")
     async def devices(user=Depends(require_user)):
         seen = access.view(cfg, user)
-        rows = access.rows_for(cfg, seen, await asyncio.to_thread(state["store"].snapshots_all))
-        return {"items": index(seen, rows)}
+        everything = await asyncio.to_thread(state["store"].snapshots_all)
+        found = []
+        if cfg.client_search_days:          # located with all switches, shown by what the user sees
+            sightings, addresses = await asyncio.to_thread(state["store"].clients_all)
+            found = await asyncio.to_thread(clients.index, cfg, seen, everything, sightings, addresses)
+        rows = access.rows_for(cfg, seen, everything)
+        return {"items": index(seen, rows) + found}

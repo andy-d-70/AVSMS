@@ -18,7 +18,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Topology map from LLDP, per site or all switches, with VLAN highlighting
 - VLAN list and tracer: which sites, switches and ports a VLAN is on
 - Several LLDP neighbours per port; ports blocked by spanning tree are marked (dashed on the map)
-- Find a device by name, IP address or port description as you type
+- Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
 - Disable a switch that is offline on purpose: it is not polled and shown greyed
 - Discover all neighbours of a site, or step by step from the map: found devices are drawn
   around the switch that sees them, hop by hop
@@ -135,6 +135,7 @@ communities.
 | Ports | `ifName`, `ifAlias`, `ifType`, `ifAdminStatus`, `ifOperStatus`, `ifHighSpeed` |
 | VLANs | `dot1qPvid`, `dot1qVlanStaticName`, `dot1qVlanCurrentEgressPorts`, `dot1qVlanCurrentUntaggedPorts` (static tables as fallback), `dot1dBasePortIfIndex` |
 | PoE | `pethPsePortDetectionStatus` |
+| Device search | `dot1qTpFdbPort`, `dot1qVlanFdbId`, `ipNetToMediaPhysAddress`, `ipNetToPhysicalPhysAddress` (untested on gateways) |
 | Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemChassisId`, `lldpRemManAddrTable` |
 | Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15.11.1.1` (port state; meaning inferred, unverified) |
 
