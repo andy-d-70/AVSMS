@@ -86,7 +86,8 @@ function ringLayout(data, centre, withDevices) {
   return pos;
 }
 
-function renderMap(full, site, extra) {
+function renderMap(full, chosen, extra) {
+  const site = chosen.join("\n");               // "" = all sites; also the key of the saved view
   const was = mapSpots();
   if (mapCentre && !full.nodes.some((n) => n.id === mapCentre.id)) mapCentre = null;
   let data = full;
@@ -245,13 +246,13 @@ function renderMap(full, site, extra) {
   const canDiscover = (siteId) => me.can_discover && canOn(extra.sites.find((s) => s.id === siteId), "discover");
   const centreOn = (id) => {
     mapCentre = id ? { id, hops: mapCentre ? mapCentre.hops : 1 } : null;
-    if (site) location.hash = "#/map"; else renderMap(full, site, extra);
+    if (site) location.hash = "#/map"; else renderMap(full, chosen, extra);
   };
   // "+": show one hop more, and offer to ask what lies there and is not known yet
   const setHops = (hops) => {
     const further = hops > mapCentre.hops;
     mapCentre.hops = hops;
-    renderMap(full, site, extra);
+    renderMap(full, chosen, extra);
     if (!further || !me.can_discover) return;
     const edge = [...hopsFrom(full, mapCentre.id)].filter(([, d]) => d === hops - 1).map(([id]) => id);
     if (edge.length) explore(`Discover hop ${hops}`, { nodes: edge.slice(0, 200) }, !edge.some((id) => id.startsWith("found:")));
@@ -416,7 +417,7 @@ function renderMap(full, site, extra) {
       const points = curve([0, 0], [x, y]).map(([px, py]) => (Math.abs(y) > MAP.h + 20 ? [px + off / 2, py] : [px, py + off / 3]));
       const path = svg("path", { d: `M ${points[0]} C ${points[1]} ${points[2]} ${points[3]}`,
         class: `wire ${level(c.other)}${c.blocked ? " stp-blocked" : ""}${c.up ? "" : " gone"}${i === walk.link ? " lit" : ""}` }, layer);
-      const tag = y ? [x + off, y - Math.sign(y) * (MAP.h / 2 + (y < 0 ? -11 : 0))] : [x - Math.sign(x) * MAP.w / 2, y + off / 2];
+      const tag = y ? [x + off, y - Math.sign(y) * (MAP.h / 2 + (y < 0 ? 11 : 0))] : [x - Math.sign(x) * MAP.w / 2, y + off / 2];
       tags.push([tag, c.port, i === walk.link]);
       if (i === walk.link) layer.append(path);
     });
@@ -453,7 +454,7 @@ function renderMap(full, site, extra) {
   const keys = (ev) => {
     if (!root.isConnected) { window.removeEventListener("keydown", keys); return; }
     if (!location.hash.startsWith("#/map") || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey
-      || ev.target.closest("input, select, textarea, dialog, [popover]") || document.querySelector("dialog[open]")) return;
+      || ev.target.closest("input, select, textarea, dialog, [popover]") || document.querySelector("dialog[open], .snap")) return;
     const walk = walking();
     if (ev.key === "Escape" && walk) { leave(); return; }
     if (ev.key === "Enter" && walk && !ev.target.closest("button, a")) { openSwitch(nodeOf(walk.id)); return; }
@@ -666,15 +667,26 @@ function renderMap(full, site, extra) {
   const msg = el("span", { class: "muted" });
   const button = (label, onclick, primary) => el("button", { class: primary ? "btn primary" : "btn light", type: "button", onclick }, label);
   // centred on a switch only a part is shown: the list says so, and "All sites" leads back
-  const toSite = (value) => {
+  const toSites = (ids) => {
     mapCentre = null; mapWalk = null;
-    const hash = value ? `#/map/${encodeURIComponent(value)}` : "#/map";
-    if (location.hash === hash) renderMap(full, site, extra); else location.hash = hash;
+    const hash = ids.length ? `#/map/${ids.map(encodeURIComponent).join(",")}` : "#/map";
+    if (location.hash === hash) renderMap(full, chosen, extra); else location.hash = hash;
   };
-  const scopeSelect = el("select", { class: "pick", "aria-label": "Site", onchange: (e) => toSite(e.target.value) },
-    mapCentre ? el("option", { value: "~" }, `Around ${nameOf(mapCentre.id)}`) : null,
-    el("option", { value: "" }, "All sites"), ...data.sites.map((s) => el("option", { value: s.id }, s.name)));
-  scopeSelect.value = mapCentre ? "~" : site;
+  const siteName = (id) => data.sites.find((s) => s.id === id)?.name || id;
+  const shownNames = chosen.map(siteName).join(" + ");
+  const scopeText = mapCentre ? `Around ${nameOf(mapCentre.id)}` : chosen.length > 2 ? `${chosen.length} sites` : shownNames || "All sites";
+  const chooseSites = (ev) => openMenu(ev, "Show on the map", (menu) => {
+    const boxes = data.sites.map((s) => {
+      const box = el("input", { type: "checkbox", value: s.id });
+      box.checked = !mapCentre && chosen.includes(s.id);
+      return box;
+    });
+    menu.append(el("button", { type: "button", onclick: () => { menu.hidePopover(); toSites([]); } }, "All sites"), el("hr"),
+      el("div", { class: "site-choice" }, ...boxes.map((box, i) => el("label", {}, box, ` ${data.sites[i].name}`))),
+      el("hr"), el("button", { type: "button", class: "apply", onclick: () => { menu.hidePopover(); toSites(boxes.filter((b) => b.checked).map((b) => b.value)); } }, "Show the chosen"));
+  });
+  const scopeButton = el("button", { type: "button", class: "pick scope", "aria-label": "Sites on the map", title: shownNames || "All sites",
+    onclick: (ev) => chooseSites({ clientX: ev.currentTarget.getBoundingClientRect().left, clientY: ev.currentTarget.getBoundingClientRect().bottom + 4 }) }, `${scopeText} ▾`);
   const used = [...new Set(data.nodes.flatMap((n) => n.vlans))].sort((a, b) => a - b);
   const vlanSelect = el("select", { class: "pick", "aria-label": "Highlight VLAN", onchange: (e) => { const then = mapSpots(); st.vlan = Number(e.target.value) || null; draw(); morph(then); } },
     el("option", { value: "" }, "Highlight a VLAN …"), ...used.map((v) => el("option", { value: String(v) }, vlanName(v, data.vlan_names))));
@@ -692,7 +704,7 @@ function renderMap(full, site, extra) {
     const keep = new Set([...data.nodes, ...data.devices].map((n) => n.id));
     const positions = Object.fromEntries(Object.entries({ ...(saved.positions || {}), ...st.pos }).filter(([id]) => keep.has(id)));
     try {
-      await api("/api/layout", { method: "POST", body: JSON.stringify({ site, positions, view: st.view.map(Math.round), core: st.core, devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }) });
+      await api("/api/layout", { method: "POST", body: JSON.stringify({ site: chosen[0] || "", more: chosen.slice(1), positions, view: st.view.map(Math.round), core: st.core, devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }) });
       saved.positions = positions; msg.textContent = "Saved for all users.";
     } catch (e) { msg.textContent = e.message; }
   };
@@ -701,7 +713,7 @@ function renderMap(full, site, extra) {
     mapWalk = null; unpin();
     if (mapCentre) {
       mapCentre = null; mapKept = null;
-      renderMap({ ...full, layout: null }, site, extra);
+      renderMap({ ...full, layout: null }, chosen, extra);
       return;
     }
     const then = mapSpots();
@@ -725,7 +737,7 @@ function renderMap(full, site, extra) {
   });
   const reset = async () => {
     if (!window.confirm("Remove the saved view of this map, for all users?")) return;
-    try { await api(`/api/layout?site=${encodeURIComponent(site)}`, { method: "DELETE" }); mapKept = null; await render(); }
+    try { await api(`/api/layout?${siteQuery(chosen)}`, { method: "DELETE" }); mapKept = null; await render(); }
     catch (e) { msg.textContent = e.message; }
   };
 
@@ -754,18 +766,25 @@ function renderMap(full, site, extra) {
   const hops = mapCentre ? el("span", { class: "hops" }, "Hops", hopButton("One hop less", "−", mapCentre.hops - 1, mapCentre.hops <= 0),
     el("b", {}, String(mapCentre.hops)), hopButton("One hop more", "+", mapCentre.hops + 1, mapCentre.hops >= MAX_HOPS)) : null;
   const discoverShown = () => (mapCentre ? explore("Discover neighbours of what is shown", { nodes: data.nodes.map((n) => n.id).slice(0, 200) })
-    : explore(`Discover neighbours: ${site ? data.sites.find((s) => s.id === site)?.name : "all sites"}`, { site }));
+    : chosen.length > 1 ? explore(`Discover neighbours: ${shownNames}`, { nodes: front().map((n) => n.id).slice(0, 200) })
+    : explore(`Discover neighbours: ${shownNames || "all sites"}`, { site }));
+  // Two rows that never rearrange: what does not apply is greyed out, not taken away
+  coreCheck.disabled = !(site && spine.size);
+  const saving = me.admin ? [button("Reset", reset), button("Save view", save, true)] : [];
+  for (const b of saving) b.disabled = !!mapCentre;
+  const help = `${data.links.length ? "." : ""} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to look at it, or walk the cables with the arrow keys.`;
+  const about = el("p", { class: "muted map-about" }, notes, help);
+  about.title = `${notes.textContent}${help}`;
   $("#sites").replaceChildren(
-    el("div", { class: "toolbar" }, el("h1", {}, "Map"), el("a", { class: "nlink", href: "#/" }, "← Sites"), scopeSelect, centreSelect, hops, vlanSelect,
-      site && spine.size ? el("label", { class: "check", title: "Show the core switches and the way to them" }, coreCheck, " Show core") : null,
+    el("div", { class: "toolbar map-bar" }, el("h1", {}, "Map"), el("a", { class: "nlink", href: "#/" }, "← Sites"), scopeButton, centreSelect, vlanSelect,
+      el("label", { class: coreCheck.disabled ? "check off" : "check", title: "In the map of a site: show the core switches and the way to them" }, coreCheck, " Show core"),
       el("label", { class: "check" }, check, " End devices"), el("label", { class: "check" }, speedCheck, " Link speed"),
-      el("label", { class: "check", title: "Mark links whose two ends have different VLAN settings" }, warnCheck, " ⚠ VLAN mismatches"), el("span", { class: "spacer" }), msg,
-      me.can_discover ? button("Discover neighbours", discoverShown) : null,
+      el("label", { class: "check", title: "Mark links whose two ends have different VLAN settings" }, warnCheck, " ⚠ VLAN mismatches")),
+    el("div", { class: "toolbar map-bar" }, me.can_discover ? button("Discover neighbours", discoverShown) : null,
       button("−", () => zoom(1.25)), button("+", () => zoom(0.8)), button("Fit", () => redraw(() => { mapWalk = null; hide(); fit(); })),
-      button("Tidy up", tidy), button("Full screen", fullScreen),
-      me.admin && !mapCentre ? button("Reset", reset) : null, me.admin && !mapCentre ? button("Save view", save, true) : null),
-    el("p", { class: "muted" }, notes, `${data.links.length ? "." : ""} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to look at it, or walk the cables with the arrow keys.`),
-    wrap);
+      button("Tidy up", tidy), button("Snapshot", () => snapMap(wrap, root, `map-${mapCentre ? nameOf(mapCentre.id) : shownNames || "all sites"}`)),
+      button("Full screen", fullScreen), ...saving, hops, msg),
+    about, wrap);
   fill_window();
   window.addEventListener("resize", fill_window);
   morph(was);

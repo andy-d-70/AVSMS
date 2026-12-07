@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 
 from . import access, clients, neighbors
 from .config import AppCfg
@@ -46,3 +46,16 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user) -> 
             found = await asyncio.to_thread(clients.index, cfg, seen, everything, sightings, addresses)
         rows = access.rows_for(cfg, seen, everything)
         return {"items": index(seen, rows) + found}
+
+    @app.get("/api/switches/{switch_id}/devices")
+    async def connected(switch_id: str, user=Depends(require_user)):
+        """Client devices located on this switch. Its LLDP neighbours come with the switch itself."""
+        seen = access.view(cfg, user)
+        if not seen.switch(switch_id):
+            raise HTTPException(404, "unknown switch")
+        if not cfg.client_search_days:
+            return {"days": 0, "items": []}
+        everything = await asyncio.to_thread(state["store"].snapshots_all)
+        sightings, addresses = await asyncio.to_thread(state["store"].clients_of, switch_id)
+        found = await asyncio.to_thread(clients.index, cfg, seen, everything, sightings, addresses)
+        return {"days": cfg.client_search_days, "items": [i for i in found if i["switch"] == switch_id]}

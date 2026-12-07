@@ -12,6 +12,11 @@ WorkingDirectory=/opt/switch-overview
 ExecStart=/opt/switch-overview/venv/bin/python -m switch_overview --config /etc/switch-overview/config.yaml --log-level info serve --log-file /var/log/switch-overview/app.log
 Restart=on-failure
 RestartSec=5
+# limits, so that a fault cannot take the whole server with it
+MemoryHigh=768M
+MemoryMax=1G
+CPUQuota=200%
+TasksMax=256
 # /var/lib/switch-overview (database), owned by the service user
 StateDirectory=switch-overview
 StateDirectoryMode=0700

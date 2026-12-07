@@ -1,9 +1,9 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.1.4 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
+Version 0.1.5 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
 switches. The older M4300-48X is recognised (ports 45-48 shown as combo), its data not yet checked. **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
 with a real provider. Newer functions (network scan, autodiscover, map discovery, device search, hardware health,
-several sites, the outbound proxy and the installer's newest questions) are tested with demo data and test servers only.
+several sites, change history, live view, the outbound proxy and the installer's newest questions) are tested with demo data and test servers only.
 All commands as an admin user with `sudo`. The app itself never runs as root.
 
 ## Update (already installed)
@@ -14,7 +14,7 @@ sudo /opt/switch-overview/install.sh
 
 If there is a newer release, the installer lists it: **Enter installs the newest**, a number
 picks another, `0` stays (use that when you run it only to apply a config change). It only
-goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.1.4-beta`).
+goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.1.5-beta`).
 
 Coming from 0.1.2 or earlier, once: `sudo git -C /opt/switch-overview pull`, then the installer.
 
@@ -233,11 +233,13 @@ centre, **← →** choose a link (port order), **↑** go there, **↓** back, 
 **Core and health:** switches with an RSTP bridge priority below 32768 are the core (0 primary,
 8192 secondary); without, it is guessed from the links. A site's map shows the core and the way to
 it (**Show core**). ⚠ marks a fan, power supply or temperature problem; SFP values are in the port details.
+**Which switch?** Click the heartbeat line. Who may disable a switch may **Acknowledge** a harmless
+message; it stays quiet until it changes or comes back.
 
 **Subsites** (administrators): "New site" on the Sites page, then "New subsite" or "Move under"
 in a site's ☰. One level. Access given for a site includes its subsites.
 
-**Status page** (administrators): click the heartbeat line next to the version. Polling time per
+**Status page** (administrators): click the heartbeat line, then *Server status*. Polling time per
 switch, host, database and log size, logins, certificate date, and a week of CPU, memory and
 polling history (one figure every 5 minutes). Nothing is sent anywhere. The line turns **amber**
 below 10 % free disk or memory, when a polling round needs over 80 % of the interval, or when the
@@ -359,7 +361,8 @@ brings it back. Its SNMP settings stay in use for switches added with them.
 - **Login page** (bottom of the Users page): own heading and subtitle. Everybody who may
   connect sees them before logging in.
 
-**Map** (top bar): switches and their links, from LLDP, for all sites or one. Highlight a
+**Map** (top bar): switches and their links, from LLDP, for all sites or any selection. *Snapshot* copies
+or downloads a part of it (copying needs HTTPS). Highlight a
 VLAN, show end devices, link speeds or ⚠ VLAN mismatches (off by default), drag switches or whole sites (by the frame) to arrange;
 drag outside the sites, or with Shift, to move the map. Administrators can *Save view* for everyone.
 Dashed links are blocked by spanning tree; they are left out of the VLAN highlight.
@@ -392,7 +395,16 @@ providers work the same way: give the issuer URL instead of a tenant ID.
 ## VLANs
 
 **VLANs** (top bar) lists every VLAN with the sites it is on; pick all, one or several sites.
-Click a VLAN to trace it: which switches have it, and on which ports. From the stored poll data.
+Click a VLAN (or type `vlan 17` in the search box) for every port with it; filter by untagged,
+tagged, trunks, link or text. From the stored poll data. Administrators set a VLAN's colour in the list.
+
+**Switch page:** *Connected devices* lists LLDP neighbours and the client devices seen on its ports
+(`client_search_days`, see below). A search hit points at its port with an arrow.
+*Handout* downloads a picture with VLANs and port descriptions. *Live* reads the
+switch again every 10-60 s (at most every `live_min_seconds`). *Changes* lists what differed from
+the poll before (90 days).
+
+The service is limited to 1 GB of memory and two CPU cores (`deploy/switch-overview.service`).
 
 ## Finding things
 

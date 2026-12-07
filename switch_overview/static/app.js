@@ -208,7 +208,20 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
       g.addEventListener("mouseenter", () => onSelect(p.port, false));
     }
   }
-  return { node: root, select: (n) => marks.forEach((m, port) => m.classList.toggle("on", port === n)) };
+  let arrow = null;
+  // a bouncing arrow at one port: from above at the upper row, from below at the lower one
+  const point = (n) => {
+    arrow?.remove();
+    arrow = null;
+    const at = places.find((q) => q.p.port === n);
+    if (!at) return;
+    const mid = at.x + (at.p.fiber ? 46 : 36) / 2, down = at.isTop, tip = down ? at.y - 3 : at.y + (at.p.fiber ? 30 : 37);
+    const s = down ? -1 : 1;
+    arrow = svg("g", { class: down ? "pointer-arrow down" : "pointer-arrow up" }, root);
+    svg("path", { d: `M${mid},${tip} l-11,${s * 13} h7 v${s * 14} h8 v${-s * 14} h7 z`, fill: "#ffd54a", stroke: "#1a1c20", "stroke-width": 2 }, arrow);
+  };
+  return { node: root, point, select: (n) => marks.forEach((m, port) => m.classList.toggle("on", port === n)),
+    flash: (n) => marks.get(n)?.classList.add("flash") };
 }
 
 // --- site overview --------------------------------------------------------------
@@ -1223,7 +1236,7 @@ const discoverPath = (sw, port, address) =>
 
 // --- switch view ----------------------------------------------------------------
 // what stays when the same switch is drawn again: clicked port and discovery results
-const newView = (id) => ({ id, pinned: null, found: new Map(), page: { port: null, n: 0 }, npage: { port: null, n: 0 }, bulk: null, legend: false });
+const newView = (id) => ({ id, pinned: null, found: new Map(), page: { port: null, n: 0 }, npage: { port: null, n: 0 }, bulk: null, legend: false, history: false, changed: [], arrow: null, devices: null, allDevices: false, deviceFilter: "" });
 let viewed = newView(null);
 let vlanPageSize = 10;                // VLAN list in the port details: 10, 25, 50 or 0 = all
 
@@ -1310,17 +1323,21 @@ function sidebar(data, activeId, on) {
 }
 
 // temperature, fans and power supplies, as the switch reports them
-function healthCard(h) {
+function healthCard(h, poe, acks = {}, onAck = null) {
   const count = (list) => [...list.reduce((m, s) => m.set(s, (m.get(s) || 0) + 1), new Map())].map(([s, n]) => `${n} ${s}`).join(", ");
   const fact = (name, value, bad) => (value ? el("span", { class: bad ? "fact bad" : "fact" }, el("b", {}, `${name} `), value) : null);
-  const failed = (what) => h.problems.some((p) => p.startsWith(what));
+  const open = h.problems.filter((p) => !acks[p]);
+  const failed = (what) => open.some((p) => p.startsWith(what));
+  const problem = (p) => el("span", { class: acks[p] ? "problem acked" : "problem" }, acks[p] ? `✓ ${p} · acknowledged by ${acks[p].by}` : `⚠ ${p}`,
+    onAck ? el("button", { type: "button", class: "btn light", onclick: () => onAck(p, !acks[p]) }, acks[p] ? "Undo" : "Acknowledge") : null);
   const rpm = h.fans.map((f) => Number(f.rpm)).filter((n) => n > 0);
-  return el("div", { class: h.problems.length ? "card health failing" : "card health" },
-    dot(h.problems.length ? "bad" : "ok"),
+  return el("div", { class: open.length ? "card health failing" : "card health" },
+    dot(open.length ? "bad" : "ok"),
     fact("Temperature", h.temp === null ? "" : `${h.temp} °C`, failed("Temperature")),
     fact("Fans", h.fans.length ? `${count(h.fans.map((f) => f.state))}${rpm.length ? ` · ${[...new Set([Math.min(...rpm), Math.max(...rpm)])].join("–")} rpm` : ""}` : "", failed("Fan")),
     fact("Power", count(h.psus), failed("Power")),
-    ...h.problems.map((p) => el("span", { class: "problem" }, `⚠ ${p}`)));
+    fact("PoE", poe ? `${poe.used} of ${poe.total} W` : "", false),
+    ...h.problems.map(problem));
 }
 // the SFP module of a port, if the switch reports on it
 function opticLines(o) {
@@ -1369,7 +1386,9 @@ function renderSwitch(sites, sw, peek = null) {
   } else if (sw.error) content.append(el("p", { class: "alert" }, `Switch did not answer: ${sw.error}`));
   if (!d) { content.append(el("p", {}, "No data from this switch yet.")); return; }
   if (peek && otherSites(sw, sw.site.id).length) content.append(el("p", {}, alsoMark(sw, sw.site.id)));
-  if (d.health) content.append(healthCard(d.health));
+  const mayAck = !peek && !sw.preview && canOn(sites.sites.find((s) => s.id === sw.site.id), "switches");
+  if (d.health || d.poe_budget) content.append(healthCard(d.health || { temp: null, fans: [], psus: [], problems: [] }, d.poe_budget, sw.acked || {},
+    mayAck ? (problem, ack) => acknowledge(sw.id, problem, ack).then(render) : null));
 
   const names = d.vlans || {}, types = sw.vlan_types || {};
   const detail = el("div", { class: "detail" });
@@ -1377,20 +1396,24 @@ function renderSwitch(sites, sw, peek = null) {
   let front;
   if (viewed.id !== sw.id) viewed = newView(sw.id);
   viewed.host = sw.host;
-  if (wantPort && wantPort.id === sw.id) { viewed.pinned = wantPort.port; wantPort = null; }     // chosen in the search
+  if (wantPort && wantPort.id === sw.id) { viewed.pinned = viewed.arrow = wantPort.port; wantPort = null; }     // chosen in the search
   const found = viewed.found;         // discovery results by port
   const actions = (...args) => (peek ? "" : neighborActions(...args));     // the window only shows
   const select = (n, click) => {
     const p = d.ports.find((q) => q.port === n);
     if (!p || (viewed.pinned !== null && !click)) return;   // hovering must not replace a clicked port
     if (click) viewed.pinned = n;
+    if (viewed.arrow !== null && viewed.arrow !== viewed.pinned) viewed.arrow = null;
     front.select(n);
+    front.point(viewed.arrow);
     rows.forEach((tr, port) => tr.classList.toggle("selected", port === n));
     const several = p.neighbors.length > 1, only = several ? null : p.neighbors[0];
     detail.replaceChildren(el("h4", {}, `Port ${p.port}`),
       several ? "" : el("div", { class: "nbr" }, ...neighborLines(only)),
       line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : p.media === "combo" ? " · combo port (copper or SFP+)" : ""}`),
       p.stp ? line("Spanning tree", p.stp === "blocked" ? "blocked (STP)" : p.stp) : "",
+      p.lag ? line("Link aggregation", p.lag) : "",
+      p.errors ? line("Errors", `${p.errors[0]} in · ${p.errors[1]} out`, "Counted by the switch since it started") : "",
       line("Description", p.alias),
       line("PoE", p.poe), line("ifName", p.name), ...opticLines(p.optic), vlanList(p),
       several ? neighborList(p) : (only && actions(sw, p, only, found, discover)) || "");
@@ -1469,8 +1492,18 @@ function renderSwitch(sites, sw, peek = null) {
   };
   drawLegend();
 
+  const handout = el("button", { class: "btn light", type: "button", title: "Picture with front panel, VLANs and port descriptions",
+    onclick: () => downloadHandout(sw).catch((e) => window.alert(e.message)) }, "⤓ Handout");
+  let liveChoice = null;
+  if (!peek && !sw.preview && !sw.disabled) {
+    liveChoice = el("select", { class: "pick", "aria-label": "Live view", title: "Read the switch again and again",
+      onchange: (e) => { liveSeconds = Number(e.target.value); e.target.blur(); live(sites, sw); } },
+      ...[0, 10, 30, 60].map((s) => el("option", { value: String(s) }, s ? `Live: every ${s} s` : "Live: off")));
+    liveChoice.value = String(liveSeconds);
+  }
   content.append(el("div", { class: "card" },
-    el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN")),
+    el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN"),
+      el("span", { class: "spacer" }), liveChoice, handout),
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
 
   const firstPort = () => {
@@ -1478,6 +1511,12 @@ function renderSwitch(sites, sw, peek = null) {
     if (p) select(p.port, p.port === viewed.pinned);
   };
   if (peek) { firstPort(); return; }
+  const showPort = (n) => {
+    viewed.arrow = n;
+    select(n, true);
+    front.node.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+  content.append(devicesCard(sw, showPort));
 
   const neighborCell = (p) => {
     if (p.neighbors.length > 1) {
@@ -1491,7 +1530,8 @@ function renderSwitch(sites, sw, peek = null) {
     const tr = el("tr", { class: p.oper === "up" ? "" : "down", onclick: () => select(p.port, true) },
       el("td", { class: "num" }, String(p.port)),
       el("td", {}, dot(p.oper === "up" ? "ok" : "none"), ` ${speed(p)}`,
-        p.stp === "blocked" ? el("span", { class: "stp", title: "Spanning tree does not forward on this port" }, "blocked (STP)") : null),
+        p.stp === "blocked" ? el("span", { class: "stp", title: "Spanning tree does not forward on this port" }, "blocked (STP)") : null,
+        p.lag ? el("span", { class: "lag", title: "Link aggregation" }, p.lag) : null),
       el("td", { class: "descr", title: p.alias || "" }, p.alias || ""),
       el("td", {}, ...(p.untagged.length ? p.untagged.map((v) => chip(v, names)) : [p.pvid && !p.tagged.length ? `PVID ${p.pvid}` : "–"])),
       el("td", {}, ...p.tagged.slice(0, VLANS_SHOWN).map((v) => chip(v, names, true)),
@@ -1515,8 +1555,102 @@ function renderSwitch(sites, sw, peek = null) {
     el("div", { id: "bulk" }),
     el("div", { class: half < d.ports.length ? "tables split" : "tables" },
       table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null)));
+  if (sw.changes?.length) content.append(changesCard(sw.changes));
   drawBulk();
   firstPort();
+  // ports that differ from what was shown a moment ago light up
+  for (const port of viewed.changed) { rows.get(port)?.classList.add("flash"); front.flash(port); }
+  viewed.changed = [];
+}
+
+// What hangs off this switch: the LLDP neighbours, and the client devices seen in its MAC table
+const DEVICES_SHOWN = 25;
+function devicesCard(sw, showPort) {
+  const d = sw.data, body = el("tbody"), count = el("span", { class: "muted" }), more = el("button", { class: "btn light", type: "button" });
+  const here = viewed;
+  const rows = () => {
+    const list = d.ports.flatMap((p) => p.neighbors.map((n) => ({ port: p.port, name: neighbor(n) || n.address || "unknown", ips: n.address ? [n.address] : [],
+      mac: "", vendor: "", vlan: null, seen: null, switch_id: n.switch_id, lldp: n.sys_name || "", raw: neighborRaw(n) })));
+    for (const c of here.devices?.items || []) {
+      // the same device as an LLDP neighbour of that port: one line
+      const same = list.find((r) => r.port === c.port && !r.mac && ((c.lldp && r.lldp === c.lldp) || r.ips.some((ip) => c.ips.includes(ip))));
+      const extra = { mac: c.mac.replace(/(..)(?=.)/g, "$1:"), vendor: c.vendor, vlan: c.vlan, seen: c.seen };
+      if (same) Object.assign(same, extra, { ips: [...new Set([...same.ips, ...c.ips])] });
+      else list.push({ port: c.port, name: deviceName(c.dns || c.lldp || c.ips[0] || extra.mac), ips: c.ips, uplink: c.uplink, ...extra });
+    }
+    return list.sort((a, b) => a.port - b.port || a.name.localeCompare(b.name));
+  };
+  const draw = () => {
+    const all = rows(), words = here.deviceFilter.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = all.filter((r) => words.every((w) => `port ${r.port} ${r.name} ${r.ips.join(" ")} ${r.mac} ${r.vendor} ${r.vlan ?? ""}`.toLowerCase().includes(w)));
+    body.replaceChildren(...(here.allDevices ? found : found.slice(0, DEVICES_SHOWN)).map((r) =>
+      el("tr", { onclick: (ev) => { if (!ev.target.closest("a")) showPort(r.port); }, title: "Show the port" },
+        el("td", { class: "num" }, String(r.port)),
+        el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name,
+          r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
+        el("td", {}, r.ips.join(", ")), el("td", { class: "mono" }, r.mac), el("td", {}, r.vendor),
+        el("td", {}, r.vlan === null ? "" : String(r.vlan)), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
+    count.textContent = !here.devices ? "looking …" : `${all.length} seen${words.length ? ` · ${found.length} match` : ""}`
+      + (here.devices.days ? "" : " · client devices are not collected (client_search_days: 0)");
+    more.hidden = here.allDevices || found.length <= DEVICES_SHOWN;
+    more.textContent = `Show all ${found.length}`;
+  };
+  more.onclick = () => { here.allDevices = true; draw(); };
+  const search = el("input", { class: "search", type: "search", placeholder: "Name, IP, MAC, vendor", value: here.deviceFilter, "aria-label": "Filter the devices",
+    oninput: (e) => { here.deviceFilter = e.target.value; draw(); } });
+  draw();
+  if (!sw.preview && here.devices?.at !== sw.last_poll) {
+    api(`/api/switches/${encodeURIComponent(sw.id)}/devices`).then((found) => { here.devices = { ...found, at: sw.last_poll }; draw(); })
+      .catch((e) => { if (!(e instanceof LoginRequired)) count.textContent = e.message; });
+  } else if (sw.preview) { here.devices = { days: 1, items: [] }; draw(); }
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Connected devices"), count, el("span", { class: "spacer" }), search),
+    el("div", { class: "scroll" }, el("table", { class: "ports devices" },
+      el("thead", {}, el("tr", {}, ...["Port", "Device", "IP address", "MAC address", "Vendor", "VLAN", "Seen"].map((t) => el("th", {}, t)))), body)), more);
+}
+
+// settings that differ from the poll before, newest first
+const CHANGES_SHOWN = 8;
+function changesCard(list) {
+  const body = el("tbody"), more = el("button", { class: "btn light", type: "button" });
+  const when = (at) => new Date(at * 1000).toLocaleString("sv-SE").slice(0, 16);
+  const draw = () => {
+    body.replaceChildren(...(viewed.history ? list : list.slice(0, CHANGES_SHOWN)).map((c) =>
+      el("tr", {}, el("td", { class: "muted" }, when(c.at)), el("td", { class: "num" }, c.port === null ? "" : `Port ${c.port}`), el("td", {}, c.what))));
+    more.textContent = viewed.history ? "Show fewer ▴" : `+${list.length - CHANGES_SHOWN} more ▾`;
+  };
+  more.onclick = () => { viewed.history = !viewed.history; draw(); };
+  draw();
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Changes"),
+    el("span", { class: "muted" }, "VLAN and port settings, noted at each poll")),
+    el("table", { class: "ports changes" }, body), list.length > CHANGES_SHOWN ? more : null);
+}
+
+// --- live view ------------------------------------------------------------------------
+// The server polls a switch at most every few seconds however many watch it.
+const LIVE_STOP_MS = 2 * 3600 * 1000;     // nobody touched anything: stop
+let liveSeconds = 0, liveRun = 0, touched = Date.now();
+for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, () => { touched = Date.now(); }, true);
+const portState = (p) => JSON.stringify([p.oper, p.admin, p.speed, p.untagged, p.tagged, p.alias, p.stp, p.lag]);
+async function live(sites, sw) {
+  const run = ++liveRun, nav = navigation;
+  const alive = () => run === liveRun && nav === navigation && liveSeconds > 0 && !$("#app").hidden;
+  let shown = sw;
+  while (alive()) {
+    await new Promise((r) => setTimeout(r, liveSeconds * 1000));
+    if (!alive()) return;
+    if (Date.now() - touched > LIVE_STOP_MS) { liveSeconds = 0; $("select[aria-label='Live view']").value = "0"; return; }
+    // not while hidden, and not under an open menu or a list that is being used
+    if (document.hidden || document.querySelector("dialog[open], [popover]:popover-open") || document.activeElement?.matches("select")) continue;
+    const next = await api(`/api/switches/${encodeURIComponent(sw.id)}?live=true`).catch(() => null);
+    if (!next || !alive()) continue;
+    if (next.last_poll === shown.last_poll) continue;
+    const before = new Map((shown.data?.ports || []).map((p) => [p.port, portState(p)]));
+    viewed.changed = (next.data?.ports || []).filter((p) => before.has(p.port) && before.get(p.port) !== portState(p)).map((p) => p.port);
+    shown = next;
+    const y = window.scrollY;
+    renderSwitch(sites, { ...next, refreshing: false });
+    window.scrollTo(0, y);
+  }
 }
 
 // --- a switch seen from the map: a window over it, the map stays as it is ------------
@@ -1915,6 +2049,7 @@ function renderUsers(data, roles) {
 }
 
 // --- navigation ------------------------------------------------------------------
+const siteQuery = (ids) => (ids.length ? ids : [""]).map((id) => `site=${encodeURIComponent(id)}`).join("&");
 let navigation = 0, lookAgain = "";
 async function render() {
   const reset = /^#\/reset\/([A-Za-z0-9_-]+)$/.exec(location.hash);
@@ -1937,19 +2072,19 @@ async function render() {
     document.title = me.title; $("#title").textContent = me.title; const version = $("#version");
     queueMicrotask(heartbeat);                     // once the page is shown
     version.textContent = me.version; version.disabled = !me.admin;
-    $("#pulse-button").disabled = !me.admin;
+    $("#pulse-button").disabled = false;
     version.title = me.admin ? "Check for updates (asks github.com)" : ""; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
     $("#users-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password;
     if (map) {
-      const site = map[1] ? decodeURIComponent(map[1]) : "";
-      if (site) mapCentre = null;                     // hops are counted across all sites
-      const [data, sites, found] = await Promise.all([api(`/api/topology?site=${encodeURIComponent(site)}`),
+      const chosen = map[1] ? [...new Set(map[1].split(",").map(decodeURIComponent).filter(Boolean))] : [];
+      if (chosen.length) mapCentre = null;            // hops are counted across all sites
+      const [data, sites, found] = await Promise.all([api(`/api/topology?${siteQuery(chosen)}`),
         api("/api/sites"), me.can_discover ? api("/api/discovered") : null]);
       if (nav === navigation) {
         $("#crumb").replaceChildren(); $("#fresh").replaceChildren();
-        renderMap(data, site, { sites: sites.sites, entries: found ? found.entries : [] });
+        renderMap(data, chosen, { sites: sites.sites, entries: found ? found.entries : [] });
       }
       return;
     }
@@ -1993,7 +2128,8 @@ async function render() {
     await refreshFound();
     if (nav !== navigation) return;
     renderSwitch(sites, second);
-    if (second.refreshing) follow(nav, match[1], sites, second.last_poll);
+    if (second.refreshing) await follow(nav, match[1], sites, second.last_poll);
+    if (nav === navigation && liveSeconds) live(sites, second);
   } catch (e) {
     if (e instanceof LoginRequired || nav !== navigation) return;
     const target = page ? $("#switch") : $("#sites");
@@ -2052,29 +2188,64 @@ $("#refresh").addEventListener("click", render);
 // only on this click does the server ask GitHub
 // --- heartbeat -----------------------------------------------------------------------
 const HEARTBEAT_MS = 30000;
+let pulseState = null;                // last answer of /api/health
+const acknowledge = async (id, problem, ack = true) => {
+  try {
+    await api(`/api/switches/${encodeURIComponent(id)}/problems`, { method: "POST", body: JSON.stringify({ problem, ack }) });
+    await heartbeat();
+  } catch (e) { window.alert(e.message); }
+};
+// "Core A, Stage Left and 4 more"
+const someNames = (list) => `${list.slice(0, 4).map((s) => s.name).join(", ")}${list.length > 4 ? ` and ${list.length - 4} more` : ""}`;
+
+// which switches are behind the colour of the heartbeat
+async function showTroubles() {
+  await heartbeat();
+  const h = pulseState;
+  if (!h) return;
+  const sites = await api("/api/sites").catch(() => null);
+  document.querySelector(".troubles")?.remove();
+  const box = el("div", { class: "menu troubles", popover: "auto" });
+  const link = (s) => el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(s.id)}`, onclick: () => box.hidePopover() }, s.name);
+  const mayAck = (id) => sites?.sites.some((site) => canOn(site, "switches") && site.switches.some((sw) => sw.id === id && (me.admin || !sw.guest)));
+  const row = (s, ...rest) => el("div", { class: "trouble" }, link(s), el("small", {}, s.site), ...rest);
+  box.append(...[
+    h.silent.length ? el("h4", {}, `Do not answer (${h.offline})`) : null, ...h.silent.map((s) => row(s)),
+    h.attention.length ? el("h4", {}, `Hardware problems (${h.hardware})`) : null,
+    ...h.attention.map((s) => row(s, ...s.problems.map((p) => el("div", { class: "what" }, el("span", {}, `⚠ ${p}`),
+      mayAck(s.id) ? el("button", { type: "button", class: "ack", onclick: async () => { await acknowledge(s.id, p); await showTroubles(); } }, "Acknowledge") : null)))),
+    h.warnings.length ? el("h4", {}, "Server") : null, ...h.warnings.map((w) => el("div", { class: "trouble" }, w)),
+    !h.silent.length && !h.attention.length && !h.warnings.length ? el("p", {}, "Nothing needs a look.") : null,
+    me.admin ? el("a", { class: "nlink status-link", href: "#/status", onclick: () => box.hidePopover() }, "Server status →") : null].filter(Boolean));
+  document.body.append(box);
+  box.showPopover();
+  const at = $("#pulse-button").getBoundingClientRect();
+  box.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - box.offsetWidth - 8))}px`;
+  box.style.top = `${at.bottom + 8}px`;
+}
 async function heartbeat() {
   if (document.hidden || $("#app").hidden) return;
   const pulse = $("#pulse");
   let state = "", text = "";
   try {
-    const h = await api("/api/health");
+    const h = pulseState = await api("/api/health");
     state = h.offline ? "warn" : h.warnings.length || h.hardware ? "amber" : "";
     const switches = !h.switches ? "Running: no switches to poll yet"
-      : h.offline ? `${h.offline} of ${h.switches} switches do not answer`
+      : h.offline ? `${h.offline} of ${h.switches} switches do not answer: ${someNames(h.silent)}`
       : h.waiting ? `Running: ${h.waiting} of ${h.switches} switches not polled yet`
       : h.switches === 1 ? "Running: the switch answers" : `Running: all ${h.switches} switches answer`;
-    text = [switches, ...(h.hardware ? [`${h.hardware} with a hardware problem`] : []), ...h.warnings].join(" · ");
+    text = [switches, ...(h.hardware ? [`${h.hardware} with a hardware problem: ${someNames(h.attention)}`] : []), ...h.warnings].join(" · ");
   } catch (e) {
     if (e instanceof LoginRequired) return;
     state = "dead";
     text = "No answer from the server";
   }
   pulse.setAttribute("class", `pulse ${state}`);
-  pulse.querySelector("title").textContent = me.admin ? `${text} (click: server status)` : text;
+  pulse.querySelector("title").textContent = `${text} (click for the list)`;
   pulse.setAttribute("aria-label", text);
 }
 setInterval(heartbeat, HEARTBEAT_MS);
-$("#pulse-button").addEventListener("click", () => { location.hash = "#/status"; });
+$("#pulse-button").addEventListener("click", showTroubles);
 document.addEventListener("visibilitychange", heartbeat);
 
 $("#version").addEventListener("click", async () => {

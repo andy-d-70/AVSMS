@@ -7,6 +7,24 @@ let mapVlan = null;                   // VLAN to highlight when the map opens ne
 
 const vlanSwatch = (vid) => { const b = el("span", { class: "box" }); b.style.background = color(vid); return b; };
 
+// administrators choose the colour of a VLAN for all sites; a site's own colours stay on top
+function colorPicker(vid, type) {
+  const ruler = el("canvas").getContext("2d");
+  ruler.fillStyle = color(vid);                       // any CSS colour comes back as #rrggbb
+  const input = el("input", { type: "color", class: "vlan-color", value: ruler.fillStyle, "aria-label": `Colour of VLAN ${vid}`,
+    title: "Click to choose the colour for all sites" });
+  const send = async (path, options) => {
+    try { await api(path, options); await render(); } catch (e) { window.alert(e.message); }
+  };
+  input.addEventListener("change", () => send("/api/vlan-colors", { method: "POST",
+    body: JSON.stringify({ site: "", colors: { [vid]: input.value }, types: { [vid]: type } }) }));
+  const back = colors[vid] ? el("button", { type: "button", class: "color-back", title: "Back to the default colour", "aria-label": `Default colour for VLAN ${vid}`,
+    onclick: () => send(`/api/vlan-colors?vlan=${vid}`, { method: "DELETE" }) }, "↺") : null;
+  const box = el("span", { class: "color-pick" }, input, back);
+  box.addEventListener("click", (ev) => ev.stopPropagation());       // the row opens the VLAN
+  return box;
+}
+
 // "1-4, 7, 9-12"
 function portRanges(numbers) {
   const out = [];
@@ -51,7 +69,7 @@ function renderVlans(data) {
       el("div", { class: "card scroll" }, el("table", { class: "ports vlan-table" },
         el("thead", {}, el("tr", {}, ...["VLAN", "Name", "Type", ...sites.map((s) => s.name)].map((t) => el("th", {}, t)))),
         el("tbody", {}, ...rows.map((v) => el("tr", { onclick: () => open(v) },
-          el("td", { class: "num" }, vlanSwatch(v.id), el("a", { class: "nlink", href: `#/vlans/${v.id}` }, String(v.id))),
+          el("td", { class: "num" }, me.admin ? colorPicker(v.id, types[v.id] || "") : vlanSwatch(v.id), el("a", { class: "nlink", href: `#/vlans/${v.id}` }, String(v.id))),
           el("td", { title: v.other_names.length ? `Also named: ${v.other_names.join(", ")}` : "" },
             v.name || "–", v.other_names.length ? " ⚠" : ""),
           el("td", { class: "muted" }, types[v.id] || ""),
@@ -64,20 +82,52 @@ function renderVlans(data) {
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "VLANs"), el("a", { class: "nlink", href: "#/" }, "← Sites"), search), body);
 }
 
+// filters of the VLAN page; they stay while moving from VLAN to VLAN
+const traceFilter = { how: "", kind: "", up: false, text: "", view: "ports" };
+const ROWS_SHOWN = 500;
+const wanted = (sw, p) => (!traceFilter.how || p.how === traceFilter.how)
+  && (!traceFilter.kind || p.trunk === (traceFilter.kind === "trunk"))
+  && (!traceFilter.up || p.up)
+  && traceFilter.text.toLowerCase().split(/\s+/).every((w) => `${sw.name} ${p.alias} ${deviceName(p.neighbor)} ${p.link_to}`.toLowerCase().includes(w));
+const linkText = (p) => (p.up ? (p.speed >= 1000 ? `${p.speed / 1000}G` : p.speed ? `${p.speed}M` : "up") : "down");
+const trunkText = (p) => (p.link_to ? `trunk to ${p.link_to}` : p.trunk ? "trunk" : "");
+
 function renderTrace(data) {
   colors = data.vlan_colors || {};
   const type = (data.vlan_types || {})[data.id];
   const body = el("div"), open = new Set();
-  const portTable = (sw) => el("table", { class: "ports" },
-    el("thead", {}, el("tr", {}, ...["Port", "VLAN is", "Link", "Description", "Neighbor (LLDP)"].map((t) => el("th", {}, t)))),
-    el("tbody", {}, ...sw.ports.map((p) => el("tr", { class: p.up ? "" : "down" },
-      el("td", { class: "num" }, String(p.port)), el("td", {}, p.how),
-      el("td", {}, dot(p.up ? "ok" : "none"), p.up ? (p.speed >= 1000 ? `${p.speed / 1000}G` : p.speed ? `${p.speed}M` : "up") : "down",
-        p.blocked ? el("span", { class: "stp" }, "blocked (STP)") : null),
-      el("td", {}, p.alias), el("td", { title: readable(p.neighbor) ? "" : rawText(p.neighbor) }, deviceName(p.neighbor))))));
+  const linkCell = (p) => el("td", {}, dot(p.up ? "ok" : "none"), linkText(p), p.blocked ? el("span", { class: "stp" }, "blocked (STP)") : null);
+  const portCells = (p) => [el("td", { class: "num" }, String(p.port)), el("td", {}, el("span", { class: p.how === "untagged" ? "how u" : "how" }, p.how)),
+    el("td", {}, trunkText(p)), linkCell(p), el("td", {}, p.alias),
+    el("td", { title: readable(p.neighbor) ? "" : rawText(p.neighbor) }, deviceName(p.neighbor))];
+  const HEAD = ["Port", "VLAN is", "Trunk", "Link", "Description", "Neighbor (LLDP)"];
+  const head = (...first) => el("thead", {}, el("tr", {}, ...[...first, ...HEAD].map((t) => el("th", {}, t))));
+  const portTable = (sw) => el("table", { class: "ports" }, head(), el("tbody", {}, ...sw.ports.filter((p) => wanted(sw, p)).map((p) =>
+    el("tr", { class: p.up ? "" : "down" }, ...portCells(p)))));
+  // every port in one list; a switch shown in two sites is listed once
+  const allRows = (sites) => {
+    const done = new Set();
+    return sites.flatMap((site) => site.switches.filter((sw) => !done.has(sw.id) && done.add(sw.id))
+      .flatMap((sw) => sw.ports.filter((p) => wanted(sw, p)).map((p) => ({ site, sw, p }))));
+  };
+  let everything = false;
+  const flat = (rows) => el("div", { class: "card scroll" },
+    el("table", { class: "ports" }, head("Site", "Switch"), el("tbody", {}, ...(everything ? rows : rows.slice(0, ROWS_SHOWN)).map(({ site, sw, p }) =>
+      el("tr", { class: p.up ? "" : "down" }, el("td", { class: "muted" }, site.name),
+        el("td", {}, el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(sw.id)}`, onclick: () => { wantPort = { id: sw.id, port: p.port }; } }, sw.name)),
+        ...portCells(p))))),
+    !everything && rows.length > ROWS_SHOWN ? el("button", { class: "btn light", type: "button", onclick: () => { everything = true; draw(); } }, `Show all ${rows.length}`) : null);
+  const summary = (rows) => {
+    const part = (how) => {
+      const found = rows.filter((r) => r.p.how === how), switches = new Set(found.map((r) => r.sw.id)).size;
+      return `${how} on ${found.length} port${found.length === 1 ? "" : "s"} of ${switches} switch${switches === 1 ? "" : "es"}`;
+    };
+    return `VLAN ${data.id} is ${(traceFilter.how ? [traceFilter.how] : ["untagged", "tagged"]).map(part).join(", ")}.`;
+  };
   const switchRow = (sw, draw) => {
-    const untagged = sw.ports.filter((p) => p.how === "untagged").map((p) => p.port);
-    const tagged = sw.ports.filter((p) => p.how === "tagged").map((p) => p.port);
+    const shown = sw.ports.filter((p) => wanted(sw, p));
+    const untagged = shown.filter((p) => p.how === "untagged").map((p) => p.port);
+    const tagged = shown.filter((p) => p.how === "tagged").map((p) => p.port);
     const summary = [untagged.length ? `untagged: ${portRanges(untagged)}` : "", tagged.length ? `tagged: ${portRanges(tagged)}` : ""]
       .filter(Boolean).join(" · ") || "defined on the switch, but on no port";
     const isOpen = open.has(sw.id);
@@ -92,23 +142,47 @@ function renderTrace(data) {
         el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(sw.id)}` }, "Open switch →")),
       isOpen ? portTable(sw) : null);
   };
+  const bySwitch = (sites) => sites.map((site) => {
+    const have = site.switches.filter((s) => s.state === "ports" || s.state === "defined");
+    const narrowed = traceFilter.how || traceFilter.kind || traceFilter.up || traceFilter.text;
+    const listed = narrowed ? have.filter((s) => s.ports.some((p) => wanted(s, p))) : have;
+    const names = (state) => site.switches.filter((s) => s.state === state).map((s) => s.name).join(", ");
+    return el("div", { class: have.length ? "card" : "card not-here" },      // greyed out
+      el("div", { class: "card-head" }, el("h2", {}, site.name),
+        el("span", { class: "muted" }, have.length ? `on ${have.length} of ${site.switches.length} switches` : "not here")),
+      ...listed.map((sw) => switchRow(sw, draw)),
+      narrowed && have.length && !listed.length ? el("p", { class: "trace-note" }, "No port matches the filters.") : null,
+      names("absent") && have.length ? el("p", { class: "trace-note" }, `Not on: ${names("absent")}`) : null,
+      names("disabled") ? el("p", { class: "trace-note" }, `Disabled, not counted: ${names("disabled")}`) : null,
+      names("nodata") ? el("p", { class: "trace-note" }, `No data yet: ${names("nodata")}`) : null);
+  });
+  const choice = (label, key, options) => el("div", { class: "segment", role: "group", "aria-label": label }, ...options.map(([value, text]) =>
+    el("button", { type: "button", class: traceFilter[key] === value ? "on" : "", "aria-pressed": String(traceFilter[key] === value),
+      onclick: () => { traceFilter[key] = value; draw(); } }, text)));
+  const filters = el("div", { class: "filters" });
+  const search = el("input", { class: "search", type: "search", placeholder: "Switch, description or device", value: traceFilter.text,
+    "aria-label": "Filter the ports", oninput: (e) => { traceFilter.text = e.target.value.trim(); drawList(); } });
+  const upOnly = el("input", { type: "checkbox", onchange: (e) => { traceFilter.up = e.target.checked; drawList(); } });
+  upOnly.checked = traceFilter.up;
+  const drawList = () => {
+    const sites = chosenSites(data.sites), rows = allRows(sites);
+    const notRead = sites.flatMap((s) => s.switches).filter((s) => s.state === "nodata" || s.state === "disabled").length;
+    body.replaceChildren(el("p", { class: "trace-summary" }, summary(rows),
+      notRead ? el("span", { class: "muted" }, ` ${notRead} switch${notRead === 1 ? " is" : "es are"} without current data.`) : null),
+      ...(traceFilter.view === "ports" ? [rows.length ? flat(rows) : el("p", { class: "muted" }, "No port matches.")] : bySwitch(sites)));
+  };
   const draw = () => {
-    body.replaceChildren(siteChips(data.sites, draw), ...chosenSites(data.sites).map((site) => {
-      const have = site.switches.filter((s) => s.state === "ports" || s.state === "defined");
-      const names = (state) => site.switches.filter((s) => s.state === state).map((s) => s.name).join(", ");
-      return el("div", { class: have.length ? "card" : "card not-here" },      // greyed out
-        el("div", { class: "card-head" }, el("h2", {}, site.name),
-          el("span", { class: "muted" }, have.length ? `on ${have.length} of ${site.switches.length} switches` : "not here")),
-        ...have.map((sw) => switchRow(sw, draw)),
-        names("absent") && have.length ? el("p", { class: "trace-note" }, `Not on: ${names("absent")}`) : null,
-        names("disabled") ? el("p", { class: "trace-note" }, `Disabled, not counted: ${names("disabled")}`) : null,
-        names("nodata") ? el("p", { class: "trace-note" }, `No data yet: ${names("nodata")}`) : null);
-    }));
+    filters.replaceChildren(siteChips(data.sites, draw), el("div", { class: "filter-row" },
+      choice("Tagging", "how", [["", "Untagged and tagged"], ["untagged", "Untagged only"], ["tagged", "Tagged only"]]),
+      choice("Port kind", "kind", [["", "All ports"], ["trunk", "Trunks"], ["access", "Not trunks"]]),
+      el("label", { class: "check" }, upOnly, " Link up only"), search, el("span", { class: "spacer" }),
+      choice("View", "view", [["ports", "Port list"], ["switches", "By switch"]])));
+    drawList();
   };
   draw();
   $("#sites").replaceChildren(el("div", { class: "toolbar" },
     el("h1", {}, vlanSwatch(data.id), `VLAN ${data.id}`),
     el("span", { class: "muted" }, [data.name, type].filter(Boolean).join(" · ")),
     el("a", { class: "nlink", href: "#/vlans" }, "← All VLANs"), el("span", { class: "spacer" }),
-    el("a", { class: "btn light", href: "#/map", onclick: () => { mapVlan = data.id; } }, "Show on map")), body);
+    el("a", { class: "btn light", href: "#/map", onclick: () => { mapVlan = data.id; } }, "Show on map")), filters, body);
 }

@@ -2,9 +2,26 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.1.5-beta (2026-12-07)
 
 ```
+Features added:
++ Every port of a VLAN with filters; "vlan 17" in the search box
++ A search hit points at its port with an arrow; switch page lists connected devices
++ Heartbeat lists the switches with problems; hardware messages can be acknowledged
++ Handout of a switch and snapshot of the map as pictures
++ Map of any selection of sites
++ Live view and change history of a switch
++ Link aggregation, port errors, PoE budget
++ VLAN colour picker
++ Memory and CPU limits for the service
+
+Bugs fixed:
+- Healthy fans (M4250) and temperature sensors could be reported as hardware problems
+- The top bar moved its buttons to a second line on switch pages
+- VLAN pages did not list switches shared into a site
+- Port numbers covered the text of boxes in the arrow-key view
+
 Changes:
 ~ Updated libraries: cryptography 51.0.1, fastapi 0.165.1, idna 3.21, bcrypt 5.1.0
 ```

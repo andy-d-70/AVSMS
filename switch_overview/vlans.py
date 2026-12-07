@@ -35,14 +35,19 @@ def _members(snap: dict[str, Any]) -> dict[int, list[tuple[dict, str]]]:
     return found
 
 
+def _shown(cfg: AppCfg, site) -> list:
+    """The site's own switches and those of other sites that are also shown in it."""
+    return [*site.switches, *(sw for s in cfg.sites if s.id != site.id for sw in s.switches if site.id in sw.also)]
+
+
 def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Every VLAN with, per site, on how many switches and ports it is."""
     names: dict[int, Counter] = {}
     vlans: dict[int, dict[str, dict[str, int]]] = {}
     sites = []
     for site in cfg.sites:
-        nodata = 0
-        for sw in site.switches:
+        nodata, shown = 0, _shown(cfg, site)
+        for sw in shown:
             if sw.id in cfg.disabled:       # its last data would look current
                 continue
             snap = _snapshot(rows, sw.id)
@@ -61,7 +66,7 @@ def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
                     cell["ports"] += len(members[vid])
                 else:                           # known to the switch, but on no port
                     cell["defined"] += 1
-        sites.append({"id": site.id, "name": site.name, "switches": len(site.switches), "nodata": nodata})
+        sites.append({"id": site.id, "name": site.name, "switches": len(shown), "nodata": nodata})
     return {"sites": sites, "vlans": [
         {"id": vid, "name": names[vid].most_common(1)[0][0] if names[vid] else "",
          "other_names": [n for n, _ in names[vid].most_common()[1:]], "sites": vlans[vid]}
@@ -71,9 +76,19 @@ def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
 def trace(cfg: AppCfg, rows: dict[str, dict[str, Any]], vid: int) -> dict[str, Any]:
     """One VLAN: every switch, and on the switches that have it every port."""
     sites, name = [], Counter()
+    sys_names = access.sys_names(rows)
+
+    def other_end(own_id: str, port: dict) -> str:
+        """Name of the known switch at the far end of a port, or ""."""
+        for lldp in neighbors.of(port):
+            other = neighbors.known_switch(cfg, own_id, lldp, sys_names)
+            if other and cfg.switch(other):
+                return cfg.switch(other).name
+        return ""
+
     for site in cfg.sites:
         switches = []
-        for sw in site.switches:
+        for sw in _shown(cfg, site):
             off = sw.id in cfg.disabled
             snap = None if off else _snapshot(rows, sw.id)
             entry = {"id": sw.id, "name": sw.name, "host": sw.host, "state": "disabled" if off else "nodata", "ports": [],
@@ -83,6 +98,8 @@ def trace(cfg: AppCfg, rows: dict[str, dict[str, Any]], vid: int) -> dict[str, A
                 if entry["vlan_name"]:
                     name[entry["vlan_name"]] += 1
                 entry["ports"] = [{
+                    "link_to": (link := other_end(sw.id, p)),
+                    "trunk": bool(link) or len(p.get("tagged") or []) > 1,
                     "port": p.get("port"), "how": how, "up": p.get("oper") == "up", "speed": p.get("speed") or 0,
                     "alias": p.get("alias") or "",
                     "neighbor": _neighbor(p), "blocked": p.get("stp") == "blocked",

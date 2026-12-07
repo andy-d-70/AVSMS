@@ -155,6 +155,13 @@ class AlsoIn(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class Acknowledge(BaseModel):
+    problem: str = Field(min_length=1, max_length=200)
+    ack: bool = True
+
+    model_config = {"extra": "forbid"}
+
+
 class Enabled(BaseModel):
     enabled: bool
 
@@ -436,9 +443,17 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         shown = [s.id for s in access.view(cfg, user).all_switches() if s.id not in cfg.disabled]
         failing = await asyncio.to_thread(state["store"].failing)
         status = await state["store"].astatus_all()
-        broken = sum(1 for i in shown if ((status.get(i) or {}).get("summary") or {}).get("problems"))
+        seen = access.view(cfg, user)
+
+        def named(switch_id: str, **more: Any) -> dict[str, Any]:
+            sw = seen.switch(switch_id)
+            return {"id": switch_id, "name": sw.name, "site": seen.site(sw.site_id).name, **more}
+
+        broken = [named(i, problems=found) for i in shown
+                  if (found := ((status.get(i) or {}).get("summary") or {}).get("problems"))]
         polled = await asyncio.to_thread(state["store"].polled)
-        return {"switches": len(shown), "offline": sum(1 for i in shown if i in failing), "hardware": broken,
+        return {"switches": len(shown), "offline": sum(1 for i in shown if i in failing), "hardware": len(broken),
+                "silent": [named(i) for i in shown if i in failing][:200], "attention": broken[:200],
                 "waiting": sum(1 for i in shown if i not in polled),            # server below: admins only
                 "warnings": await asyncio.to_thread(state["status_warnings"]) if user["admin"] else []}
 
@@ -544,13 +559,16 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 if other and other.snmp_from:           # added in the UI: can be taken out again
                     lldp["added"] = {"host": other.host, "site": seen.site(other.site_id).name}
 
+    async def watcher(request: Request, live: bool = False) -> dict[str, Any]:
+        return await user_of(request, active=not live)      # auto-refresh alone must not keep a login alive
+
     @app.get("/api/switches/{switch_id}")
-    async def switch(switch_id: str, user=Depends(require_user)):
+    async def switch(switch_id: str, live: bool = False, user=Depends(watcher)):
         seen = access.view(cfg, user)
         sw = seen.switch(switch_id)                   # a hidden switch is an unknown one
         if not sw:
             raise HTTPException(404, "unknown switch")
-        row, refreshing = await state["poller"].view(sw.id)
+        row, refreshing = await state["poller"].view(sw.id, cfg.live_min_s if live else None)
         row = row or {}
         site = cfg.site(sw.site_id)
         snapshot = row.get("snapshot")
@@ -562,7 +580,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "vlan_colors": await vlan_colors(site.id), "vlan_types": await vlan_types(site.id),
                 "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
                 "error": row.get("error"), "data": snapshot, "refreshing": refreshing,
-                "disabled": cfg.disabled.get(sw.id)}
+                "disabled": cfg.disabled.get(sw.id),
+                "changes": await asyncio.to_thread(state["store"].changes_of, sw.id),
+                "acked": (await asyncio.to_thread(state["store"].acks_all)).get(sw.id, {})}
 
     # --- changes (permitted users only) ----------------------------------------
     # Each of these returns the user limited to the sites where they hold the right.
@@ -594,10 +614,11 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return {"vlan_colors": await vlan_colors(site)}
 
     @app.delete("/api/vlan-colors", dependencies=[Depends(same_origin)])
-    async def clear_colors(site: str = "", user=Depends(color_editor)):
+    async def clear_colors(site: str = "", vlan: int | None = Query(None, ge=1, le=4094), user=Depends(color_editor)):
         site = color_scope(site, user)
-        await asyncio.to_thread(state["store"].colors_clear, site)
-        log.warning("user %s removed the imported VLAN colours of %s", user["username"], site or "all sites")
+        await asyncio.to_thread(state["store"].colors_clear, site, vlan)
+        log.warning("user %s removed the imported %s of %s", user["username"],
+                    f"colour of VLAN {vlan}" if vlan else "VLAN colours", site or "all sites")
         return {"vlan_colors": await vlan_colors(site)}
 
     def discoverer(user=Depends(require_user)):
@@ -934,6 +955,21 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 cfg.disabled[sw.id] = since
             log.warning("user %s %s switch %s", user["username"], "enabled" if body.enabled else "disabled", sw.id)
         return {"disabled": since}
+
+    @app.post("/api/switches/{switch_id}/problems", dependencies=[Depends(same_origin)])
+    async def acknowledge(switch_id: str, body: Acknowledge, user=Depends(operator)):
+        """A hardware problem is known and harmless, until it changes."""
+        sw = access.view(cfg, user).switch(switch_id)
+        if not sw:
+            raise HTTPException(404, "unknown switch")
+        snapshot = ((await state["store"].aget(sw.id)) or {}).get("snapshot") or {}
+        if body.ack and body.problem not in ((snapshot.get("health") or {}).get("problems") or []):
+            raise HTTPException(409, "the switch does not report this any more")
+        await asyncio.to_thread(state["store"].ack_set, sw.id, body.problem,
+                                user["username"] if body.ack else None, time.time())
+        log.warning("user %s %s '%s' of switch %s", user["username"],
+                    "acknowledged" if body.ack else "took back the acknowledgement of", body.problem, sw.id)
+        return {"ok": True}
 
     @app.post("/api/switches/{switch_id}/ports/{port}/discover", dependencies=[Depends(same_origin)])
     async def discover(switch_id: str, port: int, address: str = "", user=Depends(discoverer)):

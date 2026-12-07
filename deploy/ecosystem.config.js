@@ -10,5 +10,6 @@ module.exports = {
     interpreter: "none",
     autorestart: true,
     restart_delay: 5000,
+    max_memory_restart: "1G",
   }],
 };

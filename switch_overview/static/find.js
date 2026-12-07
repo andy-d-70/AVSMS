@@ -18,6 +18,7 @@ async function loadFind() {
 
 function openHit(hit) {
   $("#find").value = ""; $("#find").blur(); showFind();
+  if (hit.vlanId) { location.hash = `#/vlans/${hit.vlanId}`; return; }
   if (!hit.switch) { discFilter = hit.host; location.hash = "#/"; render().then(() => $(".discovered")?.scrollIntoView()); return; }
   wantPort = hit.port === null ? null : { id: hit.switch, port: hit.port };
   const hash = `#/switch/${encodeURIComponent(hit.switch)}`;
@@ -31,7 +32,11 @@ function showFind() {
   // a MAC address may be typed with any separators: 00:1b:..., 00-1B-..., 001b.2c3d.4e5f
   const hex = (w) => (/^[0-9a-f]{2,4}([-.:][0-9a-f]{0,4})+$/.test(w) ? w.replace(/[-.:]/g, "") : "");
   const all = findItems.filter((i) => words.every((w) => i.text.includes(w) || (i.mac && hex(w).length >= 4 && i.mac.includes(hex(w)))));
-  findHits = all.slice(0, 12);
+  // "17" or "vlan 17": straight to the list of its ports
+  const vlan = /^(?:vlan ?)?(\d{1,4})$/.exec(words.join(" "));
+  const jump = vlan && Number(vlan[1]) >= 1 && Number(vlan[1]) <= 4094
+    ? [{ vlanId: Number(vlan[1]), name: `VLAN ${Number(vlan[1])}`, port: null, site: "every switch and port with it", words: [] }] : [];
+  findHits = [...jump, ...all].slice(0, 12);
   findAt = Math.max(0, Math.min(findAt, findHits.length - 1));
   box.replaceChildren(...findHits.map((hit, n) => el("button", { type: "button", class: n === findAt ? "hit on" : "hit",
     onpointerdown: (e) => { e.preventDefault(); openHit(hit); }, onclick: () => openHit(hit) },
@@ -40,7 +45,7 @@ function showFind() {
     el("small", {}, [...hit.words.filter((w) => w && w !== hit.name && (readable(w) || HEX_ID.test(w))),
       ...(hit.mac ? [hit.vlan ? `VLAN ${hit.vlan}` : "", hit.uplink ? "behind a link to another switch" : "", `seen ${age(hit.seen)}`] : [])]
       .filter(Boolean).join(" · ")))),
-    el("p", {}, !all.length ? "Nothing found." : all.length > findHits.length ? `${all.length - findHits.length} more: keep typing.` : ""));
+    el("p", {}, !findHits.length ? "Nothing found." : all.length + jump.length > findHits.length ? `${all.length + jump.length - findHits.length} more: keep typing.` : ""));
 }
 
 $("#find").addEventListener("focus", loadFind);

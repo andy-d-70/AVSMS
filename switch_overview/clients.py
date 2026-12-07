@@ -95,6 +95,7 @@ def index(cfg: AppCfg, seen: AppCfg, rows: dict[str, dict[str, Any]], sightings:
         items.append({"switch": sw.id, "switch_name": sw.name, "site": seen.site(sw.site_id).name, "port": port,
                       "name": dns or lldp or (ips[0][0] if ips else "") or colons(mac), "mac": mac,
                       "words": [w for w in (*(ip for ip, _ in ips), colons(mac), maker, lldp, dns) if w],
+                      "ips": [ip for ip, _ in ips][:4], "vendor": maker, "dns": dns, "lldp": lldp,
                       "vlan": vlan, "seen": when, "uplink": (switch_id, port) in uplinks})
     return items
 

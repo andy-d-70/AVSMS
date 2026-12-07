@@ -15,12 +15,17 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Update check on click only (asks GitHub for the release list)
 - Site list on the left; move any switch to another site from its ☰ menu
 - HTTPS via reverse proxy or built in (self-signed or own certificate)
-- Topology map from LLDP, per site or all switches, with VLAN highlighting
-- VLAN list and tracer: which sites, switches and ports a VLAN is on
+- Topology map from LLDP, for all sites or any selection of them, with VLAN highlighting
+- VLAN list and tracer: every switch, port and trunk of a VLAN, filtered by tagged/untagged,
+  trunks, link and text; administrators can pick VLAN colours there
 - Several LLDP neighbours per port; ports blocked by spanning tree are marked (dashed on the map)
 - Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
 - Hardware health: temperature, fans, power supplies and SFP optics (M4350; others untested)
 - A switch can be shown in several sites
+- Link aggregation, port error counters and the PoE budget; history of VLAN and port changes
+- Live view of a switch (read again every 10 to 60 seconds)
+- Handout of a switch as a picture (front panel, VLANs, port descriptions); cut-out of the map to
+  copy or download
 - Disable a switch that is offline on purpose: it is not polled and shown greyed
 - Discover all neighbours of a site, or step by step from the map: found devices are drawn
   around the switch that sees them, hop by hop
@@ -28,7 +33,8 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Look at a discovered switch without adding it; remove sites and switches of the config file
   from the overview (and restore them) without editing the file
 - Heartbeat line next to the version: green, red when a switch does not answer, amber for
-  server problems; click it (administrators) for the Status page: polling time per switch,
+  hardware or server problems; click it for the list of switches, and acknowledge harmless
+  hardware messages. Administrators get from there to the Status page: polling time per switch,
   CPU, memory, disk, certificate and login figures with a week of history, kept locally
 - Light and dark mode; log file with rotation set up by the installer
 - Optional password reset by mail (SMTP or Microsoft 365) for users created in the app:
@@ -38,7 +44,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Users only look, and only at their sites. Admins can define roles and assign them per site
   to users or directory groups
 
-> **Status: BETA 0.1.4. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> **Status: BETA 0.1.5. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
 > port, VLAN and neighbor data, SNMP v2c) and an M4350. M4300-48X: model and ports checked from
 > its SNMP answers; VLANs, neighbours and spanning tree not yet. Not yet
 > verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,
@@ -48,6 +54,9 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 > autodiscover, discovery from the map and the outbound proxy (demo data and test servers only).
 > Device search, hardware health, the core from spanning tree priority and switches in several
 > sites are new: their SNMP tables were seen on M4350 answers, the functions not yet on hardware.
+> Link aggregation, error counters, PoE budget, change history, live view and the acknowledging of
+> hardware messages are tested with demo and made-up data only. Seen on an M4250-8G2XF-PoE+: a
+> healthy fan reporting a code NETGEAR's definition does not list (shown as normal).
 
 ## Install and update
 
@@ -59,7 +68,17 @@ sudo /opt/switch-overview/install.sh     # offers newer releases, keeps settings
 
 From 0.1.2 or earlier, run `sudo git -C /opt/switch-overview pull` once before it.
 
-## Screenshots (design mockups)
+## Screenshots
+
+The map, with made-up data:
+
+![Map of all sites](docs/screenshots/map-all.png)
+
+| One site, the rest behind it | Walking the links with the arrow keys |
+|---|---|
+| ![Map of one site](docs/screenshots/map-site.png) | ![Arrow-key view](docs/screenshots/map-walk.png) |
+
+### Design mockups
 
 Early design drafts: the running UI has more pages and controls.
 
@@ -138,11 +157,12 @@ communities.
 | System | `sysName`, `sysDescr`, `sysUpTime`, `sysLocation`, `entPhysicalModelName` |
 | Ports | `ifName`, `ifAlias`, `ifType`, `ifAdminStatus`, `ifOperStatus`, `ifHighSpeed` |
 | VLANs | `dot1qPvid`, `dot1qVlanStaticName`, `dot1qVlanCurrentEgressPorts`, `dot1qVlanCurrentUntaggedPorts` (static tables as fallback), `dot1dBasePortIfIndex` |
-| PoE | `pethPsePortDetectionStatus` |
+| PoE | `pethPsePortDetectionStatus`, `pethMainPsePower`, `pethMainPseConsumptionPower` |
+| Errors, aggregation | `ifInErrors`, `ifOutErrors`, `dot3adAggPortAttachedAggID` |
 | Device search | `dot1qTpFdbPort`, `dot1qVlanFdbId`, `ipNetToMediaPhysAddress`, `ipNetToPhysicalPhysAddress` (untested on gateways) |
 | Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemChassisId`, `lldpRemManAddrTable` |
 | Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15.11.1.1` (port state; meaning inferred, unverified), `…15.10.1` (bridge priority) |
-| Health | NETGEAR box services `1.3.6.1.4.1.4526.10.43.1`: fans, power supplies, temperature, SFP diagnostics (failure codes unverified) |
+| Health | NETGEAR box services `1.3.6.1.4.1.4526.10.43.1`: fans, power supplies, temperature, SFP diagnostics (codes as in NETGEAR-BOXSERVICES-PRIVATE-MIB) |
 
 ## Tests
 

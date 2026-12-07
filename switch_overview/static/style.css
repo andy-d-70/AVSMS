@@ -461,3 +461,87 @@ th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; te
 .card.health.failing { border-color:var(--bad); border-left-width:5px; }
 .card.health .fact.bad, .card.health .problem { color:var(--bad); font-weight:700; }
 .detail .row.bad span:last-child { color:#ff8a8a; font-weight:700; }
+
+/* handout, live view, changes */
+.card-head .pick { padding:4px 8px; font-size:13px; }
+.lag { margin-left:8px; padding:0 6px; border:1px solid var(--line); border-radius:9px; font-size:11px; color:var(--muted); white-space:nowrap; }
+table.changes td:first-child { white-space:nowrap; width:1%; }
+table.changes td.num { white-space:nowrap; width:1%; }
+.card > .btn.light { margin:8px 0 0; }
+table.ports tr.flash td { animation:flash-row 2.4s ease-out; }
+.mark.flash { stroke:#ffd54a; stroke-width:3; animation:flash-mark 2.4s ease-out forwards; }
+@keyframes flash-row { from { background:#ffe08a; } }
+@keyframes flash-mark { from { opacity:1; } 80% { opacity:1; } to { opacity:0; } }
+.mark.flash.on { animation:none; stroke:#fff; stroke-width:2.5; }
+
+/* VLAN colour picker */
+.color-pick { display:inline-flex; align-items:center; gap:4px; margin-right:8px; vertical-align:middle; }
+.vlan-color { width:26px; height:20px; padding:0; border:1px solid var(--line); border-radius:4px; background:none; cursor:pointer; }
+.color-back { border:0; background:none; color:var(--muted); cursor:pointer; padding:0 2px; font:inherit; }
+
+/* map: choice of sites, and cutting out a picture */
+button.pick.scope { cursor:pointer; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; }
+.site-choice { max-height:260px; overflow:auto; }
+.site-choice label { display:block; padding:6px 14px; cursor:pointer; white-space:nowrap; }
+.menu button.apply { font-weight:700; }
+.snap { position:absolute; inset:0; cursor:crosshair; touch-action:none; }
+.snap-mark { position:absolute; border:2px dashed #fff; background:rgba(120,150,255,.16); box-shadow:0 0 0 1px rgba(0,0,0,.5); pointer-events:none; }
+.snap-bar { position:absolute; left:50%; top:12px; transform:translateX(-50%); display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:8px; background:var(--surface); color:var(--text); box-shadow:0 8px 24px rgba(0,0,0,.35); white-space:nowrap; }
+
+/* what the heartbeat is about; acknowledged problems */
+.menu.troubles { min-width:320px; max-width:420px; max-height:min(520px, 75vh); padding:10px 0; }
+.trouble { padding:4px 14px; }
+.trouble small { margin-left:8px; color:var(--muted); }
+.trouble .what { display:flex; align-items:center; gap:8px; font-size:13px; }
+.trouble .what span { flex:1; }
+.menu.troubles button.ack { display:inline-block; width:auto; padding:2px 8px; border:1px solid var(--line); border-radius:6px; font-size:12px; }
+.status-link { display:block; padding:8px 14px 0; }
+.card.health .problem .btn { margin-left:10px; padding:2px 8px; font-size:12px; }
+.card.health .problem.acked { color:var(--muted); font-weight:400; }
+
+/* VLAN page: filters over the port list */
+.filter-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; margin-bottom:12px; }
+.segment { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+.segment button { border:0; border-right:1px solid var(--line); background:var(--surface); color:var(--text); font:inherit; font-size:13px; padding:6px 12px; cursor:pointer; }
+.segment button:last-child { border-right:0; }
+.segment button.on { background:var(--accent); color:#fff; }
+.trace-summary { font-weight:700; }
+.trace-summary .muted { font-weight:400; }
+table.ports .how.u { font-weight:700; }
+
+/* the port that was searched for; devices of a switch */
+.pointer-arrow { filter:drop-shadow(0 0 4px rgba(255,213,74,.9)); }
+.pointer-arrow.down { animation:point-down .8s ease-in-out infinite; }
+.pointer-arrow.up { animation:point-up .8s ease-in-out infinite; }
+@keyframes point-down { 50% { transform:translateY(-5px); } }
+@keyframes point-up { 50% { transform:translateY(5px); } }
+@media (prefers-reduced-motion: reduce) { .pointer-arrow.down, .pointer-arrow.up { animation:none; } }
+.card-head .search { max-width:260px; padding:5px 10px; font-size:13px; }
+table.devices tbody tr { cursor:pointer; }
+table.devices td.mono { font-family:ui-monospace, monospace; font-size:12px; white-space:nowrap; }
+
+html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are equally wide */
+/* the top bar keeps one line, so that its buttons stay where they are; the middle gives way */
+.topbar { flex-wrap:nowrap; gap:14px; }
+.topbar > * { flex:none; white-space:nowrap; }
+.topbar > .spacer { flex:1 1 0; }
+.topbar > .crumb, .topbar > .fresh, .topbar > .update:not(:empty) { flex:0 1 auto; min-width:0; overflow:hidden; }
+.crumb > * { flex:none; }
+.crumb > a, .crumb > .model, .crumb > .also { flex:0 100 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.crumb > b { flex:0 1 auto; min-width:90px; max-width:280px; overflow:hidden; text-overflow:ellipsis; }
+.topbar > .fresh { flex-shrink:100; }
+.topbar > .find { flex:0 1 240px; min-width:110px; }
+.find input { width:100%; }
+@media (max-width:1800px) { .crumb .model, .crumb .also { display:none; } .topbar > .find { flex-basis:190px; } }
+@media (max-width:1450px) { .topbar { gap:10px; padding:8px 16px; } .topbar > .fresh, .topbar > .user { display:none; } }
+@media (max-width:1200px) { .crumb > a, .crumb > .sep, .crumb > .ip { display:none; } .pulse-button, .topbar .version { display:none; } }
+@media (max-width:1000px) { .topbar { flex-wrap:wrap; } }
+
+/* the map's controls stay where they are, whatever is chosen */
+.toolbar.map-bar { flex-wrap:nowrap; overflow-x:auto; margin-bottom:8px; gap:12px; }
+.map-bar > * { flex:none; white-space:nowrap; }
+.map-bar button.pick.scope { width:220px; text-align:left; }
+.map-bar select.pick { width:190px; }
+.map-bar label.check.off { opacity:.45; }
+.map-bar .btn:disabled { opacity:.45; cursor:default; }
+.map-about { margin:0 0 10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

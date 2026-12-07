@@ -88,8 +88,12 @@ FAN_STATE, FAN_RPM = f"{BOX}.6.1.3", f"{BOX}.6.1.4"
 PSU_STATE = f"{BOX}.7.1.3"
 TEMP_STATE, TEMP_C = f"{BOX}.8.1.4", f"{BOX}.8.1.5"
 SFP_TEMP, SFP_VOLT, SFP_BIAS, SFP_TX, SFP_RX, SFP_LOS, SFP_FAULT = (f"{BOX}.18.1.{n}" for n in (2, 3, 4, 5, 6, 8, 9))
-FAN_STATES = {1: "not present", 2: "ok"}
-PSU_STATES = {1: "not present", 2: "ok", 11: "standby"}
+# NETGEAR-BOXSERVICES-PRIVATE-MIB. Not in it, but reported by healthy switches: 10 (fan, M4250-8G2XF-PoE+), 11 (standby supply)
+FAN_STATES = {1: "not present", 2: "ok", 3: "failed", 4: "powering up", 5: "no power", 6: "not powering", 7: "incompatible"}
+PSU_STATES = {**FAN_STATES, 11: "standby"}
+FAN_STATES = {**FAN_STATES, 10: "normal (code 10)"}
+TEMP_STATES = {0: "low", 1: "ok", 2: "warning", 3: "critical", 4: "shutdown", 5: "not present", 6: "not operational"}
+HEALTHY = {"not present", "ok", "powering up", "standby", "normal (code 10)"}
 NO_LIGHT = -40000
 HEALTH_COLUMNS = [NETGEAR_CIST, FAN_STATE, FAN_RPM, PSU_STATE, TEMP_STATE, TEMP_C,
                   SFP_TEMP, SFP_VOLT, SFP_BIAS, SFP_TX, SFP_RX, SFP_LOS, SFP_FAULT]
@@ -97,7 +101,13 @@ HEALTH_COLUMNS = [NETGEAR_CIST, FAN_STATE, FAN_RPM, PSU_STATE, TEMP_STATE, TEMP_
 REQUIRED = {IF_OPER, IF_NAME}
 TEXT_COLUMNS = {IF_NAME, IF_ALIAS, ENT_MODEL, Q_VLAN_NAME,
                 LLDP_REM_PORT_ID, LLDP_REM_PORT_DESC, LLDP_REM_SYS_NAME}
-COLUMNS = [IF_TYPE, IF_ADMIN, IF_OPER, IF_NAME, IF_HIGH_SPEED, IF_ALIAS, ENT_MODEL,
+IF_IN_ERRORS = "1.3.6.1.2.1.2.2.1.14"
+IF_OUT_ERRORS = "1.3.6.1.2.1.2.2.1.20"
+LAG_ATTACHED = "1.2.840.10006.300.43.1.2.1.1.13"       # port ifIndex -> ifIndex of its aggregation
+PETH_MAIN_POWER = "1.3.6.1.2.1.105.1.3.1.1.2"          # watts, per power group
+PETH_MAIN_USED = "1.3.6.1.2.1.105.1.3.1.1.4"
+
+COLUMNS = [IF_IN_ERRORS, IF_OUT_ERRORS, LAG_ATTACHED, PETH_MAIN_POWER, PETH_MAIN_USED, IF_TYPE, IF_ADMIN, IF_OPER, IF_NAME, IF_HIGH_SPEED, IF_ALIAS, ENT_MODEL,
            BASEPORT_IFINDEX, Q_PVID, Q_VLAN_NAME, Q_CUR_EGRESS, Q_CUR_UNTAGGED,
            Q_STATIC_EGRESS, Q_STATIC_UNTAGGED, PETH_DETECT,
            LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID, LLDP_REM_PORT_ID_SUBTYPE,
@@ -448,8 +458,8 @@ def health(w: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         out = []
         for n, (_index, code) in enumerate(_ordered(w.get(column) or {}), start=1):
             out.append(known.get(code, f"code {code}"))
-            if code not in known:
-                problems.append(f"{what} {n}: state code {code}")
+            if out[-1] not in HEALTHY:
+                problems.append(f"{what} {n}: {out[-1]}")
         return out
 
     fans = states(FAN_STATE, FAN_STATES, "Fan")
@@ -457,9 +467,10 @@ def health(w: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     psus = states(PSU_STATE, PSU_STATES, "Power supply")
     degrees = dict(_ordered(w.get(TEMP_C) or {}))
     temps = [v for v in degrees.values() if isinstance(v, int) and -40 < v < 200]
-    for n, (index, code) in enumerate(_ordered(w.get(TEMP_STATE) or {}), start=1):
-        if code != 1:
-            problems.append(f"Temperature sensor {n}: {degrees.get(index, '?')} \u00b0C, state code {code}")
+    for n, (_index, code) in enumerate(_ordered(w.get(TEMP_STATE) or {}), start=1):
+        state = TEMP_STATES.get(code, f"code {code}")        # no degrees here: the text must stay the same
+        if state not in HEALTHY:
+            problems.append(f"Temperature sensor {n}: {state}")
     if not (fans or psus or temps):
         return None
     return {"temp": max(temps) if temps else None, "fans": [{"state": s, "rpm": r} for s, r in zip(fans, rpm + [""] * len(fans))],
@@ -526,6 +537,8 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
     lldp = lldp_neighbors(w)
     stp = _num(w.get(NETGEAR_STP_STATE, {}))
     sfp = optics(w)
+    lag_of = _num(w.get(LAG_ATTACHED, {}))
+    in_errors, out_errors = _num(w.get(IF_IN_ERRORS, {})), _num(w.get(IF_OUT_ERRORS, {}))
 
     names = {i: text(v) for i, v in _num(w[IF_NAME]).items()}
     types, admin, oper = _num(w[IF_TYPE]), _num(w[IF_ADMIN]), _num(w[IF_OPER])
@@ -564,12 +577,20 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             # a port without link blocks nothing worth showing
             "stp": STP_STATES.get(stp.get(ifindex)) if oper.get(ifindex) == 1 else None,
             **({"optic": sfp[ifindex]} if ifindex in sfp else {}),
+            # a port that is not aggregated names itself or nothing
+            **({"lag": names[lag_of[ifindex]]} if lag_of.get(ifindex) not in (None, 0, ifindex)
+               and lag_of[ifindex] in names else {}),
+            **({"errors": [in_errors.get(ifindex) or 0, out_errors.get(ifindex) or 0]}
+               if in_errors.get(ifindex) or out_errors.get(ifindex) else {}),
         })
     ports.sort(key=lambda p: p["port"])
 
     uptime = sysv.get(SYS_UPTIME)
     box, rstp = health(w), bridge(w.get(NETGEAR_CIST) or {})
+    budget = {k: sum(v for v in _num(w.get(oid, {})).values() if isinstance(v, int))
+              for k, oid in (("total", PETH_MAIN_POWER), ("used", PETH_MAIN_USED))}
     return {
+        **({"poe_budget": budget} if budget["total"] > 0 else {}),
         **({"health": box} if box else {}),
         **({"rstp": rstp} if rstp else {}),
         "model": model,

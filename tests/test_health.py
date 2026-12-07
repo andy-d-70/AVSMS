@@ -17,9 +17,13 @@ class HealthTest(unittest.TestCase):
         self.assertEqual((found["temp"], found["psus"], found["problems"]), (38, ["standby", "ok"], []))
         self.assertEqual(found["fans"][0], {"state": "ok", "rpm": "4500"})
 
+    def test_fan_code_10_is_no_problem(self):
+        found = snmp.health({snmp.FAN_STATE: {"1.0": 10}})
+        self.assertEqual((found["fans"][0]["state"], found["problems"]), ("normal (code 10)", []))
+
     def test_unknown_codes_are_problems(self):
         found = snmp.health(self.tables(**{snmp.FAN_STATE: {"1.0": 3, "1.1": 2}, snmp.TEMP_STATE: {"1.0": 1, "1.1": 3}}))
-        self.assertEqual(found["problems"], ["Fan 1: state code 3", "Temperature sensor 2: 38 °C, state code 3"])
+        self.assertEqual(found["problems"], ["Fan 1: failed", "Temperature sensor 2: critical"])
 
     def test_nothing_reported(self):
         self.assertIsNone(snmp.health({}))

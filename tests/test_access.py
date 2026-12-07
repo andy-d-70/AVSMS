@@ -69,7 +69,8 @@ class AccessTest(unittest.TestCase):
 
     def everything(self, client):
         paths = ("/api/me", "/api/sites", "/api/switches/front", "/api/topology", "/api/topology?site=open",
-                 "/api/vlans", "/api/vlans/1", "/api/devices", "/api/discovered")
+                 "/api/vlans", "/api/vlans/1", "/api/devices", "/api/discovered", "/api/health",
+                 "/api/switches/front/devices")
         return " ".join(json.dumps(client.get(p).json()) for p in paths).casefold()
 
     def test_nothing_until_selected(self):
@@ -94,6 +95,17 @@ class AccessTest(unittest.TestCase):
         self.assertEqual((list(layout["positions"]), layout["view"]), (["front"], None))
         users = {u["username"]: u["sites"] for u in self.boss.get("/api/users").json()["users"]}
         self.assertEqual(users["vera"], ["open"])
+
+    def test_newer_endpoints_stay_inside_too(self):
+        self.grant(["open"])
+        for path in ("/api/topology?site=open&site=vault", "/api/switches/vault-core?live=true",
+                     "/api/switches/vault-core/devices"):
+            self.assertEqual(self.vera.get(path).status_code, 404, path)
+        body = {"problem": "Fan 1: failed", "ack": True}
+        for sid in ("front", "vault-core"):                     # looking is not enough
+            self.assertEqual(self.vera.post(f"/api/switches/{sid}/problems", json=body).status_code, 403)
+        self.assertEqual(self.boss.post("/api/switches/front/problems", json=body).status_code, 409)   # not reported
+        self.assertEqual(self.vera.delete("/api/vlan-colors?vlan=1").status_code, 403)
 
     def test_changes_stay_inside(self):
         self.grant(["open"])

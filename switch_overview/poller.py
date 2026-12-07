@@ -75,7 +75,10 @@ class Poller:
         self.cfg.disabled.pop(switch_id, None)
 
     # --- on view -------------------------------------------------------------
-    async def refresh(self, switch_id: str) -> dict[str, Any] | None:
+    def _age(self, max_age: float | None) -> float:
+        return self.cfg.refresh_on_view_s if max_age is None else max_age
+
+    async def refresh(self, switch_id: str, max_age: float | None = None) -> dict[str, Any] | None:
         """Returns stored data, polling first if it is older than refresh_on_view."""
         sw = self.cfg.switch(switch_id)
         if sw is None:
@@ -88,11 +91,11 @@ class Poller:
             async with lock:
                 row = await self.store.aget(sw.id)
                 if sw.id not in self.cfg.disabled and (
-                        not row or time.time() - row["last_poll"] >= self.cfg.refresh_on_view_s):
+                        not row or time.time() - row["last_poll"] >= self._age(max_age)):
                     await self._poll_locked(sw)
         return await self.store.aget(sw.id)
 
-    async def view(self, switch_id: str) -> tuple[dict[str, Any] | None, bool]:
+    async def view(self, switch_id: str, max_age: float | None = None) -> tuple[dict[str, Any] | None, bool]:
         """-> (stored data, newer data is on the way). Waits only for a never polled switch."""
         sw = self.cfg.switch(switch_id)
         if sw is None:
@@ -103,10 +106,10 @@ class Poller:
         if not row:
             return await self.refresh(sw.id), False
         busy = self.locks.setdefault(sw.id, asyncio.Lock()).locked()
-        if not busy and time.time() - row["last_poll"] < self.cfg.refresh_on_view_s:
+        if not busy and time.time() - row["last_poll"] < self._age(max_age):
             return row, False
         if not busy:
-            self._spawn(self.refresh(sw.id))
+            self._spawn(self.refresh(sw.id, max_age))
         return row, True
 
     def _spawn(self, coro) -> None:

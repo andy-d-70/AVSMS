@@ -28,7 +28,15 @@
     if (!loggedIn) return reply({ detail: "login required" }, 401);
     if (url === "/api/session") return reply({ ok: true });
     if (method !== "GET") return reply({ detail: NOTE }, 403);
-    return url in answers ? reply(now(answers[url])) : reply({ detail: "not part of the demo" }, 404);
+    let path = String(url).replace(/\?live=true$/, "");
+    const several = /^\/api\/topology\?site=[^&]*&/.test(path);
+    if (several) {                  // several sites together: derived from the recorded map of all
+      const chosen = new URLSearchParams(path.split("?")[1]).getAll("site"), all = answers["/api/topology?site="];
+      const nodes = all.nodes.map((n) => ({ ...n, external: !chosen.includes(n.site_id) }));
+      const inside = new Set(nodes.filter((n) => !n.external).map((n) => n.id));
+      return reply(now({ ...all, layout: null, nodes, devices: all.devices.filter((d) => inside.has(d.switch)) }));
+    }
+    return path in answers ? reply(now(answers[path])) : reply({ detail: "not part of the demo" }, 404);
   };
 
   const banner = document.createElement("div");

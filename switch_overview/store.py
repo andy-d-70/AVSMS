@@ -14,6 +14,8 @@ import threading
 import time
 from typing import Any
 
+from . import history
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS clients (         -- device search: kept client_search_days
     mac        TEXT NOT NULL,
@@ -124,6 +126,20 @@ CREATE TABLE IF NOT EXISTS switch_also (   -- further sites a switch is shown in
     site_id    TEXT NOT NULL,
     PRIMARY KEY (switch_id, site_id)
 );
+CREATE TABLE IF NOT EXISTS changes (       -- VLAN and port settings that differ from the poll before
+    switch_id  TEXT NOT NULL,
+    at         REAL NOT NULL,
+    port       INTEGER,
+    what       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS changes_switch ON changes (switch_id, at);
+CREATE TABLE IF NOT EXISTS acks (          -- hardware problems somebody declared harmless
+    switch_id  TEXT NOT NULL,
+    problem    TEXT NOT NULL,
+    user       TEXT NOT NULL,
+    at         REAL NOT NULL,
+    PRIMARY KEY (switch_id, problem)
+);
 CREATE TABLE IF NOT EXISTS removed (       -- config.yaml sites and switches removed in the web UI
     kind  TEXT NOT NULL,                   -- 'site' or 'switch'
     id    TEXT NOT NULL,
@@ -187,7 +203,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
     ports = snapshot.get("ports") or []
     return {"model": snapshot.get("model"),
-            "problems": ((snapshot.get("health") or {}).get("problems") or [])[:5],
+            "problems": ((snapshot.get("health") or {}).get("problems") or [])[:20],
             "sys_name": (snapshot.get("sys") or {}).get("name"),
             "ports_total": len(ports),
             "ports_up": sum(1 for p in ports if p.get("oper") == "up"),
@@ -277,6 +293,18 @@ class Store:
         data = json.dumps(snapshot, separators=(",", ":"))
         summary = json.dumps(summarize(snapshot), separators=(",", ":"))
         with self._lock:
+            present = (snapshot.get("health") or {}).get("problems") or []
+            if "health" in snapshot:                    # an ack ends with the problem it was for
+                self._db.execute(f"DELETE FROM acks WHERE switch_id=? AND problem NOT IN ({','.join('?' * len(present))})",
+                                 (switch_id, *present))
+            before = self._db.execute("SELECT snapshot FROM switch_state WHERE switch_id=?", (switch_id,)).fetchone()
+            found = history.changes(json.loads(before[0]), snapshot) if before and before[0] and before[0] != data else []
+            if found:
+                self._db.executemany("INSERT INTO changes VALUES (?, ?, ?, ?)",
+                                     [(switch_id, when, port, what[:300]) for port, what in found])
+                self._db.execute("DELETE FROM changes WHERE switch_id=? AND (at < ? OR rowid NOT IN "
+                                 "(SELECT rowid FROM changes WHERE switch_id=? ORDER BY at DESC, rowid DESC LIMIT ?))",
+                                 (switch_id, when - history.KEEP_DAYS * 86400, switch_id, history.KEEP_PER_SWITCH))
             self._db.execute(
                 "INSERT INTO switch_state (switch_id, last_poll, last_ok, error, snapshot, summary, took) "
                 "VALUES (?, ?, ?, NULL, ?, ?, ?) ON CONFLICT(switch_id) DO UPDATE SET "
@@ -291,6 +319,29 @@ class Store:
                 "INSERT INTO switch_state (switch_id, last_poll, error, took) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(switch_id) DO UPDATE SET last_poll=excluded.last_poll, "
                 "error=excluded.error, took=excluded.took", (switch_id, when, error[:500], took))
+
+    def acks_all(self) -> dict[str, dict[str, dict[str, Any]]]:
+        with self._lock:
+            rows = self._db.execute("SELECT switch_id, problem, user, at FROM acks").fetchall()
+        found: dict[str, dict[str, dict[str, Any]]] = {}
+        for switch_id, problem, user, at in rows:
+            found.setdefault(switch_id, {})[problem] = {"by": user, "at": at}
+        return found
+
+    def ack_set(self, switch_id: str, problem: str, user: str | None, when: float = 0) -> None:
+        """user None = not acknowledged any more."""
+        with self._lock:
+            if user is None:
+                self._db.execute("DELETE FROM acks WHERE switch_id=? AND problem=?", (switch_id, problem))
+            else:
+                self._db.execute("INSERT OR REPLACE INTO acks VALUES (?, ?, ?, ?)", (switch_id, problem, user, when))
+
+    def changes_of(self, switch_id: str) -> list[dict[str, Any]]:
+        """Newest first."""
+        with self._lock:
+            rows = self._db.execute("SELECT at, port, what FROM changes WHERE switch_id=? ORDER BY at DESC, rowid LIMIT ?",
+                                    (switch_id, history.SHOWN)).fetchall()
+        return [{"at": at, "port": port, "what": what} for at, port, what in rows]
 
     def poll_times(self) -> dict[str, float | None]:
         """Seconds the last poll of each switch took."""
@@ -368,6 +419,22 @@ class Store:
             addresses.setdefault(mac, []).append((ip, ptr or ""))
         return sightings, addresses
 
+    def clients_of(self, switch_id: str) -> tuple[dict[str, list], dict[str, list]]:
+        """Like clients_all, for the devices this switch has seen only (with their sightings elsewhere)."""
+        mine = "SELECT mac FROM clients WHERE switch_id=?"
+        with self._lock:
+            rows = self._db.execute(f"SELECT mac, switch_id, port, vlan, peers, seen FROM clients WHERE mac IN ({mine})",
+                                    (switch_id,)).fetchall()
+            known = self._db.execute(f"SELECT mac, ip, ptr FROM client_addresses WHERE mac IN ({mine}) ORDER BY seen DESC",
+                                     (switch_id,)).fetchall()
+        sightings: dict[str, list] = {}
+        addresses: dict[str, list] = {}
+        for mac, *rest in rows:
+            sightings.setdefault(mac, []).append(tuple(rest))
+        for mac, ip, ptr in known:
+            addresses.setdefault(mac, []).append((ip, ptr or ""))
+        return sightings, addresses
+
     def addresses_unnamed(self, limit: int) -> list[str]:
         with self._lock:
             return [r[0] for r in self._db.execute(
@@ -407,8 +474,13 @@ class Store:
         with self._lock:
             rows = self._db.execute(
                 "SELECT switch_id, last_poll, last_ok, error, summary FROM switch_state").fetchall()
-        return {r[0]: {"last_poll": r[1], "last_ok": r[2], "error": r[3],
-                       "summary": json.loads(r[4]) if r[4] else None} for r in rows}
+        found = {r[0]: {"last_poll": r[1], "last_ok": r[2], "error": r[3],
+                        "summary": json.loads(r[4]) if r[4] else None} for r in rows}
+        for switch_id, acked in self.acks_all().items():            # lists show what still needs a look
+            summary = (found.get(switch_id) or {}).get("summary")
+            if summary and summary.get("problems"):
+                summary["problems"] = [p for p in summary["problems"] if p not in acked]
+        return found
 
     def get(self, switch_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -433,6 +505,12 @@ class Store:
         with self._lock:
             self._db.executemany("DELETE FROM clients WHERE switch_id = ?",
                                  [(r[0],) for r in self._db.execute("SELECT DISTINCT switch_id FROM clients").fetchall()
+                                  if r[0] not in keep_ids])
+            self._db.executemany("DELETE FROM acks WHERE switch_id = ?",
+                                 [(r[0],) for r in self._db.execute("SELECT DISTINCT switch_id FROM acks").fetchall()
+                                  if r[0] not in keep_ids])
+            self._db.executemany("DELETE FROM changes WHERE switch_id = ?",
+                                 [(r[0],) for r in self._db.execute("SELECT DISTINCT switch_id FROM changes").fetchall()
                                   if r[0] not in keep_ids])
         return len(gone)
 
@@ -465,9 +543,14 @@ class Store:
                     "INSERT INTO vlan_colors (vlan, color, type) VALUES (?, ?, ?) "
                     "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color, type=excluded.type", rows)
 
-    def colors_clear(self, site: str = "") -> None:
+    def colors_clear(self, site: str = "", vlan: int | None = None) -> None:
         with self._lock:
-            if site:
+            if vlan is not None:
+                if site:
+                    self._db.execute("DELETE FROM site_vlan_colors WHERE site=? AND vlan=?", (site, vlan))
+                else:
+                    self._db.execute("DELETE FROM vlan_colors WHERE vlan=?", (vlan,))
+            elif site:
                 self._db.execute("DELETE FROM site_vlan_colors WHERE site=?", (site,))
             else:
                 self._db.execute("DELETE FROM vlan_colors")
@@ -552,6 +635,8 @@ class Store:
             if switch_id:
                 self._db.execute("DELETE FROM switch_state WHERE switch_id = ?", (switch_id,))
                 self._db.execute("DELETE FROM clients WHERE switch_id=?", (switch_id,))
+                self._db.execute("DELETE FROM acks WHERE switch_id=?", (switch_id,))
+                self._db.execute("DELETE FROM changes WHERE switch_id=?", (switch_id,))
                 self._db.execute("DELETE FROM switch_also WHERE switch_id=?", (switch_id,))
                 self._db.execute("DELETE FROM disabled WHERE switch_id = ?", (switch_id,))
 
@@ -562,6 +647,8 @@ class Store:
                              "site_name=NULL WHERE host=?", (host,))
             self._db.execute("DELETE FROM switch_state WHERE switch_id=?", (switch_id,))
             self._db.execute("DELETE FROM clients WHERE switch_id=?", (switch_id,))
+            self._db.execute("DELETE FROM acks WHERE switch_id=?", (switch_id,))
+            self._db.execute("DELETE FROM changes WHERE switch_id=?", (switch_id,))
             self._db.execute("DELETE FROM switch_also WHERE switch_id=?", (switch_id,))
             self._db.execute("DELETE FROM disabled WHERE switch_id=?", (switch_id,))
 
@@ -609,6 +696,8 @@ class Store:
                 self._db.execute("DELETE FROM switch_also WHERE site_id=?", (ident,))
             self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM clients WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM acks WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM changes WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM switch_also WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM disabled WHERE switch_id=?", [(i,) for i in switch_ids])
 
@@ -660,6 +749,8 @@ class Store:
                              "site_name=NULL WHERE site_id=?", (site_id,))
             self._db.executemany("DELETE FROM switch_state WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM clients WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM acks WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM changes WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM switch_also WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM disabled WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.execute("DELETE FROM switch_sites WHERE site_id=?", (site_id,))   # config ones go home
@@ -825,7 +916,12 @@ class Store:
     def snapshots_all(self) -> dict[str, dict[str, Any]]:
         with self._lock:
             rows = self._db.execute("SELECT switch_id, error, snapshot FROM switch_state").fetchall()
-        return {r[0]: {"error": r[1], "snapshot": json.loads(r[2]) if r[2] else None} for r in rows}
+        found = {r[0]: {"error": r[1], "snapshot": json.loads(r[2]) if r[2] else None} for r in rows}
+        for switch_id, acked in self.acks_all().items():
+            box = ((found.get(switch_id) or {}).get("snapshot") or {}).get("health")
+            if box and box.get("problems"):
+                box["problems"] = [p for p in box["problems"] if p not in acked]
+        return found
 
     def layout_get(self, site: str) -> dict[str, Any] | None:
         with self._lock:

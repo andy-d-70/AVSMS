@@ -8,7 +8,7 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
 from . import access, neighbors
@@ -40,8 +40,8 @@ def _pair(x_ports: list[dict], y_ports: list[dict]) -> list[tuple[dict | None, d
     return pairs
 
 
-def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> dict[str, Any]:
-    """rows: switch id -> {"snapshot", "error"}. With a site: the switches of other sites
+def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_ids: str | list[str] = "") -> dict[str, Any]:
+    """rows: switch id -> {"snapshot", "error"}. With one or several sites: the switches of others
     are marked external; the map draws them in the background."""
     sys_names = {sid: ((r.get("snapshot") or {}).get("sys") or {}).get("name") for sid, r in rows.items()}
     seen: dict[tuple[str, str], dict[str, list]] = {}
@@ -67,8 +67,9 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_id: str = "") -> di
                     linked.add(other)
                     pair = tuple(sorted((sw.id, other)))
                     seen.setdefault(pair, {pair[0]: [], pair[1]: []})[sw.id].append({**port, "lldp": lldp})
-    wanted = cfg.within(site_id) if site_id else set()
-    inside = {s.id for s in cfg.all_switches() if not site_id or s.site_id in wanted or wanted & set(s.also)}
+    chosen = [s for s in ([site_ids] if isinstance(site_ids, str) else site_ids) if s]
+    wanted = set().union(*(cfg.within(s) for s in chosen))
+    inside = {s.id for s in cfg.all_switches() if not chosen or s.site_id in wanted or wanted & set(s.also)}
     links = []
     for (a, b), ports in seen.items():
         for pa, pb in _pair(ports[a], ports[b]):
@@ -149,6 +150,7 @@ def add_found(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, Any]]
 class Layout(BaseModel):
     """A saved view: node positions, visible area and filters."""
     site: str = Field("", max_length=255)
+    more: list[str] = Field([], max_length=50)       # further sites shown together with it
     positions: dict[str, tuple[float, float]] = Field(max_length=5000)
     view: tuple[float, float, float, float]
     devices: bool = False
@@ -167,6 +169,11 @@ class Layout(BaseModel):
         return v
 
 
+def layout_key(sites: list[str]) -> str:
+    """One saved view per site, and one per combination of sites."""
+    return "\n".join(sorted({s for s in sites if s}))
+
+
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, same_origin,
              vlan_colors, found_for) -> None:
     def admin(user=Depends(require_user)):
@@ -174,22 +181,23 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
             raise HTTPException(403, "only administrators may save the map for everyone")
         return user
 
-    def scope(site: str, seen: AppCfg = cfg) -> str:
-        if site and not seen.site(site):
+    def scope(sites: list[str], seen: AppCfg = cfg) -> str:
+        if len(sites) > 51 or any(s and not seen.site(s) for s in sites):
             raise HTTPException(404, "unknown site")
-        return site
+        return layout_key(sites)
 
     @app.get("/api/topology")
-    async def topology(site: str = "", user=Depends(require_user)):
+    async def topology(site: list[str] = Query([]), user=Depends(require_user)):
         seen = access.view(cfg, user)
-        scope(site, seen)
+        key = scope(site, seen)
+        chosen = key.split("\n") if key else []
         store = state["store"]
         rows = access.rows_for(cfg, seen, await asyncio.to_thread(store.snapshots_all))
-        data = build(seen, rows, site)
+        data = build(seen, rows, chosen)
         add_found(data, seen, rows, await found_for(user))
         data["sites"] = [{"id": s.id, "name": seen.label(s)} for s in seen.sites]
-        data["vlan_colors"] = await vlan_colors(site)
-        layout = await asyncio.to_thread(store.layout_get, site)
+        data["vlan_colors"] = await vlan_colors(chosen[0] if len(chosen) == 1 else "")
+        layout = await asyncio.to_thread(store.layout_get, key)
         if layout and seen is not cfg:      # positions of what is shown only; fit to it
             shown = {n["id"] for n in data["nodes"]} | {d["id"] for d in data["devices"]}
             layout = {**layout, "view": None,
@@ -199,13 +207,14 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
 
     @app.post("/api/layout", dependencies=[Depends(same_origin)])
     async def save(body: Layout, user=Depends(admin)):
-        await asyncio.to_thread(state["store"].layout_set, scope(body.site),
-                                body.model_dump(exclude={"site"}))
-        log.info("user %s saved the map '%s'", user["username"], body.site or "all sites")
+        key = scope([body.site, *body.more])
+        await asyncio.to_thread(state["store"].layout_set, key, body.model_dump(exclude={"site", "more"}))
+        log.info("user %s saved the map '%s'", user["username"], key.replace("\n", " + ") or "all sites")
         return {"ok": True}
 
     @app.delete("/api/layout", dependencies=[Depends(same_origin)])
-    async def remove(site: str = "", user=Depends(admin)):
-        await asyncio.to_thread(state["store"].layout_set, scope(site), None)
-        log.info("user %s reset the map '%s'", user["username"], site or "all sites")
+    async def remove(site: list[str] = Query([]), user=Depends(admin)):
+        key = scope(site)
+        await asyncio.to_thread(state["store"].layout_set, key, None)
+        log.info("user %s reset the map '%s'", user["username"], key.replace("\n", " + ") or "all sites")
         return {"ok": True}

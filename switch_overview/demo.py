@@ -40,6 +40,8 @@ def _ports(sw: SwitchCfg, rnd: random.Random, model: str) -> list[dict[str, Any]
                            "address": f"203.0.113.{rnd.randint(1, 254)}"}]
                          if up and rnd.random() < 0.6 else [],
             "stp": "forwarding" if up else None,
+            **({"lag": "lag 1"} if uplink and "Core" in sw.name else {}),
+            **({"errors": [17, 0]} if i == 3 and sw.name == "Floor 2" else {}),
         })
     return ports
 
@@ -64,12 +66,13 @@ async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
         "vlans": {str(k): v for k, v in _VLANS.items()},
         "ports": (ports := _ports(sw, rnd, model)),
         "poll_ms": rnd.randint(40, 180),
+        **({"poe_budget": {"total": 480, "used": 8 * sum(p["poe"] == "delivering" for p in ports)}} if "PoE" in model else {}),
         "seen": _seen(sw, rnd, ports),
         "rstp": {"priority": 0 if "Core" in sw.name else 8192 if "FOH" in sw.name else 32768, "root": "Core" in sw.name},
         "health": {"temp": rnd.randint(31, 52), "psus": ["ok", "standby"] if "Core" in sw.name else ["ok"],
-                   "fans": [{"state": "code 3" if broken and n == 1 else "ok", "rpm": "0" if broken and n == 1 else str(rnd.randint(4100, 4700))}
+                   "fans": [{"state": "failed" if broken and n == 1 else "ok", "rpm": "0" if broken and n == 1 else str(rnd.randint(4100, 4700))}
                             for n in range(2)],
-                   "problems": ["Fan 2: state code 3"] if broken else []},
+                   "problems": ["Fan 2: failed"] if broken else []},
     }
 
 
