@@ -243,6 +243,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                      auth=authmod.Authenticator(auth_cfg, store, ldap, sso))
         inventory.apply(cfg, store.discovered_all(), store.moves_all(),     # before start(): it prunes unknown ids
                         store.removed_all())
+        cfg.discovery_added = tuple(store.networks_all())
         names_set = store.site_names()                        # renamed in the web UI, removed ones too
         for site, _switches in cfg.file_layout:
             site.name = names_set.get(site.id, site.name)

@@ -453,6 +453,10 @@ discovery:
     `discovery.networks`).
   - Devices that answered but are not switches (routers, servers) are greyed and listed last.
     A switch of another make counts only if its SNMP description says "switch".
+  - A scan may name a **new private subnet** (10.x, 172.16-31.x, 192.168.x, at most a /22): it is
+    remembered, discovery may then ask devices in it, and it can be removed in the same window.
+    So web administrators can widen where the SNMP credentials go. Without
+    `discovery.networks` discovery stays off.
   - *Scan a network:* asks **every address** of a range inside `discovery.networks` (at most
     a /22; a /24 takes about 2 minutes), also finding switches no neighbour reports. Every
     device in the range receives the SNMP credentials; with v2c the community is readable on

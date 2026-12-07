@@ -15,6 +15,11 @@ import time
 from typing import Any
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS networks (        -- subnets added in the web UI
+    network    TEXT PRIMARY KEY,
+    added_by   TEXT NOT NULL,
+    added_at   REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS switch_state (
     switch_id  TEXT PRIMARY KEY,
     last_poll  REAL NOT NULL,       -- unix time of the last attempt
@@ -274,6 +279,18 @@ class Store:
         """Switches whose last poll failed."""
         with self._lock:
             return {r[0] for r in self._db.execute("SELECT switch_id FROM switch_state WHERE error IS NOT NULL")}
+
+    def networks_all(self) -> list[str]:
+        with self._lock:
+            return [r[0] for r in self._db.execute("SELECT network FROM networks ORDER BY added_at, network")]
+
+    def network_add(self, network: str, username: str, when: float) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR IGNORE INTO networks VALUES (?, ?, ?)", (network, username, when))
+
+    def network_remove(self, network: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM networks WHERE network = ?", (network,))
 
     def polled(self) -> set[str]:
         """Switches that have been polled at least once, successfully or not."""

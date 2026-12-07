@@ -42,7 +42,7 @@ def probe_address(cfg: AppCfg, lldp: dict[str, str] | None) -> str:
     ip = ipaddress.ip_address(address)
     if ip.is_loopback or ip.is_multicast or ip.is_unspecified or ip.is_link_local:
         raise ValueError(f"{address} cannot be probed")
-    if not any(ip in ipaddress.ip_network(n, strict=False) for n in cfg.discovery_networks):
+    if not any(ip in ipaddress.ip_network(n, strict=False) for n in cfg.allowed_networks()):
         raise ValueError(f"{address} is not inside discovery.networks")
     return address
 

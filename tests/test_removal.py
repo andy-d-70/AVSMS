@@ -352,6 +352,40 @@ class StatusTest(Base):
         self.assertIsNone(status.round_seconds([], 8))
 
 
+class AddedNetworkTest(Base):
+    def scan(self, client, network, **more):
+        return client.post("/api/scan", json={"network": network, **more})
+
+    def test_add_a_private_subnet_and_remove_it(self):
+        client = self.begin(admin=True)
+        self.assertEqual(self.scan(client, "10.1.1.0/30").status_code, 422)             # not without "add"
+        r = self.scan(client, "10.1.1.0/30", add=True)
+        self.assertEqual((r.status_code, r.json()["added"]), (200, ["10.1.1.0/30"]), r.text)
+        self.assertIn("10.1.1.0/30", r.json()["networks"])
+        client.delete("/api/scan")
+        self.restart(client)
+        self.assertEqual(client.get("/api/scan").json()["added"], ["10.1.1.0/30"])
+        forget = lambda n: client.post("/api/scan/forget", json={"network": n})
+        self.assertEqual(forget("203.0.113.0/24").status_code, 404)                     # config.yaml stays
+        self.assertEqual(forget("10.1.1.0/30").json()["added"], [])
+        self.assertEqual(self.scan(client, "10.1.1.0/30").status_code, 422)
+
+    def test_limits(self):
+        client = self.begin(admin=True)
+        for network in ("8.8.8.0/24", "198.51.100.0/24", "10.0.0.0/8", "127.0.0.0/24", "fd00::/64", "nonsense"):
+            self.assertEqual(self.scan(client, network, add=True).status_code, 422, network)
+        self.assertEqual(client.post("/api/scan", json={"network": "10.1.1.0/30", "add": True},
+                                     headers={"Origin": "https://evil.example"}).status_code, 403)
+        self.cfg.discovery_networks = ()                                                # discovery is off
+        self.assertEqual(self.scan(client, "10.1.1.0/30", add=True).status_code, 422)
+        self.assertEqual(client.get("/api/scan").json()["added"], [])
+
+    def test_only_administrators(self):
+        client = self.begin()
+        self.assertEqual(self.scan(client, "10.1.1.0/30", add=True).status_code, 403)
+        self.assertEqual(client.post("/api/scan/forget", json={"network": "10.1.1.0/30"}).status_code, 403)
+
+
 class RobustnessTest(Base):
     def test_a_failing_transaction_is_rolled_back(self):
         client = self.begin(admin=True)

@@ -1022,7 +1022,7 @@ async function crawl(depth) {
       exploreLine(el("span", {}, why ? `Neighbours of your switches that were not asked: ${why}.`
         : first.targets.length ? "" : "Your switches report no neighbours (LLDP)."));
       if (!run.asked && (first.no_address || !why)) exploreLine(el("span", {}, "“Scan a network” finds devices without LLDP information."));
-      if (first.outside) exploreLine(el("span", {}, "To ask other networks: sudo ./install.sh --setup discovery"));
+      if (first.outside) exploreLine(el("span", {}, "To ask another private network, add it under “Scan a network”."));
     }
   } catch (e) {
     if (!(e instanceof LoginRequired)) head.textContent = e.message;
@@ -1067,20 +1067,41 @@ function autoFields() {
   const scan = autoMode() === "scan";
   $("#auto-depth-row").hidden = scan;
   $("#auto-net-row").hidden = $("#auto-snmp-row").hidden = !scan;
+  $("#auto-added").hidden = !scan || !$("#auto-added").childElementCount;
   $("#auto-net").required = scan;
-  $("#auto-note").textContent = scan ? "Sends the SNMP credentials to every address of the range, inside discovery.networks, at most a /22."
+  $("#auto-note").textContent = scan ? "Sends the SNMP credentials to every address of the range, at most a /22. A new private subnet is remembered and can be removed here."
     : "Asks what your switches report as neighbours. Results go to the discovered list; nothing is added.";
+}
+let autoNets = [];                 // where credentials may go now
+const ipv4 = (a) => a.split(".").reduce((n, part) => n * 256 + Number(part), 0);
+// is the network typed inside one of the allowed ones? The server decides; this is for the question asked
+function allowedAlready(text) {
+  const read = (s) => { const [a, bits = "32"] = s.split("/"); return { ip: ipv4(a), bits: Number(bits) }; };
+  const net = read(text);
+  return autoNets.map(read).some((n) => net.bits >= n.bits
+    && Math.floor(net.ip / 2 ** (32 - n.bits)) === Math.floor(n.ip / 2 ** (32 - n.bits)));
+}
+function showNetworks({ networks, added }) {
+  autoNets = networks;
+  $("#auto-nets").replaceChildren(...networks.map((n) => el("option", { value: n })));
+  $("#auto-added").replaceChildren(...(added.length ? [el("span", { class: "muted" }, "Added here:")] : []),
+    ...added.map((n) => el("button", { type: "button", class: "btn light", title: `Remove ${n}`, onclick: () => forgetNetwork(n) }, `${n} ✕`)));
+  autoFields();
+}
+async function forgetNetwork(network) {
+  if (!window.confirm(`Remove ${network}? Nothing in it is asked by discovery any more. Switches already added to a site stay and are polled.`)) return;
+  try { showNetworks(await api("/api/scan/forget", { method: "POST", body: JSON.stringify({ network }) })); }
+  catch (e) { $("#auto-msg").textContent = e.message; }
 }
 async function openAuto() {
   try {
-    const { networks, job } = await api("/api/scan");
-    if (job && job.running) { await followScan(); return; }
+    const state = await api("/api/scan");
+    if (state.job && state.job.running) { await followScan(); return; }
     $("#auto form").reset();
-    $("#auto-nets").replaceChildren(...networks.map((n) => el("option", { value: n })));
-    $("#auto-net").value = networks[0] || "";
+    $("#auto-net").value = state.networks[0] || "";
     $("#auto-snmp").replaceChildren(...snmpSources.map((s) => el("option", { value: s.id }, s.name)));
     $("#auto-msg").textContent = "";
-    autoFields();
+    showNetworks(state);
     $("#auto").showModal();
   } catch (e) { window.alert(e.message); }
 }
@@ -1094,9 +1115,11 @@ $("#auto form").addEventListener("submit", async (ev) => {
     return;
   }
   const network = $("#auto-net").value.trim();
-  if (!window.confirm(`Send the SNMP credentials to every address of ${network}, whatever sits there?`)) return;
+  const add = !allowedAlready(network);
+  if (!window.confirm(`Send the SNMP credentials to every address of ${network}, whatever sits there?${add
+    ? "\n\nThis subnet is new: it is remembered, and discovery may ask devices in it from now on." : ""}`)) return;
   try {
-    await api("/api/scan", { method: "POST", body: JSON.stringify({ network, snmp_from: $("#auto-snmp").value }) });
+    await api("/api/scan", { method: "POST", body: JSON.stringify({ network, snmp_from: $("#auto-snmp").value, add }) });
     $("#auto").close();
     await followScan();
   } catch (e) { $("#auto-msg").textContent = e.message; }

@@ -107,7 +107,8 @@
     <label id="auto-depth-row">How many hops <select id="auto-depth">
       <option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
     <label class="pick-row"><input type="radio" name="auto-mode" value="scan"> Scan a network (also switches no neighbour reports)</label>
-    <label id="auto-net-row">Network <input id="auto-net" list="auto-nets" maxlength="64" placeholder="192.0.2.0/24"><datalist id="auto-nets"></datalist></label>
+    <label id="auto-net-row">Network, or a new private subnet <input id="auto-net" list="auto-nets" maxlength="64" placeholder="192.0.2.0/24"><datalist id="auto-nets"></datalist></label>
+    <div id="auto-added" class="added-nets"></div>
     <label id="auto-snmp-row">SNMP settings <select id="auto-snmp"></select></label>
     <p id="auto-note" class="muted"></p>
     <p id="auto-msg" class="error"></p>

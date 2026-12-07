@@ -157,6 +157,8 @@ a.btn { text-decoration:none; display:inline-block; }
 .bulk { padding:12px 20px; border-bottom:1px solid var(--line); font-size:13px; }
 .bulk-head, .found-row { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:4px 0; }
 .found-row .num { min-width:62px; font-weight:700; }
+.added-nets { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:8px; }
+.added-nets .btn { margin:0; }
 /* devices that answered SNMP but are not switches */
 .found-row.other, .found-row.other .muted, .pick-row.other, .pick-row.other .muted { color:var(--muted); opacity:.65; }
 .found-row.other b, .pick-row.other b { font-weight:400; }

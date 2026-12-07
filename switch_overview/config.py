@@ -104,6 +104,7 @@ class AppCfg:
     color_editors: tuple[str, ...] = ()       # web users who may import VLAN colours
     discovery_users: tuple[str, ...] = ()     # web users who may probe LLDP neighbours
     discovery_networks: tuple[str, ...] = ()  # only addresses in these are ever probed
+    discovery_added: tuple[str, ...] = ()     # private subnets added in the web UI (scan.py)
     snmp_defaults: SnmpCreds = field(default_factory=SnmpCreds)
     auth: dict[str, Any] = field(default_factory=dict)   # validated by the auth module
     web: dict[str, Any] = field(default_factory=dict)    # validated by the web module
@@ -119,6 +120,10 @@ class AppCfg:
 
     def site(self, site_id: str) -> SiteCfg | None:
         return next((s for s in self.sites if s.id == site_id), None)
+
+    def allowed_networks(self) -> tuple[str, ...]:
+        """Where SNMP credentials may be sent. No discovery.networks: discovery is off."""
+        return self.discovery_networks + self.discovery_added if self.discovery_networks else ()
 
     def all_switches(self) -> list[SwitchCfg]:
         return list(self._by_id.values())
