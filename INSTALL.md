@@ -364,7 +364,7 @@ brings it back. Its SNMP settings stay in use for switches added with them.
 - **Mail** (Users page): lets users created here reset a forgotten password by mail, via
   SMTP or Microsoft 365: [docs/MAIL.md](docs/MAIL.md).
 - **Login page** (bottom of the Users page): own heading and subtitle. Everybody who may
-  connect sees them before logging in.
+  connect sees them before logging in; the heading also replaces the title in the top bar.
 
 **Map** (top bar): switches and their links, from LLDP, for all sites or any selection. *Snapshot* copies
 or downloads a part of it (copying needs HTTPS). Highlight a

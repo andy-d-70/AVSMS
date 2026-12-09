@@ -283,6 +283,17 @@ class ApiTest(unittest.TestCase):
                          {"heading": "Town Hall[31m", "subtitle": "AV network", "sso": "", "reset": False})
         self.assertEqual(client.post("/api/login-page", json={"heading": "", "subtitle": ""}).json(), default)
 
+    def test_login_heading_replaces_the_title_in_the_top_bar(self):
+        client = self.start(admin=True)
+        self.login(client)
+        configured = client.get("/api/me").json()["title"]                 # nothing set: the configured title
+        self.assertEqual(client.get("/api/sites").json()["title"], configured)
+        client.post("/api/login-page", json={"heading": "Town Hall", "subtitle": ""})
+        self.assertEqual(client.get("/api/me").json()["title"], "Town Hall")
+        self.assertEqual(client.get("/api/sites").json()["title"], "Town Hall")
+        client.post("/api/login-page", json={"heading": "", "subtitle": ""})
+        self.assertEqual(client.get("/api/me").json()["title"], configured)
+
     def test_general_options(self):
         client = self.start(admin=True)
         self.assertEqual(client.get("/api/options").status_code, 401)

@@ -3,6 +3,7 @@
 
 const vlanSites = new Set();          // chosen sites; empty = all
 let vlanFilter = "";
+let mapFrom = null;                  // VLAN whose trace page opened the map: the map offers a way back
 let mapVlan = null;                   // VLAN to highlight when the map opens next
 
 const vlanSwatch = (vid) => { const b = el("span", { class: "box" }); b.style.background = color(vid); return b; };
@@ -95,6 +96,7 @@ const trunkText = (p) => (p.link_to ? `trunk to ${p.link_to}` : p.trunk ? "trunk
 
 // the map of all sites, with this VLAN highlighted (whatever the map showed before: a part, another VLAN)
 function showOnMap(vid) {
+  mapFrom = vid;
   mapVlan = vid; mapCentre = null; mapWalk = null;
   if (location.hash === "#/map") render(); else location.hash = "#/map";
 }

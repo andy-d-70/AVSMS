@@ -494,9 +494,14 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     async def session_active(_user=Depends(require_user)):
         return {"ok": True}
 
+    async def headline() -> str:
+        """The heading set for the login page replaces the title in the top bar; none set: the configured title."""
+        stored = await asyncio.to_thread(state["store"].settings_get)
+        return stored.get("login_heading") or cfg.title
+
     @app.get("/api/me")
     async def me(user=Depends(require_user)):
-        return {"user": user["username"], "title": cfg.title, "demo": cfg.demo, "version": __version__,
+        return {"user": user["username"], "title": await headline(), "demo": cfg.demo, "version": __version__,
                 "idle_minutes": state["auth"].idle_limit(user) / 60,
                 "admin": user["admin"], "can_change_password": user["source"] == "local",
                 "sso": user["source"] == "oidc",
@@ -581,7 +586,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
 
         return {
             **({"removed": removal.listing(cfg)} if user["admin"] else {}),
-            "title": cfg.title,
+            "title": await headline(),
             "poll_interval_s": cfg.poll_interval_s,
             "vlan_colors": await vlan_colors("", user), "vlan_types": await vlan_types("", user),
             "sites": [{

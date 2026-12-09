@@ -2318,7 +2318,7 @@ async function render() {
   const page = match || look;                     // both use the switch page
   const map = /^#\/map(?:\/(.+))?$/.exec(location.hash);
   const vlan = /^#\/vlans(?:\/(\d+))?$/.exec(location.hash);
-  if (!map) { mapWalk = null; $("#peek").close(); }
+  if (!map) { mapWalk = null; mapFrom = null; $("#peek").close(); }
   try {
     me = await api("/api/me");
     if (nav !== navigation) return;

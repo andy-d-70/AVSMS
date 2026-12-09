@@ -790,7 +790,8 @@ function renderMap(full, chosen, extra) {
   const about = el("p", { class: "muted map-about" }, notes, help);
   about.title = `${notes.textContent}${help}`;
   $("#sites").replaceChildren(
-    el("div", { class: "toolbar map-bar" }, el("h1", {}, "Map"), el("a", { class: "nlink", href: "#/" }, "← Sites"), scopeButton, centreSelect, vlanSelect,
+    el("div", { class: "toolbar map-bar" }, el("h1", {}, "Map"), el("a", { class: "nlink", href: "#/" }, "← Sites"),
+      mapFrom ? el("a", { class: "nlink", href: `#/vlans/${mapFrom}`, title: "Back to the trace of this VLAN, with its filters" }, `← VLAN ${mapFrom}`) : null, scopeButton, centreSelect, vlanSelect,
       el("label", { class: coreCheck.disabled ? "check off" : "check", title: "In the map of a site: show the core switches and the way to them" }, coreCheck, " Show core"),
       el("label", { class: "check" }, check, " End devices"), me.admin ? fadeOthersCheck() : null, el("label", { class: "check" }, speedCheck, " Link speed"),
       el("label", { class: "check", title: "Mark links whose two ends have different VLAN settings" }, warnCheck, " ⚠ VLAN mismatches")),
