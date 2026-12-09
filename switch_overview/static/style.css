@@ -602,3 +602,88 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 .switch-node.bare .body { stroke-dasharray:6 4; opacity:.85; }
 .switch-node.bare .sub { display:none; }
 .switch-node.bare .title { font-style:italic; }
+
+/* saved device lists */
+.saved { padding:8px 16px; display:grid; gap:6px; }
+.saved-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.saved-row small { flex:1 1 160px; min-width:0; overflow-wrap:anywhere; }
+.saved-new { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:8px 16px 14px; }
+.saved-new input:not([type=checkbox]) { min-width:200px; }
+.tagrow input:not([type=color]):not([type=checkbox]) { min-width:0; }
+.tagrow input[aria-label^="Makers that carry"] { flex:1 1 220px; }
+
+/* phone: one column, big touch targets, no hover, safe areas, 16px inputs so iOS does not zoom */
+@media (max-width:700px), (pointer:coarse) and (max-width:900px) {
+  body { -webkit-text-size-adjust:100%; }
+  input, select, textarea { font-size:16px !important; }
+  .btn, .nlink, button.goto, .maker, .hit { min-height:40px; }
+  .btn { padding-top:8px; padding-bottom:8px; }
+  .topbar { flex-wrap:wrap !important; gap:8px 10px; padding:calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left)); }
+  .topbar > .find { order:10; flex:1 1 100%; }
+  .topbar > .tracer, .topbar .tracer { flex:1 1 90px; width:auto; min-width:90px; }
+  .topbar > .crumb, .topbar > .update, .topbar .version, .topbar .news, .topbar > .fresh, .topbar .pulse-button, .topbar .user { display:none; }
+  .topbar > .spacer { display:none; }
+  .find-results { position:fixed; left:8px; right:8px; top:auto; width:auto; max-height:60vh; }
+  .content, .page { padding:12px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); }
+  .toolbar { gap:8px; }
+  .toolbar h1 { font-size:18px; overflow-wrap:anywhere; }
+  .toolbar .search, .filters .search, .toolbar input.search { flex:1 1 100%; width:100%; min-width:0; }
+  .filter-row { flex-wrap:wrap; }
+  .panel-grid { padding:12px 8px; gap:14px; }
+  .legend { padding:4px 12px 12px; }
+  .legend .hint { margin-left:0; flex-basis:100%; }
+  .card.scroll, .scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  table.ports { font-size:13px; }
+  table.ports th, table.ports td { padding:6px 8px; }
+  .dialog { width:96vw; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); }
+  .map-wrap { border-radius:0; margin:0 -12px; }
+  .toolbar.map-bar { flex-wrap:nowrap; }
+  .saved-new input:not([type=checkbox]) { min-width:0; flex:1 1 100%; }
+  .tagrow { flex-wrap:wrap; }
+  .card-head { flex-wrap:wrap; padding:12px 14px; gap:8px 10px; }
+  .card-head > * { min-width:0; }
+  .card-head select { max-width:100%; }
+  .site-row .headline { flex-wrap:wrap; }
+  .site-row .head { padding:12px 14px; gap:10px; flex-wrap:wrap; }
+  .site-row .head.rest { flex:1 1 100%; padding-top:0; padding-left:14px; }
+  .site-row.sub { margin-left:12px; }
+  .panel-grid > *, .layout > * { min-width:0; }
+}
+/* no hover on touch: what only showed on hover must not hide anything */
+@media (hover:none) {
+  .tile:hover { border-color:var(--line); }
+}
+
+/* the map at rest shows its effects; while it moves, or when it is big, the costly ones step back */
+.map.moving .switch-node .body, .map.moving .switch-node.away, .map.moving .depth, .map.moving .backdrop,
+.map.moving .wire.lit, .map.moving .cursor-node .body { filter:none; }
+.map.moving .flow, .map.moving .drift { animation-play-state:paused; }
+.map .depth { will-change:transform; }
+
+/* the box of a clicked link: next to the click, with a glow */
+.map-info.near { max-width:min(520px, 90%); border-color:#a58cff; box-shadow:0 0 0 1px rgba(165,140,255,.35), 0 0 22px rgba(165,140,255,.55), 0 8px 28px rgba(0,0,0,.5); }
+.map-info .plain { border:0; background:none; padding:0; margin:0; color:#cbb8ff; text-decoration:underline; cursor:pointer; font:inherit; }
+.map-info .plain:hover, .map-info .plain:focus-visible { color:#fff; }
+.map-where { margin-top:8px; padding:6px 8px; border-radius:6px; background:rgba(255,90,95,.14); border:1px solid rgba(255,90,95,.4); }
+.map-diff { margin-top:8px; max-height:220px; overflow-y:auto; }
+.map-diff table { border-collapse:collapse; width:100%; margin-top:4px; }
+.map-diff th, .map-diff td { text-align:left; padding:3px 10px 3px 0; font-size:12px; white-space:nowrap; }
+.map-diff th { color:#9aa6bf; font-weight:600; border-bottom:1px solid #2d3548; }
+.map-diff .box { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; }
+
+/* phone: a slimmer top bar (title; search and VLAN trace; then the small buttons in one row) and tables that never widen the page */
+@media (max-width:700px), (pointer:coarse) and (max-width:900px) {
+  .topbar { gap:6px 8px; padding-bottom:6px; }
+  .topbar > .brand { flex:1 1 100%; min-width:0; }
+  .topbar .brand #title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .topbar > .find { order:1; flex:1 1 140px; }
+  .topbar > .tracer { order:2; flex:0 0 120px; min-width:0; }
+  .topbar > .btn { order:3; min-height:34px; padding:5px 10px; font-size:13px; }
+  .topbar > #logout, .topbar > #users-link, .topbar > #my-password { order:3; }
+  table.ports { display:block; max-width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  .card.scroll > table.ports, .scroll > table.ports { display:table; }
+}
+@media (max-width:700px), (pointer:coarse) and (max-width:900px) {
+  .status .grid-charts, .status .grid-cards { grid-template-columns:minmax(0, 1fr); }
+  .status svg { max-width:100%; height:auto; }
+}

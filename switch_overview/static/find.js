@@ -39,7 +39,10 @@ function showFind() {
     ? [{ vlanId: Number(vlan[1]), name: `VLAN ${Number(vlan[1])}`, port: null, site: "every switch and port with it", words: [] }] : [];
   // "vendor acme" or "maker:acme": the devices of that maker, in one list
   const maker = /^(?:vendor|maker)[: ]\s*(.+)$/.exec($("#find").value.trim().toLowerCase());
-  if (maker) jump.push({ maker: maker[1], name: `Devices of ${maker[1]}`, port: null, site: "every client device of that maker, in a list", words: [] });
+  if (maker) jump.push({ maker: maker[1], name: `Devices of ${maker[1]}`, port: null, site: "every client device of that maker (a pattern: acme, axis*, -axis bar), in a list", words: [] });
+  // "neighbour core" or "neighbor:core": the devices behind a neighbour of that name
+  const near = /^neighbou?r[: ]\s*(.+)$/.exec($("#find").value.trim().toLowerCase());
+  if (near) jump.push({ maker: `neighbour:${near[1]}`, name: `Devices behind ${near[1]}`, port: null, site: "every client device on a port with that neighbour, in a list", words: [] });
   findHits = [...jump, ...all].slice(0, 12);
   findAt = Math.max(0, Math.min(findAt, findHits.length - 1));
   box.replaceChildren(...findHits.map((hit, n) => el("button", { type: "button", class: n === findAt ? "hit on" : "hit",

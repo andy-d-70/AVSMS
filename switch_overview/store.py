@@ -137,6 +137,21 @@ CREATE TABLE IF NOT EXISTS tag_groups (      -- a directory group (LDAP, SSO) wh
     tag      TEXT NOT NULL,
     PRIMARY KEY (source, grp, tag)
 );
+CREATE TABLE IF NOT EXISTS tag_makers (      -- a tag on the devices whose maker matches a pattern (looks only)
+    tag     TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    PRIMARY KEY (tag, pattern)
+);
+CREATE TABLE IF NOT EXISTS saved_lists (     -- a saved device search: the query is kept, the result is read again on recall
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    source   TEXT NOT NULL,
+    username TEXT NOT NULL,
+    name     TEXT NOT NULL,
+    mode     TEXT NOT NULL,                  -- maker | neighbour
+    query    TEXT NOT NULL,
+    vlan     INTEGER,
+    shared   INTEGER NOT NULL DEFAULT 0      -- 1: every user can recall it (made by an administrator)
+);
 CREATE TABLE IF NOT EXISTS user_vlans (      -- the VLANs this user (not an admin) may see; no row = all
     source   TEXT NOT NULL,
     username TEXT NOT NULL,
@@ -921,8 +936,10 @@ class Store:
                     [tuple(r) for r in self._db.execute("SELECT source, username, tag FROM tag_users")])
 
     def tags_replace(self, tags: dict[str, str], items: list[tuple[str, str, str]], users: list[tuple[str, str, str]],
-                     groups: list[tuple[str, str, str]] | None = None) -> None:
-        """groups: [(source, group, tag)]; None leaves the group grants as they are (minus removed tags)."""
+                     groups: list[tuple[str, str, str]] | None = None,
+                     makers: list[tuple[str, str]] | None = None) -> None:
+        """groups: [(source, group, tag)]; None leaves the group grants as they are (minus removed tags).
+        makers: [(tag, pattern)]; None leaves the maker patterns as they are (minus removed tags)."""
         with self._transaction():
             for table in ("tags", "tag_items", "tag_users"):
                 self._db.execute(f"DELETE FROM {table}")
@@ -930,12 +947,47 @@ class Store:
                 self._db.execute("DELETE FROM tag_groups")
                 self._db.executemany("INSERT OR IGNORE INTO tag_groups VALUES (?, ?, ?)", groups)
             self._db.executemany("DELETE FROM tag_groups WHERE tag=?", [(t,) for t in self._removed(tags)])
+            if makers is not None:
+                self._db.execute("DELETE FROM tag_makers")
+                self._db.executemany("INSERT OR IGNORE INTO tag_makers VALUES (?, ?)", makers)
+            self._db.execute("DELETE FROM tag_makers WHERE tag NOT IN (SELECT name FROM tags)" if not tags else
+                             f"DELETE FROM tag_makers WHERE tag NOT IN ({','.join('?' * len(tags))})", list(tags))
             self._db.executemany("INSERT INTO tags VALUES (?, ?)", list(tags.items()))
             self._db.executemany("INSERT OR IGNORE INTO tag_items VALUES (?, ?, ?)", items)
             self._db.executemany("INSERT OR IGNORE INTO tag_users VALUES (?, ?, ?)", users)
 
     def _removed(self, kept: dict[str, str]) -> list[str]:
         return [r[0] for r in self._db.execute("SELECT DISTINCT tag FROM tag_groups") if r[0] not in kept]
+
+    def tag_makers_all(self) -> list[tuple[str, str]]:
+        with self._lock:
+            return [tuple(r) for r in self._db.execute("SELECT tag, pattern FROM tag_makers")]
+
+    # --- saved device lists -------------------------------------------------------------
+    def lists_for(self, source: str, username: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, name, mode, query, vlan, shared, (source=? AND username=?) FROM saved_lists "
+                "WHERE shared=1 OR (source=? AND username=?) ORDER BY shared DESC, name COLLATE NOCASE",
+                (source, username, source, username)).fetchall()
+        return [{"id": r[0], "name": r[1], "mode": r[2], "query": r[3], "vlan": r[4], "shared": bool(r[5]), "mine": bool(r[6])} for r in rows]
+
+    def list_count(self, source: str, username: str) -> int:
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM saved_lists WHERE source=? AND username=?", (source, username)).fetchone()[0]
+
+    def list_add(self, source: str, username: str, name: str, mode: str, query: str, vlan: int | None, shared: bool) -> None:
+        with self._transaction():
+            self._db.execute("DELETE FROM saved_lists WHERE source=? AND username=? AND name=? COLLATE NOCASE", (source, username, name))
+            self._db.execute("INSERT INTO saved_lists (source, username, name, mode, query, vlan, shared) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (source, username, name, mode, query, vlan, int(shared)))
+
+    def list_delete(self, list_id: int, source: str, username: str, admin: bool) -> bool:
+        """Own lists; an administrator can delete any."""
+        with self._transaction():
+            cur = self._db.execute("DELETE FROM saved_lists WHERE id=?" + ("" if admin else " AND source=? AND username=?"),
+                                   (list_id,) if admin else (list_id, source, username))
+            return cur.rowcount > 0
 
     def tag_groups_all(self) -> list[tuple[str, str, str]]:
         with self._lock:

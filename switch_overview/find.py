@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException
 
-from . import access, clients, neighbors
+from . import access, clients, makers, neighbors
 from .config import AppCfg
 
 
@@ -62,4 +62,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user) -> 
         if not await asyncio.to_thread(clients.dns_enabled, state["store"]):
             addresses = clients.unnamed(addresses)
         found = await asyncio.to_thread(clients.index, cfg, seen, everything, sightings, addresses)
-        return {"days": cfg.client_search_days, "items": [i for i in found if i["switch"] == switch_id]}
+        here = [i for i in found if i["switch"] == switch_id]
+        await asyncio.to_thread(makers.paint, state["store"], here)
+        return {"days": cfg.client_search_days, "items": here}

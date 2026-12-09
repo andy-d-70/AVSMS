@@ -25,6 +25,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
 - Hardware health: temperature, fans, power supplies and SFP optics (M4350; others untested)
 - A switch can be shown in several sites
+- Device search by maker pattern or neighbour, saved lists, tags that follow a maker; phone-sized layout
 - Colour tags (coloured dots) on sites and switches; give a user or an LDAP/SSO group a tag and they see what carries it, to look only; filter the Sites page by tag
 - Notes on VLANs, and a list of VLANs per user (e.g. `1, 10-20, 100-120`): a viewer sees only those, enforced on the server
 - Link aggregation, port error counters and the PoE budget; history of VLAN and port changes

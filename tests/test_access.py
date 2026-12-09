@@ -70,7 +70,7 @@ class AccessTest(unittest.TestCase):
     def everything(self, client):
         paths = ("/api/me", "/api/sites", "/api/switches/front", "/api/topology", "/api/topology?site=open",
                  "/api/vlans", "/api/vlans/1", "/api/devices", "/api/discovered", "/api/health",
-                 "/api/switches/front/devices", "/api/vendors?q=a", "/api/vendors")
+                 "/api/switches/front/devices", "/api/vendors?q=a", "/api/vendors?by=neighbour&q=a", "/api/vendors", "/api/lists")
         return " ".join(json.dumps(client.get(p).json()) for p in paths).casefold()
 
     def test_nothing_until_selected(self):

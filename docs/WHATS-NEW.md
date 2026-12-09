@@ -9,6 +9,24 @@ Under it, a line `Released: 2026-12-09` gives the date shown next to the version
 ## 0.1.8-beta
 Released: 2026-12-09
 
+### Search devices by maker pattern or neighbour
+On "Devices by maker" (VLANs page, or type `maker acme` in the search box) the box takes a pattern: several makers with `,` or `|`, `*` and `?` as wildcards, and a leading `-` to leave one out, for example `acme, axis*, -axis bar`. Switch the box to "Neighbour" (or type `neighbour core*`) to list the devices behind an LLDP neighbour; neighbour names in the list are links to that search.
+
+### Saved lists
+"Save this search" under the list keeps the search and its VLAN under a name. Recalling it runs the search again, so the result is always current. Lists are private; administrators can share one with everybody.
+
+### Tags that follow a maker
+Next to each colour tag (Users, Colour tags) administrators can enter a maker pattern. Devices of matching makers show the tag's dot in the device lists and in Connected devices. It only colours; it gives nobody more rights.
+
+### Click a link on the map
+The box of a clicked link now stands next to the click. If spanning tree blocks the link, it says at which switch and port (click it to open the switch). If the two ends carry different VLANs (the ⚠ mark), it lists those VLANs with how each end has them: untagged, tagged or not on the port. Click a VLAN to trace it. Users with a VLAN list only see the VLANs they are allowed to.
+
+### Cores on a site's map
+When the map shows one or a few sites, the cores and aggregates of other sites that join your switches into one network now appear dimmed, so the map is not a heap of islands. "Show core" hides them.
+
+### On a phone
+The pages, tables and dialogs fit a narrow screen. On the map one finger moves it and two fingers zoom. Not yet tried on every phone: tell us what looks wrong.
+
 ### Filter the Sites page by tag
 If sites or switches carry colour tags, a row of tags appears above the list. Click one or more: only what carries them is shown (a tag on a site covers its switches and subsites). "Show all" clears the choice.
 

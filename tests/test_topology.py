@@ -51,6 +51,43 @@ class BuildTest(unittest.TestCase):
         self.assertEqual([(d["id"], d["name"]) for d in data["devices"]],
                          [("dev:one:3", "desk"), ("dev:one:3:1", "mixer")])
 
+    def test_diff_of_the_ends_and_where_spanning_tree_blocks(self):
+        rows = {"one": snap("one", port(1, [10, 30], "two", "0/6", untagged=(1,)), {**port(2, [10], "two", "0/5"), "stp": "blocked"}),
+                "two": snap("two", port(6, [10, 20], "one", "0/1", untagged=(1,)), port(5, [10], "one", "0/2"))}
+        data = topology.build(config.parse(CFG), rows)
+        first, second = sorted(data["links"], key=lambda l: l["a_port"])
+        self.assertEqual(first["diff"], [{"vlan": 20, "a": "none", "b": "tagged"}, {"vlan": 30, "a": "tagged", "b": "none"}])
+        self.assertTrue(first["mismatch"])
+        self.assertEqual((first["blocked"], first["blocked_at"]), (False, []))
+        self.assertEqual((second["diff"], second["mismatch"]), ([], False))
+        self.assertEqual(second["blocked_at"], [{"switch": "one", "port": 2}])
+        # untagged on one end, tagged on the other
+        rows["two"] = snap("two", port(6, [1], "one", "0/1", untagged=(10,)), port(5, [10], "one", "0/2"))
+        diff = {d["vlan"]: (d["a"], d["b"]) for d in topology.build(config.parse(CFG), rows)["links"][0]["diff"]}
+        self.assertEqual(diff[1], ("untagged", "tagged"))
+        self.assertEqual(diff[10], ("tagged", "untagged"))
+
+    def test_chosen_sites_bring_the_cores_that_join_them(self):
+        cfg = config.parse({"sites": [{"name": "A", "switches": [{"name": "one", "host": "192.0.2.1"}]},
+                                      {"name": "B", "switches": [{"name": "three", "host": "192.0.2.3"}]},
+                                      {"name": "C", "switches": [{"name": "core", "host": "192.0.2.9"}, {"name": "leaf", "host": "192.0.2.8"}]}]})
+        rows = {"one": snap("one", port(1, [], "core", "0/1")), "three": snap("three", port(1, [], "core", "0/2")),
+                "core": snap("core", port(1, [], "one", "0/1"), port(2, [], "three", "0/1"), port(3, [], "leaf", "0/1")),
+                "leaf": snap("leaf", port(1, [], "core", "0/3"))}
+        data = topology.build(cfg, rows, ["a", "b"])
+        self.assertEqual({n["id"] for n in data["nodes"] if n.get("spine")}, {"core"})       # not the leaf of the other site
+        self.assertTrue(all(n["external"] for n in data["nodes"] if n.get("spine")))
+        self.assertFalse(any(n.get("spine") for n in topology.build(cfg, rows)["nodes"]))     # all sites: nothing is dimmed
+
+    def test_the_diff_leaves_out_what_the_user_may_not_see(self):
+        from switch_overview import vlanrules
+        rows = {"one": snap("one", port(1, [10, 30], "two", "0/6")), "two": snap("two", port(6, [10, 20], "one", "0/1"))}
+        allowed = vlanrules.parse("1, 10, 20")
+        for row in rows.values():
+            vlanrules.limit_snapshot(row["snapshot"], allowed)
+        link = topology.build(config.parse(CFG), rows)["links"][0]
+        self.assertEqual([d["vlan"] for d in link["diff"]], [20])
+
     def test_site_scope_marks_the_others(self):
         rows = {"one": snap("one", port(1, [], "three", "0/9")), "three": snap("three", port(9, [], "one", "0/1"))}
         data = topology.build(config.parse(CFG), rows, "b")

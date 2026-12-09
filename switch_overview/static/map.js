@@ -150,6 +150,7 @@ function renderMap(full, chosen, extra) {
       }
     }
   }
+  for (const n of data.nodes) if (n.spine) spine.add(n.id);     // the server names the ones that join the shown switches
   const shown = (n) => !n.external || (st.core && spine.has(n.id));
   const front = () => data.nodes.filter(shown);
   const behind = () => data.nodes.filter((n) => !shown(n));
@@ -186,6 +187,19 @@ function renderMap(full, chosen, extra) {
       back[id] = [near.x + near.w / 2 + (x - all.x - all.w / 2) * scale, near.y + near.h / 2 + (y - all.y - all.h / 2) * scale];
     }
   };
+  // at most one redraw per frame however many pointer events arrive, and while the map moves the costly effects
+  // (blur, shadows, endless animations) rest: they are what made big maps lag
+  let frame = 0, resting = 0;
+  const later = (job) => {
+    busy();
+    if (frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; job(); });
+  };
+  const busy = () => {
+    root.classList.add("moving");
+    clearTimeout(resting);
+    resting = setTimeout(() => root.classList.remove("moving"), 160);
+  };
   const applyView = () => {
     root.setAttribute("viewBox", st.view.join(" "));
     mapKept = { key, nodes: shownIds, pos: st.pos, view: st.view,
@@ -202,10 +216,41 @@ function renderMap(full, chosen, extra) {
   const point = (ev) => new DOMPoint(ev.clientX, ev.clientY).matrixTransform(root.getScreenCTM().inverse());
   let pinned = false;                 // a clicked link keeps its box open
   const fill = (lines) => info.replaceChildren(...lines.map((l, i) => el(i ? "div" : "b", {}, l)));
-  const show = (...lines) => { if (pinned) return; fill(lines); info.className = "map-info"; info.hidden = false; };
+  const home = () => { info.style.left = ""; info.style.top = ""; info.style.bottom = ""; };
+  const show = (...lines) => { if (pinned) return; fill(lines); home(); info.className = "map-info"; info.hidden = false; };
   const hide = () => { if (!pinned) info.hidden = true; };
-  const unpin = () => { pinned = false; info.hidden = true; };
-  const pin = (lines, vlans) => {     // box of a clicked link: the VLAN list can be opened
+  const unpin = () => { pinned = false; info.hidden = true; home(); };
+  // the box of a clicked link stands next to the click (inside the map, never cut off)
+  const near = (at) => {
+    const r = info.parentElement.getBoundingClientRect(), w = info.offsetWidth, h = info.offsetHeight;
+    const x = Math.min(Math.max(8, at.clientX - r.left + 16), Math.max(8, r.width - w - 8));
+    const y = Math.min(Math.max(8, at.clientY - r.top + 16), Math.max(8, r.height - h - 8));
+    info.style.left = `${x}px`; info.style.top = `${y}px`; info.style.bottom = "auto";
+  };
+  // where spanning tree holds the link back, and the VLANs the two ends carry differently (each one opens its list)
+  const linkNotes = (l) => {
+    const out = [];
+    if (l.blocked && (l.blocked_at || []).length) {
+      out.push(el("div", { class: "map-where" }, "Blocked at ", ...l.blocked_at.flatMap((e, i) => [i ? " and " : "",
+        el("button", { type: "button", class: "plain", title: "Open the switch at this port", onclick: () => { wantPort = { id: e.switch, port: e.port }; location.hash = `#/switch/${encodeURIComponent(e.switch)}`; } },
+          `${nameOf(e.switch)} port ${e.port}`)])));
+    }
+    const diff = l.diff || [];
+    if (l.mismatch) {
+      const way = { untagged: "untagged", tagged: "tagged", none: "not on this port" };
+      out.push(diff.length ? el("div", { class: "map-diff" }, el("div", { class: "muted" }, `${diff.length} VLAN${diff.length === 1 ? "" : "s"} differ between the ends:`),
+        el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "VLAN"), el("th", {}, `${nameOf(l.a)}${l.a_port !== null ? ` ${l.a_port}` : ""}`), el("th", {}, `${nameOf(l.b)}${l.b_port !== null ? ` ${l.b_port}` : ""}`))),
+          el("tbody", {}, ...diff.map((d) => {
+            const box = el("span", { class: "box" });
+            box.style.background = color(d.vlan);
+            return el("tr", {}, el("td", {}, el("button", { type: "button", class: "plain", title: "Trace this VLAN", onclick: () => { location.hash = `#/vlans/${d.vlan}`; } },
+              box, vlanName(d.vlan, data.vlan_names))), el("td", {}, way[d.a]), el("td", {}, way[d.b]));
+          }))))
+        : el("div", { class: "muted" }, "The ends differ in VLANs that are not shown to you."));
+    }
+    return out;
+  };
+  const pin = (lines, vlans, at, notes = []) => {     // box of a clicked link: the VLAN list can be opened
     pinned = true;
     const folded = vlans.length > VLANS_SHOWN;
     fill([...lines, vlanText(vlans)]);
@@ -220,9 +265,11 @@ function renderMap(full, chosen, extra) {
       toggle.textContent = list.hidden ? "Show list ▾" : "Hide list ▴";
     } }, "Show list ▾");
     if (folded) info.append(toggle, " ", list);
+    info.append(...notes);
     info.append(el("button", { type: "button", class: "close", "aria-label": "Close", onclick: unpin }, "×"));
-    info.className = "map-info pinned";
+    info.className = `map-info pinned${at ? " near" : ""}`;
     info.hidden = false;
+    if (at) near(at); else home();
   };
 
   // drag one node or several together; a click without movement runs onClick.
@@ -238,7 +285,7 @@ function renderMap(full, chosen, extra) {
       moved = moved || Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) > 5;
       if (!moved) return;
       list.forEach((id, i) => { st.pos[id] = [Math.round(from[i][0] + dx), Math.round(from[i][1] + dy)]; });
-      draw();
+      later(draw);
     };
     const end = () => {
       window.removeEventListener("pointermove", move);
@@ -611,7 +658,7 @@ function renderMap(full, chosen, extra) {
       g.addEventListener("pointerenter", () => show(...about(), vlanText(l.vlans),
         ...(l.vlans.length > VLANS_SHOWN ? ["Click the link for the list."] : [])));
       g.addEventListener("pointerleave", hide);
-      g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); pin(about(), l.vlans); });
+      g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); pin(about(), l.vlans, ev, linkNotes(l)); });
     }
     // end devices
     for (const d of devices()) {
@@ -670,15 +717,28 @@ function renderMap(full, chosen, extra) {
     if (walk) drawWalk(walk); else if (st.view) root.setAttribute("viewBox", st.view.join(" "));
   }
 
-  // pan with the background, zoom with the wheel or the buttons
+  // pan with the background (one finger or the mouse), pinch with two fingers, zoom with the wheel or the buttons
+  root.style.touchAction = "none";
+  const touches = new Map();
+  let pinch = null;
   root.addEventListener("pointerdown", (ev) => {
     if (ev.button > 1) return;
     ev.preventDefault();
     if (walking()) { leave(); return; }
     unpin();
+    touches.set(ev.pointerId, [ev.clientX, ev.clientY]);
+    if (touches.size > 1) return;                            // the first finger already pans: the second turns it into a pinch
     const scale = 1 / root.getScreenCTM().a, from = [...st.view];
-    const move = (e) => { st.view = [from[0] - (e.clientX - ev.clientX) * scale, from[1] - (e.clientY - ev.clientY) * scale, from[2], from[3]]; applyView(); };
-    const end = () => {
+    const move = (e) => {
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
+      if (touches.size >= 2) { pinching(); return; }
+      pinch = null;
+      st.view = [from[0] - (e.clientX - ev.clientX) * scale, from[1] - (e.clientY - ev.clientY) * scale, from[2], from[3]]; later(applyView);
+    };
+    const end = (e) => {
+      touches.delete(e.pointerId);
+      if (e.pointerId !== ev.pointerId && touches.size) return;     // the other finger left: keep going with the first
+      touches.clear(); pinch = null;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
@@ -687,12 +747,27 @@ function renderMap(full, chosen, extra) {
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
   });
+  const pinching = () => {
+    const [p, q] = [...touches.values()];
+    const dist = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1, mid = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    if (!pinch) {
+      const m = root.getScreenCTM(), v = [...st.view], edge = [m.e + m.a * v[0], m.f + m.d * v[1]];
+      pinch = { dist, v, unit: 1 / m.a, edge, at: [v[0] + (mid[0] - edge[0]) / m.a, v[1] + (mid[1] - edge[1]) / m.d] };
+      return;
+    }
+    const factor = Math.min(Math.max(pinch.dist / dist, 0.05), 20), [x, y, w, h] = pinch.v;
+    if (w * factor < 300 || w * factor > 80000) return;
+    const unit = pinch.unit * factor;
+    st.view = [pinch.at[0] - (mid[0] - pinch.edge[0]) * unit, pinch.at[1] - (mid[1] - pinch.edge[1]) * unit, w * factor, h * factor];
+    later(applyView);
+  };
   const zoom = (factor, at) => {
     if (walking()) { leave(); return; }
     const [x, y, w, h] = st.view;
     if ((factor < 1 && w < 300) || (factor > 1 && w > 80000)) return;
     const cx = at ? at.x : x + w / 2, cy = at ? at.y : y + h / 2;
     st.view = [cx - (cx - x) * factor, cy - (cy - y) * factor, w * factor, h * factor];
+    busy();
     applyView();
   };
   root.addEventListener("wheel", (ev) => { ev.preventDefault(); zoom(ev.deltaY > 0 ? 1.12 : 1 / 1.12, point(ev)); }, { passive: false });
@@ -762,11 +837,18 @@ function renderMap(full, chosen, extra) {
   };
   const fullScreen = () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen());
   wrap.addEventListener("fullscreenchange", () => { fill_window(); fit(); draw(); });
-  wrap.addEventListener("pointermove", (ev) => {      // looking around: the room behind shifts a little
-    const layer = root.querySelector(".depth");
-    if (!layer || ev.buttons || calm()) return;
-    const r = wrap.getBoundingClientRect();
-    layer.style.transform = `translate(${((ev.clientX - r.x) / r.width - 0.5) * -46}px, ${((ev.clientY - r.y) / r.height - 0.5) * -30}px)`;
+  let look = 0, lookAt = null;
+  wrap.addEventListener("pointermove", (ev) => {      // looking around: the room behind shifts a little (once per frame)
+    if (ev.buttons || ev.pointerType === "touch" || calm()) return;
+    lookAt = ev;
+    if (look) return;
+    look = requestAnimationFrame(() => {
+      look = 0;
+      const layer = root.querySelector(".depth");
+      if (!layer || !lookAt) return;
+      const r = wrap.getBoundingClientRect();
+      layer.style.transform = `translate(${((lookAt.clientX - r.x) / r.width - 0.5) * -46}px, ${((lookAt.clientY - r.y) / r.height - 0.5) * -30}px)`;
+    });
   });
   const reset = async () => {
     if (!window.confirm("Remove the saved view of this map, for all users?")) return;

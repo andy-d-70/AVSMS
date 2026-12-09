@@ -1706,7 +1706,7 @@ function devicesCard(sw, showPort) {
     for (const c of here.devices?.items || []) {
       // the same device as an LLDP neighbour of that port: one line
       const same = list.find((r) => r.port === c.port && !r.mac && ((c.lldp && r.lldp === c.lldp) || r.ips.some((ip) => c.ips.includes(ip))));
-      const extra = { mac: c.mac.replace(/(..)(?=.)/g, "$1:"), vendor: c.vendor, dns: c.dns || "", vlan: c.vlan, seen: c.seen };
+      const extra = { mac: c.mac.replace(/(..)(?=.)/g, "$1:"), vendor: c.vendor, dns: c.dns || "", vlan: c.vlan, seen: c.seen, tags: c.tags };
       if (same) Object.assign(same, extra, { ips: [...new Set([...same.ips, ...c.ips])] });
       else list.push({ port: c.port, name: c.dns || c.lldp || c.ips[0] || (c.vendor ? `${c.vendor.split(",")[0].slice(0, 28)} device` : deviceName(extra.mac)),
         ips: c.ips, uplink: c.uplink, ...extra });
@@ -1741,7 +1741,7 @@ function devicesCard(sw, showPort) {
         el("td", { class: "num" }, String(r.port)),
         el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name,
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
-        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), r.vendor ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent(r.vendor)}`, title: "All devices of this maker" }, r.vendor) : ""),
+        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent(r.vendor)}`, title: "All devices of this maker" }, r.vendor) : ""),
         el("td", {}, r.vlan === null ? "" : String(r.vlan)), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
     count.textContent = !here.devices ? "looking …" : `${all.filter((r) => !r.fold).length} seen${words.length ? ` · ${found.length} match` : ""}`
       + (here.devices.days ? "" : " · client devices are not collected (client_search_days: 0)");
@@ -2144,7 +2144,8 @@ function tagsCard(users) {
     model = { sites: d.sites, sources: d.group_sources || [], groupKeys: [...new Set(d.groups.map((g) => `${g.source}|${g.group}`))],
       tags: d.tags.map((t) => ({ name: t.name, color: t.color, items: new Set(d.items.filter((i) => i.tag === t.name).map((i) => `${i.kind}|${i.item}`)),
         users: new Set(d.users.filter((u) => u.tag === t.name).map((u) => `${u.source}|${u.username}`)),
-        groups: new Set(d.groups.filter((g) => g.tag === t.name).map((g) => `${g.source}|${g.group}`)) })) };
+        groups: new Set(d.groups.filter((g) => g.tag === t.name).map((g) => `${g.source}|${g.group}`)),
+        makers: d.makers.filter((m) => m.tag === t.name).map((m) => m.pattern).join(", ") })) };
     draw();
   };
   const tick = (tag, set, key, label) => {
@@ -2159,12 +2160,15 @@ function tagsCard(users) {
     const list = model.tags.map((t) => {
       const color = el("input", { type: "color", value: t.color, "aria-label": `Colour of ${t.name}`, onchange: () => { t.color = color.value; draw(); } });
       const name = el("input", { maxlength: "24", value: t.name, "aria-label": "Tag name", onchange: () => { t.name = name.value.trim(); draw(); } });
-      return el("div", { class: "tagrow" }, color, name, el("button", { class: "btn light", type: "button", onclick: () => { model.tags.splice(model.tags.indexOf(t), 1); draw(); } }, "Remove"));
+      const maker = el("input", { maxlength: "320", value: t.makers || "", placeholder: "Maker pattern, e.g. acme, axis*, -axis bar", "aria-label": `Makers that carry ${t.name}`,
+        title: "Devices whose maker matches get this tag (colour only). Terms with , or |; * and ? are wildcards; a leading - leaves out.",
+        onchange: () => { t.makers = maker.value.trim(); } });
+      return el("div", { class: "tagrow" }, color, name, maker, el("button", { class: "btn light", type: "button", onclick: () => { model.tags.splice(model.tags.indexOf(t), 1); draw(); } }, "Remove"));
     });
     const add = el("button", { class: "btn light", type: "button", onclick: () => {
       const used = new Set(model.tags.map((t) => t.name.toLowerCase()));
       let n = 1; while (used.has(`tag ${n}`)) n++;
-      model.tags.push({ name: `Tag ${n}`, color: ["#e5484d", "#f5a524", "#30a46c", "#3e63dd", "#8e4ec6", "#12a594"][model.tags.length % 6], items: new Set(), users: new Set(), groups: new Set() });
+      model.tags.push({ name: `Tag ${n}`, color: ["#e5484d", "#f5a524", "#30a46c", "#3e63dd", "#8e4ec6", "#12a594"][model.tags.length % 6], items: new Set(), users: new Set(), groups: new Set(), makers: "" });
       draw();
     } }, "Add tag");
     const siteRows = model.sites.flatMap((s) => [
@@ -2200,6 +2204,7 @@ function tagsCard(users) {
         items: model.tags.flatMap((t) => flat(t, "items", (tag, [kind, ...id]) => ({ tag, kind, item: id.join("|") }))),
         users: model.tags.flatMap((t) => flat(t, "users", (tag, [source, ...name]) => ({ tag, source, username: name.join("|") }))),
         groups: model.tags.flatMap((t) => flat(t, "groups", (tag, [source, ...name]) => ({ tag, source, group: name.join("|") }))),
+        makers: model.tags.filter((t) => (t.makers || "").trim()).map((t) => ({ tag: t.name, pattern: t.makers.trim() })),
         own_password: own.value }) }));
       msg.textContent = "Saved.";
     } catch (e) { adminError(msg, e); }
@@ -2378,7 +2383,11 @@ async function render() {
     if (makers) {
       let q = "";
       try { q = decodeURIComponent(makers[1] || ""); } catch { /* a broken address: the list of makers */ }
-      const data = await api(`/api/vendors?q=${encodeURIComponent(q)}`);
+      const near = /^neighbou?r:(.*)$/i.exec(q);                 // "neighbour:name": the devices behind a neighbour
+      const [by, word] = near ? ["neighbour", near[1].trim()] : ["maker", q];
+      const data = await api(`/api/vendors?by=${by}&q=${encodeURIComponent(word)}`);
+      const [lists] = await Promise.all([api("/api/lists").catch(() => ({ lists: [] }))]);
+      data.saved = lists.lists;
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderVendors(data); }
       return;
     }

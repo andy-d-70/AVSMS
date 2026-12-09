@@ -16,8 +16,15 @@ Features added:
 + Port details: neighbour block with eight fixed lines (name, port, address, MAC, maker, DNS, description, connection); unknown stays blank, no jumping
 + A trunk shows the number of VLANs it carries
 + Map for users who see only some sites: the cores and aggregates needed to join their switches appear as bare nodes (name and links only, not clickable); nothing else of them is sent
++ Devices by maker: a pattern (several makers, * and ? wildcards, "-" leaves out, e.g. "acme, axis*, -axis bar") and a second search by LLDP neighbour; neighbour names in the list are links
++ Saved lists: save a maker or neighbour search (with its VLAN), recall it later (read again, not a stored result); private, administrators can share
++ Colour tags can follow a maker pattern: matching devices get the tag's dot in the lists and in Connected devices (colour only, no rights)
++ Phone view: top bar, pages, tables and dialogs fit a narrow screen; touch targets, safe areas, 16 px inputs; the map pans with one finger and zooms with two
++ Map: clicking a link opens a glowing box next to the click; it names the switch and port where spanning tree blocks the link and lists the VLANs the two ends carry differently (each VLAN opens its trace)
++ Map of one or several sites: the cores and aggregates of other sites that join the shown switches appear dimmed for everybody (as limited users already had), with "Show core" to hide them
 
 Changes:
+~ Map: pan, zoom and dragging draw at most once per frame; blur, shadows and endless animations rest while the map moves
 ~ The heading set for the login page also replaces the title in the top bar and the browser tab
 ~ "Show on map" on the VLAN page always opens the map of all sites with that VLAN (no earlier highlight or centre)
 - Map: a highlighted VLAN was lost when another site was chosen; it now stays until cleared or until the map is left

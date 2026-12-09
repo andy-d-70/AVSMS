@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Path
 
-from . import access, clients, neighbors
+from . import access, clients, makers, neighbors
 from .config import AppCfg
 
 
@@ -159,17 +159,24 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
         return data
 
     @app.get("/api/vendors")
-    async def vendors(q: str = "", user=Depends(require_user)):
-        """Who makes the client devices (from the MAC addresses), and with q the devices of the makers matching it."""
+    async def vendors(q: str = "", by: str = "maker", user=Depends(require_user)):
+        """Who makes the client devices (from the MAC addresses) and which neighbours they sit behind; with q (a pattern,
+        see makers.py) the devices of the makers (by=maker) or behind the neighbours (by=neighbour) that match it."""
         seen = access.view(cfg, user)
+        by = "neighbour" if by == "neighbour" else "maker"
         items = await asyncio.to_thread(clients.items_for, state["store"], cfg, seen)
         names = Counter(i["vendor"] for i in items if i["vendor"])
-        word = q.strip().casefold()[:80]
-        found = [i for i in items if word and word in i["vendor"].casefold()] if word else []
+        near = Counter(i["lldp"] for i in items if i["lldp"])
+        fits = makers.matcher(q)
+        exact = q.strip().casefold()           # a whole name that holds a comma (Foo, Inc.) is that name, not two terms
+        found = [i for i in items if fits(name := i["lldp"] if by == "neighbour" else i["vendor"]) or (name and name.casefold() == exact)] if exact else []
         found.sort(key=lambda i: (i["site"], i["switch_name"], i["port"], i["mac"]))
-        return {"days": cfg.client_search_days, "q": q.strip()[:80],
+        found = found[:3000 + 1]
+        more, found = max(0, len(found) - 3000), found[:3000]
+        await asyncio.to_thread(makers.paint, state["store"], found)
+        keep = ("switch", "switch_name", "site", "port", "name", "mac", "ips", "vendor", "dns", "lldp", "vlan", "seen", "uplink", "tags")
+        return {"days": cfg.client_search_days, "q": q.strip()[:400], "by": by,
                 "vendors": [{"name": n, "count": c} for n, c in sorted(names.items(), key=lambda x: x[0].casefold())][:500],
-                "items": [{k: i[k] for k in ("switch", "switch_name", "site", "port", "name", "mac", "ips", "vendor", "dns", "vlan", "seen", "uplink")}
-                          for i in found[:3000]],
-                "more": max(0, len(found) - 3000),
+                "neighbours": [{"name": n, "count": c} for n, c in sorted(near.items(), key=lambda x: x[0].casefold())][:500],
+                "items": [{k: i[k] for k in keep if k in i} for i in found], "more": more,
                 "vlan_colors": await vlan_colors("", user), "vlan_types": await vlan_types("", user)}

@@ -41,6 +41,21 @@ def _pair(x_ports: list[dict], y_ports: list[dict]) -> list[tuple[dict | None, d
     return pairs
 
 
+MAX_DIFF = 200
+
+
+def _way(port: dict[str, Any], vid: int) -> str:
+    return "untagged" if vid in (port.get("untagged") or []) else "tagged" if vid in (port.get("tagged") or []) else "none"
+
+
+def vlan_diff(pa: dict[str, Any] | None, pb: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The VLANs the two ends of a link carry differently: [{vlan, a, b}] with untagged | tagged | none per end."""
+    if not (pa and pb):
+        return []
+    every = set(pa.get("untagged") or []) | set(pa.get("tagged") or []) | set(pb.get("untagged") or []) | set(pb.get("tagged") or [])
+    return [{"vlan": v, "a": _way(pa, v), "b": _way(pb, v)} for v in sorted(every) if _way(pa, v) != _way(pb, v)][:MAX_DIFF]
+
+
 def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_ids: str | list[str] = "") -> dict[str, Any]:
     """rows: switch id -> {"snapshot", "error"}. With one or several sites: the switches of others
     are marked external; the map draws them in the background."""
@@ -83,6 +98,9 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_ids: str | list[str
                 "vlans": sorted(vlans),
                 # spanning tree holds one end back: nothing flows over this link
                 "blocked": any(p and p.get("stp") == "blocked" for p in (pa, pb)),
+                # which end holds it back (switch, port): the end spanning tree has blocked
+                "blocked_at": [{"switch": sid, "port": p["port"]} for sid, p in ((a, pa), (b, pb)) if p and p.get("stp") == "blocked"],
+                "diff": vlan_diff(pa, pb),
                 "off": a in cfg.disabled or b in cfg.disabled,      # old news of a disabled switch
                 # the two ends do not carry the same VLANs the same way
                 "mismatch": bool(pa and pb) and (set(pa.get("untagged") or []) != set(pb.get("untagged") or [])
@@ -101,6 +119,9 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_ids: str | list[str
                       "priority": ((row.get("snapshot") or {}).get("rstp") or {}).get("priority"),
                       "problems": ((row.get("snapshot") or {}).get("health") or {}).get("problems") or [],
                       "also": [cfg.label(s) for s in map(cfg.site, sw.also) if s]})
+    if chosen:                         # the cores and aggregates that join the shown switches into one topology: dimmed, not hidden
+        for sid in needed_spine(cfg, {n["id"] for n in nodes if not n["external"]}, links):
+            next(n for n in nodes if n["id"] == sid)["spine"] = True
     return {"nodes": nodes, "links": links, "vlan_names": names,
             "devices": [d for d in devices if d["switch"] in inside]}
 
