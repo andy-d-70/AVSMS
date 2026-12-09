@@ -138,10 +138,10 @@ function renderStatus(data) {
         a.switches.length ? el("p", { class: "stp-switches" }, ...a.switches.flatMap((w, i) => [i ? " · " : "",
           el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(w.id)}` }, w.name)])) : null))),
       d.switches.length ? el("table", { class: "ports" },
-        el("thead", {}, el("tr", {}, ...["Switch", "Snooping", "VLANs on / off", "Querier VLANs", "Router ports", "Groups"].map((h) => el("th", {}, h)))),
+        el("thead", {}, el("tr", {}, ...["Switch", "IGMP", "MLD", "VLANs on / off", "Querier VLANs", "Router ports", "Groups"].map((h) => el("th", {}, h)))),
         el("tbody", {}, ...d.switches.map((s) => el("tr", {}, el("td", {}, el("a", { href: `#/switch/${encodeURIComponent(s.id)}` }, s.name)),
-          el("td", {}, yes(s.on)), el("td", { class: "num" }, `${s.vlans_on} / ${s.vlans_off.length}`), el("td", {}, ports(s.queriers)),
-          el("td", {}, ports(s.router_ports)), el("td", { class: "num" }, String(s.groups)))))) : el("p", { class: "pad" }, "No switch has given IGMP snooping data yet."),
+          el("td", {}, yes(s.on)), el("td", {}, s.mld ? `${yes(s.mld.on)}, ${s.mld.vlans_on} VLAN${s.mld.vlans_on === 1 ? "" : "s"}` : "–"), el("td", { class: "num" }, `${s.vlans_on} / ${s.vlans_off.length}`), el("td", {}, ports(s.queriers)),
+          el("td", {}, ports([...s.router_ports, ...s.router_ports_seen])), el("td", { class: "num" }, String(s.groups)))))) : el("p", { class: "pad" }, "No switch has given IGMP snooping data yet."),
       el("p", { class: "muted pad" }, d.note));
   }).catch((e) => { igmp.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "IGMP snooping")), el("p", { class: "muted pad" }, e instanceof LoginRequired ? "" : e.message)); });
 

@@ -5,6 +5,7 @@
   python -m switch_overview show SWITCH_ID [--config FILE]
   python -m switch_overview serve [--config FILE]
   python -m switch_overview passwd USERNAME [--config FILE | --file HTPASSWD]
+  python -m switch_overview otp-reset USERNAME [--source local|htpasswd|ldap] [--config FILE]
 """
 from __future__ import annotations
 
@@ -240,6 +241,21 @@ def cmd_passwd(cfg: config.AppCfg | None, args) -> int:
     return 0
 
 
+def cmd_otp_reset(cfg: config.AppCfg, args) -> int:
+    """For a lost phone, also of the last administrator: the user sets the one-time password up again at the next login."""
+    from . import auth
+    store = Store(cfg.database)
+    name = auth.name_key(args.source, args.username)
+    if not store.otp_get(args.source, name):
+        print(f"{args.source} user {name} has no one-time password here (sources: local, htpasswd, ldap)", file=sys.stderr)
+        return 1
+    store.otp_reset(args.source, name, 0)
+    store.session_delete_user(args.source, name)
+    logging.getLogger("switch_overview").warning("one-time password of %s user %s reset on the command line", args.source, name)
+    print(f"reset: {name} sets up a new one-time password at the next login")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="switch_overview",
                                  description="Read-only VLAN/port overview for NETGEAR AV switches")
@@ -263,6 +279,10 @@ def main(argv: list[str] | None = None) -> int:
     pw.add_argument("username")
     pw.add_argument("--file", help="htpasswd file (default: auth.htpasswd from config)")
     pw.add_argument("--delete", action="store_true")
+    o = sub.add_parser("otp-reset", help="forget a user's one-time password (lost phone); it is set up again at the next login")
+    o.add_argument("username")
+    o.add_argument("--source", default="htpasswd", choices=["local", "htpasswd", "ldap"],
+                   help="where the user comes from (default htpasswd; local = created in the web UI)")
     args = ap.parse_args(argv)
 
     _refuse_root()
@@ -273,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "passwd" and args.file:
         return cmd_passwd(None, args)
     cmds = {"check-config": cmd_check_config, "poll": cmd_poll, "show": cmd_show, "diag": cmd_diag, "switches": cmd_switches,
-            "serve": cmd_serve, "passwd": cmd_passwd}
+            "serve": cmd_serve, "passwd": cmd_passwd, "otp-reset": cmd_otp_reset}
     try:
         cfg = config.load(args.config)
         return cmds[args.cmd](cfg, args)

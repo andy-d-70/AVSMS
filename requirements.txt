@@ -25,3 +25,4 @@ opentelemetry-api==1.45.3
 bcrypt==5.1.0
 PyJWT==2.15.1            # checks the signature of SSO tokens
 ldap3==2.9.1
+segno==1.6.6            # QR code for the one-time password setup (pure Python, no dependencies)

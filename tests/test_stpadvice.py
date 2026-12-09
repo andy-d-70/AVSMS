@@ -154,6 +154,25 @@ class StpColumnsTest(unittest.TestCase):
         self.assertEqual(snmp.STP_STATES[6], "not participating")
 
 
+class RootPortTest(unittest.TestCase):
+    def test_root_port_is_inferred_from_the_designated_bridge(self):
+        from switch_overview import snmp
+        own, other = b"\x80\x00\x00\x11\x22\x33\x44\x55", b"\x10\x00\x00\xaa\xbb\xcc\xdd\xee"
+        w = {snmp.NETGEAR_CIST: {"3.0": own}, snmp.NETGEAR_STP_STATE: {"1": 3, "2": 3, "3": 1, "4": 3},
+             snmp.STP_DESIGNATED: {"1": other, "2": own, "3": other, "4": b"\x00" * 8}, snmp.STP_ROOT_GUARD: {"1": 1, "2": 1, "3": 1, "4": 1}}
+        got = {i: (snmp.stp_port(w, i) or {}).get("root_port") for i in (1, 2, 3, 4)}
+        self.assertEqual(got, {1: True, 2: None, 3: None, 4: None})       # own bridge, discarding port, empty id: not the root port
+
+    def test_advice_for_root_guard_on_the_root_port(self):
+        rows = star(core_prio=4096, root="core")
+        rows["two"]["snapshot"]["rstp"]["priority"] = 8192
+        rows["two"]["snapshot"]["ports"][0]["stpx"] = {"root_port": True, "root_guard": True}
+        found = [a for a in stpadvice.advise(ring(), rows)["advice"] if a["title"] == "Root Guard on the root port"]
+        self.assertEqual([s["name"] for s in found[0]["switches"]], ["two"])
+        rows["two"]["snapshot"]["ports"][0]["stpx"]["root_guard"] = False
+        self.assertEqual([a for a in stpadvice.advise(ring(), rows)["advice"] if a["title"] == "Root Guard on the root port"], [])
+
+
 class BpduRiseTest(unittest.TestCase):
     def test_rise_is_marked_and_kept_until_the_counter_resets(self):
         from switch_overview import history

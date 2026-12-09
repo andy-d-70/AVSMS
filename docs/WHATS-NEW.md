@@ -21,6 +21,12 @@ Administrators see, per switch, whether snooping is on, in how many VLANs, which
 ### More spanning tree advice for client ports
 The advice now also says where BPDUs keep arriving (a small switch or a device with its own spanning tree behind a client port), edge ports without BPDU Guard, ports with Auto Edge off and ports with BPDU Filter on (a loop behind them would go unseen). BPDUs are counted for MSTP, RSTP and STP, not only RSTP. Still read only, administrators only.
 
+### One-time passwords
+Password users now need a one-time password from an authenticator app of their choice (Microsoft Authenticator, Google Authenticator, Aegis, 1Password …). A yellow note counts down 5 logins without one; after that it is set up at login: scan the QR code, enter the code, keep the backup codes. "One-time password" in the top bar sets it up earlier or makes new backup codes. Lost phone: an administrator resets it under Users. Single sign-on users keep the provider's second factor. The setting is `auth.otp` (required, optional or off).
+
+### Root Guard on the root port, MLD
+The spanning tree advice warns when Root Guard is set on the port that leads to the root. The IGMP card also shows MLD (IPv6) snooping and, where the switch reports them, router ports from the standard table. Router ports learnt from queries have no table in the NETGEAR MIBs.
+
 ### Offline switches
 A switch that stops answering is asked again after 2 minutes, then at the normal interval. Its tile and page say when it was last checked.
 

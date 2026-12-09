@@ -46,7 +46,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Light, dark or automatic colour mode (follows the device); log file with rotation set up by the installer
 - Optional password reset by mail (SMTP or Microsoft 365) for users created in the app:
   [docs/MAIL.md](docs/MAIL.md)
-- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on
+- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on; one-time passwords (TOTP, any authenticator app) for password users, required by default after 5 logins, with backup codes and reset by an administrator or on the server
   (OpenID Connect, e.g. Microsoft Entra ID)
 - Users only look, and only at their sites. Admins can define roles and assign them per site
   to users or directory groups
@@ -139,6 +139,9 @@ A login is always required. New passwords need at least 14 characters. Users com
   account (search + bind) or direct bind, optionally limited to one group.
 - and/or single sign-on with OpenID Connect (code flow with PKCE, signed ID tokens only).
   The provider's password rules and second factor apply. Entra ID: [docs/ENTRA-ID.md](docs/ENTRA-ID.md).
+- One-time passwords (TOTP, RFC 6238) for htpasswd, local and LDAP users (`auth.otp: required | optional | off`):
+  QR code or key for any authenticator app, 8 backup codes (stored as hashes, each works once), a used code is
+  refused again, wrong codes are rate limited; secrets encrypted with `otp.key` next to the database.
 
 Sessions are stored server-side (only a hash of the token) and end after 30 minutes without
 activity (`auth.idle_minutes`), at the latest after `auth.session_hours`. After 5 failed logins
@@ -169,8 +172,8 @@ communities.
 | Errors, aggregation | `ifInErrors`, `ifOutErrors`, `dot3adAggPortAttachedAggID` |
 | Device search | `dot1qTpFdbPort`, `dot1qVlanFdbId`, `ipNetToMediaPhysAddress`, `ipNetToPhysicalPhysAddress` (untested on gateways) |
 | Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemChassisId`, `lldpRemManAddrTable` |
-| Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15`: `.11.1.1` and `.9.1.5` (port state), `.9.1.12` (path cost), `.9.1.1` and `.9.1.4` (edge port operating, configured), `.9.1.17` Root Guard, `.9.1.18` TCN Guard, `.7.1.2`, `.7.1.4`, `.7.1.6` (MSTP, RSTP, STP BPDUs received, added up), `.9.1.13` BPDU Guard, `.9.1.14` BPDU Filter, `.9.1.16` Auto Edge, `.9.1.19` Loop Guard, `.10.1` (bridge priority). Decoded on an M4250 against its configuration; the places and meanings are the same in the M4250, M4350 and M4300 MIBs (NETGEAR files, not in the repo); not yet seen live on an M4350 |
-| IGMP snooping | NETGEAR `1.3.6.1.4.1.4526.10.1.2.8` (places from the published M4250, M4350 and M4300 MIBs, identical on all three): `.6.1.1.2` global, `.7.1.1.7` router port per interface, `.8.1.1.1` per VLAN, `.20.1.1.1` and `.20.2.1.2` querier; learnt groups from Q-BRIDGE `dot1qTpGroupEgressPorts` (capped at 4000). Read from the M4250 data, not yet checked live; IPv4 only |
+| Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15`: `.11.1.1` and `.9.1.5` (port state), `.9.1.12` (path cost), `.9.1.1` and `.9.1.4` (edge port operating, configured), `.9.1.17` Root Guard, `.9.1.18` TCN Guard, `.7.1.2`, `.7.1.4`, `.7.1.6` (MSTP, RSTP, STP BPDUs received, added up), `.9.1.13` BPDU Guard, `.9.1.14` BPDU Filter, `.9.1.16` Auto Edge, `.9.1.19` Loop Guard, `.9.1.9` designated bridge (with `.10.1.3.0`, the own bridge id: inferred root port), `.10.1` (bridge priority). Decoded on an M4250 against its configuration; the places and meanings are the same in the M4250, M4350 and M4300 MIBs (NETGEAR files, not in the repo); not yet seen live on an M4350 |
+| IGMP snooping | NETGEAR `1.3.6.1.4.1.4526.10.1.2.8` (places from the published M4250, M4350 and M4300 MIBs, identical on all three): `.6.1.1.2` global, `.7.1.1.7` router port per interface, `.8.1.1.1` per VLAN, `.20.1.1.1` and `.20.2.1.2` querier; protocol 2 of the same tables is MLD; learnt groups from Q-BRIDGE `dot1qTpGroupEgressPorts` (capped at 4000), standard `dot1qForwardAllPorts`. Router ports learnt from queries have no NETGEAR table. Not yet checked live |
 | Health | NETGEAR box services `1.3.6.1.4.1.4526.10.43.1`: fans, power supplies, temperature, SFP diagnostics (codes as in NETGEAR-BOXSERVICES-PRIVATE-MIB) |
 
 ## Tests

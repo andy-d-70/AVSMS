@@ -186,6 +186,11 @@ New passwords need **at least 14 characters**. The installer, the web UI and the
 command check this; the `htpasswd` tool does not, so keep to it yourself. Existing passwords
 keep working. Changing a password ends that user's sessions.
 
+**One-time passwords** (`auth.otp`, default `required`): password users count down 5 logins without one, then set it
+up at login with any authenticator app; SSO users use the provider's. Lost phone: an administrator clicks
+"Reset OTP" in Users, or on the server `so otp-reset USERNAME [--source local|htpasswd|ldap]` (see `so()` below).
+Back up `/var/lib/switch-overview/otp.key` together with `data.db`: without it the stored secrets are useless.
+
 ## 3. Test switches
 
 ```bash

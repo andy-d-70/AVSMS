@@ -704,3 +704,12 @@ table.ports th.sortable { cursor:pointer; user-select:none; } table.ports th.sor
 @media (prefers-reduced-motion:reduce) { .tile.alarm { animation:none; box-shadow:0 0 0 2px rgba(255,82,82,.55); } }
 .tile .ackline { font-size:12px; color:var(--muted); }
 .tile-ack { margin:4px 0; }
+
+/* one-time password */
+.otp-qr { display:block; width:200px; height:200px; margin:6px auto 10px; background:#fff; border-radius:8px; image-rendering:pixelated; }
+.otp-key { font-size:13px; color:var(--muted); word-break:break-all; }
+.otp-key code { font-size:14px; color:var(--text); user-select:all; }
+.otp-codes { columns:2; font-family:ui-monospace,monospace; font-size:15px; margin:8px 0 16px; padding-left:28px; }
+.otp-codes li { margin:3px 0; user-select:all; }
+.otp-banner { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:8px 20px; background:#fff4d6; color:#5c4400; border-bottom:1px solid #f0d58a; font-size:14px; }
+.otp-banner.last { background:#ffe1e1; color:#7a1010; border-color:#f3b0b0; }

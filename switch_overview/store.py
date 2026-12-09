@@ -85,6 +85,16 @@ CREATE TABLE IF NOT EXISTS grants (          -- a role for a user or directory g
     site   TEXT NOT NULL,
     PRIMARY KEY (kind, source, name, role, site)
 );
+CREATE TABLE IF NOT EXISTS user_otp (        -- one-time passwords (TOTP) of password users
+    source    TEXT NOT NULL,
+    username  TEXT NOT NULL,                 -- as in users (ldap: lower case)
+    secret    TEXT NOT NULL DEFAULT '',      -- encrypted (otp.Vault); '' = not set up
+    enabled   INTEGER NOT NULL DEFAULT 0,
+    last_step INTEGER NOT NULL DEFAULT 0,    -- a code (step) is accepted once
+    grace     INTEGER NOT NULL,              -- logins left without a one-time password
+    backup    TEXT NOT NULL DEFAULT '[]',    -- hashes of unused backup codes
+    PRIMARY KEY (source, username)
+);
 CREATE TABLE IF NOT EXISTS sso_ids (         -- which provider account a SSO user name belongs to
     username TEXT PRIMARY KEY,
     subject  TEXT NOT NULL
@@ -869,6 +879,7 @@ class Store:
             if source == "local":
                 self._db.execute("DELETE FROM resets WHERE username=?", (username,))
             self._db.execute("DELETE FROM user_sites WHERE source=? AND username=?", (source, username))
+            self._db.execute("DELETE FROM user_otp WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM grants WHERE kind='user' AND source=? AND name=?", (source, username))
             if source == "oidc":
                 self._db.execute("DELETE FROM sso_ids WHERE username=?", (username,))
@@ -878,6 +889,65 @@ class Store:
         with self._lock:
             self._db.execute("INSERT OR IGNORE INTO users (source, username, role) VALUES (?, ?, 'viewer')",
                              (source, username))
+
+    # --- one-time passwords ------------------------------------------------------
+    def otp_get(self, source: str, username: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._db.execute("SELECT secret, enabled, last_step, grace, backup FROM user_otp WHERE source=? AND username=?",
+                                   (source, username)).fetchone()
+        return {"secret": row[0], "enabled": bool(row[1]), "last_step": row[2], "grace": row[3], "backup": json.loads(row[4])} if row else None
+
+    def otp_all(self) -> dict[tuple[str, str], dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT source, username, enabled, grace, backup FROM user_otp").fetchall()
+        return {(r[0], r[1]): {"enabled": bool(r[2]), "grace": r[3], "backup": len(json.loads(r[4]))} for r in rows}
+
+    def otp_take_grace(self, source: str, username: str, start: int) -> int:
+        """One login without a one-time password: the logins left after it, or -1 when none was left (set up first)."""
+        with self._lock:
+            self._db.execute("INSERT OR IGNORE INTO user_otp (source, username, grace) VALUES (?, ?, ?)", (source, username, start))
+            left = self._db.execute("SELECT grace FROM user_otp WHERE source=? AND username=?", (source, username)).fetchone()[0]
+            if left <= 0:
+                return -1
+            self._db.execute("UPDATE user_otp SET grace=? WHERE source=? AND username=?", (left - 1, source, username))
+            return left - 1
+
+    def otp_enable(self, source: str, username: str, secret: str, backup: list[str], step: int) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO user_otp (source, username, secret, enabled, last_step, grace, backup) VALUES (?, ?, ?, 1, ?, 0, ?) "
+                "ON CONFLICT(source, username) DO UPDATE SET secret=excluded.secret, enabled=1, last_step=excluded.last_step, "
+                "backup=excluded.backup", (source, username, secret, step, json.dumps(backup)))
+
+    def otp_step(self, source: str, username: str, step: int) -> bool:
+        """Records a used step; False if it (or a later one) was used already: the code does not count twice."""
+        with self._lock:
+            return self._db.execute("UPDATE user_otp SET last_step=? WHERE source=? AND username=? AND enabled=1 AND last_step < ?",
+                                    (step, source, username, step)).rowcount == 1
+
+    def otp_use_backup(self, source: str, username: str, hashed: str) -> bool:
+        with self._lock:
+            row = self._db.execute("SELECT backup FROM user_otp WHERE source=? AND username=? AND enabled=1", (source, username)).fetchone()
+            left = json.loads(row[0]) if row else []
+            if hashed not in left:
+                return False
+            left.remove(hashed)
+            self._db.execute("UPDATE user_otp SET backup=? WHERE source=? AND username=?", (json.dumps(left), source, username))
+            return True
+
+    def otp_set_backup(self, source: str, username: str, backup: list[str]) -> None:
+        with self._lock:
+            self._db.execute("UPDATE user_otp SET backup=? WHERE source=? AND username=?", (json.dumps(backup), source, username))
+
+    def otp_reset(self, source: str, username: str, grace: int = 0) -> None:
+        """Forgets the one-time password; grace 0: it must be set up at the next login."""
+        with self._lock:
+            self._db.execute("DELETE FROM user_otp WHERE source=? AND username=?", (source, username))
+            self._db.execute("INSERT INTO user_otp (source, username, grace) VALUES (?, ?, ?)", (source, username, grace))
+
+    def otp_delete(self, source: str, username: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM user_otp WHERE source=? AND username=?", (source, username))
 
     def sso_bind(self, username: str, subject: str) -> bool:
         """False if the name belongs to another provider account (e.g. an address given

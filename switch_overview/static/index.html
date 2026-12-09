@@ -41,8 +41,10 @@
     <a id="users-link" class="btn" href="#/users" hidden>Users</a>
     <span id="who" class="user"></span>
     <button id="my-password" class="btn" type="button" hidden>Password</button>
+    <button id="my-otp" class="btn" type="button" hidden>One-time password</button>
     <button id="logout" class="btn" type="button">Log out</button>
   </header>
+  <div id="otp-banner" class="otp-banner" role="status" hidden><span id="otp-banner-text"></span> <button id="otp-banner-go" class="btn light" type="button">Set up now</button></div>
   <main id="sites" class="page" hidden></main>
   <div id="switch" class="layout" hidden></div>
 </div>
@@ -179,6 +181,31 @@
     </div>
   </form>
 </dialog>
+<dialog id="otp-dialog" class="dialog narrow" aria-labelledby="otp-title">
+  <form>
+    <h2 id="otp-title">One-time password</h2>
+    <p id="otp-state"></p>
+    <div id="otp-setup" hidden>
+      <p>Scan the code with any authenticator app, then enter the code it shows.</p>
+      <img id="otp-qr" class="otp-qr" alt="QR code to scan with the authenticator app">
+      <p class="otp-key">Or type this key: <code id="otp-key"></code></p>
+      <label>Code from the app <input id="otp-first" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label>
+    </div>
+    <div id="otp-codes-box" hidden>
+      <p>Your backup codes. Each works once instead of a code from the app. They are shown only now.</p>
+      <ol id="otp-codes" class="otp-codes"></ol>
+    </div>
+    <label id="otp-own-row">Your own password, to confirm <input id="otp-own" type="password" maxlength="256" autocomplete="current-password"></label>
+    <p id="otp-msg" class="error" role="status"></p>
+    <div class="buttons">
+      <button id="otp-off" class="btn light" type="button" hidden>Turn off</button>
+      <button id="otp-renew" class="btn light" type="button" hidden>New backup codes</button>
+      <span class="spacer"></span>
+      <button id="otp-close" class="btn light" type="button">Close</button>
+      <button id="otp-go" class="btn primary" type="submit">Set up</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="user" class="dialog narrow">
   <form>
     <h2 id="user-title">User</h2>
@@ -211,6 +238,30 @@
     <button id="forgot-link" class="linklike" type="button" hidden>Forgot password?</button>
     <a id="sso" class="submit sso" href="/api/sso/login" hidden></a>
     <p id="login-error" class="error"></p>
+  </form>
+  <form id="otp-code" class="login" hidden>
+    <div class="brand"><span class="logo"></span><span>One-time password</span></div>
+    <p class="sub">Enter the six-digit code from your authenticator app, or one of your backup codes.</p>
+    <label>Code <input name="code" autocomplete="one-time-code" inputmode="numeric" required maxlength="40" autocapitalize="off" spellcheck="false"></label>
+    <button type="submit" class="submit">Log in</button>
+    <button class="linklike otp-back" type="button">Back to log in</button>
+    <p id="otp-code-error" class="error" role="status"></p>
+  </form>
+  <form id="otp-enroll" class="login" hidden>
+    <div class="brand"><span class="logo"></span><span>Set up a one-time password</span></div>
+    <p class="sub">Required from now on. Scan the code with any authenticator app (Microsoft Authenticator, Google Authenticator, Aegis, 1Password …), then enter the code it shows.</p>
+    <img id="otp-enroll-qr" class="otp-qr" alt="QR code to scan with the authenticator app">
+    <p class="otp-key">Or type this key: <code id="otp-enroll-key"></code></p>
+    <label>Code from the app <input name="code" autocomplete="one-time-code" inputmode="numeric" required maxlength="10" autocapitalize="off" spellcheck="false"></label>
+    <button type="submit" class="submit">Confirm and log in</button>
+    <button class="linklike otp-back" type="button">Back to log in</button>
+    <p id="otp-enroll-error" class="error" role="status"></p>
+  </form>
+  <form id="otp-backup" class="login" hidden>
+    <div class="brand"><span class="logo"></span><span>Your backup codes</span></div>
+    <p class="sub">Each works once instead of a code from the app, e.g. when the phone is lost. Keep them somewhere safe: they are shown only now.</p>
+    <ol id="otp-backup-list" class="otp-codes"></ol>
+    <button type="submit" class="submit">I have saved them</button>
   </form>
   <form id="forgot" class="login" hidden>
     <div class="brand"><span class="logo"></span><span>Forgot password</span></div>

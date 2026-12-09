@@ -61,7 +61,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) stil
 
 let resetToken = null;           // from a link in a reset mail
 function loginForm(id) {
-  for (const form of ["login", "forgot", "reset"]) $(`#${form}`).hidden = form !== id;
+  for (const form of ["login", "forgot", "reset", "otp-code", "otp-enroll", "otp-backup"]) $(`#${form}`).hidden = form !== id;
 }
 
 function showLogin() {
@@ -1953,7 +1953,7 @@ function openUser(mode, user = null, directories = {}, sites = []) {
   }));
   $("#user-title").textContent = mode === "add" ? "Add user" : mode === "mine" ? "Change my password"
     : mode === "email" ? "My mail address"
-    : mode === "delete" ? `Delete ${user.username}` : `Edit ${user.username}`;
+    : mode === "delete" ? `Delete ${user.username}` : mode === "otp-reset" ? `Reset the one-time password of ${user.username}` : `Edit ${user.username}`;
   const local = mode === "add" || mode === "mine" || (user && user.source === "local");
   $("#user-name-row").hidden = mode !== "add";
   $("#user-type-row").hidden = mode !== "add" || !(directories.ldap || directories.sso);
@@ -1961,19 +1961,19 @@ function openUser(mode, user = null, directories = {}, sites = []) {
   $('#user-type option[value="oidc"]').hidden = !directories.sso;
   $("#user-own-row").hidden = !!me.sso;             // SSO users confirm by signing in again
   $("#user-own").required = !me.sso;
-  $("#user-role-row").hidden = mode === "delete" || mode === "mine" || mode === "email";
+  $("#user-role-row").hidden = ["delete", "mine", "email", "otp-reset"].includes(mode);
   $("#user-email").value = (user && user.email) || "";
   $("#user-role").value = user ? user.role : "viewer";
   $("#user-role").disabled = !!(user && user.from_config);
   if (user && user.from_config) $("#user-role").value = "admin";
-  $("#user-pass-rows").hidden = mode === "delete" || mode === "email" || !local;
+  $("#user-pass-rows").hidden = mode === "delete" || mode === "email" || mode === "otp-reset" || !local;
   $("#user-pass-label").textContent = mode === "edit" ? "New password, 14+ characters (empty = keep)" : "New password, 14+ characters";
   $("#user-msg").textContent = "";
   userFields();
   $("#user").showModal();
 }
 function siteChoice() {          // only viewers are limited to sites
-  $("#user-sites-row").hidden = ["delete", "mine", "email"].includes(userTask.mode) || $("#user-role").value !== "viewer";
+  $("#user-sites-row").hidden = ["delete", "mine", "email", "otp-reset"].includes(userTask.mode) || $("#user-role").value !== "viewer";
 }
 $("#user-role").addEventListener("change", siteChoice);
 function userFields() {
@@ -2000,6 +2000,7 @@ $("#user form").addEventListener("submit", async (ev) => {
     : mode === "edit" ? [path, { role, password, sites: role === "viewer" ? sites : null, email, own_password: own }]
       : mode === "email" ? [path, { role: user.role, email, own_password: own }]
       : mode === "delete" ? [`${path}/delete`, { own_password: own }]
+      : mode === "otp-reset" ? [`${path}/otp-reset`, { own_password: own }]
         : ["/api/me/password", { password, own_password: own }];
   try {
     await api(url, { method: "POST", body: JSON.stringify(body) });
@@ -2328,8 +2329,9 @@ function renderUsers(data, roles) {
   };
   const row = (u) => el("tr", {}, el("td", { class: "num" }, u.username, u.me ? " (you)" : "",
     u.email ? el("div", { class: "muted mail" }, u.email) : null), el("td", {}, SOURCE[u.source]),
-    el("td", {}, u.from_config ? "admin (config.yaml)" : u.role), el("td", {}, may(u)),
+    el("td", {}, u.from_config ? "admin (config.yaml)" : u.role), el("td", {}, may(u)), el("td", {}, u.otp || "–"),
     el("td", { class: "choices" },
+      u.me || !u.otp || u.otp === "off" ? null : el("button", { class: "btn light", type: "button", title: "The user sets it up again at the next login (lost phone)", onclick: () => openUser("otp-reset", u) }, "Reset OTP"),
       u.me && u.source === "local" ? el("button", { class: "btn light", type: "button", onclick: () => openUser("email", u) }, "Mail address") : null,
       u.me || (u.from_config && u.source !== "local") ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("edit", u, {}, data.sites) }, "Edit"),
       u.me || u.source === "htpasswd" ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("delete", u) }, "Delete")));
@@ -2337,7 +2339,7 @@ function renderUsers(data, roles) {
     el("a", { class: "nlink", href: "#/" }, "← Sites"), el("span", { class: "spacer" }),
     el("button", { class: "btn primary", type: "button", onclick: () => openUser("add", null, data, data.sites) }, "Add user")),
     el("div", { class: "card discovered" }, el("table", { class: "ports" },
-      el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", ""].map((t) => el("th", {}, t)))),
+      el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", "One-time password", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
     rolesCard(roles, data), tagsCard(data), vlanLimitsCard(data), mailCard(), sourcesCard(), optionsCard(), loginTextCard());
@@ -2372,7 +2374,7 @@ async function render() {
     version.title = me.admin ? "Check for updates (asks github.com)" : ""; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
-    $("#users-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password;
+    $("#users-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner();
     if (map) {
       const chosen = map[1] ? [...new Set(map[1].split(",").map(decodeURIComponent).filter(Boolean))] : [];
       if (chosen.length) mapCentre = null;            // hops are counted across all sites
@@ -2460,9 +2462,108 @@ $("#login").addEventListener("submit", async (ev) => {
   const form = ev.target, f = new FormData(form);
   $("#login-error").textContent = "";
   try {
-    await api("/api/login", { method: "POST", body: JSON.stringify({ username: f.get("username"), password: f.get("password") }) });
-    form.reset(); await render();
+    const r = await api("/api/login", { method: "POST", body: JSON.stringify({ username: f.get("username"), password: f.get("password") }) });
+    form.reset();
+    if (r.otp === "code" || r.otp === "enroll") {          // a one-time password comes next
+      otpTicket = r.ticket;
+      const next = r.otp === "code" ? "otp-code" : "otp-enroll";
+      $(`#${next}`).reset(); $(`#${next}-error`).textContent = "";
+      if (r.otp === "enroll") { $("#otp-enroll-qr").src = r.qr; $("#otp-enroll-key").textContent = r.secret.replace(/(.{4})/g, "$1 ").trim(); }
+      loginForm(next); $(`#${next} input[name=code]`).focus();
+      return;
+    }
+    await render();
   } catch (e) { $("#login-error").textContent = e.message; }
+});
+// second step of the login: the code; when set up just now, the backup codes are shown once
+let otpTicket = null;
+async function sendCode(ev, out) {
+  ev.preventDefault();
+  out.textContent = "";
+  try {
+    const r = await api("/api/login/otp", { method: "POST", body: JSON.stringify({ ticket: otpTicket, code: new FormData(ev.target).get("code") }) });
+    otpTicket = null; ev.target.reset(); $("#otp-enroll-qr").removeAttribute("src"); $("#otp-enroll-key").textContent = "";
+    if (r.backup) { $("#otp-backup-list").replaceChildren(...r.backup.map((c) => el("li", {}, c))); loginForm("otp-backup"); return; }
+    await render();
+  } catch (e) {
+    out.textContent = e.message;
+    if (/expired|start again/.test(e.message)) { otpTicket = null; loginForm("login"); $("#login-error").textContent = e.message; }
+  }
+}
+$("#otp-code").addEventListener("submit", (ev) => sendCode(ev, $("#otp-code-error")));
+$("#otp-enroll").addEventListener("submit", (ev) => sendCode(ev, $("#otp-enroll-error")));
+$("#otp-backup").addEventListener("submit", async (ev) => { ev.preventDefault(); $("#otp-backup-list").replaceChildren(); await render(); });
+for (const b of document.querySelectorAll(".otp-back")) b.addEventListener("click", () => { otpTicket = null; $("#otp-enroll-qr").removeAttribute("src"); loginForm("login"); });
+
+// the own one-time password: set up (from the banner or the top bar), new backup codes, turn off where optional
+let otpSetup = null;
+function otpBanner() {
+  const o = me.otp || {}, banner = $("#otp-banner");
+  const due = o.mode === "required" && !o.enrolled && typeof o.left === "number";
+  banner.hidden = !due;
+  $("#my-otp").hidden = !(o.mode === "required" || o.mode === "optional");
+  if (!due) return;
+  banner.classList.toggle("last", o.left === 0);
+  $("#otp-banner-text").textContent = o.left === 0
+    ? "One-time passwords are required. This was your last login without one: set it up now, or you will be asked to at the next login."
+    : `One-time passwords are required. Set yours up: ${o.left} login${o.left === 1 ? "" : "s"} left without one.`;
+}
+function otpDialog() {
+  const o = me.otp || {};
+  otpSetup = null;
+  $("#otp-dialog form").reset(); $("#otp-msg").textContent = "";
+  $("#otp-setup").hidden = true; $("#otp-codes-box").hidden = true; $("#otp-codes").replaceChildren();
+  $("#otp-own-row").hidden = false;
+  $("#otp-state").textContent = o.enrolled ? `Set up. ${o.backup_left} backup code${o.backup_left === 1 ? "" : "s"} left.`
+    : o.mode === "required" ? "Not set up yet. It is required for your account." : "Not set up. You can add it for more safety.";
+  $("#otp-go").hidden = !!o.enrolled; $("#otp-go").textContent = "Set up";
+  $("#otp-renew").hidden = !o.enrolled; $("#otp-off").hidden = !(o.enrolled && o.mode === "optional");
+  $("#otp-dialog").showModal();
+}
+async function otpRefresh() { me.otp = await api("/api/me/otp").catch(() => me.otp); otpBanner(); }
+$("#my-otp").addEventListener("click", otpDialog);
+$("#otp-banner-go").addEventListener("click", otpDialog);
+$("#otp-close").addEventListener("click", () => { $("#otp-dialog").close(); $("#otp-qr").removeAttribute("src"); otpRefresh(); });
+$("#otp-dialog form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const msg = $("#otp-msg");
+  msg.textContent = "";
+  try {
+    if (!otpSetup) {                                   // step 1: password, then the secret to scan
+      otpSetup = await api("/api/me/otp/setup", { method: "POST", body: JSON.stringify({ own_password: $("#otp-own").value }) });
+      $("#otp-own").value = ""; $("#otp-own-row").hidden = true;
+      $("#otp-qr").src = otpSetup.qr; $("#otp-key").textContent = otpSetup.secret.replace(/(.{4})/g, "$1 ").trim();
+      $("#otp-setup").hidden = false; $("#otp-go").textContent = "Confirm"; $("#otp-first").focus();
+      return;
+    }
+    const r = await api("/api/me/otp/confirm", { method: "POST", body: JSON.stringify({ ticket: otpSetup.ticket, code: $("#otp-first").value }) });
+    otpSetup = null; $("#otp-setup").hidden = true; $("#otp-qr").removeAttribute("src"); $("#otp-go").hidden = true;
+    $("#otp-state").textContent = "Set up. From the next login on, you are asked for a code.";
+    $("#otp-codes").replaceChildren(...r.backup.map((c) => el("li", {}, c))); $("#otp-codes-box").hidden = false;
+    await otpRefresh();
+  } catch (e) {
+    msg.textContent = e.message;
+    if (/expired|start again/.test(e.message)) otpDialog();
+  }
+});
+$("#otp-renew").addEventListener("click", async () => {
+  const msg = $("#otp-msg");
+  if (!$("#otp-own").value) { msg.textContent = "Enter your own password first."; return; }
+  try {
+    const r = await api("/api/me/otp/backup", { method: "POST", body: JSON.stringify({ own_password: $("#otp-own").value }) });
+    $("#otp-own").value = ""; msg.textContent = "";
+    $("#otp-state").textContent = "New backup codes made; the old ones no longer work.";
+    $("#otp-codes").replaceChildren(...r.backup.map((c) => el("li", {}, c))); $("#otp-codes-box").hidden = false;
+    await otpRefresh();
+  } catch (e) { msg.textContent = e.message; }
+});
+$("#otp-off").addEventListener("click", async () => {
+  const msg = $("#otp-msg");
+  if (!$("#otp-own").value) { msg.textContent = "Enter your own password first."; return; }
+  try {
+    await api("/api/me/otp/disable", { method: "POST", body: JSON.stringify({ own_password: $("#otp-own").value }) });
+    $("#otp-dialog").close(); await otpRefresh();
+  } catch (e) { msg.textContent = e.message; }
 });
 $("#forgot-link").addEventListener("click", () => { $("#forgot").reset(); $("#forgot-msg").textContent = ""; loginForm("forgot"); });
 $("#forgot-back").addEventListener("click", () => loginForm("login"));

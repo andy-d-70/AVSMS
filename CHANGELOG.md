@@ -38,6 +38,9 @@ Features added:
 + Spanning tree advice for client ports: BPDUs still arriving (counter rose within a week), edge ports without BPDU Guard, Auto Edge off, BPDU Filter on
 + Per port BPDU Guard, BPDU Filter, Auto Edge and Loop Guard read; BPDUs received now add up MSTP, RSTP and STP (before: RSTP only)
 ~ Spanning tree port state 6 (not participating) is named; places of the spanning tree columns checked against the NETGEAR MIBs (M4250, M4350, M4300)
++ One-time passwords (TOTP, any authenticator app) for password users: required by default, 5 logins counting down to 0, then set up at login (QR code or key); backup codes; Users page shows the state and resets a lost one; command otp-reset on the server; auth.otp required | optional | off
++ Spanning tree advice: Root Guard on the root port (root port inferred: forwarding port whose segment is led by another bridge)
++ IGMP card: MLD (IPv6) snooping on/off and VLANs, MLD router ports, ports the standard forward-all table lists as router ports
 + Status page (administrators): IGMP snooping overview per switch (snooping on/off, VLANs on and off, querier VLANs, static router ports, learnt groups) with advice (no querier, snooping off, switch probably behind a client port)
 + Polls read the NETGEAR IGMP snooping tables (same places on M4250, M4350 and M4300) and the learnt multicast groups per port (capped at 4000)
 + diag --extended: static multicast router ports read with a higher limit, only enabled entries printed (port: VLANs)

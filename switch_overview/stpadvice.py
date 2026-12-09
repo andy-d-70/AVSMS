@@ -185,6 +185,16 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
              f"({link['speed'] // 1000 if link['speed'] >= 1000 else link['speed']}{'G' if link['speed'] >= 1000 else 'M'}) "
              + ("while slower links carry the traffic. Lower the priority of the switch that should be nearer the root, or set the path cost, so the fast link is used."
                 if faster else "as the redundant path. That is normal for a loop; check it is the one you want held back.")), [link["a"], link["b"]])
+    root_guarded: dict[str, list[int]] = {}
+    for sid in info:
+        found = [p["port"] for p in (rows[sid]["snapshot"].get("ports") or []) if (p.get("stpx") or {}).get("root_port") and (p.get("stpx") or {}).get("root_guard")]
+        if found:
+            root_guarded[sid] = found
+    if root_guarded:
+        add("warn", "Root Guard on the root port", "Root Guard belongs on ports that face away from the root. On the port that leads to the root it can put the "
+            "uplink into the discarding state as soon as the root bridge sends better information, and cut the switch off. Ports: " + "; ".join(
+                f"{names.get(i, i)}: {_ports(v)}" for i, v in sorted(root_guarded.items(), key=lambda x: names.get(x[0], x[0]))[:20]) + ". "
+            "(The root port is inferred: a forwarding port whose segment is led by another bridge.)", sorted(root_guarded))
     advice += client_ports(cfg, rows, names)[0]
     order = {"warn": 0, "info": 1}
     advice.sort(key=lambda a: order[a["level"]])

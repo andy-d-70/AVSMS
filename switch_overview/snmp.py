@@ -74,6 +74,8 @@ STP_ROOT_GUARD, STP_TCN_GUARD = f"{NETGEAR_STP_PORT}.17", f"{NETGEAR_STP_PORT}.1
 STP_BPDU_COLUMNS = [f"1.3.6.1.4.1.4526.10.1.2.15.7.1.{n}" for n in (2, 4, 6)]
 # agentStpCstPortEntry (9.1.x), 1 enable / 2 disable: .13 BPDU Guard effect, .14 BPDU Filter, .16 Auto Edge, .19 Loop Guard
 STP_BPDU_GUARD, STP_BPDU_FILTER, STP_AUTO_EDGE, STP_LOOP_GUARD = (f"{NETGEAR_STP_PORT}.{n}" for n in (13, 14, 16, 19))
+STP_DESIGNATED = f"{NETGEAR_STP_PORT}.9"       # designated bridge id (8 octets) of the segment: a port whose is not our own faces the root
+Q_FORWARD_ALL_PORTS = "1.3.6.1.2.1.17.7.1.2.4.1.1"   # dot1qForwardAllPorts.{vlan}: standard router ports (empty on the M4250 seen so far)
 SNOOP = "1.3.6.1.4.1.4526.10.1.2.8"                            # agentSwitchConfigGroup (same on M4250, M4350, M4300 MIBs); protocol 1 = IGMP
 SNOOP_ON = f"{SNOOP}.6.1.1.2"                                  # global admin mode, .{protocol}: 1 enable, 2 disable
 SNOOP_ROUTER = f"{SNOOP}.7.1.1.7"                              # multicast router mode, .{ifIndex}.{protocol}: 1 enable
@@ -83,7 +85,7 @@ SNOOP_QUERIER_VLAN = f"{SNOOP}.20.2.1.2"                       # querier oper mo
 Q_GROUP_PORTS = "1.3.6.1.2.1.17.7.1.2.3.1.2"                   # dot1qTpGroupEgressPorts.{vlan}.{group}
 MAX_GROUPS = 4000
 STP_COLUMNS = [STP_OPER_EDGE, STP_ADMIN_EDGE, STP_COST, STP_ROOT_GUARD, STP_TCN_GUARD, *STP_BPDU_COLUMNS,
-               STP_BPDU_GUARD, STP_BPDU_FILTER, STP_AUTO_EDGE, STP_LOOP_GUARD]
+               STP_BPDU_GUARD, STP_BPDU_FILTER, STP_AUTO_EDGE, STP_LOOP_GUARD, STP_DESIGNATED]
 # NETGEAR MIB: 1 discarding (shown as "blocked"), 2 learning, 3 forwarding, 4 disabled, 5 manual forwarding, 6 not participating
 STP_STATES = {1: "blocked", 2: "learning", 3: "forwarding", 4: "disabled", 5: "manual forwarding", 6: "not participating"}
 # 802.1t long path cost = 20 Tbit/s divided by the speed
@@ -471,6 +473,7 @@ async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
             res = {}
         w[col] = res
     try:                   # can be long on a big network: capped
+        w[Q_FORWARD_ALL_PORTS] = await s.walk(Q_FORWARD_ALL_PORTS, 500)
         w[Q_GROUP_PORTS] = await s.walk(Q_GROUP_PORTS, MAX_GROUPS)
     except ConnectionError as exc:
         log.info("%s: multicast groups not read: %s", sw.id, exc)
@@ -546,19 +549,26 @@ def stp_port(w: dict[str, dict[str, Any]], ifindex: int) -> dict[str, Any] | Non
         return {1: True, 2: False}.get(v) if isinstance(v, int) else None
 
     cost = w.get(STP_COST, {}).get(str(ifindex))
+    own, designated = (w.get(NETGEAR_CIST) or {}).get("3.0"), w.get(STP_DESIGNATED, {}).get(str(ifindex))
+    # INFERRED (no role column in the MIB): a forwarding port whose segment is led by another bridge is the root port
+    root_port = (isinstance(own, bytes) and isinstance(designated, bytes) and len(designated) == 8 and any(designated)
+                 and designated != own and w.get(NETGEAR_STP_STATE, {}).get(str(ifindex)) == 3) or None
     counts = [v for c in STP_BPDU_COLUMNS if isinstance(v := w.get(c, {}).get(str(ifindex)), int) and v >= 0]
     found = {"edge": flag(STP_OPER_EDGE), "admin_edge": flag(STP_ADMIN_EDGE), "root_guard": flag(STP_ROOT_GUARD),
              "tcn_guard": flag(STP_TCN_GUARD), "cost": cost if isinstance(cost, int) and cost > 0 else None,
              "bpdu": sum(counts) if counts else None, "bpdu_guard": flag(STP_BPDU_GUARD), "bpdu_filter": flag(STP_BPDU_FILTER),
-             "auto_edge": flag(STP_AUTO_EDGE), "loop_guard": flag(STP_LOOP_GUARD)}
+             "auto_edge": flag(STP_AUTO_EDGE), "loop_guard": flag(STP_LOOP_GUARD),
+             "root_port": root_port}
     return {k: v for k, v in found.items() if v is not None} or None
 
 
 def igmp_port(w: dict[str, dict[str, Any]], ifindex: int) -> dict[str, Any] | None:
     """IGMP snooping facts of one port: multicast router port (static), and how many learnt groups reach it."""
     router = w.get(SNOOP_ROUTER, {}).get(f"{ifindex}.1") == 1
+    router6 = w.get(SNOOP_ROUTER, {}).get(f"{ifindex}.2") == 1
     groups = w.get("_group_count", {}).get(ifindex, 0)
-    return {k: v for k, v in (("router", router), ("groups", groups)) if v} or None
+    return {k: v for k, v in (("router", router), ("router6", router6), ("fwd_all", ifindex in w.get("_fwd_all", set())),
+                              ("groups", groups)) if v} or None
 
 
 def igmp_switch(w: dict[str, dict[str, Any]], vids: list[int], to_if) -> dict[str, Any] | None:
@@ -568,7 +578,10 @@ def igmp_switch(w: dict[str, dict[str, Any]], vids: list[int], to_if) -> dict[st
     if on is None and not per_vlan:
         return None
     oper = {int(k.split(".")[0]): v for k, v in w.get(SNOOP_QUERIER_VLAN, {}).items() if k.endswith(".1") and k.split(".")[0].isdigit()}
+    on6, per6 = w.get(SNOOP_ON, {}).get("2"), {int(k.split(".")[0]): v for k, v in w.get(SNOOP_VLAN, {}).items()
+                                                   if k.endswith(".2") and k.split(".")[0].isdigit()}
     return {"on": on == 1, "querier_on": querier == 1,
+            **({"mld": {"on": on6 == 1, "vlans_on": sum(1 for v in vids if per6.get(v) == 1)}} if on6 is not None or per6 else {}),
             "vlans_on": sorted(v for v in vids if per_vlan.get(v) == 1),
             "vlans_off": sorted(v for v in vids if per_vlan.get(v) == 0),
             "queriers": sorted(v for v, m in oper.items() if m == 1 and v in vids),
@@ -620,7 +633,8 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             poe[int(parts[1])] = POE_STATES.get(v, str(v))
 
     lldp = lldp_neighbors(w)
-    w = {**w, "_group_count": group_counts(w, to_if)}
+    fwd_all = {to_if(bp) for bitmap in w.get(Q_FORWARD_ALL_PORTS, {}).values() if isinstance(bitmap, bytes) for bp in portlist(bitmap)}
+    w = {**w, "_group_count": group_counts(w, to_if), "_fwd_all": fwd_all}
     stp = _num(w.get(NETGEAR_STP_STATE, {}))
     sfp = optics(w)
     lag_of = _num(w.get(LAG_ATTACHED, {}))

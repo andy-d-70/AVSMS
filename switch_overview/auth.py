@@ -23,6 +23,7 @@ from typing import Any
 
 import bcrypt
 
+from . import otp as otpmod
 from . import sso as ssomod
 from .config import ConfigError
 from .store import Store
@@ -336,10 +337,20 @@ class AuthCfg:
     idle_minutes: float = 30.0             # logout after this long without activity; 0 = never
     idle_exempt: tuple[str, ...] = ()      # users who stay logged in (e.g. a wall display)
     oidc: ssomod.OidcCfg | None = None
+    otp: str = "required"                  # required | optional | off: one-time passwords for password users
+    otp_grace_logins: int = 5              # logins without one before it must be set up (required)
+    otp_issuer: str = "Switch Overview"    # the name the authenticator app shows
+
+
+OTP_SOURCES = ("local", "htpasswd", "ldap")   # SSO users: the provider asks for its own second factor
+OTP_MODES = ("required", "optional", "off")
+TICKET_S = 300                                # a login waiting for its code
+TICKET_TRIES = 5
+MAX_TICKETS = 1000
 
 
 def parse(raw: dict[str, Any]) -> AuthCfg:
-    unknown = set(raw) - {"htpasswd", "ldap", "oidc", "session_hours", "idle_minutes", "idle_exempt"}
+    unknown = set(raw) - {"htpasswd", "ldap", "oidc", "session_hours", "idle_minutes", "idle_exempt", "otp", "otp_grace_logins", "otp_issuer"}
     if unknown:
         raise ConfigError(f"unknown auth option(s): {', '.join(sorted(unknown))}")
     cfg = AuthCfg(htpasswd=raw.get("htpasswd"), ldap=parse_ldap(raw.get("ldap")),
@@ -350,6 +361,17 @@ def parse(raw: dict[str, Any]) -> AuthCfg:
     if not isinstance(exempt, list) or not all(isinstance(n, str) and n for n in exempt):
         raise ConfigError("auth.idle_exempt must be a list of user names, e.g. [display]")
     cfg.idle_exempt = tuple(exempt)
+    cfg.otp = str(raw.get("otp", "required")).lower()
+    if cfg.otp not in OTP_MODES:
+        raise ConfigError("auth.otp must be required, optional or off")
+    grace = raw.get("otp_grace_logins", 5)
+    if not isinstance(grace, int) or isinstance(grace, bool) or not 0 <= grace <= 50:
+        raise ConfigError("auth.otp_grace_logins must be a whole number from 0 to 50")
+    cfg.otp_grace_logins = grace
+    issuer = raw.get("otp_issuer", "Switch Overview")
+    if not isinstance(issuer, str) or not issuer.strip() or len(issuer) > 40 or ":" in issuer:
+        raise ConfigError("auth.otp_issuer: a short name (at most 40 characters, no ':')")
+    cfg.otp_issuer = issuer.strip()
     if not 0 <= cfg.idle_minutes <= 1440:
         raise ConfigError("auth.idle_minutes must be between 0 (never) and 1440")
     if not cfg.htpasswd and not cfg.ldap and not cfg.oidc:
@@ -369,6 +391,146 @@ class Authenticator:
         self.sso = sso or (ssomod.Oidc(cfg.oidc) if cfg.oidc else None)
         self.limiter = RateLimiter()
         self._attempts = {kind: deque(maxlen=10000) for kind in ("failed", "blocked")}     # Status page
+        path = getattr(store, "path", ":memory:")         # no store (some tests): a key for this run only
+        self.vault = otpmod.Vault(None if path == ":memory:" else os.path.join(os.path.dirname(os.path.abspath(path)), "otp.key"))
+        self._tickets: dict[str, dict[str, Any]] = {}       # token hash -> a login or a set-up waiting for its code
+        self._tickets_lock = threading.Lock()
+
+    # --- one-time passwords ------------------------------------------------------
+    def otp_applies(self, source: str) -> bool:
+        return self.cfg.otp != "off" and source in OTP_SOURCES
+
+    def _ticket(self, **data: Any) -> str:
+        token, now = secrets.token_urlsafe(24), time.time()
+        with self._tickets_lock:
+            for key in [k for k, v in self._tickets.items() if v["expires"] < now]:
+                del self._tickets[key]
+            while len(self._tickets) >= MAX_TICKETS:
+                del self._tickets[next(iter(self._tickets))]
+            self._tickets[_hash(token)] = {**data, "expires": now + TICKET_S, "tries": 0}
+        return token
+
+    def _ticket_get(self, token: str, kind: tuple[str, ...]) -> dict[str, Any]:
+        with self._tickets_lock:
+            t = self._tickets.get(_hash(token)) if token and len(token) <= 100 else None
+            if not t or t["expires"] < time.time() or t["kind"] not in kind:
+                raise LookupError("this step has expired: start again")
+            return t
+
+    def _ticket_drop(self, token: str) -> None:
+        with self._tickets_lock:
+            self._tickets.pop(_hash(token), None)
+
+    def _setup(self, source: str, name: str) -> dict[str, Any]:
+        secret = otpmod.new_secret()
+        link = otpmod.uri(self.cfg.otp_issuer, name, secret)
+        return {"secret": secret, "uri": link, "qr": otpmod.qr(link)}
+
+    def _check(self, source: str, name: str, code: str) -> bool:
+        """A code of the app (each once) or an unused backup code."""
+        row = self.store.otp_get(source, name)
+        if not row or not row["enabled"]:
+            return False
+        code = otpmod.normalize(code)
+        if otpmod.is_totp(code):
+            secret = self.vault.decrypt(row["secret"])
+            if not secret:
+                log.error("the one-time password of %s user %s cannot be read: otp.key is missing or another one; "
+                          "reset it (Users page or 'otp-reset')", source, name)
+            step = otpmod.verify(secret, code, row["last_step"]) if secret else None
+            return step is not None and self.store.otp_step(source, name, step)
+        return 8 <= len(code) <= 20 and self.store.otp_use_backup(source, name, self.vault.mac(code))
+
+    def _enable(self, source: str, name: str, secret: str, step: int) -> list[str]:
+        codes = otpmod.backup_codes()
+        self.store.otp_enable(source, name, self.vault.encrypt(secret), [self.vault.mac(c) for c in codes], step)
+        return codes
+
+    def _limited(self, keys: list[str]) -> None:
+        if any(self.limiter.blocked(k) for k in keys):
+            self._attempts["blocked"].append(time.time())
+            raise PermissionError("too many wrong codes, try again later")
+
+    def _wrong(self, keys: list[str], token: str, t: dict[str, Any], who: str, client_ip: str) -> None:
+        self._attempts["failed"].append(time.time())
+        for k in keys:
+            self.limiter.fail(k)
+        with self._tickets_lock:
+            t["tries"] += 1
+            if t["tries"] >= TICKET_TRIES:
+                self._tickets.pop(_hash(token), None)
+        log.warning("wrong one-time password for user %r from %s", who[:64], client_ip)
+
+    async def login_code(self, token: str, code: str, client_ip: str) -> tuple[str, list[str] | None] | None:
+        """Second step of a login: the code (or, when it is being set up now, the first code of the new secret).
+        Returns (session token, backup codes when set up now) or None. LookupError: start again; PermissionError: limited."""
+        t = self._ticket_get(token, ("login", "enroll"))
+        if t.get("ip") != client_ip:                # the step belongs to the browser that gave the password
+            raise LookupError("this step has expired: start again")
+        keys = [f"otp:{t['source']}:{t['name']}", f"otpip:{client_ip}"]
+        self._limited(keys)
+        codes = None
+        if t["kind"] == "login":
+            ok = await asyncio.to_thread(self._check, t["source"], t["name"], code)
+        else:
+            step = otpmod.verify(t["secret"], code)
+            ok = step is not None
+            if ok:
+                codes = await asyncio.to_thread(self._enable, t["source"], t["name"], t["secret"], step)
+                log.warning("user %s set up a one-time password", t["name"])
+        if not ok:
+            self._wrong(keys, token, t, t["name"], client_ip)
+            return None
+        self._ticket_drop(token)
+        self.limiter.reset(keys[0])
+        return await self._session_new(t["username"], t["source"], t["groups"], 0, client_ip), codes
+
+    async def otp_status(self, source: str, username: str) -> dict[str, Any]:
+        """What the user sees about their one-time password."""
+        if not self.otp_applies(source):
+            return {"mode": "off" if self.cfg.otp == "off" else "provider", "enrolled": False}
+        row = await asyncio.to_thread(self.store.otp_get, source, name_key(source, username))
+        enrolled = bool(row and row["enabled"])
+        out: dict[str, Any] = {"mode": self.cfg.otp, "enrolled": enrolled}
+        if enrolled:
+            out["backup_left"] = len(row["backup"])
+        elif self.cfg.otp == "required":
+            out["left"] = row["grace"] if row else self.cfg.otp_grace_logins
+        return out
+
+    async def otp_begin(self, user: dict[str, Any]) -> dict[str, Any]:
+        """Set-up from a session: a new secret to scan; it counts once its first code is confirmed."""
+        if not self.otp_applies(user["source"]):
+            raise ValueError("one-time passwords are not used for this account")
+        name = name_key(user["source"], user["username"])
+        setup = self._setup(user["source"], name)
+        token = self._ticket(kind="setup", source=user["source"], name=name, username=user["username"], groups=[], secret=setup["secret"])
+        return {**setup, "ticket": token}
+
+    async def otp_confirm(self, user: dict[str, Any], token: str, code: str, client_ip: str) -> list[str] | None:
+        """The first code of a set-up from a session; the backup codes, or None if the code is wrong."""
+        t = self._ticket_get(token, ("setup",))
+        name = name_key(user["source"], user["username"])
+        if (t["source"], t["name"]) != (user["source"], name):
+            raise LookupError("this step has expired: start again")
+        keys = [f"otp:{t['source']}:{name}", f"otpip:{client_ip}"]
+        self._limited(keys)
+        step = otpmod.verify(t["secret"], code)
+        if step is None:
+            self._wrong(keys, token, t, name, client_ip)
+            return None
+        self._ticket_drop(token)
+        self.limiter.reset(keys[0])
+        codes = await asyncio.to_thread(self._enable, user["source"], name, t["secret"], step)
+        log.warning("user %s set up a one-time password", name)
+        return codes
+
+    async def otp_new_backup(self, user: dict[str, Any]) -> list[str]:
+        codes = otpmod.backup_codes()
+        await asyncio.to_thread(self.store.otp_set_backup, user["source"], name_key(user["source"], user["username"]),
+                                [self.vault.mac(c) for c in codes])
+        log.warning("user %s made new backup codes", user["username"])
+        return codes
 
     async def sso_login(self, identity: dict[str, Any], client_ip: str) -> str:
         """A session for a user the provider has signed in. Denied if the name is taken."""
@@ -390,8 +552,9 @@ class Authenticator:
         log.info("login %s (%s) from %s", username, source, client_ip)
         return token
 
-    async def login(self, username: str, password: str, client_ip: str) -> str | None:
-        """Returns a new session token, or None. Raises PermissionError if rate limited."""
+    async def login(self, username: str, password: str, client_ip: str) -> str | dict[str, Any] | None:
+        """Returns a new session token; a dict when a one-time password comes next ({"otp": "code" | "enroll", "ticket", and for
+        "enroll" the secret, uri and qr to set it up}); None if refused. Raises PermissionError if rate limited."""
         ip_key, user_key = f"ip:{client_ip}", f"user:{username.lower()}"
         if self.limiter.blocked(ip_key) or self.limiter.blocked(user_key):
             self._attempts["blocked"].append(time.time())
@@ -410,6 +573,16 @@ class Authenticator:
             log.warning("login failed for user %r from %s", username[:64], client_ip)
             return None
         self.limiter.reset(user_key)
+        if self.otp_applies(source):
+            name = name_key(source, username)
+            row = await asyncio.to_thread(self.store.otp_get, source, name)
+            if row and row["enabled"]:
+                return {"otp": "code", "ticket": self._ticket(kind="login", source=source, name=name, username=username, groups=groups, ip=client_ip)}
+            if self.cfg.otp == "required" and await asyncio.to_thread(self.store.otp_take_grace, source, name, self.cfg.otp_grace_logins) < 0:
+                setup = self._setup(source, name)
+                token = self._ticket(kind="enroll", source=source, name=name, username=username, groups=groups, secret=setup["secret"],
+                                     ip=client_ip)
+                return {"otp": "enroll", "ticket": token, **setup}
         return await self._session_new(username, source, groups, 0, client_ip)
 
     def attempts(self, kind: str) -> int:

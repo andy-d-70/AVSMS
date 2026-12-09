@@ -28,6 +28,18 @@ class ReadTest(unittest.TestCase):
         by = {p["port"]: p.get("mcast") for p in out["ports"]}
         self.assertEqual(by, {1: {"groups": 2}, 2: None, 3: {"router": True, "groups": 1}, 4: None})
 
+    def test_mld_and_standard_router_ports(self):
+        sw = config.parse(BASE).switch("sw-1")
+        w = tables(**{snmp.SNOOP_ON: {"1": 1, "2": 2}, snmp.SNOOP_VLAN: {"10.1": 1, "10.2": 1, "20.2": 0}, snmp.SNOOP_ROUTER: {"2.2": 1},
+                      snmp.Q_FORWARD_ALL_PORTS: {"10": b"\x10"}})
+        out = snmp.build_snapshot(sw, {}, w, 1)
+        self.assertEqual(out["igmp"]["mld"], {"on": False, "vlans_on": 1})
+        by = {p["port"]: p.get("mcast") for p in out["ports"]}
+        self.assertEqual((by[2], by[4]), ({"router6": True}, {"fwd_all": True}))
+        self.assertEqual(by[1], None)
+        w[snmp.Q_FORWARD_ALL_PORTS] = {"10": b"\x20"}                      # bridge port 3
+        self.assertEqual({p["port"]: p.get("mcast") for p in snmp.build_snapshot(sw, {}, w, 1)["ports"]}[3], {"fwd_all": True})
+
     def test_nothing_read_gives_nothing(self):
         out = snmp.build_snapshot(config.parse(BASE).switch("sw-1"), {}, tables(), 1)
         self.assertNotIn("igmp", out)

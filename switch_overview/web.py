@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, clients, config, demo, dns as dnslib, find, igmp, inventory, mail, makers, neighbors, netaccess, news, preview, removal, roles, scan, snmp, stpadvice, subsites, sso as ssomod, status, tags, topology, update, vlanrules, vlans
+from . import access, admin, clients, config, demo, dns as dnslib, find, igmp, inventory, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, snmp, stpadvice, subsites, sso as ssomod, status, tags, topology, update, vlanrules, vlans
 from .worker import Worker
 from .models import is_switch
 from .poller import Poller
@@ -147,6 +147,13 @@ class Options(BaseModel):
     handout_paper: Literal["a4", "a3", "letter", "legal"] = "a4"
     handout_colors: Literal["colour", "mono"] = "colour"
     client_dns: Literal["on", "off"] = "on"
+
+    model_config = {"extra": "forbid"}
+
+
+class LoginCode(BaseModel):
+    ticket: str = Field(max_length=100)
+    code: str = Field(max_length=40)
 
     model_config = {"extra": "forbid"}
 
@@ -399,9 +406,27 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             raise HTTPException(429, str(exc))
         if not token:
             raise HTTPException(401, "invalid username or password")
+        if isinstance(token, dict):                 # a one-time password comes next: no session yet
+            return token
         response.set_cookie(cookie, token, max_age=int(auth_cfg.session_hours * 3600),
                             httponly=True, secure=web.secure, samesite="strict", path="/")
-        return {"ok": True}
+        s = await state["auth"].session(token, active=False)
+        return {"ok": True, "otp": await state["auth"].otp_status(s["source"], s["username"]) if s else None}
+
+    @app.post("/api/login/otp", dependencies=[Depends(same_origin)])
+    async def login_otp(body: LoginCode, request: Request, response: Response):
+        try:
+            found = await state["auth"].login_code(body.ticket, body.code, client_ip(request))
+        except PermissionError as exc:
+            raise HTTPException(429, str(exc))
+        except LookupError as exc:
+            raise HTTPException(410, str(exc))
+        if not found:
+            raise HTTPException(403, "wrong code")
+        token, codes = found
+        response.set_cookie(cookie, token, max_age=int(auth_cfg.session_hours * 3600),
+                            httponly=True, secure=web.secure, samesite="strict", path="/")
+        return {"ok": True, **({"backup": codes} if codes else {})}
 
     # --- single sign-on --------------------------------------------------------
     # Its cookie must be SameSite=Lax: the answer arrives by a redirect from the provider.
@@ -516,6 +541,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "idle_minutes": state["auth"].idle_limit(user) / 60,
                 "admin": user["admin"], "can_change_password": user["source"] == "local",
                 "sso": user["source"] == "oidc",
+                "otp": await state["auth"].otp_status(user["source"], user["username"]),
                 "can_edit_colors": roles.may(user, "colors") or listed(user, cfg.color_editors),
                 "can_discover": (roles.may(user, "discover") or listed(user, cfg.discovery_users))
                                 and bool(cfg.discovery_networks)}
@@ -1112,6 +1138,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     status.register(app, state, cfg, web, require_user)
     stpadvice.register(app, state, cfg, require_user)
     igmp.register(app, state, cfg, require_user)
+    otpweb.register(app, state, require_user, same_origin, client_ip)
     clients.register(app, state, cfg, require_user, same_origin, dns.reverse)
     scan.register(app, state, cfg, require_user, same_origin, reverse_checked)
     removal.register(app, state, cfg, require_user, same_origin, inventory_lock, reapply)

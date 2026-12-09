@@ -37,7 +37,9 @@ def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
                 behind.append(port["port"])
         switches.append({"id": sw.id, "name": names[sw.id], "on": ig["on"], "querier_on": ig["querier_on"],
                          "vlans_on": len(ig["vlans_on"]), "vlans_off": ig["vlans_off"], "queriers": ig["queriers"], "groups": ig["groups"],
-                         "router_ports": [p["port"] for p in ports if (p.get("mcast") or {}).get("router")], "behind": behind})
+                         "router_ports": [p["port"] for p in ports if (p.get("mcast") or {}).get("router")],
+                         "router_ports_seen": [p["port"] for p in ports if (p.get("mcast") or {}).get("fwd_all") and not (p.get("mcast") or {}).get("router")],
+                         "router_ports6": [p["port"] for p in ports if (p.get("mcast") or {}).get("router6")], "mld": ig.get("mld"), "behind": behind})
     switches.sort(key=lambda s: s["name"])
     return {"switches": switches, "advice": advise(switches), "note": NOTE}
 
@@ -61,6 +63,11 @@ def advise(switches: list[dict[str, Any]]) -> list[dict[str, Any]]:
         [s for s in live if s["vlans_off"]])
     add("info", "Static multicast router ports", "Ports set as multicast router ports (all learnt groups are sent there): " + "; ".join(
         f"{s['name']}: {_ports(s['router_ports'])}" for s in switches if s["router_ports"]) + ".", [s for s in switches if s["router_ports"]])
+    add("info", "Router ports reported by the standard table", "The standard bridge table (forward-all) lists these ports as multicast router ports "
+        "in addition to the static ones (it may include ports learnt from queries): " + "; ".join(
+            f"{s['name']}: {_ports(s['router_ports_seen'])}" for s in switches if s["router_ports_seen"]) + ".", [s for s in switches if s["router_ports_seen"]])
+    add("info", "MLD (IPv6) snooping is off", "IGMP snooping is on, but MLD snooping is off: IPv6 multicast is flooded.",
+        [s for s in live if s["mld"] is not None and not s["mld"]["on"]])
     add("info", "A switch is probably behind these client ports", "The port carries most of the switch's multicast groups and received spanning tree "
         "messages: a small switch or a device with its own bridge. Ports: " + "; ".join(f"{s['name']}: {_ports(s['behind'])}" for s in switches if s["behind"]) + ".",
         [s for s in switches if s["behind"]])
@@ -70,7 +77,7 @@ def advise(switches: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 NOTE = ("From the last polls: the NETGEAR snooping tables (places taken from the published NETGEAR MIBs; the same on M4250, M4350 and M4300) and the "
-        "learnt multicast groups. Only IPv4 (IGMP). Static router ports only; a router port learnt from queries is not shown. Nothing is changed on any switch.")
+        "learnt multicast groups. IGMP groups and MLD settings (the group count includes IPv6 groups, which the standard table lists by MAC address). Static router ports from the NETGEAR table; ports learnt from queries are only shown if the standard forward-all table lists them (the NETGEAR MIBs have no table for them). Nothing is changed on any switch.")
 
 
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user) -> None:

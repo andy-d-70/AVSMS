@@ -122,8 +122,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
     async def users(user=Depends(admin)):
         found = await everyone()
         grants = await run(state["store"].sites_all_users)
+        otps = await run(state["store"].otp_all)
         for u in found:
             u["me"] = is_me(user, u["source"], u["username"])
+            row = otps.get((u["source"], u["username"]))
+            u["otp"] = (None if not state["auth"].otp_applies(u["source"]) else "on" if row and row["enabled"]
+                        else f"{row['grace'] if row else state['auth'].cfg.otp_grace_logins} left" if state["auth"].cfg.otp == "required" else "off")
             u["sites"] = sorted(s for s in grants.get((u["source"], u["username"]), []) if cfg.site(s))
         return {"users": found, "ldap": state["auth"].ldap is not None, "sso": state["auth"].sso is not None,
                 "sites": [{"id": s.id, "name": cfg.label(s)} for s in cfg.sites]}
@@ -154,6 +158,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         if name.casefold() in taken:
             raise HTTPException(409, "this user exists already")
         await run(state["store"].user_put, body.source, name, body.role, hashed)
+        await run(state["store"].otp_delete, body.source, name)       # a new user never inherits an old one-time password
         if email:
             await run(state["store"].user_email, name, email)
         await grant(body.source, name, body.sites)
@@ -200,6 +205,19 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         await run(state["store"].user_delete, source, name)
         await run(state["store"].session_delete_user, source, name)
         log.warning("user %s deleted %s user %s", user["username"], source, name)
+        return {"ok": True}
+
+    @app.post("/api/users/{source}/{username}/otp-reset", dependencies=[Depends(same_origin)])
+    async def otp_reset(source: Source, username: str, body: Confirm, user=Depends(admin)):
+        await confirm(user, body.own_password)
+        name = (await existing(source, username))["username"]
+        if source not in authmod.OTP_SOURCES:
+            raise HTTPException(422, "single sign-on users get their second factor from the provider")
+        if is_me(user, source, name):
+            raise HTTPException(422, "ask another administrator, or use 'otp-reset' on the server")
+        await run(state["store"].otp_reset, source, name, 0)
+        await run(state["store"].session_delete_user, source, name)
+        log.warning("user %s reset the one-time password of %s user %s", user["username"], source, name)
         return {"ok": True}
 
     @app.post("/api/me/password", dependencies=[Depends(same_origin)])

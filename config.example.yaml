@@ -57,6 +57,9 @@ auth:
   session_hours: 12                 # a login never lasts longer than this
   idle_minutes: 30                  # logout after this long without activity; 0 = never
   # idle_exempt: [display]          # users who stay logged in, e.g. a wall display
+  otp: required                     # one-time password (any authenticator app) for password users: required | optional | off
+  otp_grace_logins: 5               # required: logins without one, counting down to 0; then it must be set up at login
+  # otp_issuer: Switch Overview     # the name the authenticator app shows; SSO users get their second factor from the provider
   # Local users, bcrypt only; at least 14 characters. Create with:
   #   htpasswd -B -C 12 /etc/switch-overview/htpasswd USER   (apache2-utils; -C 12 = cost)
   #   python -m switch_overview passwd USER
