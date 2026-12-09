@@ -52,7 +52,6 @@ class DiagTest(unittest.TestCase):
     def test_private_columns_find_a_setting_on_one_port(self):
         table = {f"1.2.30.1.4.{p}": (1 if p == 45 else 2) for p in range(1, 49)}
         table.update({f"1.2.30.1.5.{p}": 7 for p in range(1, 49)})                 # alike: left out
-        table.update({f"1.2.15.9.1.4.{p}": (1 if p == 45 else 2) for p in range(1, 49)})   # spanning tree: reported elsewhere
         table.update({f"1.2.31.1.1.{p}": (p % 2) for p in range(1, 41)})           # half and half: no port stands out
         self.assertEqual(diag.private_columns_report(table)[1:], ["  column 1.2.30.1.4  ->  1: ports [45] | 2: 47 ports"])
 
@@ -83,6 +82,8 @@ class DiagnoseTest(unittest.TestCase):
                     return {"1.2.101.1.0.94.0.1.1": b"\x80"}
                 return {}
             async def after(self, oid):
+                if oid == "1.3.6.1.4.1.4526": return "1.3.6.1.4.1.4526.10.1"
+                if oid == "1.3.6.1.4.1.4526.10.4294967295": return None
                 return {diag.NETGEAR_PRIVATE: diag.NETGEAR_PRIVATE + ".1.2.30.1.4.1"}.get(oid)
 
         with mock.patch.object(diag.snmp, "Session", Fake):
@@ -91,6 +92,7 @@ class DiagnoseTest(unittest.TestCase):
         self.assertEqual(text.splitlines()[0].split(" | ")[0], "DUMP OF: model M4250-26G4XF-PoE+")
         self.assertNotIn("example", text.splitlines()[0])
         self.assertNotIn("=", text.splitlines()[0])
+        self.assertIn("NETGEAR enterprise 4526: branches present: 10", text)
         self.assertIn("1 group(s) in 1 VLAN(s)", text)
         self.assertIn("column 1.2.30.1.4  ->  1: ports [45] | 2: 47 ports", text)
 

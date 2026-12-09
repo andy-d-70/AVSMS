@@ -21,7 +21,7 @@ IGMP_MIB = "1.3.6.1.2.1.85"                            # IGMP-STD-MIB: igmpInter
 PORT_NAME = re.compile(r"^(\d{1,3}/){0,3}\d{1,4}$|^(lag|ch|vlan) ?\d{1,4}$", re.I)
 MAX_VALUES, MAX_LISTED = 6, 8
 TREE_ROWS, TREE_LINES, TREE_DEPTH = 40000, 250, 3
-BRANCH_ROWS = 3000          # a branch with more values than this (address tables, counters) is cut off, the walk goes on after it
+BRANCH_ROWS = 20000         # a branch with more values than this (address tables, counters) is cut off, the walk goes on after it
 COLUMN_ROWS = (20, 400)     # per port tables: a column with this many values; shorter are scalars, longer are address tables
 Q_TP_GROUP = "1.3.6.1.2.1.17.7.1.2.3"                  # dot1qTpGroupTable: multicast groups per VLAN, learnt by IGMP snooping
 Q_FORWARD_ALL = "1.3.6.1.2.1.17.7.1.2.4"               # dot1qForwardAllTable: ports that get all multicast (router ports)
@@ -110,7 +110,7 @@ def tree_report(table: dict[str, Any], depth: int = TREE_DEPTH, capped: frozense
     for name in sorted(shown, key=key)[:TREE_LINES]:
         b = branches[name]
         kinds = ", ".join(f"{k} {v}" for k, v in sorted(b["kinds"].items()))
-        lines.append(f"  {name:<14} {b['n']:>6} values  {len(b['cols']):>3} columns  ({kinds}){' *' if any(name.startswith(c) for c in capped) else ''}")
+        lines.append(f"  {name:<14} {b['n']:>6} values  {len(b['cols']):>3} columns  ({kinds}){' *' if any((name + '.').startswith(c) for c in capped) else ''}")
     if len(shown) > TREE_LINES:
         lines.append(f"  ... {len(shown) - TREE_LINES} more branches")
     return lines
@@ -119,11 +119,11 @@ def tree_report(table: dict[str, Any], depth: int = TREE_DEPTH, capped: frozense
 def private_columns_report(table: dict[str, Any]) -> list[str]:
     """Per port columns of the private tree in which a few ports differ from the rest (a setting on one port, for example
     a multicast router port): finds where a setting lives when the configuration shows on which ports it is set.
-    Branch 1.2.15 is the spanning tree, reported on its own."""
+    """
     columns: dict[str, dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
     for index, value in table.items():
         column, _, port = index.rpartition(".")
-        if column and port.isdigit() and isinstance(value, int) and not isinstance(value, bool) and not column.startswith("1.2.15."):
+        if column and port.isdigit() and isinstance(value, int) and not isinstance(value, bool):
             columns[column][value].append(int(port))
     lines = ["NETGEAR private tree: per port columns in which only a few ports differ"]
     for column in sorted(columns, key=lambda c: [int(x) if x.isdigit() else 0 for x in c.split(".")]):
@@ -170,6 +170,20 @@ def multicast_report(group: dict[str, Any], forward_all: dict[str, Any], unregis
     return lines
 
 
+async def enterprise_branches(s: "snmp.Session", root: str = "1.3.6.1.4.1.4526") -> list[str]:
+    """Which branches exist directly under the NETGEAR enterprise number (other MIBs than 4526.10 may hold IGMP)."""
+    found: list[str] = []
+    cursor = root
+    while len(found) < 40:
+        nxt = await s.after(cursor)
+        if not nxt or not nxt.startswith(root + "."):
+            break
+        branch = nxt[len(root) + 1:].split(".")[0]
+        found.append(branch)
+        cursor = f"{root}.{branch}.4294967295"
+    return ["NETGEAR enterprise 4526: branches present: " + (", ".join(found) if found else "none")]
+
+
 async def walk_branches(s: "snmp.Session", root: str, depth: int = TREE_DEPTH) -> tuple[dict[str, Any], frozenset[str]]:
     """The whole MIB under root, branch by branch (the first `depth` numbers): a branch with more than BRANCH_ROWS values
     is cut off and the walk goes on after it. -> ({index: value}, branches that were cut off)"""
@@ -202,6 +216,7 @@ async def diagnose(sw: SwitchCfg, extended: bool = False, tree: bool = False) ->
         std = await s.walk(STD_STP) if extended else {}
         igmp = await s.walk(IGMP_MIB) if extended else {}
         private, capped = await walk_branches(s, NETGEAR_PRIVATE) if tree else ({}, frozenset())
+        enterprise = await enterprise_branches(s) if tree else []
         group, forward_all, unreg, base = ({}, {}, {}, {})
         if extended:
             group, forward_all, unreg, base = await asyncio.gather(
@@ -213,5 +228,5 @@ async def diagnose(sw: SwitchCfg, extended: bool = False, tree: bool = False) ->
         lines += [""] + standard_report(std, igmp) + [""] + multicast_report(
             group, forward_all, unreg, {int(k): v for k, v in base.items() if k.isdigit() and isinstance(v, int)})
     if tree:
-        lines += [""] + tree_report(private, capped=capped) + [""] + private_columns_report(private)
+        lines += [""] + enterprise + [""] + tree_report(private, capped=capped) + [""] + private_columns_report(private)
     return lines
