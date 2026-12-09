@@ -162,10 +162,11 @@ class ApiTest(unittest.TestCase):
         grant(cfg, "alice")                       # a viewer who may see the configured site
         cfg.discovery_networks = networks
         self.probes = []
+        self.other = None             # set to a dict: every probe finds this device (not a switch)
 
         async def identify(sw):
             self.probes.append(sw.host)
-            return await demo.identify(sw)
+            return self.other or await demo.identify(sw)
 
         self.cfg = cfg
 
@@ -269,13 +270,14 @@ class ApiTest(unittest.TestCase):
         client = self.start(admin=True)
         self.assertEqual(client.get("/api/options").status_code, 401)
         self.login(client)
-        self.assertEqual(client.get("/api/options").json(), {"handout_format": "pdf", "handout_paper": "a4"})
+        self.assertEqual(client.get("/api/options").json(), {"handout_format": "pdf", "handout_paper": "a4", "handout_colors": "colour", "client_dns": "on"})
         self.assertEqual(client.post("/api/options", json={"handout_format": "png", "handout_paper": "letter"},
                                      headers={"Origin": "https://evil.example"}).status_code, 403)
         for bad in ({"handout_format": "doc"}, {"handout_paper": "a0"}, {"other": "x"}):
             self.assertEqual(client.post("/api/options", json=bad).status_code, 422, bad)
-        self.assertEqual(client.post("/api/options", json={"handout_format": "png", "handout_paper": "letter"}).json(),
-                         {"handout_format": "png", "handout_paper": "letter"})
+        self.assertEqual(client.post("/api/options", json={"handout_format": "png", "handout_paper": "letter",
+                                                                  "handout_colors": "mono", "client_dns": "off"}).json(),
+                         {"handout_format": "png", "handout_paper": "letter", "handout_colors": "mono", "client_dns": "off"})
         self.assertEqual(client.get("/api/options").json()["handout_paper"], "letter")
 
     def test_general_options_admins_only(self):
@@ -317,6 +319,19 @@ class ApiTest(unittest.TestCase):
         self.assertNotIn("community", str(found))
         self.assertEqual(client.post(url).status_code, 429)
         self.assertEqual(client.post("/api/switches/sw-1/ports/999/discover").status_code, 404)
+
+    def test_other_devices_only_for_admins(self):
+        for admin in (False, True):
+            client = self.start(admin=admin)
+            self.other = {"name": "edge", "model": "RT-1", "descr": "Edge router"}
+            self.login(client)
+            found = client.post(f"/api/switches/sw-1/ports/{self.neighbor_port(client)}/discover").json()
+            entries = client.get("/api/discovered").json()["entries"]
+            self.assertEqual((found["ok"], len(entries)), (admin, int(admin)), admin)
+            if admin:
+                self.assertFalse(entries[0]["switch"])
+            else:
+                self.assertNotIn("edge", str(found))
 
     def discover(self, client):
         url = f"/api/switches/sw-1/ports/{self.neighbor_port(client)}/discover"

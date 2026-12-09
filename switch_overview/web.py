@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, clients, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, preview, removal, roles, scan, snmp, subsites, sso as ssomod, status, topology, update, vlans
+from . import access, admin, clients, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, preview, removal, roles, scan, snmp, subsites, sso as ssomod, status, tags, topology, update, vlans
 from .worker import Worker
 from .models import is_switch
 from .poller import Poller
@@ -137,12 +137,15 @@ LOGIN_DEFAULTS = {"heading": "Switch Overview", "subtitle": "Read-only VLAN and 
 
 
 # General options for everybody; a user may override them in the browser. key: (default, allowed values)
-OPTIONS = {"handout_format": ("pdf", ("pdf", "png")), "handout_paper": ("a4", ("a4", "a3", "letter", "legal"))}
+OPTIONS = {"handout_format": ("pdf", ("pdf", "png")), "handout_paper": ("a4", ("a4", "a3", "letter", "legal")),
+           "handout_colors": ("colour", ("colour", "mono")), "client_dns": ("on", ("on", "off"))}
 
 
 class Options(BaseModel):
     handout_format: Literal["pdf", "png"] = "pdf"
     handout_paper: Literal["a4", "a3", "letter", "legal"] = "a4"
+    handout_colors: Literal["colour", "mono"] = "colour"
+    client_dns: Literal["on", "off"] = "on"
 
     model_config = {"extra": "forbid"}
 
@@ -361,6 +364,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                       or bool(s["source"] == "oidc" and oidc and set(s["groups"]) & set(oidc.admin_groups)))
         s["sites"], s["rights"] = (None, None) if s["admin"] else await asyncio.to_thread(
             roles.permissions, s, cfg, state["store"], listed)
+        s["tag_switches"] = set()
+        if not s["admin"]:                       # colour tags add to the sites; they only give the right to look
+            tag_sites, s["tag_switches"] = await asyncio.to_thread(tags.visible, cfg, state["store"], s)
+            s["sites"] = s["sites"] | tag_sites
         return s
 
     def same_origin(request: Request) -> None:
@@ -549,6 +556,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         colored = {s.id: {"vlan_colors": await vlan_colors(s.id), "vlan_types": await vlan_types(s.id),
                           "own_colors": True} for s in seen.sites if s.id in own}
 
+        marks = await asyncio.to_thread(tags.labels, state["store"])
+
         def can(site_id: str) -> list[str]:          # for the menus; every action checks again
             return [r for r in roles.RIGHTS if user["admin"] or site_id in user["rights"][r]]
 
@@ -561,9 +570,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "id": site.id, "name": site.name, "description": site.description,
                 "added": site.added,                       # only these can be deleted
                 "parent": site.parent if seen.site(site.parent) else "", "label": seen.label(site),
-                "can": can(site.id),
+                "can": can(site.id), "tags": marks.get(("site", site.id), []),
                 **colored.get(site.id, {}),
                 "switches": [{"id": sw.id, "name": sw.name, "host": sw.host, **placed(sw, seen), "guest": cfg.switch(sw.id).site_id != site.id,
+                              "tags": marks.get(("switch", sw.id), []),
                               **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id)}
                              for sw in ordered("switch", site.switches + [s for s in seen.all_switches() if site.id in s.also])],
             } for site in ordered("site", seen.sites)],
@@ -654,10 +664,12 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     def visible(row: dict[str, Any], user: dict[str, Any]) -> bool:
         """A discovered entry belongs to the site it is in, else to where it was seen;
         one entered by hand and not added belongs to no site."""
+        current = next((s for s in cfg.all_switches() if s.host == row["host"]), None)
+        if not user["admin"] and not current and not is_switch(row["model"], row["descr"]):
+            return False                # routers, servers, ...: only administrators see them
         if user["sites"] is None:
             return True
         seen = access.view(cfg, user)
-        current = next((s for s in cfg.all_switches() if s.host == row["host"]), None)
         if current:
             return seen.switch(current.id) is not None
         if row["site_id"]:
@@ -737,7 +749,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             state["store"].discovered_save, address, found.get("name", ""), found.get("model", ""),
             found.get("descr", ""), seen_on, port, template.id if template.id == inventory.DEFAULTS
             else template.snmp_from or template.id, time.time(), ptr, ptr_ok, via, via_port)
-        return {"ok": True, "address": address, "entry": await described(address, user)}
+        try:
+            return {"ok": True, "address": address, "entry": await described(address, user)}
+        except HTTPException:           # kept, but not for this user: a device that is not a switch
+            return {"address": address, "ok": False, "error": "no switch found at this address"}
 
     @app.post("/api/discovered/check", dependencies=[Depends(same_origin)])
     async def check(body: Check, user=Depends(discoverer)):

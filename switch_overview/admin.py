@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
-from . import mail, reset, roles
+from . import mail, reset, roles, tags
 
 log = logging.getLogger("switch_overview.admin")
 
@@ -217,6 +217,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         return {"ok": True}
 
     roles.register(app, state, cfg, admin, confirm, same_origin)
+    tags.register(app, state, cfg, admin, confirm, same_origin)
     reset.register(app, state, admin, confirm, same_origin)
 
     @app.post("/api/order", dependencies=[Depends(same_origin)])

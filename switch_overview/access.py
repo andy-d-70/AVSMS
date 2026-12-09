@@ -20,10 +20,16 @@ def view(cfg: AppCfg, user: dict[str, Any]) -> AppCfg:
     allowed = user["sites"]
     if allowed is None:
         return cfg
+    tagged = user.get("tag_switches") or set()      # switches seen through a tag of their own
     seen = copy.copy(cfg)
-    seen.sites = [replace(s, switches=[replace(sw, also=tuple(a for a in sw.also if a in allowed)) for sw in s.switches])
-                  if s.id in allowed else None for s in cfg.sites]
-    seen.sites = [s for s in seen.sites if s]
+
+    def keep(s):
+        if s.id in allowed:
+            return replace(s, switches=[replace(sw, also=tuple(a for a in sw.also if a in allowed)) for sw in s.switches])
+        only = [replace(sw, also=tuple(a for a in sw.also if a in allowed)) for sw in s.switches if sw.id in tagged]
+        return replace(s, switches=only) if only else None
+
+    seen.sites = [s for s in map(keep, cfg.sites) if s]
     # A switch of a hidden site that is also shown in a visible one appears there, and its home
     # is not told. Not for actions ("home_only"): managing follows the home site alone.
     if not user.get("home_only"):
@@ -31,7 +37,7 @@ def view(cfg: AppCfg, user: dict[str, Any]) -> AppCfg:
         for site in cfg.sites:
             for sw in [] if site.id in allowed else site.switches:
                 shown = [a for a in sw.also if a in by_id]
-                if shown:
+                if shown and sw.id not in tagged:
                     by_id[shown[0]].switches.append(replace(sw, site_id=shown[0], also=tuple(shown[1:])))
     seen._by_id = {sw.id: sw for s in seen.sites for sw in s.switches}
     return seen

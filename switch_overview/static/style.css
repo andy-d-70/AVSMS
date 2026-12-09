@@ -548,3 +548,20 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 .map-about { margin:0 0 10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
 .vicon { width:16px; height:16px; vertical-align:-3px; margin-right:6px; flex:none; }
+
+/* administrators fade out what is not a switch */
+:root[data-others="faded"] .card.discovered tr.other, :root[data-others="faded"] .found-row.other, :root[data-others="faded"] .pick-row.other { display:none; }
+:root[data-others="faded"] .map .switch-node.found.other { opacity:.1; pointer-events:none; }
+
+.tagdots { display:inline-flex; gap:3px; margin-left:6px; vertical-align:middle; flex:none; }
+.tagdot { width:9px; height:9px; border-radius:50%; border:1px solid rgba(0,0,0,.35); }
+.tagrow { display:flex; gap:8px; align-items:center; margin:6px 0; }
+.tagrow input[type=color] { width:36px; height:30px; padding:0; border:1px solid var(--line); border-radius:6px; background:none; }
+.tagmatrix th, .tagmatrix td.tagcell { text-align:center; }
+.tagmatrix td:first-child { text-align:left; }
+.tagmatrix tr.tagsite td { font-weight:700; background:var(--bg, transparent); }
+.tagmatrix td.tagswitch { padding-left:28px; }
+.tags-form { display:flex; flex-direction:column; gap:12px; align-items:flex-start; padding:16px 20px; }
+.tags-form label { display:flex; flex-direction:column; gap:4px; font-weight:700; }
+.tags-form .scroll { align-self:stretch; }
+.tags-form input[type=password] { padding:8px 10px; border:1px solid var(--line); border-radius:6px; width:260px; }

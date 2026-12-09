@@ -115,6 +115,22 @@ CREATE TABLE IF NOT EXISTS user_sites (
     site     TEXT NOT NULL,         -- a site this user (not an admin) may see
     PRIMARY KEY (source, username, site)
 );
+CREATE TABLE IF NOT EXISTS tags (            -- colour tags set by administrators
+    name  TEXT PRIMARY KEY,
+    color TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tag_items (       -- which site or switch carries which tag
+    tag   TEXT NOT NULL,
+    kind  TEXT NOT NULL,                     -- site | switch
+    item  TEXT NOT NULL,
+    PRIMARY KEY (tag, kind, item)
+);
+CREATE TABLE IF NOT EXISTS tag_users (       -- a user who may see what carries the tag (in addition to the sites)
+    source   TEXT NOT NULL,
+    username TEXT NOT NULL,
+    tag      TEXT NOT NULL,
+    PRIMARY KEY (source, username, tag)
+);
 CREATE TABLE IF NOT EXISTS switch_sites (  -- config.yaml switches moved in the web UI
     switch_id  TEXT PRIMARY KEY,
     site_id    TEXT NOT NULL,
@@ -879,6 +895,26 @@ class Store:
         with self._lock:
             return {r[0] for r in self._db.execute(
                 "SELECT site FROM user_sites WHERE source=? AND username=?", (source, username))}
+
+    # --- colour tags ---------------------------------------------------------------
+    def tags_all(self) -> tuple[dict[str, str], list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+        """-> ({tag: colour}, [(tag, kind, item)], [(source, username, tag)])"""
+        with self._lock:
+            return (dict(self._db.execute("SELECT name, color FROM tags").fetchall()),
+                    [tuple(r) for r in self._db.execute("SELECT tag, kind, item FROM tag_items")],
+                    [tuple(r) for r in self._db.execute("SELECT source, username, tag FROM tag_users")])
+
+    def tags_replace(self, tags: dict[str, str], items: list[tuple[str, str, str]], users: list[tuple[str, str, str]]) -> None:
+        with self._transaction():
+            for table in ("tags", "tag_items", "tag_users"):
+                self._db.execute(f"DELETE FROM {table}")
+            self._db.executemany("INSERT INTO tags VALUES (?, ?)", list(tags.items()))
+            self._db.executemany("INSERT OR IGNORE INTO tag_items VALUES (?, ?, ?)", items)
+            self._db.executemany("INSERT OR IGNORE INTO tag_users VALUES (?, ?, ?)", users)
+
+    def tags_of_user(self, source: str, username: str) -> set[str]:
+        with self._lock:
+            return {r[0] for r in self._db.execute("SELECT tag FROM tag_users WHERE source=? AND username=?", (source, username))}
 
     def sites_all_users(self) -> dict[tuple[str, str], list[str]]:
         found: dict[tuple[str, str], list[str]] = {}

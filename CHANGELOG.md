@@ -10,6 +10,9 @@ Features added:
 + Handout as PDF (default) or PNG; paper size A4, A3, Letter or Legal; admin default, personal choice next to the button
 + General options card (Users page) for the administrators' defaults
 + DNS name column and vendor icons in the connected devices list
++ Colour tags on sites and switches; a user with a tag sees what carries it (looking only)
++ Black and white handout; administrators can switch DNS names of client devices off
++ Administrators can fade out devices that are not switches (lists and map)
 + Connected devices list shows the neighbour's own port
 + Guide to harden the installation behind Caddy (docs/CADDY-HARDENING.md)
 
@@ -19,6 +22,7 @@ Bugs fixed:
 Changes:
 ~ Handout is one white A4 landscape sheet: front panel, short VLAN legend, up to 48 port lines
 ~ Handout joins neighbouring ports with the same VLANs into one line ("9-13")
+~ Devices that are not switches are never shown to users who are not administrators
 ~ The first site starts collapsed after login
 ```
 

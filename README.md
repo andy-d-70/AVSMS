@@ -3,16 +3,6 @@
 Read-only web overview of NETGEAR AV line switches (M4250, M4350; M4300 partly):
 which port is patched to which VLAN (untagged and tagged), grouped into sites.
 
-## The VLAN tracer
-
-Pick a VLAN and see **where it really goes**: every switch, every port, untagged or tagged,
-trunks and uplinks included, across all your sites in one view. It also says which switches
-the VLAN is *not* on, and which are disabled and not counted. Filter by untagged/tagged, trunk
-or access port, link up, or any text (switch, port description, neighbour). Type `vlan 17` in
-the search box to jump straight to it, or highlight the VLAN on the topology map to follow it
-cable by cable. Nothing is ever written to a switch: it only reads, so it is safe to use on
-a live show network.
-
 - Basic configuration in one YAML text file; in the UI admins manage users and sites,
   arrange them by drag and drop, import VLAN colours (per site or for all) and set the login
   page text
@@ -26,11 +16,14 @@ a live show network.
 - Site list on the left; move any switch to another site from its ☰ menu
 - HTTPS via reverse proxy or built in (self-signed or own certificate)
 - Topology map from LLDP, for all sites or any selection of them, with VLAN highlighting
-- VLAN list; administrators can pick VLAN colours there
+- VLAN list and tracer: pick a VLAN and see every switch, port and trunk it is on, untagged or
+  tagged, and where it is missing; filter by trunk, link or text, jump there with `vlan 17` in
+  the search box, or show it on the map; administrators can pick VLAN colours there
 - Several LLDP neighbours per port; ports blocked by spanning tree are marked (dashed on the map)
 - Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
 - Hardware health: temperature, fans, power supplies and SFP optics (M4350; others untested)
 - A switch can be shown in several sites
+- Colour tags (coloured dots) on sites and switches; give a user a tag and they see what carries it, to look only
 - Link aggregation, port error counters and the PoE budget; history of VLAN and port changes
 - Live view of a switch (read again every 10 to 60 seconds)
 - Handout of a switch as a one-page PDF (A4/A3/Letter/Legal, landscape) or PNG: front panel, VLANs, port lines; cut-out of the map to

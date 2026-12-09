@@ -113,6 +113,15 @@ class Host(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+def dns_enabled(store) -> bool:
+    """Administrators can switch the DNS names of client devices off (General options)."""
+    return store.settings_get().get("opt_client_dns") != "off"
+
+
+def unnamed(addresses: dict[str, list[tuple[str, str]]]) -> dict[str, list[tuple[str, str]]]:
+    return {mac: [(ip, "") for ip, _ in found] for mac, found in addresses.items()}
+
+
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, same_origin, reverse) -> None:
     task: list[asyncio.Task] = []
 
@@ -148,8 +157,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         for source in await asyncio.to_thread(store.arp_sources):
             if time.time() - (source["last"] or 0) >= cfg.poll_interval_s:
                 await read(source)
-        for ip in await asyncio.to_thread(store.addresses_unnamed, LOOKUPS):
-            await asyncio.to_thread(store.address_named, ip, snmp.text(await reverse(ip)))
+        if await asyncio.to_thread(dns_enabled, store):
+            for ip in await asyncio.to_thread(store.addresses_unnamed, LOOKUPS):
+                await asyncio.to_thread(store.address_named, ip, snmp.text(await reverse(ip)))
         await asyncio.to_thread(store.clients_expire, time.time() - keep_s())
 
     async def loop() -> None:

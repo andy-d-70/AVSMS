@@ -778,7 +778,7 @@ function renderMap(full, chosen, extra) {
   $("#sites").replaceChildren(
     el("div", { class: "toolbar map-bar" }, el("h1", {}, "Map"), el("a", { class: "nlink", href: "#/" }, "← Sites"), scopeButton, centreSelect, vlanSelect,
       el("label", { class: coreCheck.disabled ? "check off" : "check", title: "In the map of a site: show the core switches and the way to them" }, coreCheck, " Show core"),
-      el("label", { class: "check" }, check, " End devices"), el("label", { class: "check" }, speedCheck, " Link speed"),
+      el("label", { class: "check" }, check, " End devices"), me.admin ? fadeOthersCheck() : null, el("label", { class: "check" }, speedCheck, " Link speed"),
       el("label", { class: "check", title: "Mark links whose two ends have different VLAN settings" }, warnCheck, " ⚠ VLAN mismatches")),
     el("div", { class: "toolbar map-bar" }, me.can_discover ? button("Discover neighbours", discoverShown) : null,
       button("−", () => zoom(1.25)), button("+", () => zoom(0.8)), button("Fit", () => redraw(() => { mapWalk = null; hide(); fit(); })),

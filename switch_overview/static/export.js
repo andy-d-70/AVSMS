@@ -71,7 +71,7 @@ function download(blob, name) {
 // legend and one line per port (up to 48 in two columns). No addresses, no neighbours: it is meant
 // to be handed to people who plug things in.
 const SHEET = { w: 1123, h: 794, m: 28 };
-function handoutSheet(sw) {
+function handoutSheet(sw, mono = false) {
   const d = sw.data, names = d.vlans || {};
   const { w: W, h: H, m: M } = SHEET;
   const root = svg("svg", { xmlns: "http://www.w3.org/2000/svg", "font-family": FONT, viewBox: `0 0 ${W} ${H}` });
@@ -153,12 +153,34 @@ function handoutSheet(sw) {
     if (p.tagged.length) text(x0 + cols.tagged, base, fit(portRanges(p.tagged), cw - cols.tagged, size), size);
     svg("line", { x1: x0, y1: base + (rowH - size) / 2 + 1, x2: x0 + cw, y2: base + (rowH - size) / 2 + 1, stroke: "#ddd", "stroke-width": 0.6 }, root);
   });
+  if (mono) greyscale(root, ruler);
   return { node: root, width: W, height: H };
 }
 
-// choice: { format: "pdf" | "png", paper }
+// Black and white for the printer: fills become light greys (the VLAN numbers carry the meaning),
+// light text becomes black, so the dark chassis does not eat toner.
+function greyscale(root, ruler) {
+  const lum = (colour) => {
+    ruler.fillStyle = "#000000";
+    ruler.fillStyle = colour;
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(ruler.fillStyle);
+    return m ? (0.2126 * parseInt(m[1], 16) + 0.7152 * parseInt(m[2], 16) + 0.0722 * parseInt(m[3], 16)) / 255 : null;
+  };
+  const hex = (l) => `#${Math.round(l * 255).toString(16).padStart(2, "0").repeat(3)}`;
+  for (const node of root.querySelectorAll("*")) {
+    const fill = node.getAttribute("fill"), stroke = node.getAttribute("stroke");
+    const f = fill && fill !== "none" ? lum(fill) : null, k = stroke && stroke !== "none" ? lum(stroke) : null;
+    if (f !== null) {
+      if (node.tagName === "text") { if (f > 0.5) node.setAttribute("fill", "#000000"); }
+      else if (f < 0.97) node.setAttribute("fill", hex(0.78 + 0.2 * f));
+    }
+    if (k !== null) node.setAttribute("stroke", k > 0.6 ? "#666666" : hex(Math.min(k, 0.35)));
+  }
+}
+
+// choice: { format: "pdf" | "png", paper, mono }
 async function downloadHandout(sw, choice) {
-  const sheet = handoutSheet(sw), base = `${fileName(sw.name)}-${today()}`;
+  const sheet = handoutSheet(sw, choice.mono), base = `${fileName(sw.name)}-${today()}`;
   if (choice.format === "png") download(await toPng(sheet.node, sheet.width, sheet.height), `${base}.png`);
   else download(await toPdf(sheet.node, sheet.width, sheet.height, choice.paper), `${base}.pdf`);
 }

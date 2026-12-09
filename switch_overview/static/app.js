@@ -251,6 +251,12 @@ const canOn = (site, right) => !!site && (site.can || []).includes(right);      
 const managed = (sites) => sites.filter((s) => canOn(s, "discover"));
 const unreachable = (switches) => switches.filter((s) => s.error && !s.disabled).length;
 const dot = (kind) => el("span", { class: `dot ${kind}` });
+// colour tags of a site or switch: small dots, the name on hover
+const tagDots = (item) => (item.tags || []).length ? el("span", { class: "tagdots" }, ...item.tags.map((t) => {
+  const d = el("span", { class: "tagdot", title: t.name, role: "img", "aria-label": `Tag ${t.name}` });
+  d.style.background = t.color;
+  return d;
+})) : null;
 
 function tile(sw, here) {
   const sum = sw.summary || {};
@@ -263,7 +269,7 @@ function tile(sw, here) {
     : sw.last_ok ? `updated ${age(sw.last_ok)}` : "no data yet";
   return el("a", { class: sw.disabled ? "tile disabled" : sw.error ? "tile offline" : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
     picture,
-    el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname" }, sw.name)),
+    el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname" }, sw.name), tagDots(sw)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
     otherSites(sw, here).length || sum.problems?.length ? el("div", { class: "t4" }, hardware(sum.problems), alsoMark(sw, here)) : null,
     el("div", { class: "t3" }, el("span", {}, note),
@@ -350,7 +356,7 @@ function renderSites(data, discovered = []) {
       const head = (cls, ...content) => el("button", { class: `head ${cls}`, type: "button", "aria-expanded": String(open), onclick: toggle }, ...content);
       const section = el("section", { class: `site-row${open ? " open" : ""}${site.parent ? " sub" : ""}`, "data-id": site.id },
         handle, el("div", { class: "headline" },
-          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name" }, site.name)),
+          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name" }, site.name), tagDots(site)),
           ...((me.admin || (me.can_discover && canOn(site, "discover"))) && !arranging ? siteMenu(site, data.sites, discovered) : []),
           head("rest", el("span", { class: "muted" }, site.description || ""),
             el("span", { class: "stats" }, below ? el("span", {}, `${below} subsite${below === 1 ? "" : "s"}`) : null,
@@ -767,6 +773,20 @@ $("#pick form").addEventListener("submit", (ev) => {
 $("#pick-cancel").addEventListener("click", () => $("#pick").close());
 
 // --- discovered switches: filter, sort, several at once -----------------------------
+// Administrators can fade out devices that are not switches (kept in this browser). Others never get them.
+const othersFaded = () => { try { return localStorage.getItem("fadeOthers") === "1"; } catch { return false; } };
+document.documentElement.dataset.others = othersFaded() ? "faded" : "";
+function fadeOthersCheck() {
+  const box = el("input", { type: "checkbox", "aria-label": "Fade out devices that are not switches" });
+  box.checked = othersFaded();
+  document.documentElement.dataset.others = box.checked ? "faded" : "";
+  box.addEventListener("change", () => {
+    try { localStorage.setItem("fadeOthers", box.checked ? "1" : "0"); } catch { /* not kept */ }
+    document.documentElement.dataset.others = box.checked ? "faded" : "";
+    for (const other of document.querySelectorAll("input[aria-label='Fade out devices that are not switches']")) other.checked = box.checked;
+  });
+  return el("label", { class: "check", title: "Grey out and shrink routers, servers and other devices that are not switches" }, box, " Fade other devices");
+}
 let discFilter = "", discSort = { key: "found", dir: 1 };
 const discChosen = new Set();         // hosts
 
@@ -934,7 +954,7 @@ function discoveredCard(entries, sites) {
   press();
   draw();
   return el("div", { class: "card discovered" },
-    el("div", { class: "card-head" }, el("h2", {}, "Discovered switches"), el("span", { class: "muted" }, `${entries.length} found on request or entered by hand`), bar, dim, search),
+    el("div", { class: "card-head" }, el("h2", {}, "Discovered switches"), el("span", { class: "muted" }, `${entries.length} found on request or entered by hand`), bar, dim, me.admin ? fadeOthersCheck() : null, search),
     el("div", { class: "scroll" }, el("table", { class: "ports" }, thead, tbody)));
 }
 
@@ -1311,10 +1331,10 @@ function sidebar(data, activeId, on) {
     const toggle = () => { toggleSite(data.sites, site); on.toggled(); };
     return [el("div", { class: site.parent ? "sside sub" : "sside" },
       el("button", { type: "button", class: "fold", "aria-expanded": String(open), "aria-label": `${open ? "Fold" : "Unfold"} ${site.name}`, onclick: toggle }, open ? "▼" : "▶"),
-      el("button", { type: "button", class: "goto", title: site.name, onclick: () => on.site(site.id) }, site.name),
+      el("button", { type: "button", class: "goto", title: site.name, onclick: () => on.site(site.id) }, site.name), tagDots(site),
       el("small", {}, String(family(data.sites, site).reduce((n, s) => n + s.switches.length, 0)))),
     ...(open ? site.switches : []).map((sw) => el("a", { class: `sw${site.parent ? " sub" : ""}${sw.id === activeId ? " active" : ""}`, href: `#/switch/${encodeURIComponent(sw.id)}` },
-      dot(state(sw)), el("span", { class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name),
+      dot(state(sw)), el("span", { class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name), tagDots(sw),
       alsoMark(sw, site.id, true), sw.summary?.problems?.length ? el("span", { class: "hw", title: sw.summary.problems.join("\n") }, "⚠") : null,
       el("span", { class: "ip" }, sw.host)))];
   }));
@@ -1500,6 +1520,10 @@ function renderSwitch(sites, sw, peek = null) {
     onchange: (e) => { try { if (e.target.value) localStorage.setItem("handout", e.target.value); else localStorage.removeItem("handout"); } catch { /* not kept */ } } },
     el("option", { value: "" }, "Handout: default"),
     ...Object.entries(HANDOUT_FORMATS).map(([value, label]) => el("option", { value }, label)));
+  const inkPick = el("select", { class: "pick", "aria-label": "Handout colours", title: "Colour or black and white, for this browser",
+    onchange: (e) => { try { if (e.target.value) localStorage.setItem("handoutInk", e.target.value); else localStorage.removeItem("handoutInk"); } catch { /* not kept */ } } },
+    el("option", { value: "" }, "Ink: default"), el("option", { value: "colour" }, "Colour"), el("option", { value: "mono" }, "Black and white"));
+  try { inkPick.value = ["colour", "mono"].includes(localStorage.getItem("handoutInk")) ? localStorage.getItem("handoutInk") : ""; } catch { /* storage blocked */ }
   try { handoutPick.value = HANDOUT_FORMATS[localStorage.getItem("handout")] ? localStorage.getItem("handout") : ""; } catch { /* storage blocked */ }
   let liveChoice = null;
   if (!peek && !sw.preview && !sw.disabled) {
@@ -1510,7 +1534,7 @@ function renderSwitch(sites, sw, peek = null) {
   }
   content.append(el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN"),
-      el("span", { class: "spacer" }), liveChoice, handoutPick, handout),
+      el("span", { class: "spacer" }), liveChoice, handoutPick, inkPick, handout),
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
 
   const firstPort = () => {
@@ -1575,9 +1599,12 @@ const HANDOUT_FORMATS = { "pdf-a4": "PDF A4", "pdf-a3": "PDF A3", "pdf-letter": 
 async function handoutChoice() {
   let own = "";
   try { own = localStorage.getItem("handout") || ""; } catch { /* storage blocked */ }
-  if (HANDOUT_FORMATS[own]) { const [format, paper] = own.split("-"); return { format, paper }; }
+  let ink = "";
+  try { ink = localStorage.getItem("handoutInk") || ""; } catch { /* storage blocked */ }
   const general = await api("/api/options").catch(() => ({}));
-  return { format: general.handout_format === "png" ? "png" : "pdf", paper: general.handout_paper || "a4" };
+  const mono = ink ? ink === "mono" : general.handout_colors === "mono";
+  if (HANDOUT_FORMATS[own]) { const [format, paper] = own.split("-"); return { format, paper, mono }; }
+  return { format: general.handout_format === "png" ? "png" : "pdf", paper: general.handout_paper || "a4", mono };
 }
 
 // --- vendor icons: our own simple drawings by kind of maker, a letter badge for the rest --------
@@ -2004,15 +2031,18 @@ function loginTextCard() {
 function optionsCard() {
   const format = el("select", { "aria-label": "Handout format" }, el("option", { value: "pdf" }, "PDF"), el("option", { value: "png" }, "PNG picture"));
   const paper = el("select", { "aria-label": "Paper size of the PDF" }, ...[["a4", "A4"], ["a3", "A3"], ["letter", "Letter"], ["legal", "Legal"]].map(([v, t]) => el("option", { value: v }, t)));
+  const ink = el("select", { "aria-label": "Handout colours" }, el("option", { value: "colour" }, "Colour"), el("option", { value: "mono" }, "Black and white"));
+  const dns = el("select", { "aria-label": "DNS names of client devices" }, el("option", { value: "on" }, "Look up and show"), el("option", { value: "off" }, "Off"));
   const msg = el("span", { class: "muted", role: "status" });
-  const show = (o) => { format.value = o.handout_format; paper.value = o.handout_paper; };
+  const show = (o) => { format.value = o.handout_format; paper.value = o.handout_paper; ink.value = o.handout_colors; dns.value = o.client_dns; };
   api("/api/options").then(show).catch((e) => { msg.textContent = e.message; });
   const form = el("form", { class: "login-text" }, el("label", {}, "Handout format", format), el("label", {}, "Paper size (PDF)", paper),
+    el("label", {}, "Handout colours", ink), el("label", {}, "DNS names of client devices", dns),
     el("button", { class: "btn primary", type: "submit" }, "Save"), msg);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     try {
-      show(await api("/api/options", { method: "POST", body: JSON.stringify({ handout_format: format.value, handout_paper: paper.value }) }));
+      show(await api("/api/options", { method: "POST", body: JSON.stringify({ handout_format: format.value, handout_paper: paper.value, handout_colors: ink.value, client_dns: dns.value }) }));
       msg.textContent = "Saved.";
     } catch (e) { msg.textContent = e.message; }
   });
@@ -2029,6 +2059,65 @@ function adminError(out, e) {
 const RIGHT = { switches: "disable and enable switches", discover: "discover, add and move switches", colors: "set VLAN colours of the site" };
 
 // roles = /api/roles, users = /api/users
+// Colour tags: names with a colour on sites and switches; users with a tag see what carries it, to look only.
+function tagsCard(users) {
+  const body = el("div", {}), msg = el("p", { class: "muted", role: "status" });
+  const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password", "aria-label": "Your own password, to save" });
+  let model = null;                                  // tags: [{ name, color, items: Set("kind|id"), users: Set("source|name") }]
+  const load = (d) => {
+    model = { sites: d.sites, tags: d.tags.map((t) => ({ name: t.name, color: t.color, items: new Set(d.items.filter((i) => i.tag === t.name).map((i) => `${i.kind}|${i.item}`)),
+      users: new Set(d.users.filter((u) => u.tag === t.name).map((u) => `${u.source}|${u.username}`)) })) };
+    draw();
+  };
+  const tick = (tag, set, key, label) => {
+    const box = el("input", { type: "checkbox", "aria-label": label, onchange: () => { if (box.checked) tag[set].add(key); else tag[set].delete(key); } });
+    box.checked = tag[set].has(key);
+    return el("td", { class: "tagcell" }, box);
+  };
+  const matrix = (heading, rows) => el("div", { class: "scroll" }, el("table", { class: "ports tagmatrix" },
+    el("thead", {}, el("tr", {}, el("th", {}, heading), ...model.tags.map((t) => { const th = el("th", {}, tagDots({ tags: [t] }), ` ${t.name}`); return th; }))),
+    el("tbody", {}, ...rows)));
+  const draw = () => {
+    const list = model.tags.map((t) => {
+      const color = el("input", { type: "color", value: t.color, "aria-label": `Colour of ${t.name}`, onchange: () => { t.color = color.value; draw(); } });
+      const name = el("input", { maxlength: "24", value: t.name, "aria-label": "Tag name", onchange: () => { t.name = name.value.trim(); draw(); } });
+      return el("div", { class: "tagrow" }, color, name, el("button", { class: "btn light", type: "button", onclick: () => { model.tags.splice(model.tags.indexOf(t), 1); draw(); } }, "Remove"));
+    });
+    const add = el("button", { class: "btn light", type: "button", onclick: () => {
+      const used = new Set(model.tags.map((t) => t.name.toLowerCase()));
+      let n = 1; while (used.has(`tag ${n}`)) n++;
+      model.tags.push({ name: `Tag ${n}`, color: ["#e5484d", "#f5a524", "#30a46c", "#3e63dd", "#8e4ec6", "#12a594"][model.tags.length % 6], items: new Set(), users: new Set() });
+      draw();
+    } }, "Add tag");
+    const siteRows = model.sites.flatMap((s) => [
+      el("tr", { class: "tagsite" }, el("td", {}, s.name), ...model.tags.map((t) => tick(t, "items", `site|${s.id}`, `${t.name} on site ${s.name}`))),
+      ...s.switches.map((w) => el("tr", {}, el("td", { class: "tagswitch" }, w.name), ...model.tags.map((t) => tick(t, "items", `switch|${w.id}`, `${t.name} on switch ${w.name}`))))]);
+    const userRows = users.users.filter((u) => u.role !== "admin").map((u) =>
+      el("tr", {}, el("td", {}, `${u.username} `, el("small", { class: "muted" }, u.source)),
+        ...model.tags.map((t) => tick(t, "users", `${u.source}|${u.username}`, `${t.name} for ${u.username}`))));
+    body.replaceChildren(...list, add,
+      model.tags.length ? el("h4", {}, "On sites and switches (a tag on a site covers its switches and subsites)") : null,
+      model.tags.length ? matrix("Site / switch", siteRows) : null,
+      model.tags.length && userRows.length ? el("h4", {}, "Who sees what carries a tag (in addition to their sites; looking only)") : null,
+      model.tags.length && userRows.length ? matrix("User", userRows) : null);
+  };
+  const save = el("button", { class: "btn primary", type: "button", onclick: async () => {
+    try {
+      const flat = (tag, set, make) => [...tag[set]].map((k) => make(tag.name, k.split("|")));
+      load(await api("/api/tags", { method: "POST", body: JSON.stringify({
+        tags: model.tags.map((t) => ({ name: t.name, color: t.color })),
+        items: model.tags.flatMap((t) => flat(t, "items", (tag, [kind, ...id]) => ({ tag, kind, item: id.join("|") }))),
+        users: model.tags.flatMap((t) => flat(t, "users", (tag, [source, ...name]) => ({ tag, source, username: name.join("|") }))),
+        own_password: own.value }) }));
+      msg.textContent = "Saved.";
+    } catch (e) { adminError(msg, e); }
+  } }, "Save tags");
+  api("/api/tags").then(load).catch((e) => { msg.textContent = e.message; });
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Colour tags"),
+    el("span", { class: "muted" }, "Coloured dots for sites and switches; a user with a tag sees what carries it.")),
+    el("div", { class: "tags-form" }, body, el("label", {}, "Your own password, to save", own), save, msg));
+}
+
 function rolesCard(roles, users) {
   const msg = el("p", { class: "muted", role: "status" });
   const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password" });
@@ -2114,7 +2203,7 @@ function renderUsers(data, roles) {
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    rolesCard(roles, data), mailCard(), sourcesCard(), optionsCard(), loginTextCard());
+    rolesCard(roles, data), tagsCard(data), mailCard(), sourcesCard(), optionsCard(), loginTextCard());
 }
 
 // --- navigation ------------------------------------------------------------------

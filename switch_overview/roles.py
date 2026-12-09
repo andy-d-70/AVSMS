@@ -50,7 +50,7 @@ def may(user: dict[str, Any], right: str) -> bool:
 
 def narrowed(user: dict[str, Any], right: str) -> dict[str, Any]:
     """The user as seen by an action: only the sites where the right is held."""
-    return user if user["admin"] else {**user, "sites": user["rights"][right], "home_only": True}
+    return user if user["admin"] else {**user, "sites": user["rights"][right], "home_only": True, "tag_switches": set()}
 
 
 class _Body(BaseModel):
