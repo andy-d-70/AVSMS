@@ -241,6 +241,23 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(client.delete("/api/vlan-colors?site=site-a").status_code, 200)
         self.assertNotIn("vlan_colors", client.get("/api/sites").json()["sites"][0])
 
+    def test_where_a_color_comes_from(self):
+        client = self.start(admin=True)
+        self.login(client)
+        self.assertEqual(client.get("/api/vlan-colors/201").json(), {"vlan": 201, "scopes": [], "all_sites": None})
+        client.post("/api/vlan-colors", json={"colors": {"201": "#123456"}})
+        client.post("/api/vlan-colors", json={"colors": {"201": "#00aa00"}, "site": "site-a"})
+        found = client.get("/api/vlan-colors/201").json()
+        self.assertEqual(found["all_sites"], "#123456")
+        self.assertEqual([(s["scope"].split(" ")[0], s["color"]) for s in found["scopes"]], [("imported", "#123456"), ("imported", "#00aa00")])
+        self.assertIn("for all sites", found["scopes"][0]["scope"])
+        self.assertEqual(client.get("/api/vlan-colors/0").status_code, 422)
+
+    def test_color_origin_is_for_administrators(self):
+        client = self.start()
+        self.login(client)
+        self.assertEqual(client.get("/api/vlan-colors/201").status_code, 403)
+
     def test_site_colors_win(self):
         client = self.start(admin=True)
         self.login(client)
@@ -285,6 +302,15 @@ class ApiTest(unittest.TestCase):
         self.login(client)
         self.assertEqual(client.post("/api/options", json={"handout_format": "png"}).status_code, 403)
         self.assertEqual(client.get("/api/options").json()["handout_format"], "pdf")
+
+    def test_whats_new_for_everybody_logged_in(self):
+        client = self.start()
+        self.assertEqual(client.get("/api/whats-new").status_code, 401)
+        self.login(client)
+        found = client.get("/api/whats-new").json()
+        self.assertEqual(found["running"]["version"], found["version"])
+        self.assertTrue(found["running"]["topics"])
+        self.assertNotIn(found["version"], [r["version"] for r in found["older"]])
 
     def test_login_page_text_admins_only(self):
         client = self.start()

@@ -2418,6 +2418,23 @@ $("#version").addEventListener("click", async () => {
     } else out.textContent = r.latest ? "up to date" : "no release found";
   } catch (e) { out.textContent = e.message; }
 });
+// What's new: the notes of the running release, older ones folded (docs/WHATS-NEW.md)
+$("#news").addEventListener("click", async () => {
+  const body = $("#news-body");
+  body.replaceChildren(el("p", { class: "muted" }, "Loading …"));
+  $("#news-box").showModal();
+  try {
+    const n = await api("/api/whats-new");
+    const topics = (r) => r.topics.map((t) => el("div", { class: "news-topic" }, el("h3", {}, t.title), ...t.text.map((p) => el("p", {}, p))));
+    const parts = [];
+    if (n.running) parts.push(el("h2", { class: "news-version" }, `Release ${n.running.version}`), ...topics(n.running));
+    else parts.push(el("p", { class: "muted" }, "No notes for this release."));
+    if (n.older.length) parts.push(el("h2", { class: "news-version" }, "Earlier releases"),
+      ...n.older.map((r) => el("details", {}, el("summary", {}, r.version), ...topics(r))));
+    body.replaceChildren(...parts);
+  } catch (e) { body.replaceChildren(el("p", { class: "error" }, e.message)); }
+});
+$("#news-close").addEventListener("click", () => $("#news-box").close());
 $(".brand").addEventListener("dblclick", () => {     // back to the default view: all sites folded
   openSites.clear(); sitesInitialised = true; filterText = ""; discFilter = ""; discChosen.clear(); arranging = false;
   if (location.hash === "#/" || !location.hash) render(); else location.hash = "#/";

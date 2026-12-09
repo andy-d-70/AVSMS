@@ -184,5 +184,31 @@ function renderTrace(data) {
     el("h1", {}, vlanSwatch(data.id), `VLAN ${data.id}`),
     el("span", { class: "muted" }, [data.name, type].filter(Boolean).join(" · ")),
     el("a", { class: "nlink", href: "#/vlans" }, "← All VLANs"), el("span", { class: "spacer" }),
-    el("a", { class: "btn light", href: "#/map", onclick: () => { mapVlan = data.id; } }, "Show on map")), filters, body);
+    el("a", { class: "btn light", href: "#/map", onclick: () => { mapVlan = data.id; } }, "Show on map")), colorNote(data.id), filters, body);
+}
+
+// Debug help, administrators only, off until ticked (kept in this browser): which colour is defined
+// for this VLAN and where from, so that a surprising colour can be explained.
+function colorNote(vid) {
+  if (!me.admin) return null;
+  const note = el("p", { class: "muted color-note", role: "status" });
+  const box = el("input", { type: "checkbox", "aria-label": "Debug: where does the colour come from" });
+  try { box.checked = localStorage.getItem("debugColors") === "1"; } catch { /* storage blocked */ }
+  const show = () => {
+    note.replaceChildren();
+    if (!box.checked) return;
+    note.textContent = "Colour: looking …";
+    api(`/api/vlan-colors/${vid}`).then((c) => {
+      const parts = c.scopes.map((s) => `${s.scope}: ${s.color}`);
+      note.replaceChildren("Colour: ", vlanSwatch(vid), ` ${c.all_sites || "automatic (none defined)"} on this page. `,
+        parts.length ? `Defined: ${parts.join("; ")}. A site's own colour wins on that site's pages.`
+          : "Nothing defined for this VLAN: the colour is generated from its number.");
+    }).catch((e) => { note.textContent = e instanceof LoginRequired ? "" : e.message; });
+  };
+  box.addEventListener("change", () => {
+    try { localStorage.setItem("debugColors", box.checked ? "1" : "0"); } catch { /* not kept */ }
+    show();
+  });
+  show();
+  return el("div", { class: "color-debug" }, el("label", { class: "check", title: "For administrators: show where the colour of this VLAN is defined" }, box, " Debug: colour source"), note);
 }

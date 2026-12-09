@@ -19,7 +19,7 @@
 <div id="app" hidden>
   <header class="topbar">
     <a class="brand" href="#/"><span class="logo"></span><span id="title">Switch Overview</span></a>
-    <button id="version" class="version" type="button"></button><button id="pulse-button" class="pulse-button" type="button" disabled><svg id="pulse" class="pulse" viewBox="0 0 60 16" width="60" height="16" role="img" aria-label="status">
+    <button id="version" class="version" type="button"></button><button id="news" class="news" type="button" title="What's new in this release">What's new</button><button id="pulse-button" class="pulse-button" type="button" disabled><svg id="pulse" class="pulse" viewBox="0 0 60 16" width="60" height="16" role="img" aria-label="status">
       <title></title>
       <path class="base" d="M1 8H13l3-2.5L19 8h4l2 3 3.500-10 3.500 13 2.500-6H40l3.500-3.500L47 8h5"/>
       <path class="trace" pathLength="100" d="M1 8H13l3-2.5L19 8h4l2 3 3.500-10 3.500 13 2.500-6H40l3.500-3.500L47 8h5"/>
@@ -45,6 +45,11 @@
   <main id="sites" class="page" hidden></main>
   <div id="switch" class="layout" hidden></div>
 </div>
+<dialog id="news-box" class="dialog news-box" aria-labelledby="news-title">
+  <h2 id="news-title">What's new</h2>
+  <div id="news-body"></div>
+  <div class="buttons"><span class="spacer"></span><button id="news-close" class="btn light" type="button">Close</button></div>
+</dialog>
 <dialog id="peek" class="peek">
   <div class="peek-inner">
     <div class="peek-head">

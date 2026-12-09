@@ -535,7 +535,7 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 .find input { width:100%; }
 @media (max-width:1800px) { .crumb .model, .crumb .also { display:none; } .topbar > .find { flex-basis:190px; } }
 @media (max-width:1450px) { .topbar { gap:10px; padding:8px 16px; } .topbar > .fresh, .topbar > .user { display:none; } }
-@media (max-width:1200px) { .crumb > a, .crumb > .sep, .crumb > .ip { display:none; } .pulse-button, .topbar .version { display:none; } }
+@media (max-width:1200px) { .crumb > a, .crumb > .sep, .crumb > .ip { display:none; } .pulse-button, .topbar .version, .topbar .news { display:none; } }
 @media (max-width:1000px) { .topbar { flex-wrap:wrap; } }
 
 /* the map's controls stay where they are, whatever is chosen */
@@ -565,3 +565,11 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 .tags-form label { display:flex; flex-direction:column; gap:4px; font-weight:700; }
 .tags-form .scroll { align-self:stretch; }
 .tags-form input[type=password] { padding:8px 10px; border:1px solid var(--line); border-radius:6px; width:260px; }
+.topbar .news { border:1px solid #3a4560; background:none; border-radius:999px; padding:1px 9px; font:inherit; font-size:11px; color:#9aa4b8; cursor:pointer; }
+.topbar .news:hover { color:#fff; border-color:#7b86a3; }
+.news-box { width:min(680px, 94vw); max-height:86vh; overflow-y:auto; }
+.news-box h2.news-version { font-size:15px; margin:14px 0 6px; color:var(--muted); text-transform:uppercase; letter-spacing:.6px; }
+.news-topic h3 { margin:12px 0 2px; font-size:15px; }
+.news-topic p { margin:0 0 4px; line-height:1.45; }
+.news-box details { border-top:1px solid var(--line); padding:6px 0; }
+.news-box summary { cursor:pointer; font-weight:700; }

@@ -15,13 +15,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, clients, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, preview, removal, roles, scan, snmp, subsites, sso as ssomod, status, tags, topology, update, vlans
+from . import access, admin, clients, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, news, preview, removal, roles, scan, snmp, subsites, sso as ssomod, status, tags, topology, update, vlans
 from .worker import Worker
 from .models import is_switch
 from .poller import Poller
@@ -475,6 +476,14 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "waiting": sum(1 for i in shown if i not in polled),            # server below: admins only
                 "warnings": await asyncio.to_thread(state["status_warnings"]) if user["admin"] else []}
 
+    @app.get("/api/whats-new")
+    async def whats_new(user=Depends(require_user)):
+        """The notes of the running release first, then older ones (for everybody who is logged in)."""
+        found = await asyncio.to_thread(news.releases)
+        running = [r for r in found if r["version"] == __version__]
+        return {"version": __version__, "running": running[0] if running else (found[0] if found else None),
+                "older": [r for r in found if r not in running][: 10]}
+
     @app.post("/api/session", dependencies=[Depends(same_origin)])
     async def session_active(_user=Depends(require_user)):
         return {"ok": True}
@@ -639,6 +648,27 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         elif not access.view(cfg, user).site(site):
             raise HTTPException(404, "unknown site")
         return site
+
+    @app.get("/api/vlan-colors/{vid}")
+    async def color_origin(vid: int = PathParam(ge=1, le=4094), user=Depends(require_user)):
+        """Where the colour of one VLAN is defined: config.yaml, the import for all sites, the imports of
+        sites this user sees. The page shows the all-sites colour; a site's own one wins on its pages.
+        Debug help for administrators."""
+        if not user["admin"]:
+            raise HTTPException(403, "only administrators may look at this")
+        seen = access.view(cfg, user)
+        store = state["store"]
+        everywhere = await asyncio.to_thread(store.colors_get)
+        own = await asyncio.to_thread(store.colors_sites)
+        scopes = [{"scope": "config.yaml", "color": cfg.vlan_colors[vid]}] if vid in cfg.vlan_colors else []
+        if vid in everywhere:
+            scopes.append({"scope": "imported for all sites", "color": everywhere[vid][0]})
+        for site in seen.sites:
+            if site.id in own:
+                mine = await asyncio.to_thread(store.colors_get, site.id)
+                if vid in mine:
+                    scopes.append({"scope": f"imported for the site {seen.label(site)}", "color": mine[vid][0]})
+        return {"vlan": vid, "scopes": scopes, "all_sites": (await vlan_colors()).get(str(vid))}
 
     @app.post("/api/vlan-colors", dependencies=[Depends(same_origin)])
     async def import_colors(body: Colors, user=Depends(color_editor)):

@@ -10,6 +10,8 @@ Features added:
 + Handout as PDF (default) or PNG; paper size A4, A3, Letter or Legal; admin default, personal choice next to the button
 + General options card (Users page) for the administrators' defaults
 + DNS name column and vendor icons in the connected devices list
++ "What's new" next to the version: short how-to notes of the running release (docs/WHATS-NEW.md)
++ Debug tick on the VLAN page (administrators): where the colour of a VLAN is defined
 + Colour tags on sites and switches; a user with a tag sees what carries it (looking only)
 + Black and white handout; administrators can switch DNS names of client devices off
 + Administrators can fade out devices that are not switches (lists and map)
