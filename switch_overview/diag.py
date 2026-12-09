@@ -5,6 +5,7 @@ addresses, names or MACs, so the output can be passed on.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 from collections import defaultdict
 from typing import Any
@@ -188,7 +189,8 @@ async def diagnose(sw: SwitchCfg, extended: bool = False, tree: bool = False) ->
         private, capped = await walk_branches(s, NETGEAR_PRIVATE) if tree else ({}, frozenset())
         group, forward_all, unreg, base = ({}, {}, {}, {})
         if extended:
-            group, forward_all, unreg, base = (await s.walk(o) for o in (Q_TP_GROUP, Q_FORWARD_ALL, Q_FORWARD_UNREG, snmp.BASEPORT_IFINDEX))
+            group, forward_all, unreg, base = await asyncio.gather(
+                *[s.walk(o) for o in (Q_TP_GROUP, Q_FORWARD_ALL, Q_FORWARD_UNREG, snmp.BASEPORT_IFINDEX)])
     except (ConnectionError, OSError) as exc:
         raise ConnectionError(snmp.explain(exc)) from None
     lines = lldp_report(if_names, local_ids, remote) + [""] + column_report(stp)

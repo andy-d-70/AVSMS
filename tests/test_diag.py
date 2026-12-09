@@ -67,6 +67,31 @@ class DiagTest(unittest.TestCase):
         self.assertNotIn("0.94", text)
 
 
+class DiagnoseTest(unittest.TestCase):
+    def test_runs_against_a_fake_switch(self):
+        import asyncio
+        from unittest import mock
+
+        class Fake:
+            def __init__(self, sw): pass
+            async def open(self): pass
+            async def get(self, oids): return {}
+            async def walk(self, base, limit=None):
+                if base == diag.NETGEAR_PRIVATE + ".1.2":
+                    return {f"30.1.4.{p}": (1 if p == 45 else 2) for p in range(1, 49)}
+                if base == diag.Q_TP_GROUP:
+                    return {"1.2.101.1.0.94.0.1.1": b"\x80"}
+                return {}
+            async def after(self, oid):
+                return {diag.NETGEAR_PRIVATE: diag.NETGEAR_PRIVATE + ".1.2.30.1.4.1"}.get(oid)
+
+        with mock.patch.object(diag.snmp, "Session", Fake):
+            lines = asyncio.run(diag.diagnose(object(), extended=True, tree=True))
+        text = "\n".join(lines)
+        self.assertIn("1 group(s) in 1 VLAN(s)", text)
+        self.assertIn("column 1.2.30.1.4  ->  1: ports [45] | 2: 47 ports", text)
+
+
 class SwitchesCommandTest(unittest.TestCase):
     def test_the_list_includes_switches_added_in_the_web_ui(self):
         import io
