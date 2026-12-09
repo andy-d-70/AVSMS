@@ -75,7 +75,8 @@ button { font:inherit; cursor:pointer; }
 .panel-wrap svg { width:100%; height:auto; display:block; }
 .port { cursor:pointer; }
 .mark.on { stroke:#fff; stroke-width:2.5; stroke-dasharray:5 3; }
-.detail { background:#111827; color:#f3f4f6; border-radius:8px; padding:12px 14px; font-size:13px; overflow-wrap:anywhere; }
+.detail { background:#111827; color:#f3f4f6; border-radius:8px; padding:12px 14px; font-size:13px; overflow-wrap:anywhere;
+  height:460px; overflow-y:auto; scrollbar-color:#59647c transparent; }      /* fixed: what is below must not jump with the port */
 .detail h4 { margin:0 0 6px; font-size:14px; }
 .detail .row { display:flex; justify-content:space-between; gap:12px; padding:2px 0; }
 .detail .row span:first-child { color:#9ca3af; white-space:nowrap; }
@@ -213,8 +214,8 @@ svg.map { display:block; width:100%; height:calc(100vh - 210px); min-height:420p
 .pager .pg, .pager select { border:1px solid #3d4963; border-radius:5px; background:transparent; color:inherit; font:inherit; padding:2px 9px; cursor:pointer; }
 .pager select option { color:#111827; }
 .pager .pg:disabled { opacity:.35; cursor:default; }
-.vlan-box { border:1px solid #2d3548; border-radius:6px; background:#0b0f19; max-height:290px; overflow-y:auto; scrollbar-color:#59647c transparent; }
-.vlan-box.full { height:290px; }
+.vlan-box { border:1px solid #2d3548; border-radius:6px; background:#0b0f19; height:220px; overflow-y:auto; scrollbar-color:#59647c transparent; }
+.vlan-box.full { height:220px; }
 .vlan { display:flex; align-items:center; gap:8px; min-height:29px; padding:2px 8px; border-bottom:1px solid #1b2234; font-size:13px; }
 .vlan .box { flex:none; width:11px; height:11px; border-radius:3px; border:1px solid #59647c; }
 .vlan .vid { flex:none; width:34px; font-weight:700; }
@@ -545,3 +546,5 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 .map-bar label.check.off { opacity:.45; }
 .map-bar .btn:disabled { opacity:.45; cursor:default; }
 .map-about { margin:0 0 10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+.vicon { width:16px; height:16px; vertical-align:-3px; margin-right:6px; flex:none; }

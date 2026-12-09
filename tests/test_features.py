@@ -265,6 +265,25 @@ class ApiTest(unittest.TestCase):
                          {"heading": "Town Hall[31m", "subtitle": "AV network", "sso": "", "reset": False})
         self.assertEqual(client.post("/api/login-page", json={"heading": "", "subtitle": ""}).json(), default)
 
+    def test_general_options(self):
+        client = self.start(admin=True)
+        self.assertEqual(client.get("/api/options").status_code, 401)
+        self.login(client)
+        self.assertEqual(client.get("/api/options").json(), {"handout_format": "pdf", "handout_paper": "a4"})
+        self.assertEqual(client.post("/api/options", json={"handout_format": "png", "handout_paper": "letter"},
+                                     headers={"Origin": "https://evil.example"}).status_code, 403)
+        for bad in ({"handout_format": "doc"}, {"handout_paper": "a0"}, {"other": "x"}):
+            self.assertEqual(client.post("/api/options", json=bad).status_code, 422, bad)
+        self.assertEqual(client.post("/api/options", json={"handout_format": "png", "handout_paper": "letter"}).json(),
+                         {"handout_format": "png", "handout_paper": "letter"})
+        self.assertEqual(client.get("/api/options").json()["handout_paper"], "letter")
+
+    def test_general_options_admins_only(self):
+        client = self.start()
+        self.login(client)
+        self.assertEqual(client.post("/api/options", json={"handout_format": "png"}).status_code, 403)
+        self.assertEqual(client.get("/api/options").json()["handout_format"], "pdf")
+
     def test_login_page_text_admins_only(self):
         client = self.start()
         self.login(client)

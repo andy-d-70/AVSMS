@@ -2,6 +2,25 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
+Features added:
++ Colour mode button cycles automatic (follows the device or browser), light, dark
++ Handout as PDF (default) or PNG; paper size A4, A3, Letter or Legal; admin default, personal choice next to the button
++ General options card (Users page) for the administrators' defaults
++ DNS name column and vendor icons in the connected devices list
++ Connected devices list shows the neighbour's own port
++ Guide to harden the installation behind Caddy (docs/CADDY-HARDENING.md)
+
+Bugs fixed:
+- Port details jumped in height and moved everything below them
+
+Changes:
+~ Handout is one white A4 landscape sheet: front panel, short VLAN legend, up to 48 port lines
+~ The first site starts collapsed after login
+```
+
 ## 0.1.5-beta (2026-12-07)
 
 ```

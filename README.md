@@ -24,7 +24,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - A switch can be shown in several sites
 - Link aggregation, port error counters and the PoE budget; history of VLAN and port changes
 - Live view of a switch (read again every 10 to 60 seconds)
-- Handout of a switch as a picture (front panel, VLANs, port descriptions); cut-out of the map to
+- Handout of a switch as a one-page PDF (A4/A3/Letter/Legal, landscape) or PNG: front panel, VLANs, port lines; cut-out of the map to
   copy or download
 - Disable a switch that is offline on purpose: it is not polled and shown greyed
 - Discover all neighbours of a site, or step by step from the map: found devices are drawn
@@ -36,7 +36,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
   hardware or server problems; click it for the list of switches, and acknowledge harmless
   hardware messages. Administrators get from there to the Status page: polling time per switch,
   CPU, memory, disk, certificate and login figures with a week of history, kept locally
-- Light and dark mode; log file with rotation set up by the installer
+- Light, dark or automatic colour mode (follows the device); log file with rotation set up by the installer
 - Optional password reset by mail (SMTP or Microsoft 365) for users created in the app:
   [docs/MAIL.md](docs/MAIL.md)
 - Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on

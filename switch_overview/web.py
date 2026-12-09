@@ -136,6 +136,17 @@ class Colors(BaseModel):
 LOGIN_DEFAULTS = {"heading": "Switch Overview", "subtitle": "Read-only VLAN and port overview"}
 
 
+# General options for everybody; a user may override them in the browser. key: (default, allowed values)
+OPTIONS = {"handout_format": ("pdf", ("pdf", "png")), "handout_paper": ("a4", ("a4", "a3", "letter", "legal"))}
+
+
+class Options(BaseModel):
+    handout_format: Literal["pdf", "png"] = "pdf"
+    handout_paper: Literal["a4", "a3", "letter", "legal"] = "a4"
+
+    model_config = {"extra": "forbid"}
+
+
 class LoginText(BaseModel):
     """Shown on the login page, i.e. to every allowed client before logging in."""
     heading: str = Field("", max_length=64)       # "" = the default
@@ -501,6 +512,20 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                                 {f"login_{k}": v for k, v in body.model_dump().items()})
         log.warning("user %s changed the text of the login page", user["username"])
         return await login_page()
+
+    @app.get("/api/options")
+    async def get_options(user=Depends(require_user)):
+        stored = await asyncio.to_thread(state["store"].settings_get)
+        return {key: stored.get(f"opt_{key}") if stored.get(f"opt_{key}") in allowed else default
+                for key, (default, allowed) in OPTIONS.items()}
+
+    @app.post("/api/options", dependencies=[Depends(same_origin)])
+    async def set_options(body: Options, user=Depends(require_user)):
+        if not user["admin"]:
+            raise HTTPException(403, "only administrators change the general options")
+        await asyncio.to_thread(state["store"].settings_set, {f"opt_{k}": v for k, v in body.model_dump().items()})
+        log.warning("user %s changed the general options", user["username"])
+        return await get_options(user)
 
     def placed(sw, seen) -> dict[str, Any]:
         """What the ☰ of a switch needs: added here, or moved away from its config.yaml site."""

@@ -319,7 +319,7 @@ function renderSites(data, discovered = []) {
   colors = data.vlan_colors || {};
   knownTypes = data.vlan_types || {};
   const all = distinct(data.sites.flatMap((s) => s.switches));
-  if (!sitesInitialised) { sitesInitialised = true; const [first] = asTree(data.sites); if (first) openSites.add(first.id); }
+  sitesInitialised = true;                                     // every site starts collapsed
   const list = el("div");
   const draw = () => {
     const q = arranging ? "" : filterText.trim().toLowerCase();
@@ -1492,8 +1492,15 @@ function renderSwitch(sites, sw, peek = null) {
   };
   drawLegend();
 
-  const handout = el("button", { class: "btn light", type: "button", title: "Picture with front panel, VLANs and port descriptions",
-    onclick: () => downloadHandout(sw).catch((e) => window.alert(e.message)) }, "⤓ Handout");
+  const handout = el("button", { class: "btn light", type: "button", title: "Print sheet of this switch: front panel, VLANs and port lines",
+    onclick: async () => {
+      try { await downloadHandout(sw, await handoutChoice()); } catch (e) { window.alert(e.message); }
+    } }, "⤓ Handout");
+  const handoutPick = el("select", { class: "pick", "aria-label": "Handout format", title: "Format of the handout, for this browser",
+    onchange: (e) => { try { if (e.target.value) localStorage.setItem("handout", e.target.value); else localStorage.removeItem("handout"); } catch { /* not kept */ } } },
+    el("option", { value: "" }, "Handout: default"),
+    ...Object.entries(HANDOUT_FORMATS).map(([value, label]) => el("option", { value }, label)));
+  try { handoutPick.value = HANDOUT_FORMATS[localStorage.getItem("handout")] ? localStorage.getItem("handout") : ""; } catch { /* storage blocked */ }
   let liveChoice = null;
   if (!peek && !sw.preview && !sw.disabled) {
     liveChoice = el("select", { class: "pick", "aria-label": "Live view", title: "Read the switch again and again",
@@ -1503,7 +1510,7 @@ function renderSwitch(sites, sw, peek = null) {
   }
   content.append(el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN"),
-      el("span", { class: "spacer" }), liveChoice, handout),
+      el("span", { class: "spacer" }), liveChoice, handoutPick, handout),
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
 
   const firstPort = () => {
@@ -1563,6 +1570,49 @@ function renderSwitch(sites, sw, peek = null) {
   viewed.changed = [];
 }
 
+// --- handout format: the administrators' default, a personal choice in this browser wins ----------
+const HANDOUT_FORMATS = { "pdf-a4": "PDF A4", "pdf-a3": "PDF A3", "pdf-letter": "PDF Letter", "pdf-legal": "PDF Legal", png: "PNG picture" };
+async function handoutChoice() {
+  let own = "";
+  try { own = localStorage.getItem("handout") || ""; } catch { /* storage blocked */ }
+  if (HANDOUT_FORMATS[own]) { const [format, paper] = own.split("-"); return { format, paper }; }
+  const general = await api("/api/options").catch(() => ({}));
+  return { format: general.handout_format === "png" ? "png" : "pdf", paper: general.handout_paper || "a4" };
+}
+
+// --- vendor icons: our own simple drawings by kind of maker, a letter badge for the rest --------
+const VENDOR_KINDS = [
+  ["network", /netgear|cisco|ubiquiti|juniper|aruba|hewlett|hpe\b|d-link|tp-link|mikrotik|extreme|arista|brocade|zyxel|fortinet|avaya|allied telesis|cambium|ruckus/i],
+  ["audio", /shure|audinate|yamaha|sennheiser|biamp|qsc|allen & heath|behringer|midas|focusrite|lawo|clear-com|bose|harman|crown|rane|symetrix|powersoft|l-acoustics|meyer|digico|studer|neutrik|dbx|lab\.gruppen|martin audio|d&b/i],
+  ["video", /sony|panasonic|blackmagic|newtek|barco|ross video|grass valley|canon|jvc|epson|aja video|axis comm|hikvision|vivotek|lg elec|samsung|christie|crestron|extron|atlona|datavideo/i],
+  ["computer", /apple|intel|dell|lenovo|microsoft|asustek|gigabyte|realtek|liteon|azurewave|hon hai|foxconn|raspberry|vmware|super micro|msi|acer|toshiba/i],
+  ["printer", /brother|xerox|lexmark|kyocera|ricoh|konica|canon inc|hp inc/i],
+];
+const ICONS = {
+  network: [["rect", { x: 2, y: 9, width: 20, height: 7, rx: 1.5 }], ["path", { d: "M6 12.5h.01M9.5 12.5h.01M13 12.5h.01" }]],
+  audio: [["path", { d: "M4 10v4h4l5 4V6L8 10z" }], ["path", { d: "M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" }]],
+  video: [["rect", { x: 2, y: 6, width: 14, height: 12, rx: 2 }], ["path", { d: "M16 10l6-3v10l-6-3z" }]],
+  computer: [["rect", { x: 4, y: 5, width: 16, height: 10, rx: 1.5 }], ["path", { d: "M2 19h20" }]],
+  printer: [["rect", { x: 3, y: 9, width: 18, height: 8, rx: 1.5 }], ["path", { d: "M7 9V4h10v5M7 14h10v6H7z" }]],
+};
+function vendorIcon(vendor) {
+  if (!vendor) return "";
+  const kind = (VENDOR_KINDS.find(([, re]) => re.test(vendor)) || [])[0];
+  const node = svg("svg", { class: "vicon", viewBox: "0 0 24 24", "aria-hidden": "true" });
+  if (kind) {
+    node.setAttribute("fill", "none"); node.setAttribute("stroke", "currentColor");
+    node.setAttribute("stroke-width", "1.8"); node.setAttribute("stroke-linecap", "round"); node.setAttribute("stroke-linejoin", "round");
+    for (const [tag, attrs] of ICONS[kind]) svg(tag, attrs, node);
+  } else {
+    let hue = 0;
+    for (const ch of vendor) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
+    svg("circle", { cx: 12, cy: 12, r: 11, fill: `hsl(${hue} 45% 42%)` }, node);
+    svg("text", { x: 12, y: 16.5, "text-anchor": "middle", "font-size": 13, "font-weight": 700, fill: "#fff" }, node).textContent = (vendor.match(/\p{L}|\p{N}/u) || ["?"])[0].toUpperCase();
+  }
+  node.setAttribute("title", vendor);
+  return node;
+}
+
 // What hangs off this switch: the LLDP neighbours, and the client devices seen in its MAC table
 const DEVICES_SHOWN = 25;
 function devicesCard(sw, showPort) {
@@ -1570,11 +1620,11 @@ function devicesCard(sw, showPort) {
   const here = viewed;
   const rows = () => {
     const list = d.ports.flatMap((p) => p.neighbors.map((n) => ({ port: p.port, name: neighbor(n) || n.address || "unknown", ips: n.address ? [n.address] : [],
-      mac: "", vendor: "", vlan: null, seen: null, switch_id: n.switch_id, lldp: n.sys_name || "", raw: neighborRaw(n) })));
+      mac: "", vendor: "", dns: "", vlan: null, seen: null, switch_id: n.switch_id, lldp: n.sys_name || "", raw: neighborRaw(n), theirs: neighborPort(n) || "" })));
     for (const c of here.devices?.items || []) {
       // the same device as an LLDP neighbour of that port: one line
       const same = list.find((r) => r.port === c.port && !r.mac && ((c.lldp && r.lldp === c.lldp) || r.ips.some((ip) => c.ips.includes(ip))));
-      const extra = { mac: c.mac.replace(/(..)(?=.)/g, "$1:"), vendor: c.vendor, vlan: c.vlan, seen: c.seen };
+      const extra = { mac: c.mac.replace(/(..)(?=.)/g, "$1:"), vendor: c.vendor, dns: c.dns || "", vlan: c.vlan, seen: c.seen };
       if (same) Object.assign(same, extra, { ips: [...new Set([...same.ips, ...c.ips])] });
       else list.push({ port: c.port, name: deviceName(c.dns || c.lldp || c.ips[0] || extra.mac), ips: c.ips, uplink: c.uplink, ...extra });
     }
@@ -1582,13 +1632,13 @@ function devicesCard(sw, showPort) {
   };
   const draw = () => {
     const all = rows(), words = here.deviceFilter.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = all.filter((r) => words.every((w) => `port ${r.port} ${r.name} ${r.ips.join(" ")} ${r.mac} ${r.vendor} ${r.vlan ?? ""}`.toLowerCase().includes(w)));
+    const found = all.filter((r) => words.every((w) => `port ${r.port} ${r.name} ${r.theirs || ""} ${r.ips.join(" ")} ${r.dns} ${r.mac} ${r.vendor} ${r.vlan ?? ""}`.toLowerCase().includes(w)));
     body.replaceChildren(...(here.allDevices ? found : found.slice(0, DEVICES_SHOWN)).map((r) =>
       el("tr", { onclick: (ev) => { if (!ev.target.closest("a")) showPort(r.port); }, title: "Show the port" },
         el("td", { class: "num" }, String(r.port)),
         el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name,
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
-        el("td", {}, r.ips.join(", ")), el("td", { class: "mono" }, r.mac), el("td", {}, r.vendor),
+        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), r.vendor),
         el("td", {}, r.vlan === null ? "" : String(r.vlan)), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
     count.textContent = !here.devices ? "looking …" : `${all.length} seen${words.length ? ` · ${found.length} match` : ""}`
       + (here.devices.days ? "" : " · client devices are not collected (client_search_days: 0)");
@@ -1605,7 +1655,7 @@ function devicesCard(sw, showPort) {
   } else if (sw.preview) { here.devices = { days: 1, items: [] }; draw(); }
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Connected devices"), count, el("span", { class: "spacer" }), search),
     el("div", { class: "scroll" }, el("table", { class: "ports devices" },
-      el("thead", {}, el("tr", {}, ...["Port", "Device", "IP address", "MAC address", "Vendor", "VLAN", "Seen"].map((t) => el("th", {}, t)))), body)), more);
+      el("thead", {}, el("tr", {}, ...["Port", "Device", "Its port", "IP address", "DNS name", "MAC address", "Vendor", "VLAN", "Seen"].map((t) => el("th", {}, t)))), body)), more);
 }
 
 // settings that differ from the poll before, newest first
@@ -1951,6 +2001,25 @@ function loginTextCard() {
     el("span", { class: "muted" }, "Visible before logging in. Empty = default text.")), form);
 }
 
+function optionsCard() {
+  const format = el("select", { "aria-label": "Handout format" }, el("option", { value: "pdf" }, "PDF"), el("option", { value: "png" }, "PNG picture"));
+  const paper = el("select", { "aria-label": "Paper size of the PDF" }, ...[["a4", "A4"], ["a3", "A3"], ["letter", "Letter"], ["legal", "Legal"]].map(([v, t]) => el("option", { value: v }, t)));
+  const msg = el("span", { class: "muted", role: "status" });
+  const show = (o) => { format.value = o.handout_format; paper.value = o.handout_paper; };
+  api("/api/options").then(show).catch((e) => { msg.textContent = e.message; });
+  const form = el("form", { class: "login-text" }, el("label", {}, "Handout format", format), el("label", {}, "Paper size (PDF)", paper),
+    el("button", { class: "btn primary", type: "submit" }, "Save"), msg);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      show(await api("/api/options", { method: "POST", body: JSON.stringify({ handout_format: format.value, handout_paper: paper.value }) }));
+      msg.textContent = "Saved.";
+    } catch (e) { msg.textContent = e.message; }
+  });
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "General options"),
+    el("span", { class: "muted" }, "Defaults for everybody. Everyone can choose differently next to the Handout button.")), form);
+}
+
 // a SSO admin without a recent sign-in gets a link to confirm
 function adminError(out, e) {
   out.textContent = e.message;
@@ -2045,7 +2114,7 @@ function renderUsers(data, roles) {
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    rolesCard(roles, data), mailCard(), sourcesCard(), loginTextCard());
+    rolesCard(roles, data), mailCard(), sourcesCard(), optionsCard(), loginTextCard());
 }
 
 // --- navigation ------------------------------------------------------------------

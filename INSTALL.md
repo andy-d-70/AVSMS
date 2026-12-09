@@ -266,6 +266,8 @@ host; no line: not installed or not running, see section 4). With built-in HTTPS
 must speak `https` and TLS 1.3 to it (nginx: `proxy_pass https://...;` and
 `proxy_ssl_protocols TLSv1.3;`) - with `tls.mode: "off"` plain `http`.
 
+Hardening checklist for Caddy (allowlist, timeouts, limits, logs): [docs/CADDY-HARDENING.md](docs/CADDY-HARDENING.md).
+
 Choose one HTTPS variant (users may also use both, see C):
 
 **A) Caddy in front** (config: `listen: 127.0.0.1`, `tls.mode: "off"`). Add to
@@ -400,7 +402,7 @@ tagged, trunks, link or text. From the stored poll data. Administrators set a VL
 
 **Switch page:** *Connected devices* lists LLDP neighbours and the client devices seen on its ports
 (`client_search_days`, see below). A search hit points at its port with an arrow.
-*Handout* downloads a picture with VLANs and port descriptions. *Live* reads the
+*Handout* downloads a one-page sheet (PDF by default, paper size and format set by administrators under Users > General options; everybody can choose differently next to the button). *Live* reads the
 switch again every 10-60 s (at most every `live_min_seconds`). *Changes* lists what differed from
 the poll before (90 days).
 

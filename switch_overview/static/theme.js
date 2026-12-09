@@ -1,16 +1,18 @@
-// Light or dark. Runs before the page is drawn, so it does not flash. The choice is kept
-// in this browser; until one is made, the device's setting counts.
+// Light, dark or automatic. Runs before the page is drawn, so it does not flash. The choice is kept
+// in this browser. Automatic (the default) follows the setting of the device or browser, live.
 "use strict";
 (() => {
   const system = window.matchMedia("(prefers-color-scheme: dark)");
-  let chosen = null;
-  try { chosen = localStorage.getItem("theme"); } catch { /* storage is blocked */ }
-  const dark = () => (chosen ? chosen === "dark" : system.matches);
+  const MODES = ["auto", "light", "dark"], ICONS = { auto: "◐", light: "☀", dark: "☾" };
+  let mode = "auto";
+  try { const saved = localStorage.getItem("theme"); if (MODES.includes(saved)) mode = saved; } catch { /* storage is blocked */ }
+  const dark = () => (mode === "auto" ? system.matches : mode === "dark");
   const apply = () => {
     document.documentElement.dataset.theme = dark() ? "dark" : "light";
+    const next = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
     for (const button of document.querySelectorAll("button.theme")) {
-      button.textContent = dark() ? "\u2600" : "\u263e";
-      button.title = dark() ? "Light mode" : "Dark mode";
+      button.textContent = ICONS[mode];
+      button.title = `Colours: ${mode === "auto" ? "automatic (follows this device)" : mode}. Click for ${next}.`;
       button.setAttribute("aria-label", button.title);
     }
   };
@@ -20,8 +22,8 @@
     apply();
     for (const button of document.querySelectorAll("button.theme")) {
       button.addEventListener("click", () => {
-        chosen = dark() ? "light" : "dark";
-        try { localStorage.setItem("theme", chosen); } catch { /* kept until reload */ }
+        mode = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
+        try { if (mode === "auto") localStorage.removeItem("theme"); else localStorage.setItem("theme", mode); } catch { /* kept until reload */ }
         apply();
       });
     }

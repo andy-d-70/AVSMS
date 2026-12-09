@@ -8,8 +8,8 @@ const MAX_PIXELS = 8000;          // longest side of a picture; browsers refuse 
 const fileName = (text) => text.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "switch";
 const today = () => new Date().toLocaleDateString("sv-SE");        // 2026-01-31
 
-function toPng(node, width, height) {
-  const scale = Math.min(2, MAX_PIXELS / width, MAX_PIXELS / height);
+function toCanvas(node, width, height, wanted = 2) {
+  const scale = Math.min(wanted, MAX_PIXELS / width, MAX_PIXELS / height);
   node.setAttribute("width", Math.round(width * scale));
   node.setAttribute("height", Math.round(height * scale));
   // text of devices may hold characters an XML picture must not contain
@@ -19,11 +19,43 @@ function toPng(node, width, height) {
     picture.onload = () => {
       const canvas = el("canvas", { width: String(Math.round(width * scale)), height: String(Math.round(height * scale)) });
       canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
-      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The browser could not make the picture."))), "image/png");
+      resolve(canvas);
     };
     picture.onerror = () => reject(new Error("The browser could not make the picture."));
     picture.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}`;
   });
+}
+
+const toPng = async (node, width, height) => {
+  const canvas = await toCanvas(node, width, height);
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The browser could not make the picture."))), "image/png"));
+};
+
+// --- PDF: one page, the sheet as a lossless image. No library: a PDF is a few objects. ---------
+const PAPER = { a4: [842, 595], a3: [1191, 842], letter: [792, 612], legal: [1008, 612] };      // landscape, points
+async function toPdf(node, width, height, paper) {
+  const [pw, ph] = PAPER[paper] || PAPER.a4;
+  const canvas = await toCanvas(node, width, height, 2.5);
+  const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+  const rgb = new Uint8Array(canvas.width * canvas.height * 3);
+  for (let i = 0, o = 0; i < data.length; i += 4) { rgb[o++] = data[i]; rgb[o++] = data[i + 1]; rgb[o++] = data[i + 2]; }
+  const packed = new Uint8Array(await new Response(new Blob([rgb]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+  const fit = Math.min(pw / width, ph / height), w = width * fit, h = height * fit, x = (pw - w) / 2, y = (ph - h) / 2;
+  const text = new TextEncoder(), parts = [], offsets = [];
+  let size = 0;
+  const put = (bytes) => { const b = typeof bytes === "string" ? text.encode(bytes) : bytes; parts.push(b); size += b.length; };
+  const object = (n, head, body) => { offsets[n] = size; put(`${n} 0 obj\n${head}\n`); if (body) { put("stream\n"); put(body); put("\nendstream\n"); } put("endobj\n"); };
+  const content = `q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im0 Do Q`;
+  put("%PDF-1.4\n");
+  object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  object(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
+  object(4, `<< /Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${packed.length} >>`, packed);
+  object(5, `<< /Length ${content.length} >>`, content);
+  const xref = size;
+  put(`xref\n0 6\n0000000000 65535 f \n${[1, 2, 3, 4, 5].map((n) => `${String(offsets[n]).padStart(10, "0")} 00000 n \n`).join("")}`);
+  put(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: "application/pdf" });
 }
 
 function download(blob, name) {
@@ -35,89 +67,89 @@ function download(blob, name) {
 }
 
 // --- switch handout ------------------------------------------------------------------
-// A white sheet: name, front panel, VLAN legend and one line per port. No addresses and no
-// neighbours: it is meant to be handed to people who plug things in.
+// One white A4 sheet, landscape (297 x 210 mm, 1123 x 794 units): name, front panel, a short VLAN
+// legend and one line per port (up to 48 in two columns). No addresses, no neighbours: it is meant
+// to be handed to people who plug things in.
+const SHEET = { w: 1123, h: 794, m: 28 };
 function handoutSheet(sw) {
   const d = sw.data, names = d.vlans || {};
-  const W = 1000, M = 32;
-  const root = svg("svg", { xmlns: "http://www.w3.org/2000/svg", "font-family": FONT });
+  const { w: W, h: H, m: M } = SHEET;
+  const root = svg("svg", { xmlns: "http://www.w3.org/2000/svg", "font-family": FONT, viewBox: `0 0 ${W} ${H}` });
+  svg("rect", { x: 0, y: 0, width: W, height: H, fill: "#ffffff" }, root);
   const ruler = el("canvas").getContext("2d");
   const wide = (text, size, bold) => { ruler.font = `${bold ? 700 : 400} ${size}px ${FONT}`; return ruler.measureText(text).width; };
-  // lines no wider than max; words that are too long are cut
-  const wrap = (parts, max, size, sep) => {
-    const lines = [""];
-    for (let part of parts) {
-      while (part.length > 1 && wide(part, size) > max) part = `${part.slice(0, -2)}…`;
-      const joined = lines[lines.length - 1] ? `${lines[lines.length - 1]}${sep}${part}` : part;
-      if (wide(joined, size) <= max) lines[lines.length - 1] = joined; else lines.push(part);
-    }
-    return lines;
+  const fit = (value, max, size) => {              // cut with an ellipsis when too wide
+    let t = String(value);
+    while (t.length > 1 && wide(t, size) > max) t = `${t.slice(0, -2)}…`;
+    return t;
   };
-  const text = (x, y, value, size = 13, extra = {}) => { svg("text", { x, y, "font-size": size, fill: "#1f2328", ...extra }, root).textContent = value; };
-  const square = (x, y, vid) => svg("rect", { x, y, width: 11, height: 11, rx: 2, fill: color(vid), stroke: "#555b66", "stroke-width": 0.5 }, root);
-  const background = svg("rect", { x: 0, y: 0, width: W, fill: "#ffffff" }, root);
+  const text = (x, y, value, size = 12, extra = {}) => { svg("text", { x, y, "font-size": size, fill: "#111111", ...extra }, root).textContent = value; };
+  const square = (x, y, vid, n = 10) => svg("rect", { x, y, width: n, height: n, rx: 2, fill: color(vid), stroke: "#444", "stroke-width": 0.6 }, root);
 
-  text(M, 46, sw.name, 26, { "font-weight": 700 });
-  text(M, 68, [sw.site?.name, d.model].filter(Boolean).join(" · "), 14, { fill: "#555b66" });
-  text(W - M, 68, `as of ${new Date((sw.last_ok || Date.now() / 1000) * 1000).toLocaleDateString("sv-SE")}`, 13,
-    { fill: "#555b66", "text-anchor": "end" });
+  text(M, 38, sw.name, 24, { "font-weight": 700 });
+  text(M, 57, [sw.site?.name, d.model].filter(Boolean).join(" · "), 13, { fill: "#444" });
+  text(W - M, 57, `as of ${new Date((sw.last_ok || Date.now() / 1000) * 1000).toLocaleDateString("sv-SE")}`, 12,
+    { fill: "#444", "text-anchor": "end" });
 
   const front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber" || p.media === "combo", up: true,
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged }))).node;
   front.removeAttribute("style");
   const [, , pw, ph] = front.getAttribute("viewBox").split(" ").map(Number);
-  const scale = Math.min(1.5, (W - 2 * M) / pw);
-  for (const [name, value] of Object.entries({ x: M, y: 86, width: pw * scale, height: ph * scale })) front.setAttribute(name, value);
+  const scale = Math.min(1.5, (W - 2 * M) / pw, 170 / ph);
+  for (const [name, value] of Object.entries({ x: (W - pw * scale) / 2, y: 70, width: pw * scale, height: ph * scale })) front.setAttribute(name, value);
   for (const dot of front.querySelectorAll("circle")) dot.remove();        // link lights are of the moment
   root.append(front);
-  let y = 86 + ph * scale + 30;
+  let y = 70 + ph * scale + 22;
 
+  // legend: only the VLANs that exist on this switch, by ID, at most three lines
   const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
-  text(M, y, "VLANs", 15, { "font-weight": 700 });
-  y += 22;
-  let x = M;
+  const LEGEND_LINES = 3;
+  let x = M, row = 0, shown = 0;
+  text(M, y, "VLANs", 12, { "font-weight": 700 });
+  x = M + 54;
   for (const vid of used) {
-    let label = vlanName(vid, names);
-    while (label.length > 1 && wide(label, 13) > 280) label = `${label.slice(0, -2)}…`;
-    const room = wide(label, 13) + 36;
-    if (x + room > W - M) { x = M; y += 20; }
-    square(x, y - 10, vid);
-    text(x + 17, y, label);
+    const label = fit(vlanName(vid, names), 170, 11), room = wide(label, 11) + 30;
+    if (x + room > W - M) { if (row + 1 >= LEGEND_LINES) break; row++; x = M + 54; }
+    square(x, y - 9 + row * 15, vid);
+    text(x + 14, y + row * 15, label, 11);
     x += room;
+    shown++;
   }
-  y += 36;
+  if (shown < used.length) text(W - M, y + row * 15, `+${used.length - shown} more`, 11, { fill: "#444", "text-anchor": "end" });
+  y += row * 15 + 22;
 
-  const columns = [M, M + 44, M + 344, M + 524];                    // port, description, untagged, tagged
-  const head = ["Port", "Description", "Untagged", "Tagged"];
-  head.forEach((title, i) => text(columns[i], y, title, 12, { "font-weight": 700, fill: "#555b66" }));
-  y += 8;
-  const rule = () => svg("line", { x1: M, y1: y, x2: W - M, y2: y, stroke: "#d0d4da" }, root);
-  rule();
-  for (const p of d.ports) {
-    const description = wrap((p.alias || "").split(" "), 286, 13, " ");
-    const untagged = p.untagged.map((v) => wrap([vlanName(v, names)], 156, 13, " ")[0]);
-    const tagged = !p.tagged.length ? [""] : p.tagged.length > VLANS_SHOWN
-      ? wrap(portRanges(p.tagged).split(", "), W - M - columns[3], 13, ", ")
-      : wrap(p.tagged.map((v) => vlanName(v, names)), W - M - columns[3], 13, ", ");
-    const lines = Math.max(description.length, untagged.length, tagged.length, 1);
-    const base = y + 17;
-    text(columns[0], base, String(p.port), 13, { "font-weight": 700 });
-    description.forEach((line, i) => text(columns[1], base + i * 16, line));
-    untagged.forEach((line, i) => { square(columns[2], base + i * 16 - 10, p.untagged[i]); text(columns[2] + 16, base + i * 16, line); });
-    if (p.admin === "down") text(columns[2], base + untagged.length * 16, "port disabled", 12, { fill: "#8d949d" });
-    tagged.forEach((line, i) => text(columns[3], base + i * 16, line));
-    y += Math.max(lines, untagged.length + (p.admin === "down" ? 1 : 0)) * 16 + 9;
-    rule();
+  // ports: two columns, down then across
+  const ports = d.ports, half = Math.ceil(ports.length / 2), gap = 24, cw = (W - 2 * M - gap) / 2;
+  const rowH = Math.max(11, Math.min(22, (H - M - y - 16) / Math.max(half, 1))), size = Math.min(14, rowH - 5);
+  const cols = { port: 0, desc: 32, untagged: 32 + 170, tagged: 32 + 170 + 74 };
+  for (const c of [0, 1]) {
+    const x0 = M + c * (cw + gap);
+    text(x0, y, "Port", 11, { "font-weight": 700, fill: "#444" });
+    text(x0 + cols.desc, y, "Description", 11, { "font-weight": 700, fill: "#444" });
+    text(x0 + cols.untagged, y, "Untagged", 11, { "font-weight": 700, fill: "#444" });
+    text(x0 + cols.tagged, y, "Tagged", 11, { "font-weight": 700, fill: "#444" });
+    svg("line", { x1: x0, y1: y + 4, x2: x0 + cw, y2: y + 4, stroke: "#999" }, root);
   }
-  y += 24;
-  root.setAttribute("viewBox", `0 0 ${W} ${y}`);
-  background.setAttribute("height", y);
-  return { node: root, width: W, height: y };
+  y += 4;
+  ports.forEach((p, i) => {
+    const c = i < half ? 0 : 1, x0 = M + c * (cw + gap), base = y + ((i % half) + 1) * rowH - (rowH - size) / 2 - 1;
+    text(x0 + cols.port, base, String(p.port), size, { "font-weight": 700 });
+    text(x0 + cols.desc, base, fit(p.alias || "", cols.untagged - cols.desc - 8, size), size);
+    if (p.untagged.length) {
+      square(x0 + cols.untagged, base - size + 1, p.untagged[0], size - 1);
+      text(x0 + cols.untagged + size + 3, base, fit(p.untagged.join(", "), cols.tagged - cols.untagged - size - 8, size), size);
+    } else if (p.admin === "down") text(x0 + cols.untagged, base, "disabled", size, { fill: "#666" });
+    if (p.tagged.length) text(x0 + cols.tagged, base, fit(portRanges(p.tagged), cw - cols.tagged, size), size);
+    svg("line", { x1: x0, y1: base + (rowH - size) / 2 + 1, x2: x0 + cw, y2: base + (rowH - size) / 2 + 1, stroke: "#ddd", "stroke-width": 0.6 }, root);
+  });
+  return { node: root, width: W, height: H };
 }
 
-async function downloadHandout(sw) {
-  const sheet = handoutSheet(sw);
-  download(await toPng(sheet.node, sheet.width, sheet.height), `${fileName(sw.name)}-${today()}.png`);
+// choice: { format: "pdf" | "png", paper }
+async function downloadHandout(sw, choice) {
+  const sheet = handoutSheet(sw), base = `${fileName(sw.name)}-${today()}`;
+  if (choice.format === "png") download(await toPng(sheet.node, sheet.width, sheet.height), `${base}.png`);
+  else download(await toPdf(sheet.node, sheet.width, sheet.height, choice.paper), `${base}.pdf`);
 }
 
 // --- map cut-out -------------------------------------------------------------------------
