@@ -93,6 +93,12 @@ const wanted = (sw, p) => (!traceFilter.how || p.how === traceFilter.how)
 const linkText = (p) => (p.up ? (p.speed >= 1000 ? `${p.speed / 1000}G` : p.speed ? `${p.speed}M` : "up") : "down");
 const trunkText = (p) => (p.link_to ? `trunk to ${p.link_to}` : p.trunk ? "trunk" : "");
 
+// the map of all sites, with this VLAN highlighted (whatever the map showed before: a part, another VLAN)
+function showOnMap(vid) {
+  mapVlan = vid; mapCentre = null; mapWalk = null;
+  if (location.hash === "#/map") render(); else location.hash = "#/map";
+}
+
 function renderTrace(data) {
   colors = data.vlan_colors || {};
   const type = (data.vlan_types || {})[data.id];
@@ -159,7 +165,7 @@ function renderTrace(data) {
   });
   const choice = (label, key, options) => el("div", { class: "segment", role: "group", "aria-label": label }, ...options.map(([value, text]) =>
     el("button", { type: "button", class: traceFilter[key] === value ? "on" : "", "aria-pressed": String(traceFilter[key] === value),
-      onclick: () => { traceFilter[key] = value; draw(); } }, text)));
+      onclick: () => { if (value === "map") showOnMap(data.id); else { traceFilter[key] = value; draw(); } } }, text)));
   const filters = el("div", { class: "filters" });
   const search = el("input", { class: "search", type: "search", placeholder: "Switch, description or device", value: traceFilter.text,
     "aria-label": "Filter the ports", oninput: (e) => { traceFilter.text = e.target.value.trim(); drawList(); } });
@@ -177,7 +183,7 @@ function renderTrace(data) {
       choice("Tagging", "how", [["", "Untagged and tagged"], ["untagged", "Untagged only"], ["tagged", "Tagged only"]]),
       choice("Port kind", "kind", [["", "All ports"], ["trunk", "Trunks"], ["access", "Not trunks"]]),
       el("label", { class: "check" }, upOnly, " Link up only"), search, el("span", { class: "spacer" }),
-      choice("View", "view", [["ports", "Port list"], ["switches", "By switch"]])));
+      choice("View", "view", [["ports", "Port list"], ["switches", "By switch"], ["map", "Map"]])));
     drawList();
   };
   draw();
@@ -185,7 +191,7 @@ function renderTrace(data) {
     el("h1", {}, vlanSwatch(data.id), `VLAN ${data.id}`),
     el("span", { class: "muted" }, [data.name, type].filter(Boolean).join(" · ")),
     el("a", { class: "nlink", href: "#/vlans" }, "← All VLANs"), el("span", { class: "spacer" }),
-    el("a", { class: "btn light", href: "#/map", onclick: () => { mapVlan = data.id; } }, "Show on map")), noteBox(data), colorNote(data.id), filters, body);
+    el("button", { class: "btn light", type: "button", onclick: () => showOnMap(data.id) }, "Show on map")), noteBox(data), colorNote(data.id), filters, body);
 }
 
 // Debug help, administrators only, off until ticked (kept in this browser): which colour is defined

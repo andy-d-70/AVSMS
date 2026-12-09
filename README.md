@@ -18,7 +18,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Topology map from LLDP, for all sites or any selection of them, with VLAN highlighting
 - VLAN list and tracer: pick a VLAN and see every switch, port and trunk it is on, untagged or
   tagged, and where it is missing; filter by trunk, link or text, jump there with `vlan 17` in
-  the search box or the "Trace VLAN" box in the top bar, or show it on the map; administrators can pick VLAN colours there
+  the search box or the "Trace VLAN" box in the top bar, or switch the view to "Map": all sites, the VLAN highlighted; administrators can pick VLAN colours there
 - Several LLDP neighbours per port; ports blocked by spanning tree are marked (dashed on the map)
 - Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
 - Hardware health: temperature, fans, power supplies and SFP optics (M4350; others untested)

@@ -113,6 +113,7 @@ function renderMap(full, chosen, extra) {
   rstpPriority = new Map(full.nodes.filter((n) => Number.isInteger(n.priority)).map((n) => [n.id, n.priority]));
   const saved = data.layout || {};
   const st = { core: saved.core !== false, devices: !!saved.devices, speed: !!saved.speed, warn: !!saved.warn, vlan: mapVlan || saved.vlan || null, pos: {}, view: saved.view || null };
+  const wantVlan = mapVlan;                  // asked for by the VLAN page: wins over what was kept
   mapVlan = null;
   const key = `${site}|${mapCentre ? `${mapCentre.id}|${mapCentre.hops}` : ""}`;
   const shownIds = data.nodes.map((n) => n.id).sort().join(" ");
@@ -120,6 +121,7 @@ function renderMap(full, chosen, extra) {
   if (kept) {
     for (const id of Object.keys(kept.pos)) st.pos[id] = [...kept.pos[id]];
     Object.assign(st, kept.toggles);
+    if (wantVlan) st.vlan = wantVlan;
     st.view = kept.nodes === shownIds ? kept.view : null;      // something new: fit it all in
   }
   const root = svg("svg", { class: "map", role: "img", "aria-label": "Topology map" });
