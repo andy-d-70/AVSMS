@@ -2,6 +2,22 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## 0.1.7-beta (2026-12-09)
+
+```
+Features added:
++ Notes on VLANs (administrators write them; shown in the VLAN list and on the VLAN page, searchable)
++ VLANs per user: a list like "1, 10-20, 100-120" limits a viewer to those VLANs (removed on the server everywhere)
++ Dates in "What's new"
++ Map: switches, links and end devices of a highlighted VLAN glow in the VLAN colour (dark colours are lightened)
+
+Changes:
+~ Connected devices: the MAC addresses of a neighbouring switch are no longer listed as devices
+~ Connected devices: what a link to another switch has learned is one line per link ("11 devices behind X", Show/Hide)
+~ Connected devices: a device with a known maker but no name is called "<maker> device"
+~ Handout: a port with an LLDP neighbour (uplinks to other switches) always has its own line, it is never joined with others
+```
+
 ## 0.1.6-beta (2026-12-09)
 
 ```

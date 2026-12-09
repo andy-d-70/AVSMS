@@ -24,6 +24,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Hardware health: temperature, fans, power supplies and SFP optics (M4350; others untested)
 - A switch can be shown in several sites
 - Colour tags (coloured dots) on sites and switches; give a user a tag and they see what carries it, to look only
+- Notes on VLANs, and a list of VLANs per user (e.g. `1, 10-20, 100-120`): a viewer sees only those, enforced on the server
 - Link aggregation, port error counters and the PoE budget; history of VLAN and port changes
 - Live view of a switch (read again every 10 to 60 seconds)
 - Handout of a switch as a one-page PDF (A4/A3/Letter/Legal, landscape) or PNG: front panel, VLANs, port lines; cut-out of the map to
@@ -46,7 +47,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Users only look, and only at their sites. Admins can define roles and assign them per site
   to users or directory groups
 
-> **Status: BETA 0.1.6. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> **Status: BETA 0.1.7. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
 > port, VLAN and neighbor data, SNMP v2c) and an M4350. M4300-48X: model and ports checked from
 > its SNMP answers; VLANs, neighbours and spanning tree not yet. Not yet
 > verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,

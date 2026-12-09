@@ -117,7 +117,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
         seen = access.view(cfg, user)
         rows = access.rows_for(cfg, seen, await asyncio.to_thread(state["store"].snapshots_all))
         data = build(seen, rows, *args)
-        data["vlan_colors"], data["vlan_types"] = await vlan_colors(), await vlan_types()
+        data["vlan_colors"], data["vlan_types"] = await vlan_colors("", user), await vlan_types("", user)
+        notes = await asyncio.to_thread(state["store"].vlan_notes_all)
+        data["notes"] = {str(k): t for k, t in notes.items() if access.vlan_ok(seen, k)}
         return data
 
     @app.get("/api/vlans")
@@ -126,6 +128,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
 
     @app.get("/api/vlans/{vid}")
     async def vlan_trace(vid: int = Path(ge=1, le=4094), user=Depends(require_user)):
+        if not access.vlan_ok(access.view(cfg, user), vid):
+            raise HTTPException(404, f"VLAN {vid} is on no switch")
         data = await answer(user, trace, vid)
         if not any(sw["state"] in ("ports", "defined") for s in data["sites"] for sw in s["switches"]):
             if not any(sw["state"] == "nodata" for s in data["sites"] for sw in s["switches"]):

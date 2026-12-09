@@ -1,6 +1,17 @@
 // Topology map. Same rules as app.js: device text only as text nodes, no inline styles.
 "use strict";
 
+// a colour no darker than a mid tone: dark blues are mixed with white, other colours stay as they are
+function lift(c) {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c);
+  if (!m) return c;
+  const [r, g, b] = m.slice(1).map((h) => parseInt(h, 16));
+  const dark = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (dark >= 0.5) return c;
+  const mix = Math.min(0.75, (0.5 - dark) * 1.8 + 0.2);
+  return `#${[r, g, b].map((v) => Math.round(v + (255 - v) * mix).toString(16).padStart(2, "0")).join("")}`;
+}
+
 const MAP = { w: 180, h: 56 };
 
 const MAX_HOPS = 5;
@@ -516,7 +527,8 @@ function renderMap(full, chosen, extra) {
     if (behind().length) drawBehind();
     // a blocked link carries no VLAN, whatever is set on its ports
     const on = (vlans, silent) => !st.vlan || (!silent && vlans.includes(st.vlan));
-    const tint = st.vlan ? color(st.vlan) : null;
+    const tint = st.vlan ? lift(color(st.vlan)) : null;      // dark colours are lightened, or they would vanish on the dark map
+    const glowing = (tint && `drop-shadow(0 0 5px ${tint}) drop-shadow(0 0 13px ${tint})`) || "";
     const framed = new Set();
     for (const { box: [x1, y1, x2, y2], ids, id, name, whole } of frameGroups()) {
       framed.add(id);
@@ -561,7 +573,7 @@ function renderMap(full, chosen, extra) {
         middle = along(points, 0.5 + Math.sign(off) * 0.1);
       }
       const line = svg("path", { d: path, class: st.vlan && lit ? "wire flow" : "wire", "stroke-width": width }, g);
-      if (tint && lit) line.style.stroke = tint;
+      if (tint && lit) { line.style.stroke = tint; line.style.filter = glowing; }
       svg("path", { d: path, class: "grip" }, g);
       for (const [port, [px, py]] of ends) {
         if (port === null) continue;
@@ -594,7 +606,7 @@ function renderMap(full, chosen, extra) {
       const lit = on(d.vlans, d.blocked || d.off);
       const g = svg("g", { class: `device${lit && !d.off ? "" : " faded"}${d.up ? "" : " down"}${d.blocked ? " blocked" : ""}` }, root);
       const line = svg("line", { x1: sw[0], y1: sw[1], x2: x, y2: y, class: "stub" }, g);
-      if (tint && lit) line.style.stroke = tint;
+      if (tint && lit) { line.style.stroke = tint; line.style.filter = `drop-shadow(0 0 4px ${tint})`; }
       svg("rect", { x: x - 54, y: y - 14, width: 108, height: 28, rx: 14 }, g);
       const label = deviceName(d.name);
       const first = d.vlans[0];
@@ -615,7 +627,7 @@ function renderMap(full, chosen, extra) {
       const outer = svg("g", { class: `switch-node ${n.state}${away ? " away" : ""}${tier === 0 ? " core" : tier === 1 ? " agg" : ""}`, "data-node": n.id }, root);
       const g = svg("g", { class: away ? drift(n.id) : "" }, svg("g", { class: "recede" }, outer));
       const box = svg("rect", { x: x - MAP.w / 2, y: y - MAP.h / 2, width: MAP.w, height: MAP.h, rx: 9, class: "body" }, g);
-      if (tint && lit) box.style.stroke = tint;
+      if (tint && lit) { box.style.stroke = tint; box.style.strokeWidth = "4"; box.style.filter = glowing; }       // the VLAN glows
       svg("circle", { cx: x - MAP.w / 2 + 16, cy: y - 8, r: 5, class: "led" }, g);
       svg("text", { x: x - MAP.w / 2 + 28, y: y - 3, class: "title" }, g).textContent = n.name.length > 17 ? `${n.name.slice(0, 16)}…` : n.name;
       if (n.other) outer.classList.add("other");

@@ -196,12 +196,14 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         data = build(seen, rows, chosen)
         add_found(data, seen, rows, await found_for(user))
         data["sites"] = [{"id": s.id, "name": seen.label(s)} for s in seen.sites]
-        data["vlan_colors"] = await vlan_colors(chosen[0] if len(chosen) == 1 else "")
+        data["vlan_colors"] = await vlan_colors(chosen[0] if len(chosen) == 1 else "", user)
         layout = await asyncio.to_thread(store.layout_get, key)
         if layout and seen is not cfg:      # positions of what is shown only; fit to it
             shown = {n["id"] for n in data["nodes"]} | {d["id"] for d in data["devices"]}
             layout = {**layout, "view": None,
                       "positions": {k: v for k, v in layout["positions"].items() if k in shown}}
+        if layout and not access.vlan_ok(seen, layout.get("vlan")):
+            layout = {**layout, "vlan": None}           # the saved highlight is a VLAN this user does not see
         data["layout"] = layout
         return data
 

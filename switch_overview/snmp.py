@@ -318,6 +318,9 @@ def lldp_neighbors(w: dict[str, dict[str, Any]]) -> dict[int, list[dict[str, Any
         who: set = set()
         if chassis.get(".".join(index)):
             who.add(("chassis", chassis[".".join(index)]))
+            raw = chassis[".".join(index)]
+            if isinstance(raw, bytes) and len(raw) == 6:       # a MAC address: lets the list of devices
+                entry["chassis"] = raw.hex(":")                # tell a neighbour switch from its clients
         if entry.get("sys_name") and entry.get("address"):
             who.add(("name", entry["sys_name"].casefold(), entry["address"]))
         groups = ports.setdefault(int(index[1]), [])

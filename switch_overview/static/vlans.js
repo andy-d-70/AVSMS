@@ -51,7 +51,7 @@ const chosenSites = (sites) => {
 
 function renderVlans(data) {
   colors = data.vlan_colors || {};
-  const types = data.vlan_types || {};
+  const types = data.vlan_types || {}, notes = data.notes || {};
   const body = el("div");
   const cell = (c) => {
     if (!c) return el("td", { class: "faint" }, "–");
@@ -61,21 +61,22 @@ function renderVlans(data) {
   const draw = () => {
     const sites = chosenSites(data.sites), q = vlanFilter.trim().toLowerCase();
     const rows = data.vlans.filter((v) => sites.some((s) => v.sites[s.id])
-      && (!q || (/^\d+$/.test(q) ? String(v.id).startsWith(q) : [v.name, types[v.id] || ""].join(" ").toLowerCase().includes(q))));
+      && (!q || (/^\d+$/.test(q) ? String(v.id).startsWith(q) : [v.name, types[v.id] || "", notes[v.id] || ""].join(" ").toLowerCase().includes(q))));
     const open = (v) => { location.hash = `#/vlans/${v.id}`; };
     body.replaceChildren(siteChips(data.sites, draw),
       el("p", { class: "muted" }, `${rows.length} VLANs. Click one to trace it down to the ports.`
         + (sites.some((s) => s.nodata) ? " Some switches have no data yet and are not counted." : "")),
       el("div", { class: "card scroll" }, el("table", { class: "ports vlan-table" },
-        el("thead", {}, el("tr", {}, ...["VLAN", "Name", "Type", ...sites.map((s) => s.name)].map((t) => el("th", {}, t)))),
+        el("thead", {}, el("tr", {}, ...["VLAN", "Name", "Type", "Note", ...sites.map((s) => s.name)].map((t) => el("th", {}, t)))),
         el("tbody", {}, ...rows.map((v) => el("tr", { onclick: () => open(v) },
           el("td", { class: "num" }, me.admin ? colorPicker(v.id, types[v.id] || "") : vlanSwatch(v.id), el("a", { class: "nlink", href: `#/vlans/${v.id}` }, String(v.id))),
           el("td", { title: v.other_names.length ? `Also named: ${v.other_names.join(", ")}` : "" },
             v.name || "–", v.other_names.length ? " ⚠" : ""),
           el("td", { class: "muted" }, types[v.id] || ""),
+          el("td", { class: "vlan-note" }, notes[v.id] || ""),
           ...sites.map((s) => cell(v.sites[s.id]))))))));
   };
-  const search = el("input", { class: "search", type: "search", placeholder: "VLAN number, name or type", value: vlanFilter,
+  const search = el("input", { class: "search", type: "search", placeholder: "VLAN number, name, type or note", value: vlanFilter,
     oninput: (e) => { vlanFilter = e.target.value; draw(); search.focus(); },
     onkeydown: (e) => { if (e.key === "Enter" && /^\d+$/.test(vlanFilter.trim())) location.hash = `#/vlans/${Number(vlanFilter)}`; } });
   draw();
@@ -184,7 +185,7 @@ function renderTrace(data) {
     el("h1", {}, vlanSwatch(data.id), `VLAN ${data.id}`),
     el("span", { class: "muted" }, [data.name, type].filter(Boolean).join(" · ")),
     el("a", { class: "nlink", href: "#/vlans" }, "← All VLANs"), el("span", { class: "spacer" }),
-    el("a", { class: "btn light", href: "#/map", onclick: () => { mapVlan = data.id; } }, "Show on map")), colorNote(data.id), filters, body);
+    el("a", { class: "btn light", href: "#/map", onclick: () => { mapVlan = data.id; } }, "Show on map")), noteBox(data), colorNote(data.id), filters, body);
 }
 
 // Debug help, administrators only, off until ticked (kept in this browser): which colour is defined
@@ -211,4 +212,19 @@ function colorNote(vid) {
   });
   show();
   return el("div", { class: "color-debug" }, el("label", { class: "check", title: "For administrators: show where the colour of this VLAN is defined" }, box, " Debug: colour source"), note);
+}
+
+// A short note on the VLAN (what it is for). Everybody who sees the VLAN reads it; administrators write it.
+function noteBox(data) {
+  const text = (data.notes || {})[data.id] || "";
+  if (!me.admin) return text ? el("p", { class: "vlan-note-line" }, text) : null;
+  const msg = el("span", { class: "muted", role: "status" });
+  const input = el("input", { type: "text", maxlength: "200", value: text, class: "vlan-note-input", "aria-label": `Note on VLAN ${data.id}`,
+    placeholder: "Note: what is this VLAN for?" });
+  const save = async () => {
+    try { await api("/api/vlan-notes", { method: "POST", body: JSON.stringify({ vlan: data.id, text: input.value }) }); msg.textContent = "Saved."; }
+    catch (e) { msg.textContent = e instanceof LoginRequired ? "" : e.message; }
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+  return el("div", { class: "vlan-note-edit" }, input, el("button", { class: "btn light", type: "button", onclick: save }, "Save note"), msg);
 }

@@ -131,6 +131,16 @@ CREATE TABLE IF NOT EXISTS tag_users (       -- a user who may see what carries 
     tag      TEXT NOT NULL,
     PRIMARY KEY (source, username, tag)
 );
+CREATE TABLE IF NOT EXISTS user_vlans (      -- the VLANs this user (not an admin) may see; no row = all
+    source   TEXT NOT NULL,
+    username TEXT NOT NULL,
+    spec     TEXT NOT NULL,         -- "1, 10-20"
+    PRIMARY KEY (source, username)
+);
+CREATE TABLE IF NOT EXISTS vlan_notes (      -- one short note per VLAN, written by administrators
+    vlan INTEGER PRIMARY KEY,
+    text TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS switch_sites (  -- config.yaml switches moved in the web UI
     switch_id  TEXT PRIMARY KEY,
     site_id    TEXT NOT NULL,
@@ -915,6 +925,32 @@ class Store:
     def tags_of_user(self, source: str, username: str) -> set[str]:
         with self._lock:
             return {r[0] for r in self._db.execute("SELECT tag FROM tag_users WHERE source=? AND username=?", (source, username))}
+
+    # --- VLAN lists per user, notes on VLANs ------------------------------------------
+    def vlan_limit_of(self, source: str, username: str) -> str:
+        with self._lock:
+            row = self._db.execute("SELECT spec FROM user_vlans WHERE source=? AND username=?", (source, username)).fetchone()
+        return row[0] if row else ""
+
+    def vlan_limits_all(self) -> dict[tuple[str, str], str]:
+        with self._lock:
+            return {(s, u): spec for s, u, spec in self._db.execute("SELECT source, username, spec FROM user_vlans")}
+
+    def vlan_limits_replace(self, found: dict[tuple[str, str], str]) -> None:
+        with self._transaction():
+            self._db.execute("DELETE FROM user_vlans")
+            self._db.executemany("INSERT INTO user_vlans VALUES (?, ?, ?)", [(s, u, spec) for (s, u), spec in found.items()])
+
+    def vlan_notes_all(self) -> dict[int, str]:
+        with self._lock:
+            return dict(self._db.execute("SELECT vlan, text FROM vlan_notes").fetchall())
+
+    def vlan_note_set(self, vlan: int, text: str) -> None:
+        with self._lock:
+            if text:
+                self._db.execute("INSERT OR REPLACE INTO vlan_notes VALUES (?, ?)", (vlan, text))
+            else:
+                self._db.execute("DELETE FROM vlan_notes WHERE vlan=?", (vlan,))
 
     def sites_all_users(self) -> dict[tuple[str, str], list[str]]:
         found: dict[tuple[str, str], list[str]] = {}

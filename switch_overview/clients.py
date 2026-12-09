@@ -22,7 +22,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from . import inventory, neighbors, snmp
+from . import access, inventory, neighbors, snmp
 from .config import AppCfg
 
 log = logging.getLogger("switch_overview.clients")
@@ -65,16 +65,32 @@ def locate(sightings: list[tuple], uplinks: set[tuple[str, int]], window: float)
     return min(recent, key=lambda s: ((s[0], s[1]) in uplinks, s[3], -s[4]))
 
 
+NEIGHBOUR_SPAN = 0x1000     # a switch's port and management addresses lie close to its base address
+
+
+def own_mac(text: Any) -> int | None:
+    """An LLDP chassis or port ID that is a MAC address, as a number."""
+    digits = re.sub(r"[:.-]", "", text) if isinstance(text, str) else ""
+    return int(digits, 16) if len(digits) == 12 and re.fullmatch(r"[0-9a-fA-F]{12}", digits) else None
+
+
+def is_neighbour(mac: str, own: list[int]) -> bool:
+    """Is this MAC address one of the neighbouring switch itself (same maker, close to what it announced)?"""
+    value = int(mac, 16)
+    return any(value >> 24 == m >> 24 and abs(value - m) <= NEIGHBOUR_SPAN for m in own)
+
+
 def index(cfg: AppCfg, seen: AppCfg, rows: dict[str, dict[str, Any]], sightings: dict[str, list[tuple]],
           addresses: dict[str, list[tuple[str, str]]]) -> list[dict[str, Any]]:
     """Search entries for the devices that are on a switch this user sees."""
     sys_names = {sid: (((r.get("snapshot") or {}).get("sys") or {}).get("name") or "") for sid, r in rows.items()}
-    uplinks, named = set(), {}
+    uplinks, named, theirs = set(), {}, {}
     for sw in cfg.all_switches():
         for port in ((rows.get(sw.id) or {}).get("snapshot") or {}).get("ports") or []:
             found = neighbors.of(port)
             if any(neighbors.known_switch(cfg, sw.id, n, sys_names) for n in found):
                 uplinks.add((sw.id, port.get("port")))
+                theirs[(sw.id, port.get("port"))] = [m for n in found for m in (own_mac(n.get("chassis")), own_mac(n.get("port_id"))) if m]
             elif len(found) == 1:
                 named[(sw.id, port.get("port"))] = found[0].get("sys_name") or ""
     switch_hosts = {sw.host for sw in cfg.all_switches()}
@@ -91,12 +107,14 @@ def index(cfg: AppCfg, seen: AppCfg, rows: dict[str, dict[str, Any]], sightings:
             continue                    # not theirs to see, old news of a disabled switch, or a switch itself
         dns = next((ptr for _, ptr in ips if ptr), "")
         lldp = named.get((switch_id, port), "") if peers == 1 else ""
+        if (switch_id, port) in theirs and is_neighbour(mac, theirs[(switch_id, port)]):
+            continue                    # a MAC address of the neighbouring switch itself, not a device
         maker = vendor(mac)
         items.append({"switch": sw.id, "switch_name": sw.name, "site": seen.site(sw.site_id).name, "port": port,
                       "name": dns or lldp or (ips[0][0] if ips else "") or colons(mac), "mac": mac,
                       "words": [w for w in (*(ip for ip, _ in ips), colons(mac), maker, lldp, dns) if w],
                       "ips": [ip for ip, _ in ips][:4], "vendor": maker, "dns": dns, "lldp": lldp,
-                      "vlan": vlan, "seen": when, "uplink": (switch_id, port) in uplinks})
+                      "vlan": vlan if access.vlan_ok(seen, vlan) else None, "seen": when, "uplink": (switch_id, port) in uplinks})
     return items
 
 

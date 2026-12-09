@@ -576,3 +576,10 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 .news-head { display:flex; align-items:center; gap:12px; position:sticky; top:-20px; background:#fff; padding:6px 0; margin:-6px 0 4px; z-index:1; }
 .news-head h2 { margin:0; flex:1; }
 :root[data-theme="dark"] .news-head { background:var(--surface); }
+
+.vlan-note { color:var(--muted, #6b7385); max-width:28ch; }
+.vlan-note-line { margin:.2rem 0 .6rem; }
+.vlan-note-edit { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin:.2rem 0 .8rem; }
+.vlan-note-input { flex:1 1 20rem; max-width:34rem; padding:.45rem .6rem; border:1px solid var(--line, #cfd5e2); border-radius:6px; font:inherit; }
+.fold-row td { background:rgba(120,130,160,.1); font-style:italic; }
+.vlan-limit { width:100%; max-width:30rem; }

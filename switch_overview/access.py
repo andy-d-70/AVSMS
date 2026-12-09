@@ -11,7 +11,7 @@ import copy
 from dataclasses import replace
 from typing import Any
 
-from . import neighbors
+from . import neighbors, vlanrules
 from .config import AppCfg, SwitchCfg
 
 
@@ -29,6 +29,7 @@ def view(cfg: AppCfg, user: dict[str, Any]) -> AppCfg:
         only = [replace(sw, also=tuple(a for a in sw.also if a in allowed)) for sw in s.switches if sw.id in tagged]
         return replace(s, switches=only) if only else None
 
+    seen._vlans = user.get("vlans")         # None = every VLAN, else a frozenset (see vlanrules)
     seen.sites = [s for s in map(keep, cfg.sites) if s]
     # A switch of a hidden site that is also shown in a visible one appears there, and its home
     # is not told. Not for actions ("home_only"): managing follows the home site alone.
@@ -41,6 +42,16 @@ def view(cfg: AppCfg, user: dict[str, Any]) -> AppCfg:
                     by_id[shown[0]].switches.append(replace(sw, site_id=shown[0], also=tuple(shown[1:])))
     seen._by_id = {sw.id: sw for s in seen.sites for sw in s.switches}
     return seen
+
+
+def vlan_ok(seen: AppCfg, vid: int | None) -> bool:
+    """May this user see this VLAN? (No VLAN at all is fine.)"""
+    limit = getattr(seen, "_vlans", None)
+    return limit is None or vid is None or vid in limit
+
+
+def vlans_of(seen: AppCfg) -> frozenset[int] | None:
+    return getattr(seen, "_vlans", None)
 
 
 def sys_names(rows: dict[str, dict[str, Any]]) -> dict[str, str]:
@@ -64,6 +75,8 @@ def scrub(cfg: AppCfg, seen: AppCfg, switch_id: str, snapshot: dict[str, Any] | 
     """Removes, in place, the neighbors of one switch that the user may not see."""
     if seen is cfg:
         return
+    if vlans_of(seen) is not None:
+        vlanrules.limit_snapshot(snapshot, vlans_of(seen))
     for port in (snapshot or {}).get("ports") or []:
         found = neighbors.of(port)
         port.pop("lldp", None)

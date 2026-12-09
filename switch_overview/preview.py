@@ -102,8 +102,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
         if data:
             await decorate("", data, access.view(cfg, user))
         return {"id": f"look:{host}", "preview": True, "name": row["found_name"] or host, "host": host,
-                "entry": await described(host, user), "vlan_colors": await vlan_colors(),
-                "vlan_types": await vlan_types(), "last_ok": when if data else None,
+                "entry": await described(host, user), "vlan_colors": await vlan_colors("", user),
+                "vlan_types": await vlan_types("", user), "last_ok": when if data else None,
                 "error": error, "data": data}
 
     @app.post("/api/explore/targets", dependencies=[Depends(same_origin)])

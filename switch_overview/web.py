@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, clients, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, news, preview, removal, roles, scan, snmp, subsites, sso as ssomod, status, tags, topology, update, vlans
+from . import access, admin, clients, config, demo, dns as dnslib, find, inventory, mail, neighbors, netaccess, news, preview, removal, roles, scan, snmp, subsites, sso as ssomod, status, tags, topology, update, vlanrules, vlans
 from .worker import Worker
 from .models import is_switch
 from .poller import Poller
@@ -365,7 +365,13 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                       or bool(s["source"] == "oidc" and oidc and set(s["groups"]) & set(oidc.admin_groups)))
         s["sites"], s["rights"] = (None, None) if s["admin"] else await asyncio.to_thread(
             roles.permissions, s, cfg, state["store"], listed)
-        s["tag_switches"] = set()
+        s["tag_switches"], s["vlans"] = set(), None
+        if not s["admin"]:                       # a list of VLANs limits what they see of every switch
+            try:
+                s["vlans"] = vlanrules.parse(await asyncio.to_thread(
+                    state["store"].vlan_limit_of, s["source"], authmod.name_key(s["source"], s["username"])))
+            except ValueError:                    # a damaged entry: see nothing rather than everything
+                s["vlans"] = frozenset()
         if not s["admin"]:                       # colour tags add to the sites; they only give the right to look
             tag_sites, s["tag_switches"] = await asyncio.to_thread(tags.visible, cfg, state["store"], s)
             s["sites"] = s["sites"] | tag_sites
@@ -503,14 +509,15 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         store = state["store"]
         return {**store.colors_get(), **(store.colors_get(site) if site else {})}
 
-    async def vlan_colors(site: str = "") -> dict[str, str]:
-        """config.yaml colours, overridden by imported ones."""
+    async def vlan_colors(site: str = "", user: dict[str, Any] | None = None) -> dict[str, str]:
+        """config.yaml colours, overridden by imported ones; only the VLANs the user may see."""
         found = await asyncio.to_thread(imported, site)
-        return {str(k): v for k, v in {**cfg.vlan_colors, **{k: c for k, (c, _) in found.items()}}.items()}
+        both = {str(k): v for k, v in {**cfg.vlan_colors, **{k: c for k, (c, _) in found.items()}}.items()}
+        return vlanrules.limit_map(both, (user or {}).get("vlans"))
 
-    async def vlan_types(site: str = "") -> dict[str, str]:
+    async def vlan_types(site: str = "", user: dict[str, Any] | None = None) -> dict[str, str]:
         found = await asyncio.to_thread(imported, site)
-        return {str(k): t for k, (_, t) in found.items() if t}
+        return vlanrules.limit_map({str(k): t for k, (_, t) in found.items() if t}, (user or {}).get("vlans"))
 
     @app.get("/api/login-page")                 # no login: the login page itself asks
     async def login_page():
@@ -562,10 +569,12 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             return sorted(items, key=lambda x: pos.get((kind, x.id), len(pos) + 10**6))
 
         own = await asyncio.to_thread(state["store"].colors_sites)
-        colored = {s.id: {"vlan_colors": await vlan_colors(s.id), "vlan_types": await vlan_types(s.id),
+        colored = {s.id: {"vlan_colors": await vlan_colors(s.id, user), "vlan_types": await vlan_types(s.id, user),
                           "own_colors": True} for s in seen.sites if s.id in own}
 
         marks = await asyncio.to_thread(tags.labels, state["store"])
+        if user.get("vlans") is not None:          # the small front panels name the VLANs of each port
+            status = {i: {**st, "summary": vlanrules.limit_summary(st.get("summary"), user["vlans"])} for i, st in status.items()}
 
         def can(site_id: str) -> list[str]:          # for the menus; every action checks again
             return [r for r in roles.RIGHTS if user["admin"] or site_id in user["rights"][r]]
@@ -574,7 +583,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             **({"removed": removal.listing(cfg)} if user["admin"] else {}),
             "title": cfg.title,
             "poll_interval_s": cfg.poll_interval_s,
-            "vlan_colors": await vlan_colors(), "vlan_types": await vlan_types(),
+            "vlan_colors": await vlan_colors("", user), "vlan_types": await vlan_types("", user),
             "sites": [{
                 "id": site.id, "name": site.name, "description": site.description,
                 "added": site.added,                       # only these can be deleted
@@ -618,14 +627,17 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         snapshot = row.get("snapshot")
         if snapshot:
             await decorate(sw.id, snapshot, seen)
+        changes = await asyncio.to_thread(state["store"].changes_of, sw.id)
+        if user.get("vlans") is not None:
+            changes = vlanrules.limit_changes(changes, user["vlans"])
         return {"id": sw.id, "name": sw.name, "host": sw.host,
                 "site": {"id": site.id, "name": site.name},
                 **placed(sw, seen),
-                "vlan_colors": await vlan_colors(site.id), "vlan_types": await vlan_types(site.id),
+                "vlan_colors": await vlan_colors(site.id, user), "vlan_types": await vlan_types(site.id, user),
                 "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
                 "error": row.get("error"), "data": snapshot, "refreshing": refreshing,
                 "disabled": cfg.disabled.get(sw.id),
-                "changes": await asyncio.to_thread(state["store"].changes_of, sw.id),
+                "changes": changes,
                 "acked": (await asyncio.to_thread(state["store"].acks_all)).get(sw.id, {})}
 
     # --- changes (permitted users only) ----------------------------------------
@@ -676,7 +688,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         await asyncio.to_thread(state["store"].colors_set, body.colors, body.types, site)
         log.warning("user %s imported %d VLAN colour(s) for %s", user["username"], len(body.colors),
                     site or "all sites")
-        return {"vlan_colors": await vlan_colors(site)}
+        return {"vlan_colors": await vlan_colors(site, user)}
 
     @app.delete("/api/vlan-colors", dependencies=[Depends(same_origin)])
     async def clear_colors(site: str = "", vlan: int | None = Query(None, ge=1, le=4094), user=Depends(color_editor)):
@@ -684,7 +696,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         await asyncio.to_thread(state["store"].colors_clear, site, vlan)
         log.warning("user %s removed the imported %s of %s", user["username"],
                     f"colour of VLAN {vlan}" if vlan else "VLAN colours", site or "all sites")
-        return {"vlan_colors": await vlan_colors(site)}
+        return {"vlan_colors": await vlan_colors(site, user)}
 
     def discoverer(user=Depends(require_user)):
         if not (roles.may(user, "discover") or listed(user, cfg.discovery_users)):

@@ -51,6 +51,23 @@ class LocateTest(unittest.TestCase):
         only_core = config.parse({"sites": CFG["sites"][:1]})
         self.assertEqual(self.index(only_core), [])        # not shown on the uplink instead
 
+    def test_the_neighbour_switch_is_not_one_of_its_devices(self):
+        link = {"port": 48, "neighbors": [{"address": "192.0.2.2", "chassis": "02:00:5e:10:20:00", "port_id": "02:00:5e:10:20:26"}]}
+        self.rows[self.core]["snapshot"]["ports"] = [link]
+        now = time.time()
+        self.sightings = {"02005e102026": [(self.core, 48, 1, 1, now)],       # its own port address
+                          "02005e102112": [(self.core, 48, 1, 1, now)],       # another of its addresses, close to the base
+                          "02005effffff": [(self.core, 48, 1, 1, now)],       # same maker, far away: a device
+                          "02005f000001": [(self.core, 48, 200, 1, now)]}     # another maker: a device
+        found = clients.index(self.cfg, self.cfg, self.rows, self.sightings, {})
+        self.assertEqual(sorted(i["mac"] for i in found), ["02005f000001", "02005effffff"])
+
+    def test_a_hidden_vlan_is_not_named(self):
+        limited = config.parse(CFG)
+        limited._vlans = frozenset({1})
+        item, = clients.index(self.cfg, limited, self.rows, self.sightings, {})
+        self.assertIsNone(item["vlan"])
+
 
 if __name__ == "__main__":
     unittest.main()

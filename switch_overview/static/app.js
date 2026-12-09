@@ -1256,7 +1256,7 @@ const discoverPath = (sw, port, address) =>
 
 // --- switch view ----------------------------------------------------------------
 // what stays when the same switch is drawn again: clicked port and discovery results
-const newView = (id) => ({ id, pinned: null, found: new Map(), page: { port: null, n: 0 }, npage: { port: null, n: 0 }, bulk: null, legend: false, history: false, changed: [], arrow: null, devices: null, allDevices: false, deviceFilter: "" });
+const newView = (id) => ({ id, pinned: null, found: new Map(), page: { port: null, n: 0 }, npage: { port: null, n: 0 }, bulk: null, legend: false, history: false, changed: [], arrow: null, devices: null, allDevices: false, deviceFilter: "", openPorts: new Set() });
 let viewed = newView(null);
 let vlanPageSize = 10;                // VLAN list in the port details: 10, 25, 50 or 0 = all
 
@@ -1567,7 +1567,8 @@ function renderSwitch(sites, sw, peek = null) {
       el("td", {}, ...(p.untagged.length ? p.untagged.map((v) => chip(v, names)) : [p.pvid && !p.tagged.length ? `PVID ${p.pvid}` : "–"])),
       el("td", {}, ...p.tagged.slice(0, VLANS_SHOWN).map((v) => chip(v, names, true)),
         p.tagged.length > VLANS_SHOWN ? el("span", { class: "chip rest", title: "Click the row: all VLANs are listed in the port details" },
-          `+${p.tagged.length - VLANS_SHOWN}`) : null),
+          `+${p.tagged.length - VLANS_SHOWN}`) : null,
+        p.vlans_hidden ? el("span", { class: "chip rest", title: "Other VLANs on this port are not shown to you" }, `+${p.vlans_hidden} hidden`) : null),
       el("td", { class: p.poe === "delivering" ? "poe" : "muted" }, p.poe === "delivering" ? "on" : p.poe === "fault" ? "fault" : ""),
       neighborCell(p));
     rows.set(p.port, tr);
@@ -1653,21 +1654,42 @@ function devicesCard(sw, showPort) {
       const same = list.find((r) => r.port === c.port && !r.mac && ((c.lldp && r.lldp === c.lldp) || r.ips.some((ip) => c.ips.includes(ip))));
       const extra = { mac: c.mac.replace(/(..)(?=.)/g, "$1:"), vendor: c.vendor, dns: c.dns || "", vlan: c.vlan, seen: c.seen };
       if (same) Object.assign(same, extra, { ips: [...new Set([...same.ips, ...c.ips])] });
-      else list.push({ port: c.port, name: deviceName(c.dns || c.lldp || c.ips[0] || extra.mac), ips: c.ips, uplink: c.uplink, ...extra });
+      else list.push({ port: c.port, name: c.dns || c.lldp || c.ips[0] || (c.vendor ? `${c.vendor.split(",")[0].slice(0, 28)} device` : deviceName(extra.mac)),
+        ips: c.ips, uplink: c.uplink, ...extra });
     }
-    return list.sort((a, b) => a.port - b.port || a.name.localeCompare(b.name));
+    // what a link to another switch has learned is not connected to this switch: one line per link, opened on request
+    const filtering = here.deviceFilter.trim() !== "";
+    const out = [], folds = new Map();
+    for (const r of list) {
+      if (!r.uplink) { out.push(r); continue; }
+      let fold = folds.get(r.port);
+      if (!fold) {
+        const via = list.find((o) => o.port === r.port && o.switch_id);
+        out.push(fold = { port: r.port, fold: true, via: via ? via.name : "another switch", items: [], name: "", ips: [], dns: "", mac: "", vendor: "", vlan: null, seen: null, theirs: "" });
+        folds.set(r.port, fold);
+      }
+      fold.items.push(r);
+    }
+    for (const f of folds.values()) {
+      f.name = `${f.items.length} device${f.items.length === 1 ? "" : "s"} behind ${f.via}`;
+      f.open = filtering || here.openPorts.has(f.port);
+    }
+    return out.flatMap((o) => (!o.fold ? [o] : !o.open ? [o] : filtering ? o.items : [o, ...o.items])).sort((a, b) => a.port - b.port || (b.fold ? 1 : 0) - (a.fold ? 1 : 0) || a.name.localeCompare(b.name));
   };
   const draw = () => {
     const all = rows(), words = here.deviceFilter.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = all.filter((r) => words.every((w) => `port ${r.port} ${r.name} ${r.theirs || ""} ${r.ips.join(" ")} ${r.dns} ${r.mac} ${r.vendor} ${r.vlan ?? ""}`.toLowerCase().includes(w)));
-    body.replaceChildren(...(here.allDevices ? found : found.slice(0, DEVICES_SHOWN)).map((r) =>
-      el("tr", { onclick: (ev) => { if (!ev.target.closest("a")) showPort(r.port); }, title: "Show the port" },
+    const found = all.filter((r) => r.fold || words.every((w) => `port ${r.port} ${r.name} ${r.theirs || ""} ${r.ips.join(" ")} ${r.dns} ${r.mac} ${r.vendor} ${r.vlan ?? ""}`.toLowerCase().includes(w)));
+    body.replaceChildren(...(here.allDevices ? found : found.slice(0, DEVICES_SHOWN)).map((r) => r.fold
+      ? el("tr", { class: "fold-row" }, el("td", { class: "num" }, String(r.port)),
+        el("td", { colspan: "7" }, r.name, " ", el("button", { class: "btn light", type: "button", "aria-expanded": String(r.open),
+          onclick: () => { if (!here.openPorts.delete(r.port)) here.openPorts.add(r.port); draw(); } }, r.open ? "Hide" : "Show")), el("td", {}))
+      : el("tr", { onclick: (ev) => { if (!ev.target.closest("a")) showPort(r.port); }, title: "Show the port" },
         el("td", { class: "num" }, String(r.port)),
         el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name,
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
         el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), r.vendor),
         el("td", {}, r.vlan === null ? "" : String(r.vlan)), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
-    count.textContent = !here.devices ? "looking …" : `${all.length} seen${words.length ? ` · ${found.length} match` : ""}`
+    count.textContent = !here.devices ? "looking …" : `${all.filter((r) => !r.fold).length} seen${words.length ? ` · ${found.length} match` : ""}`
       + (here.devices.days ? "" : " · client devices are not collected (client_search_days: 0)");
     more.hidden = here.allDevices || found.length <= DEVICES_SHOWN;
     more.textContent = `Show all ${found.length}`;
@@ -2118,6 +2140,37 @@ function tagsCard(users) {
     el("div", { class: "tags-form" }, body, el("label", {}, "Your own password, to save", own), save, msg));
 }
 
+// Viewers who may see only some VLANs: "1, 10-20, 100-120". Empty = all. Enforced by the server.
+function vlanLimitsCard(users) {
+  const msg = el("p", { class: "muted", role: "status" }), table = el("tbody");
+  const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password", "aria-label": "Your own password, to save" });
+  const inputs = new Map();
+  const load = (d) => {
+    const given = new Map(d.users.map((u) => [`${u.source}|${u.username}`, u.spec]));
+    inputs.clear();
+    table.replaceChildren(...users.users.filter((u) => u.role !== "admin" && !u.from_config).map((u) => {
+      const key = `${u.source}|${u.username}`;
+      const input = el("input", { type: "text", maxlength: "200", value: given.get(key) || "", placeholder: "all VLANs", class: "vlan-limit", "aria-label": `VLANs of ${u.username}` });
+      inputs.set(key, input);
+      return el("tr", {}, el("td", {}, `${u.username} `, el("small", { class: "muted" }, u.source)), el("td", {}, input));
+    }));
+  };
+  const save = el("button", { class: "btn primary", type: "button", onclick: async () => {
+    try {
+      load(await api("/api/vlan-limits", { method: "POST", body: JSON.stringify({
+        users: [...inputs].filter(([, i]) => i.value.trim()).map(([k, i]) => { const [source, ...name] = k.split("|"); return { source, username: name.join("|"), spec: i.value }; }),
+        own_password: own.value }) }));
+      msg.textContent = "Saved.";
+    } catch (e) { adminError(msg, e); }
+  } }, "Save VLAN lists");
+  api("/api/vlan-limits").then(load).catch((e) => { msg.textContent = e.message; });
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "VLANs per user"),
+    el("span", { class: "muted" }, "Limit a viewer to some VLANs, for example 1, 10-20, 100-120. Empty: all. Administrators always see all.")),
+    el("div", { class: "tags-form" }, el("div", { class: "scroll" }, el("table", { class: "ports" },
+      el("thead", {}, el("tr", {}, el("th", {}, "User"), el("th", {}, "May see these VLANs"))), table)),
+      el("label", {}, "Your own password, to save", own), save, msg));
+}
+
 function rolesCard(roles, users) {
   const msg = el("p", { class: "muted", role: "status" });
   const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password" });
@@ -2203,7 +2256,7 @@ function renderUsers(data, roles) {
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    rolesCard(roles, data), tagsCard(data), mailCard(), sourcesCard(), optionsCard(), loginTextCard());
+    rolesCard(roles, data), tagsCard(data), vlanLimitsCard(data), mailCard(), sourcesCard(), optionsCard(), loginTextCard());
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -2426,11 +2479,11 @@ $("#news").addEventListener("click", async () => {
   try {
     const n = await api("/api/whats-new");
     const topics = (r) => r.topics.map((t) => el("div", { class: "news-topic" }, el("h3", {}, t.title), ...t.text.map((p) => el("p", {}, p))));
-    const parts = [];
-    if (n.running) parts.push(el("h2", { class: "news-version" }, `Release ${n.running.version}`), ...topics(n.running));
+    const parts = [], dated = (r) => (r.date ? `${r.version} · ${r.date}` : r.version);
+    if (n.running) parts.push(el("h2", { class: "news-version" }, `Release ${dated(n.running)}`), ...topics(n.running));
     else parts.push(el("p", { class: "muted" }, "No notes for this release."));
     if (n.older.length) parts.push(el("h2", { class: "news-version" }, "Earlier releases"),
-      ...n.older.map((r) => el("details", {}, el("summary", {}, r.version), ...topics(r))));
+      ...n.older.map((r) => el("details", {}, el("summary", {}, dated(r)), ...topics(r))));
     body.replaceChildren(...parts);
   } catch (e) { body.replaceChildren(el("p", { class: "error" }, e.message)); }
 });

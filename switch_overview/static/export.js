@@ -122,7 +122,11 @@ function handoutSheet(sw, mono = false, when = new Date()) {
   y += row * 15 + 22;
 
   // ports: neighbours in port order with the same setting become one line ("9-13"); disabled ports stay apart
-  const same = (p) => JSON.stringify([p.admin === "down", [...p.untagged].sort((x, y) => x - y), [...p.tagged].sort((x, y) => x - y)]);
+  // a port with an LLDP neighbour (an uplink to another switch, or any device that announces itself) is never
+  // joined with others: it has a line of its own
+  const linked = (p) => (p.neighbors || []).length > 0;
+  const same = (p) => JSON.stringify([p.admin === "down", [...p.untagged].sort((x, y) => x - y), [...p.tagged].sort((x, y) => x - y),
+    linked(p) ? p.port : null]);
   const groups = [];
   for (const p of d.ports) {
     const last = groups[groups.length - 1];
