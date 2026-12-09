@@ -18,12 +18,12 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Topology map from LLDP, for all sites or any selection of them, with VLAN highlighting
 - VLAN list and tracer: pick a VLAN and see every switch, port and trunk it is on, untagged or
   tagged, and where it is missing; filter by trunk, link or text, jump there with `vlan 17` in
-  the search box, or show it on the map; administrators can pick VLAN colours there
+  the search box or the "Trace VLAN" box in the top bar, or show it on the map; administrators can pick VLAN colours there
 - Several LLDP neighbours per port; ports blocked by spanning tree are marked (dashed on the map)
 - Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
 - Hardware health: temperature, fans, power supplies and SFP optics (M4350; others untested)
 - A switch can be shown in several sites
-- Colour tags (coloured dots) on sites and switches; give a user a tag and they see what carries it, to look only
+- Colour tags (coloured dots) on sites and switches; give a user or an LDAP/SSO group a tag and they see what carries it, to look only; filter the Sites page by tag
 - Notes on VLANs, and a list of VLANs per user (e.g. `1, 10-20, 100-120`): a viewer sees only those, enforced on the server
 - Link aggregation, port error counters and the PoE budget; history of VLAN and port changes
 - Live view of a switch (read again every 10 to 60 seconds)

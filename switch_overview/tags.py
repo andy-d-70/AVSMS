@@ -27,6 +27,7 @@ COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 def visible(cfg: AppCfg, store: Store, user: dict[str, Any]) -> tuple[set[str], set[str]]:
     """(site ids, switch ids) this user sees through tags. Blocking."""
     mine = store.tags_of_user(user["source"], authmod.name_key(user["source"], user["username"]))
+    mine |= store.tags_of_groups(user["source"], list(user.get("groups") or []))
     if not mine:
         return set(), set()
     _, items, _ = store.tags_all()
@@ -69,10 +70,19 @@ class Grant(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class GroupGrant(BaseModel):
+    source: Literal["ldap", "oidc"]
+    group: str = Field(min_length=1, max_length=512)          # a group may be a long LDAP DN
+    tag: str = Field(max_length=24)
+
+    model_config = {"extra": "forbid"}
+
+
 class Tags(BaseModel):
     tags: list[Tag] = Field(max_length=MAX_TAGS)
     items: list[Link] = Field(max_length=MAX_LINKS)
     users: list[Grant] = Field(max_length=MAX_LINKS)
+    groups: list[GroupGrant] | None = Field(None, max_length=MAX_LINKS)      # None: leave the group grants alone
     own_password: str = Field("", max_length=authmod.MAX_PASSWORD)
 
     model_config = {"extra": "forbid"}
@@ -81,10 +91,14 @@ class Tags(BaseModel):
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, confirm, same_origin) -> None:
     async def listing() -> dict[str, Any]:
         colors, items, users = await asyncio.to_thread(state["store"].tags_all)
+        groups = await asyncio.to_thread(state["store"].tag_groups_all)
+        auth = state["auth"]
         return {"tags": [{"name": n, "color": c} for n, c in sorted(colors.items(), key=lambda x: x[0].casefold())],
                 "items": [{"tag": t, "kind": k, "item": i} for t, k, i in sorted(items)
                           if (cfg.site(i) if k == "site" else cfg.switch(i))],
                 "users": [{"source": s, "username": u, "tag": t} for s, u, t in sorted(users)],
+                "groups": [{"source": s, "group": g, "tag": t} for s, g, t in sorted(groups)],
+                "group_sources": [s for s, on in (("ldap", auth.ldap), ("oidc", auth.sso)) if on],
                 "sites": [{"id": s.id, "name": cfg.label(s), "switches": [{"id": w.id, "name": w.name} for w in s.switches]}
                           for s in cfg.sites]}
 
@@ -108,7 +122,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, confirm, s
         items = {(l.tag, l.kind, l.item) for l in body.items
                  if l.tag in colors and (cfg.site(l.item) if l.kind == "site" else cfg.switch(l.item))}
         users = {(g.source, authmod.name_key(g.source, g.username), g.tag) for g in body.users if g.tag in colors and g.username}
-        await asyncio.to_thread(state["store"].tags_replace, colors, sorted(items), sorted(users))
-        log.warning("user %s changed the colour tags: %d tags, %d on sites or switches, %d for users",
-                    user["username"], len(colors), len(items), len(users))
+        groups = None if body.groups is None else sorted(
+            {(g.source, g.group.strip().casefold(), g.tag) for g in body.groups if g.tag in colors and g.group.strip()})
+        await asyncio.to_thread(state["store"].tags_replace, colors, sorted(items), sorted(users), groups)
+        log.warning("user %s changed the colour tags: %d tags, %d on sites or switches, %d for users, %d for groups",
+                    user["username"], len(colors), len(items), len(users), len(groups or ()))
         return await listing()

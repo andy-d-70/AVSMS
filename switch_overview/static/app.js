@@ -245,6 +245,7 @@ function toggleSite(sites, site) {
   else openSites.add(site.id);
 }
 let sitesInitialised = false, filterText = "";
+let tagFilter = new Set();            // tag names chosen on the Sites page: only what carries one of them is shown
 
 const state = (sw) => (sw.disabled ? "none" : !sw.last_ok ? (sw.error ? "bad" : "none") : sw.error ? "bad" : "ok");
 const canOn = (site, right) => !!site && (site.can || []).includes(right);      // the server checks again
@@ -330,11 +331,14 @@ function renderSites(data, discovered = []) {
   const draw = () => {
     const q = arranging ? "" : filterText.trim().toLowerCase();
     list.replaceChildren(...asTree(data.sites).map((site) => {
-      const hits = (s) => s.switches.filter((sw) => !q || [labelOf(s), sw.name, sw.host, (sw.summary || {}).model || ""].join(" ").toLowerCase().includes(q));
+      const chosen = (item) => (item.tags || []).some((t) => tagFilter.has(t.name));
+      const covered = (s) => s && (chosen(s) || covered(data.sites.find((x) => x.id === s.parent)));   // a site tag covers its switches and subsites
+      const marked = (s, sw) => !tagFilter.size || covered(s) || chosen(sw);
+      const hits = (s) => s.switches.filter((sw) => marked(s, sw) && (!q || [labelOf(s), sw.name, sw.host, (sw.summary || {}).model || ""].join(" ").toLowerCase().includes(q)));
       const shown = hits(site), members = family(data.sites, site), below = members.length - 1;
-      if (q && !members.some((s) => hits(s).length)) return null;
-      if (site.parent && !q && !arranging && !openSites.has(site.parent)) return null;
-      const open = q ? true : openSites.has(site.id);
+      if ((q || tagFilter.size) && !members.some((s) => hits(s).length)) return null;
+      if (site.parent && !q && !tagFilter.size && !arranging && !openSites.has(site.parent)) return null;
+      const open = q || tagFilter.size ? true : openSites.has(site.id);
       const inside = distinct(members.flatMap((s) => s.switches));        // a parent sums up its subsites
       const bad = unreachable(inside), off = inside.filter((s) => s.disabled).length;
       colors = site.vlan_colors || data.vlan_colors || {};     // the panels of this site
@@ -377,6 +381,17 @@ function renderSites(data, discovered = []) {
   });
   const search = el("input", { class: "search", type: "search", placeholder: "Search site, switch, IP, model", value: filterText,
     oninput: (e) => { filterText = e.target.value; draw(); } });
+  const names = new Map(data.sites.flatMap((s) => [...(s.tags || []), ...s.switches.flatMap((w) => w.tags || [])]).map((t) => [t.name, t]));
+  for (const n of [...tagFilter]) if (!names.has(n)) tagFilter.delete(n);                      // a tag that is gone
+  let clear = null;
+  const tagBar = names.size && !arranging ? el("div", { class: "tagfilter", role: "group", "aria-label": "Show only what carries a tag" },
+    el("span", { class: "muted" }, "Tags"), ...[...names.values()].sort((a, b) => a.name.localeCompare(b.name)).map((t) => {
+      const b = el("button", { type: "button", class: tagFilter.has(t.name) ? "tagchip on" : "tagchip", "aria-pressed": String(tagFilter.has(t.name)),
+        onclick: () => { if (tagFilter.has(t.name)) tagFilter.delete(t.name); else tagFilter.add(t.name); b.classList.toggle("on", tagFilter.has(t.name));
+          b.setAttribute("aria-pressed", String(tagFilter.has(t.name))); clear.hidden = !tagFilter.size; draw(); } },
+        tagDots({ tags: [t] }), ` ${t.name}`);
+      return b;
+    }), (clear = el("button", { type: "button", class: "btn light", hidden: !tagFilter.size, onclick: () => { tagFilter.clear(); renderSites(data, discovered); } }, "Show all"))) : null;
   draw();
   const button = (label, onclick, primary) => el("button", { class: primary ? "btn primary" : "btn light", type: "button", onclick }, label);
   if (arranging) {
@@ -393,10 +408,22 @@ function renderSites(data, discovered = []) {
     me.admin ? button("New site", () => newSite()) : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
     me.can_edit_colors && (me.admin || data.sites.some((s) => canOn(s, "colors"))) ? el("button", { class: "btn light", type: "button", onclick: () => openImport(data) }, "Import VLAN colours") : null),
-    !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", list, discoveredCard(discovered, managed(data.sites)) || "",
+    !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", tagBar || "", list, discoveredCard(discovered, managed(data.sites)) || "",
     removedCard(data.removed) || "");
   $("#sites").replaceChildren(el("div", { class: "layout dash" }, side.node, main));
   if (wantSite) { showSite(wantSite); wantSite = null; }
+}
+// top bar: type a VLAN number, Enter traces it (the same page as VLANs -> VLAN)
+function wireTracer() {
+  const box = $("#tracer");
+  if (!box) return;
+  box.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const n = Number(box.value.trim());
+    if (!Number.isInteger(n) || n < 1 || n > 4094) { box.setCustomValidity("A VLAN is a number from 1 to 4094"); box.reportValidity(); return; }
+    box.setCustomValidity(""); box.value = ""; box.blur(); location.hash = `#/vlans/${n}`;
+  });
+  box.addEventListener("input", () => box.setCustomValidity(""));
 }
 const showSite = (id) => $(`#sites section[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
 
@@ -2087,8 +2114,10 @@ function tagsCard(users) {
   const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password", "aria-label": "Your own password, to save" });
   let model = null;                                  // tags: [{ name, color, items: Set("kind|id"), users: Set("source|name") }]
   const load = (d) => {
-    model = { sites: d.sites, tags: d.tags.map((t) => ({ name: t.name, color: t.color, items: new Set(d.items.filter((i) => i.tag === t.name).map((i) => `${i.kind}|${i.item}`)),
-      users: new Set(d.users.filter((u) => u.tag === t.name).map((u) => `${u.source}|${u.username}`)) })) };
+    model = { sites: d.sites, sources: d.group_sources || [], groupKeys: [...new Set(d.groups.map((g) => `${g.source}|${g.group}`))],
+      tags: d.tags.map((t) => ({ name: t.name, color: t.color, items: new Set(d.items.filter((i) => i.tag === t.name).map((i) => `${i.kind}|${i.item}`)),
+        users: new Set(d.users.filter((u) => u.tag === t.name).map((u) => `${u.source}|${u.username}`)),
+        groups: new Set(d.groups.filter((g) => g.tag === t.name).map((g) => `${g.source}|${g.group}`)) })) };
     draw();
   };
   const tick = (tag, set, key, label) => {
@@ -2108,7 +2137,7 @@ function tagsCard(users) {
     const add = el("button", { class: "btn light", type: "button", onclick: () => {
       const used = new Set(model.tags.map((t) => t.name.toLowerCase()));
       let n = 1; while (used.has(`tag ${n}`)) n++;
-      model.tags.push({ name: `Tag ${n}`, color: ["#e5484d", "#f5a524", "#30a46c", "#3e63dd", "#8e4ec6", "#12a594"][model.tags.length % 6], items: new Set(), users: new Set() });
+      model.tags.push({ name: `Tag ${n}`, color: ["#e5484d", "#f5a524", "#30a46c", "#3e63dd", "#8e4ec6", "#12a594"][model.tags.length % 6], items: new Set(), users: new Set(), groups: new Set() });
       draw();
     } }, "Add tag");
     const siteRows = model.sites.flatMap((s) => [
@@ -2117,11 +2146,24 @@ function tagsCard(users) {
     const userRows = users.users.filter((u) => u.role !== "admin").map((u) =>
       el("tr", {}, el("td", {}, `${u.username} `, el("small", { class: "muted" }, u.source)),
         ...model.tags.map((t) => tick(t, "users", `${u.source}|${u.username}`, `${t.name} for ${u.username}`))));
+    const groupRows = model.groupKeys.map((k) => el("tr", {}, el("td", {}, `${k.split("|").slice(1).join("|")} `, el("small", { class: "muted" }, SOURCE[k.split("|")[0]] || k.split("|")[0])),
+      ...model.tags.map((t) => tick(t, "groups", k, `${t.name} for group ${k}`))));
+    const gSource = el("select", { "aria-label": "Directory" }, ...model.sources.map((x) => el("option", { value: x }, SOURCE[x] || x)));
+    const gName = el("input", { maxlength: "512", placeholder: "Group name or DN", "aria-label": "Group name or DN", autocomplete: "off" });
+    const gAdd = el("button", { class: "btn light", type: "button", onclick: () => {
+      const n = gName.value.trim().toLowerCase();
+      if (n && !model.groupKeys.includes(`${gSource.value}|${n}`)) model.groupKeys.push(`${gSource.value}|${n}`);
+      draw();
+    } }, "Add group");
+    const groupForm = model.sources.length ? el("div", { class: "tagrow" }, gSource, gName, gAdd) : null;
     body.replaceChildren(...list, add,
       model.tags.length ? el("h4", {}, "On sites and switches (a tag on a site covers its switches and subsites)") : null,
       model.tags.length ? matrix("Site / switch", siteRows) : null,
       model.tags.length && userRows.length ? el("h4", {}, "Who sees what carries a tag (in addition to their sites; looking only)") : null,
-      model.tags.length && userRows.length ? matrix("User", userRows) : null);
+      model.tags.length && userRows.length ? matrix("User", userRows) : null,
+      model.tags.length && groupForm ? el("h4", {}, "Members of a directory group (LDAP or SSO) see what carries a tag, in addition to their sites") : null,
+      model.tags.length && groupRows.length ? matrix("Group", groupRows) : null,
+      model.tags.length ? groupForm : null);
   };
   const save = el("button", { class: "btn primary", type: "button", onclick: async () => {
     try {
@@ -2130,13 +2172,14 @@ function tagsCard(users) {
         tags: model.tags.map((t) => ({ name: t.name, color: t.color })),
         items: model.tags.flatMap((t) => flat(t, "items", (tag, [kind, ...id]) => ({ tag, kind, item: id.join("|") }))),
         users: model.tags.flatMap((t) => flat(t, "users", (tag, [source, ...name]) => ({ tag, source, username: name.join("|") }))),
+        groups: model.tags.flatMap((t) => flat(t, "groups", (tag, [source, ...name]) => ({ tag, source, group: name.join("|") }))),
         own_password: own.value }) }));
       msg.textContent = "Saved.";
     } catch (e) { adminError(msg, e); }
   } }, "Save tags");
   api("/api/tags").then(load).catch((e) => { msg.textContent = e.message; });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Colour tags"),
-    el("span", { class: "muted" }, "Coloured dots for sites and switches; a user with a tag sees what carries it.")),
+    el("span", { class: "muted" }, "Coloured dots for sites and switches; a user or directory group with a tag sees what carries it.")),
     el("div", { class: "tags-form" }, body, el("label", {}, "Your own password, to save", own), save, msg));
 }
 
@@ -2389,6 +2432,7 @@ $("#reset").addEventListener("submit", async (ev) => {
     $("#login-error").textContent = "Password changed. Log in with the new one.";
   } catch (e) { msg.textContent = e.message; }
 });
+wireTracer();
 $("#logout").addEventListener("click", async () => {
   await api("/api/logout", { method: "POST" }).catch(() => {});
   openSites.clear(); sitesInitialised = false; filterText = ""; arranging = false;

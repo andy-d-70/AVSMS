@@ -131,6 +131,12 @@ CREATE TABLE IF NOT EXISTS tag_users (       -- a user who may see what carries 
     tag      TEXT NOT NULL,
     PRIMARY KEY (source, username, tag)
 );
+CREATE TABLE IF NOT EXISTS tag_groups (      -- a directory group (LDAP, SSO) whose members may see what carries the tag
+    source   TEXT NOT NULL,
+    grp      TEXT NOT NULL,
+    tag      TEXT NOT NULL,
+    PRIMARY KEY (source, grp, tag)
+);
 CREATE TABLE IF NOT EXISTS user_vlans (      -- the VLANs this user (not an admin) may see; no row = all
     source   TEXT NOT NULL,
     username TEXT NOT NULL,
@@ -914,13 +920,34 @@ class Store:
                     [tuple(r) for r in self._db.execute("SELECT tag, kind, item FROM tag_items")],
                     [tuple(r) for r in self._db.execute("SELECT source, username, tag FROM tag_users")])
 
-    def tags_replace(self, tags: dict[str, str], items: list[tuple[str, str, str]], users: list[tuple[str, str, str]]) -> None:
+    def tags_replace(self, tags: dict[str, str], items: list[tuple[str, str, str]], users: list[tuple[str, str, str]],
+                     groups: list[tuple[str, str, str]] | None = None) -> None:
+        """groups: [(source, group, tag)]; None leaves the group grants as they are (minus removed tags)."""
         with self._transaction():
             for table in ("tags", "tag_items", "tag_users"):
                 self._db.execute(f"DELETE FROM {table}")
+            if groups is not None:
+                self._db.execute("DELETE FROM tag_groups")
+                self._db.executemany("INSERT OR IGNORE INTO tag_groups VALUES (?, ?, ?)", groups)
+            self._db.executemany("DELETE FROM tag_groups WHERE tag=?", [(t,) for t in self._removed(tags)])
             self._db.executemany("INSERT INTO tags VALUES (?, ?)", list(tags.items()))
             self._db.executemany("INSERT OR IGNORE INTO tag_items VALUES (?, ?, ?)", items)
             self._db.executemany("INSERT OR IGNORE INTO tag_users VALUES (?, ?, ?)", users)
+
+    def _removed(self, kept: dict[str, str]) -> list[str]:
+        return [r[0] for r in self._db.execute("SELECT DISTINCT tag FROM tag_groups") if r[0] not in kept]
+
+    def tag_groups_all(self) -> list[tuple[str, str, str]]:
+        with self._lock:
+            return [tuple(r) for r in self._db.execute("SELECT source, grp, tag FROM tag_groups")]
+
+    def tags_of_groups(self, source: str, groups: list[str]) -> set[str]:
+        if not groups:
+            return set()
+        marks = ",".join("?" * len(groups))
+        with self._lock:
+            return {r[0] for r in self._db.execute(
+                f"SELECT tag FROM tag_groups WHERE source=? AND grp IN ({marks})", (source, *groups))}
 
     def tags_of_user(self, source: str, username: str) -> set[str]:
         with self._lock:

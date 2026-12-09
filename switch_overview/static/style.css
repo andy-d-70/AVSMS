@@ -583,3 +583,11 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 .vlan-note-input { flex:1 1 20rem; max-width:34rem; padding:.45rem .6rem; border:1px solid var(--line, #cfd5e2); border-radius:6px; font:inherit; }
 .fold-row td { background:rgba(120,130,160,.1); font-style:italic; }
 .vlan-limit { width:100%; max-width:30rem; }
+
+.tagfilter { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 12px; }
+.tagchip { display:inline-flex; align-items:center; border:1px solid var(--line); border-radius:999px; background:var(--card, transparent); color:inherit; font:inherit; font-size:13px; padding:3px 10px 3px 6px; cursor:pointer; }
+.tagchip .tagdots { margin-left:0; margin-right:4px; }
+.tagchip.on { border-color:var(--accent, #3e63dd); box-shadow:0 0 0 1px var(--accent, #3e63dd) inset; font-weight:700; }
+.tracer { width:110px; border:1px solid rgba(255,255,255,.25); border-radius:6px; background:rgba(255,255,255,.08); color:inherit; font:inherit; font-size:13px; padding:5px 10px; }
+.tracer::placeholder { color:#9aa4b8; }
+.tracer:focus { outline:2px solid #fff; outline-offset:1px; }

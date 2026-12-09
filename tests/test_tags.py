@@ -68,3 +68,48 @@ class TagTest(unittest.TestCase):
         self.assertEqual(len(self.vera.get("/api/sites").json()["sites"]), 1)
         self.save([], [], [])
         self.assertEqual(self.vera.get("/api/sites").json()["sites"], [])
+
+
+class TagGroupTest(unittest.TestCase):
+    """A directory group can be given a tag, like a user."""
+    setUp = ta.AccessTest.setUp
+    save = TagTest.save
+    ROOMS = TagTest.ROOMS
+
+    def vera_group(self, tag, group="CN=Rooms,OU=Groups,DC=example,DC=org"):
+        return {"source": "ldap", "group": group, "tag": tag}
+
+    def visible(self, groups, source="ldap"):
+        from switch_overview import tags
+        from switch_overview.store import Store
+        store = Store(self.cfg.database)
+        self.addCleanup(store.close) if hasattr(store, "close") else None
+        user = {"source": source, "username": "nobody", "groups": groups}
+        return tags.visible(self.cfg, store, user)
+
+    def test_members_of_the_group_see_what_carries_the_tag(self):
+        r = self.save([self.ROOMS], [{"tag": "Rooms", "kind": "site", "item": "open"}], [])
+        self.assertEqual(r.json()["groups"], [])
+        r = self.boss.post("/api/tags", json={"tags": [self.ROOMS], "items": [{"tag": "Rooms", "kind": "site", "item": "open"}],
+                                              "users": [], "groups": [self.vera_group("Rooms")], "own_password": PW})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["groups"], [{"source": "ldap", "group": "cn=rooms,ou=groups,dc=example,dc=org", "tag": "Rooms"}])
+        self.assertEqual(self.visible(["cn=rooms,ou=groups,dc=example,dc=org"]), ({"open"}, set()))
+        self.assertEqual(self.visible(["cn=others"]), (set(), set()))
+        self.assertEqual(self.visible([]), (set(), set()))
+        self.assertEqual(self.visible(["cn=rooms,ou=groups,dc=example,dc=org"], source="oidc"), (set(), set()))   # another directory
+
+    def test_leaving_groups_out_keeps_them_and_removing_the_tag_drops_them(self):
+        self.boss.post("/api/tags", json={"tags": [self.ROOMS], "items": [], "users": [], "groups": [self.vera_group("Rooms")], "own_password": PW})
+        r = self.save([self.ROOMS], [], [])                         # no "groups": unchanged
+        self.assertEqual(len(r.json()["groups"]), 1)
+        r = self.save([], [], [])                                   # the tag is gone: so is the grant
+        self.assertEqual(r.json()["groups"], [])
+        r = self.boss.post("/api/tags", json={"tags": [self.ROOMS], "items": [], "users": [],
+                                              "groups": [self.vera_group("Nope")], "own_password": PW})
+        self.assertEqual(r.json()["groups"], [])                    # unknown tag dropped
+
+    def test_only_directory_sources(self):
+        r = self.boss.post("/api/tags", json={"tags": [self.ROOMS], "items": [], "users": [],
+                                              "groups": [{"source": "local", "group": "x", "tag": "Rooms"}], "own_password": PW})
+        self.assertEqual(r.status_code, 422)
