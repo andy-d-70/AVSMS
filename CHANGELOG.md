@@ -18,6 +18,7 @@ Bugs fixed:
 
 Changes:
 ~ Handout is one white A4 landscape sheet: front panel, short VLAN legend, up to 48 port lines
+~ Handout joins neighbouring ports with the same VLANs into one line ("9-13")
 ~ The first site starts collapsed after login
 ```
 

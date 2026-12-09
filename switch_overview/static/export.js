@@ -78,9 +78,9 @@ function handoutSheet(sw) {
   svg("rect", { x: 0, y: 0, width: W, height: H, fill: "#ffffff" }, root);
   const ruler = el("canvas").getContext("2d");
   const wide = (text, size, bold) => { ruler.font = `${bold ? 700 : 400} ${size}px ${FONT}`; return ruler.measureText(text).width; };
-  const fit = (value, max, size) => {              // cut with an ellipsis when too wide
+  const fit = (value, max, size, bold = false) => {              // cut with an ellipsis when too wide
     let t = String(value);
-    while (t.length > 1 && wide(t, size) > max) t = `${t.slice(0, -2)}…`;
+    while (t.length > 1 && wide(t, size, bold) > max) t = `${t.slice(0, -2)}…`;
     return t;
   };
   const text = (x, y, value, size = 12, extra = {}) => { svg("text", { x, y, "font-size": size, fill: "#111111", ...extra }, root).textContent = value; };
@@ -118,10 +118,21 @@ function handoutSheet(sw) {
   if (shown < used.length) text(W - M, y + row * 15, `+${used.length - shown} more`, 11, { fill: "#444", "text-anchor": "end" });
   y += row * 15 + 22;
 
-  // ports: two columns, down then across
-  const ports = d.ports, half = Math.ceil(ports.length / 2), gap = 24, cw = (W - 2 * M - gap) / 2;
+  // ports: neighbours in port order with the same setting become one line ("9-13"); disabled ports stay apart
+  const same = (p) => JSON.stringify([p.admin === "down", [...p.untagged].sort((x, y) => x - y), [...p.tagged].sort((x, y) => x - y)]);
+  const groups = [];
+  for (const p of d.ports) {
+    const last = groups[groups.length - 1];
+    if (last && same(last.ports[0]) === same(p) && p.port === last.ports[last.ports.length - 1].port + 1) last.ports.push(p);
+    else groups.push({ ports: [p] });
+  }
+  const range = (g) => (g.ports.length === 1 ? String(g.ports[0].port) : `${g.ports[0].port}\u2013${g.ports[g.ports.length - 1].port}`);
+  const labels = (g) => [...new Set(g.ports.map((p) => (p.alias || "").trim()).filter(Boolean))].join(", ");
+
+  // two columns, down then across
+  const half = Math.ceil(groups.length / 2), gap = 24, cw = (W - 2 * M - gap) / 2;
   const rowH = Math.max(11, Math.min(22, (H - M - y - 16) / Math.max(half, 1))), size = Math.min(14, rowH - 5);
-  const cols = { port: 0, desc: 32, untagged: 32 + 170, tagged: 32 + 170 + 74 };
+  const cols = { port: 0, desc: 62, untagged: 62 + 150, tagged: 62 + 150 + 74 };
   for (const c of [0, 1]) {
     const x0 = M + c * (cw + gap);
     text(x0, y, "Port", 11, { "font-weight": 700, fill: "#444" });
@@ -131,10 +142,10 @@ function handoutSheet(sw) {
     svg("line", { x1: x0, y1: y + 4, x2: x0 + cw, y2: y + 4, stroke: "#999" }, root);
   }
   y += 4;
-  ports.forEach((p, i) => {
-    const c = i < half ? 0 : 1, x0 = M + c * (cw + gap), base = y + ((i % half) + 1) * rowH - (rowH - size) / 2 - 1;
-    text(x0 + cols.port, base, String(p.port), size, { "font-weight": 700 });
-    text(x0 + cols.desc, base, fit(p.alias || "", cols.untagged - cols.desc - 8, size), size);
+  groups.forEach((g, i) => {
+    const p = g.ports[0], c = i < half ? 0 : 1, x0 = M + c * (cw + gap), base = y + ((i % half) + 1) * rowH - (rowH - size) / 2 - 1;
+    text(x0 + cols.port, base, fit(range(g), cols.desc - 6, size, true), size, { "font-weight": 700 });
+    text(x0 + cols.desc, base, fit(labels(g), cols.untagged - cols.desc - 8, size), size);
     if (p.untagged.length) {
       square(x0 + cols.untagged, base - size + 1, p.untagged[0], size - 1);
       text(x0 + cols.untagged + size + 3, base, fit(p.untagged.join(", "), cols.tagged - cols.untagged - size - 8, size), size);
