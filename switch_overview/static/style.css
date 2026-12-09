@@ -687,3 +687,12 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
   .status .grid-charts, .status .grid-cards { grid-template-columns:minmax(0, 1fr); }
   .status svg { max-width:100%; height:auto; }
 }
+
+/* spanning tree advice on the Status page */
+.stp { margin-bottom:16px; }
+.stp .pad { padding:10px 20px; margin:0; }
+.stp-list { padding:6px 20px; display:grid; gap:10px; }
+.stp-item { border:1px solid var(--line); border-left:4px solid #8da2c8; border-radius:6px; padding:8px 12px; }
+.stp-item.warn { border-left-color:#e5a000; }
+.stp-item p { margin:4px 0 0; }
+.stp-item .stp-switches { font-size:13px; }

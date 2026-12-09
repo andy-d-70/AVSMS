@@ -24,6 +24,9 @@ The box of a clicked link now stands next to the click. If spanning tree blocks 
 ### Cores on a site's map
 When the map shows one or a few sites, the cores and aggregates of other sites that join your switches into one network now appear dimmed, so the map is not a heap of islands. "Show core" hides them.
 
+### Spanning tree advice
+Administrators find "Spanning tree advice" on the Status page. It reads what the switches reported (bridge priority, root, blocked ports) and the links between them, and suggests what to improve: make the best connected switch the root, set a backup root, break ties between equal priorities, and use the faster link instead of a blocked one. It only advises; nothing is changed on a switch. The NETGEAR table behind it is not verified on every model, so check an advice before acting on it.
+
 ### On a phone
 The pages, tables and dialogs fit a narrow screen. On the map one finger moves it and two fingers zoom. Not yet tried on every phone: tell us what looks wrong.
 

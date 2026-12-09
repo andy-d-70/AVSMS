@@ -114,9 +114,23 @@ function renderStatus(data) {
       el("td", {}, age(s.last_poll)),
       el("td", { class: s.error ? "failed" : "" }, s.error ? `⚠ ${s.error}` : s.last_poll ? "answered" : "not polled yet")))));
 
+  // spanning tree advice: read only, administrators only (this page is theirs)
+  const advice = el("section", { class: "card stp" }, el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice")), el("p", { class: "muted pad" }, "Reading …"));
+  api("/api/stp").then((d) => {
+    advice.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice"),
+      el("span", { class: "muted" }, `${d.checked} switches read, ${d.networks} linked network${d.networks === 1 ? "" : "s"}`)),
+      el("div", { class: "stp-list" }, ...(d.advice.length ? d.advice.map((a) => el("div", { class: `stp-item ${a.level}` },
+        el("b", {}, `${a.level === "warn" ? "⚠ " : "ℹ "}${a.title}`), el("p", {}, a.text),
+        a.switches.length ? el("p", { class: "stp-switches" }, ...a.switches.flatMap((w, i) => [i ? " · " : "",
+          el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(w.id)}` }, w.name)])) : null))
+        : [el("p", { class: "pad" }, d.networks === 0 ? "No linked switches found (links come from LLDP), so there is no spanning tree to judge." : "Nothing to improve in what is read: the root is the best connected switch, there is a backup, and no faster link is blocked.")])),
+      el("p", { class: "muted pad" }, d.note));
+  }).catch((e) => { advice.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice")), el("p", { class: "muted pad" }, e instanceof LoginRequired ? "" : e.message)); });
+
   $("#sites").replaceChildren(el("div", { class: "status" },
     el("div", { class: "toolbar" }, el("h1", {}, "Status"), el("span", { class: "muted" }, "of this server and its polling; the figures stay here")),
     warnings.length ? el("div", { class: "card warnings", role: "alert" }, ...warnings.map((w) => el("p", {}, `⚠ ${w}`))) : null,
+    advice,
     el("div", { class: "grid-cards" },
       facts("Polling", [
         ["Interval", forHow(polling.interval)],
