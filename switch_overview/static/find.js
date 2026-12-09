@@ -19,6 +19,7 @@ async function loadFind() {
 function openHit(hit) {
   $("#find").value = ""; $("#find").blur(); showFind();
   if (hit.vlanId) { location.hash = `#/vlans/${hit.vlanId}`; return; }
+  if (hit.maker) { location.hash = `#/devices/${encodeURIComponent(hit.maker)}`; return; }
   if (!hit.switch) { discFilter = hit.host; location.hash = "#/"; render().then(() => $(".discovered")?.scrollIntoView()); return; }
   wantPort = hit.port === null ? null : { id: hit.switch, port: hit.port };
   const hash = `#/switch/${encodeURIComponent(hit.switch)}`;
@@ -36,6 +37,9 @@ function showFind() {
   const vlan = /^(?:vlan ?)?(\d{1,4})$/.exec(words.join(" "));
   const jump = vlan && Number(vlan[1]) >= 1 && Number(vlan[1]) <= 4094
     ? [{ vlanId: Number(vlan[1]), name: `VLAN ${Number(vlan[1])}`, port: null, site: "every switch and port with it", words: [] }] : [];
+  // "vendor acme" or "maker:acme": the devices of that maker, in one list
+  const maker = /^(?:vendor|maker)[: ]\s*(.+)$/.exec($("#find").value.trim().toLowerCase());
+  if (maker) jump.push({ maker: maker[1], name: `Devices of ${maker[1]}`, port: null, site: "every client device of that maker, in a list", words: [] });
   findHits = [...jump, ...all].slice(0, 12);
   findAt = Math.max(0, Math.min(findAt, findHits.length - 1));
   box.replaceChildren(...findHits.map((hit, n) => el("button", { type: "button", class: n === findAt ? "hit on" : "hit",

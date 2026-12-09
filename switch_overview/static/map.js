@@ -16,7 +16,9 @@ const MAP = { w: 180, h: 56 };
 
 const MAX_HOPS = 5;
 let mapCentre = null;          // { id, hops }: show only what is this near to one switch
+const BARE_NOTE = "Joins your sites. Not part of what you may see: only its name and links are shown.";
 let mapKept = null;            // positions and area, so that a redraw does not reshuffle
+let mapPick;                   // the VLAN highlighted in this visit (null = none chosen, undefined = not chosen yet): it stays when another site is chosen
 
 let mapWalk = null;            // arrow keys: { key, id, link, trail }
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -112,16 +114,17 @@ function renderMap(full, chosen, extra) {
   colors = data.vlan_colors || {};
   rstpPriority = new Map(full.nodes.filter((n) => Number.isInteger(n.priority)).map((n) => [n.id, n.priority]));
   const saved = data.layout || {};
-  const st = { core: saved.core !== false, devices: !!saved.devices, speed: !!saved.speed, warn: !!saved.warn, vlan: mapVlan || saved.vlan || null, pos: {}, view: saved.view || null };
+  const st = { core: saved.core !== false, devices: !!saved.devices, speed: !!saved.speed, warn: !!saved.warn, vlan: mapVlan || (mapPick !== undefined ? mapPick : saved.vlan) || null, pos: {}, view: saved.view || null };
   const wantVlan = mapVlan;                  // asked for by the VLAN page: wins over what was kept
   mapVlan = null;
+  if (wantVlan) mapPick = wantVlan;
   const key = `${site}|${mapCentre ? `${mapCentre.id}|${mapCentre.hops}` : ""}`;
   const shownIds = data.nodes.map((n) => n.id).sort().join(" ");
   const kept = mapKept && mapKept.key === key ? mapKept : null;
   if (kept) {
     for (const id of Object.keys(kept.pos)) st.pos[id] = [...kept.pos[id]];
     Object.assign(st, kept.toggles);
-    if (wantVlan) st.vlan = wantVlan;
+    if (mapPick !== undefined) st.vlan = mapPick;           // what was chosen in this visit, also on another site
     st.view = kept.nodes === shownIds ? kept.view : null;      // something new: fit it all in
   }
   const root = svg("svg", { class: "map", role: "img", "aria-label": "Topology map" });
@@ -340,6 +343,12 @@ function renderMap(full, chosen, extra) {
       svg("rect", { x: x - 66, y: y - 20, width: 132, height: 40, rx: 8, class: "body" }, float);
       svg("circle", { cx: x - 52, cy: y, r: 4, class: "led" }, float);
       svg("text", { x: x - 42, y: y + 4 }, float).textContent = n.name.length > 12 ? `${n.name.slice(0, 11)}…` : n.name;
+      if (n.bare) {                                  // a core or aggregate of sites this user does not see: name and links only
+        g.addEventListener("pointerenter", () => show(n.name, BARE_NOTE));
+        g.addEventListener("pointerleave", hide);
+        g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); });
+        continue;
+      }
       burgerAt(float, x + 52, y, n.name, switchItems(n));
       g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, "Click to look at it."));
       g.addEventListener("pointerleave", hide);
@@ -447,7 +456,7 @@ function renderMap(full, chosen, extra) {
       title.style.fontSize = `${14 * size}px`;
       sub.style.fontSize = `${11 * size}px`;
       g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); openSwitch(n); });
-      burgerAt(g, x + w / 2 - 16, y - h / 2 + 16, n.name, n.found ? foundItems(n) : switchItems(n));
+      if (!n.bare) burgerAt(g, x + w / 2 - 16, y - h / 2 + 16, n.name, n.found ? foundItems(n) : switchItems(n));
     };
     for (const id of ids) box(nodeOf(id), pos[id], chosen && chosen.other === id ? "near chosen" : "near", 1);
     box(nodeOf(walk.id), [0, 0], "cursor-node", 1.4);
@@ -463,7 +472,7 @@ function renderMap(full, chosen, extra) {
     "← → choose a link · ↑ go there · ↓ back · Enter look · Esc leave");
   }
 
-  const openSwitch = (n) => (n.found ? peek(null, { host: n.host }) : peek(n.id));
+  const openSwitch = (n) => { if (!n.bare) (n.found ? peek(null, { host: n.host }) : peek(n.id)); };
   const keys = (ev) => {
     if (!root.isConnected) { window.removeEventListener("keydown", keys); return; }
     if (!location.hash.startsWith("#/map") || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey
@@ -506,7 +515,7 @@ function renderMap(full, chosen, extra) {
     const sites = new Map();
     for (const n of [...front(), ...devices()]) {
       const node = n.switch ? nodeOf(n.switch) : n;
-      if (!node || !shown(node) || !st.pos[n.id]) continue;
+      if (!node || node.bare || !shown(node) || !st.pos[n.id]) continue;
       if (!sites.has(node.site_id)) sites.set(node.site_id, { name: node.site_name, points: [] });
       sites.get(node.site_id).points.push([...st.pos[n.id], n.id]);
     }
@@ -529,6 +538,9 @@ function renderMap(full, chosen, extra) {
     if (behind().length) drawBehind();
     // a blocked link carries no VLAN, whatever is set on its ports
     const on = (vlans, silent) => !st.vlan || (!silent && vlans.includes(st.vlan));
+    // devices of a maker (asked for by a device list): their switches glow, the others step back
+    const markTint = mapMark ? "#7ee787" : null;
+    const marked = (n) => !mapMark || mapMark.switches.has(n.id);
     const tint = st.vlan ? lift(color(st.vlan)) : null;      // dark colours are lightened, or they would vanish on the dark map
     const glowing = (tint && `drop-shadow(0 0 5px ${tint}) drop-shadow(0 0 13px ${tint})`) || "";
     const framed = new Set();
@@ -605,7 +617,7 @@ function renderMap(full, chosen, extra) {
     for (const d of devices()) {
       const [x, y] = st.pos[d.id], sw = st.pos[d.switch];
       if (!sw) continue;
-      const lit = on(d.vlans, d.blocked || d.off);
+      const lit = on(d.vlans, d.blocked || d.off) && (!mapMark || mapMark.ports.has(`${d.switch}:${d.port}`));
       const g = svg("g", { class: `device${lit && !d.off ? "" : " faded"}${d.up ? "" : " down"}${d.blocked ? " blocked" : ""}` }, root);
       const line = svg("line", { x1: sw[0], y1: sw[1], x2: x, y2: y, class: "stub" }, g);
       if (tint && lit) { line.style.stroke = tint; line.style.filter = `drop-shadow(0 0 4px ${tint})`; }
@@ -622,24 +634,31 @@ function renderMap(full, chosen, extra) {
     // switches on top
     for (const n of front()) {
       const [x, y] = st.pos[n.id];
-      const lit = on(n.vlans, n.state === "disabled");
+      const lit = on(n.vlans, n.state === "disabled") && marked(n);
       // disabled, or not part of the highlighted VLAN: it steps back and floats
       const away = !lit || n.state === "disabled";
       const tier = auto.tier.get(n.id);
-      const outer = svg("g", { class: `switch-node ${n.state}${away ? " away" : ""}${tier === 0 ? " core" : tier === 1 ? " agg" : ""}`, "data-node": n.id }, root);
+      const outer = svg("g", { class: `switch-node ${n.state}${n.bare ? " bare" : ""}${away ? " away" : ""}${tier === 0 ? " core" : tier === 1 ? " agg" : ""}`, "data-node": n.id }, root);
       const g = svg("g", { class: away ? drift(n.id) : "" }, svg("g", { class: "recede" }, outer));
       const box = svg("rect", { x: x - MAP.w / 2, y: y - MAP.h / 2, width: MAP.w, height: MAP.h, rx: 9, class: "body" }, g);
       if (tint && lit) { box.style.stroke = tint; box.style.strokeWidth = "4"; box.style.filter = glowing; }       // the VLAN glows
+      else if (markTint && lit) { box.style.stroke = markTint; box.style.strokeWidth = "4"; box.style.filter = `drop-shadow(0 0 5px ${markTint}) drop-shadow(0 0 13px ${markTint})`; }
       svg("circle", { cx: x - MAP.w / 2 + 16, cy: y - 8, r: 5, class: "led" }, g);
       svg("text", { x: x - MAP.w / 2 + 28, y: y - 3, class: "title" }, g).textContent = n.name.length > 17 ? `${n.name.slice(0, 16)}…` : n.name;
       if (n.other) outer.classList.add("other");
       if (n.found) outer.classList.add("found");
-      const about = n.found ? `${n.other ? "not a switch" : "not added"} · ${n.host}` : n.state === "disabled" ? "disabled"
+      const about = n.bare ? "" : n.found ? `${n.other ? "not a switch" : "not added"} · ${n.host}` : n.state === "disabled" ? "disabled"
         : framed.has(n.site_id) ? n.model || n.host : n.site_name;
       svg("text", { x: x - MAP.w / 2 + 14, y: y + 17, class: "sub" }, g).textContent = about.length > 27 ? `${about.slice(0, 26)}…` : about;
       if (mapCentre && mapCentre.id === n.id) outer.classList.add("centre");
       if (n.problems?.length) svg("text", { x: x + MAP.w / 2 - 16, y: y + 19, class: "node-hw" }, g).textContent = "⚠";
       if (n.also?.length) svg("text", { x: x + MAP.w / 2 - (n.problems?.length ? 36 : 16), y: y + 19, class: "node-also" }, g).textContent = "⇄";
+      if (n.bare) {
+        g.addEventListener("pointerenter", () => show(n.name, BARE_NOTE));
+        g.addEventListener("pointerleave", hide);
+        movable(g, () => [n.id], null);
+        continue;
+      }
       g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, n.found ? (n.other ? "discovered, not a switch" : "discovered, not added to a site")
         : n.state === "disabled" ? "disabled: not polled" : n.model || "no data yet", ...(n.found ? [] : [vlanText(n.vlans)]),
         ...(n.also?.length ? [`⇄ also in ${n.also.join(", ")}`] : []), ...(n.problems || []).map((p) => `⚠ ${p}`)));
@@ -701,8 +720,8 @@ function renderMap(full, chosen, extra) {
   });
   const scopeButton = el("button", { type: "button", class: "pick scope", "aria-label": "Sites on the map", title: shownNames || "All sites",
     onclick: (ev) => chooseSites({ clientX: ev.currentTarget.getBoundingClientRect().left, clientY: ev.currentTarget.getBoundingClientRect().bottom + 4 }) }, `${scopeText} ▾`);
-  const used = [...new Set(data.nodes.flatMap((n) => n.vlans))].sort((a, b) => a - b);
-  const vlanSelect = el("select", { class: "pick", "aria-label": "Highlight VLAN", onchange: (e) => { const then = mapSpots(); st.vlan = Number(e.target.value) || null; draw(); morph(then); } },
+  const used = [...new Set([...data.nodes.flatMap((n) => n.vlans), ...(st.vlan ? [st.vlan] : [])])].sort((a, b) => a - b);   // the chosen one stays listed, also where no switch has it
+  const vlanSelect = el("select", { class: "pick", "aria-label": "Highlight VLAN", onchange: (e) => { const then = mapSpots(); st.vlan = Number(e.target.value) || null; mapPick = st.vlan; draw(); morph(then); } },
     el("option", { value: "" }, "Highlight a VLAN …"), ...used.map((v) => el("option", { value: String(v) }, vlanName(v, data.vlan_names))));
   vlanSelect.value = used.includes(st.vlan) ? String(st.vlan) : "";
   const check = el("input", { type: "checkbox", onchange: (e) => { st.devices = e.target.checked; st.pos = {}; place(); fit(); draw(); } });
@@ -731,7 +750,7 @@ function renderMap(full, chosen, extra) {
       return;
     }
     const then = mapSpots();
-    st.pos = {}; st.vlan = null; saved.positions = {}; vlanSelect.value = "";
+    st.pos = {}; st.vlan = null; mapPick = null; saved.positions = {}; vlanSelect.value = "";
     place(); fit(); draw(); morph(then);
     msg.textContent = "Default arrangement.";
   };
@@ -761,7 +780,8 @@ function renderMap(full, chosen, extra) {
   const notes = el("span", {});
   const summary = () => {
     const waiting = data.nodes.filter((n) => n.found).length;
-    const parts = [`${data.nodes.length - waiting} switches`, `${data.links.length} links`, ...(waiting ? [`${waiting} found, not added (dashed)`] : [])];
+    const bare = data.nodes.filter((n) => n.bare).length;
+    const parts = [`${data.nodes.length - waiting - bare} switches`, ...(bare ? [`${bare} joining switch${bare === 1 ? "" : "es"} of other sites (name only)`] : []), `${data.links.length} links`, ...(waiting ? [`${waiting} found, not added (dashed)`] : [])];
     const blocked = data.links.filter((l) => l.blocked).length;
     if (blocked) parts.push(`${blocked} blocked by spanning tree (dashed)`);
     if (mismatches) parts.push(st.warn ? "⚠ = VLAN settings differ between the ends" : `${mismatches} with differing VLAN settings`);
@@ -769,7 +789,7 @@ function renderMap(full, chosen, extra) {
   };
   summary();
   const centreSelect = el("select", { class: "pick", "aria-label": "Centre switch", onchange: (e) => centreOn(e.target.value || null) },
-    el("option", { value: "" }, "Centre on …"), ...[...full.nodes].sort((a, b) => a.name.localeCompare(b.name))
+    el("option", { value: "" }, "Centre on …"), ...[...full.nodes].filter((n) => !n.bare).sort((a, b) => a.name.localeCompare(b.name))
       .map((n) => el("option", { value: n.id }, n.found ? `${n.name} (not added)` : n.name)));
   centreSelect.value = mapCentre ? mapCentre.id : "";
   const hopButton = (label, text, hops, off) => {
@@ -791,7 +811,9 @@ function renderMap(full, chosen, extra) {
   about.title = `${notes.textContent}${help}`;
   $("#sites").replaceChildren(
     el("div", { class: "toolbar map-bar" }, el("h1", {}, "Map"), el("a", { class: "nlink", href: "#/" }, "← Sites"),
-      mapFrom ? el("a", { class: "nlink", href: `#/vlans/${mapFrom}`, title: "Back to the trace of this VLAN, with its filters" }, `← VLAN ${mapFrom}`) : null, scopeButton, centreSelect, vlanSelect,
+      mapFrom ? el("a", { class: "nlink", href: mapFrom.hash, title: "Back to the list, with its filters" }, `← ${mapFrom.text}`) : null,
+      mapMark ? el("span", { class: "mark-note", title: "Switches with devices of this maker glow; the others step back" }, `Highlighted: ${mapMark.name}`,
+        el("button", { type: "button", class: "btn light", "aria-label": "Remove the highlight", onclick: () => { mapMark = null; renderMap(full, chosen, extra); } }, "✕")) : null, scopeButton, centreSelect, vlanSelect,
       el("label", { class: coreCheck.disabled ? "check off" : "check", title: "In the map of a site: show the core switches and the way to them" }, coreCheck, " Show core"),
       el("label", { class: "check" }, check, " End devices"), me.admin ? fadeOthersCheck() : null, el("label", { class: "check" }, speedCheck, " Link speed"),
       el("label", { class: "check", title: "Mark links whose two ends have different VLAN settings" }, warnCheck, " ⚠ VLAN mismatches")),

@@ -18,7 +18,9 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Topology map from LLDP, for all sites or any selection of them, with VLAN highlighting
 - VLAN list and tracer: pick a VLAN and see every switch, port and trunk it is on, untagged or
   tagged, and where it is missing; filter by trunk, link or text, jump there with `vlan 17` in
-  the search box or the "Trace VLAN" box in the top bar, or switch the view to "Map": all sites, the VLAN highlighted; administrators can pick VLAN colours there
+  the search box or the "Trace VLAN" box in the top bar, or switch the view to "Map": all sites, the VLAN highlighted; filter by client, empty, PoE, link, description or neighbour, sort, and print the list as a PDF; administrators can pick VLAN colours there
+- Devices by maker (the vendor icon): all devices of a maker in one VLAN or all, as a list, on the map and as a PDF
+- Users who see only some sites get a connected map: the cores and aggregates that join their switches appear as bare nodes (name and links only)
 - Several LLDP neighbours per port; ports blocked by spanning tree are marked (dashed on the map)
 - Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
 - Hardware health: temperature, fans, power supplies and SFP optics (M4350; others untested)
@@ -47,7 +49,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Users only look, and only at their sites. Admins can define roles and assign them per site
   to users or directory groups
 
-> **Status: BETA 0.1.7. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> **Status: BETA 0.1.8. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
 > port, VLAN and neighbor data, SNMP v2c) and an M4350. M4300-48X: model and ports checked from
 > its SNMP answers; VLANs, neighbours and spanning tree not yet. Not yet
 > verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,

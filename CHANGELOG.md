@@ -2,6 +2,29 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## 0.1.8-beta (2026-12-09)
+
+```
+Features added:
++ Tag filter on the Sites page: show only what carries the chosen tags (a site tag covers its switches and subsites)
++ Colour tags can be given to LDAP/SSO groups, not only to users
++ "Trace VLAN" box in the top bar: type a VLAN number, press Enter
++ Trace VLAN page: view "Map" shows all sites with the VLAN highlighted; the map links back to the trace with its filters kept
++ Trace VLAN page: filters for link, ports with/without a client, empty ports, PoE delivered, description, neighbour; sorting; text search also finds makers and addresses
++ Trace VLAN page and device list: "Handout (PDF)" prints the list as shown (sorted, filters on the sheet, several pages)
++ Devices by maker: list of all devices of a maker in one VLAN or all, map view (switches glow) and back link; reachable from Connected devices, the VLANs page and the search ("maker acme")
++ Port details: neighbour block with eight fixed lines (name, port, address, MAC, maker, DNS, description, connection); unknown stays blank, no jumping
++ A trunk shows the number of VLANs it carries
++ Map for users who see only some sites: the cores and aggregates needed to join their switches appear as bare nodes (name and links only, not clickable); nothing else of them is sent
+
+Changes:
+~ The heading set for the login page also replaces the title in the top bar and the browser tab
+~ "Show on map" on the VLAN page always opens the map of all sites with that VLAN (no earlier highlight or centre)
+- Map: a highlighted VLAN was lost when another site was chosen; it now stays until cleared or until the map is left
+~ The demo records the lists of devices by maker
+~ INSTALL.md: update hint (install.sh updates the prerequisites and asks about new features), tags, tracer, ieee-data
+```
+
 ## 0.1.7-beta (2026-12-09)
 
 ```

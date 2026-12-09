@@ -5,6 +5,7 @@ Nothing is polled or probed here. LLDP names and port IDs are claims of the devi
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 from typing import Any
 
@@ -104,6 +105,90 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_ids: str | list[str
             "devices": [d for d in devices if d["switch"] in inside]}
 
 
+MAX_SPINE = 60
+
+
+def _port_of(rows: dict[str, dict[str, Any]], switch_id: str, number: int | None) -> dict[str, Any] | None:
+    for port in ((rows.get(switch_id) or {}).get("snapshot") or {}).get("ports") or []:
+        if number is not None and port.get("port") == number:
+            return port
+    return None
+
+
+def needed_spine(cfg: AppCfg, visible: set[str], links: list[dict[str, Any]]) -> set[str]:
+    """Hidden switches that join switches the user sees which are not linked among themselves:
+    on a shortest way between two of them, through hidden switches only (the cores and aggregates).
+    A leaf of a hidden site is never one of them."""
+    near: dict[str, set[str]] = {}
+    for link in links:
+        near.setdefault(link["a"], set()).add(link["b"])
+        near.setdefault(link["b"], set()).add(link["a"])
+    hidden = {sw.id for sw in cfg.all_switches() if sw.id not in visible and sw.id not in cfg.disabled}
+    part: dict[str, str] = {}                            # which visible switches are linked among themselves
+    for start in sorted(visible):
+        if start in part:
+            continue
+        part[start], todo = start, [start]
+        while todo:
+            for other in near.get(todo.pop(), ()):
+                if other in visible and other not in part:
+                    part[other] = start
+                    todo.append(other)
+
+    def steps(source: str) -> dict[str, int]:
+        found, queue = {source: 0}, [source]
+        for at in queue:
+            for other in near.get(at, ()):
+                if other not in found and (other in hidden or other in visible):
+                    found[other] = found[at] + 1
+                    if other in hidden:                  # a visible switch ends a way, it is not on the way
+                        queue.append(other)
+        return found
+
+    reach = {sid: steps(sid) for sid in visible if near.get(sid)}
+    needed: set[str] = set()
+    ids = sorted(reach)
+    for i, u in enumerate(ids):
+        for v in ids[i + 1:]:
+            if part[u] == part[v] or v not in reach[u]:
+                continue
+            length = reach[u][v]
+            needed |= {w for w in hidden if w in reach[u] and w in reach[v] and reach[u][w] + reach[v][w] == length}
+            if len(needed) > MAX_SPINE:
+                return set(sorted(needed)[:MAX_SPINE])
+    return needed
+
+
+def add_spine(data: dict[str, Any], cfg: AppCfg, seen: AppCfg, rows: dict[str, dict[str, Any]],
+              everything: dict[str, dict[str, Any]], chosen: list[str]) -> None:
+    """For a user who sees only some sites: the cores and aggregates that join their switches, so that the map
+    is not a heap of islands. Bare nodes: the name and the links, nothing else (no address, model, VLANs, ports of
+    the hidden switch, no state). rows: what the user may see (scrubbed); everything: the stored data of all."""
+    visible = {sw.id for sw in seen.all_switches()}
+    if not visible or len(visible) == len(cfg.all_switches()):
+        return
+    full = build(cfg, everything)["links"]
+    needed = needed_spine(cfg, visible, full)
+    if not needed:
+        return
+    for sid in sorted(needed):
+        sw = cfg.switch(sid)
+        data["nodes"].append({"id": sid, "name": sw.name, "host": "", "site_id": f"bare:{sid}", "site_name": "",
+                              "external": bool(chosen), "model": "", "state": "none", "vlans": [], "priority": None,
+                              "problems": [], "also": [], "bare": True})
+    for link in full:
+        a, b = link["a"], link["b"]
+        if not ({a, b} <= visible | needed) or not ({a, b} & needed):
+            continue
+        ends = [(x, port) for x, port in ((a, link["a_port"]), (b, link["b_port"])) if x in visible]
+        port = _port_of(rows, *ends[0]) if ends else None          # the end the user may see; the hidden end is not told
+        data["links"].append({
+            "a": a, "b": b, "a_port": link["a_port"] if a in visible else None, "b_port": link["b_port"] if b in visible else None,
+            "speed": (port.get("speed") or 0) if port else 0, "up": port.get("oper") == "up" if port else True,
+            "vlans": sorted(_vlans(port)) if port else [], "blocked": bool(port and port.get("stp") == "blocked"),
+            "off": False, "mismatch": False})
+
+
 def add_found(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, Any]],
               entries: list[dict[str, Any]]) -> None:
     """Discovered devices that are not added, linked to the switch (or found device) that
@@ -192,8 +277,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         key = scope(site, seen)
         chosen = key.split("\n") if key else []
         store = state["store"]
-        rows = access.rows_for(cfg, seen, await asyncio.to_thread(store.snapshots_all))
+        everything = await asyncio.to_thread(store.snapshots_all)
+        whole = copy.deepcopy(everything) if seen is not cfg else everything     # access.rows_for scrubs in place
+        rows = access.rows_for(cfg, seen, everything)
         data = build(seen, rows, chosen)
+        if seen is not cfg:
+            add_spine(data, cfg, seen, rows, whole, chosen)
         add_found(data, seen, rows, await found_for(user))
         data["sites"] = [{"id": s.id, "name": seen.label(s)} for s in seen.sites]
         data["vlan_colors"] = await vlan_colors(chosen[0] if len(chosen) == 1 else "", user)

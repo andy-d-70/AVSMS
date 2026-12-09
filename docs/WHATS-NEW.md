@@ -6,6 +6,36 @@ explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading o
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
+## 0.1.8-beta
+Released: 2026-12-09
+
+### Filter the Sites page by tag
+If sites or switches carry colour tags, a row of tags appears above the list. Click one or more: only what carries them is shown (a tag on a site covers its switches and subsites). "Show all" clears the choice.
+
+### Tags for groups
+Administrators can give a colour tag to an LDAP or SSO group (Users, Colour tags, "Members of a directory group"). Its members see what carries the tag, in addition to their own sites, and can only look.
+
+### Trace a VLAN from the top bar
+Type a VLAN number into "Trace VLAN" in the top bar and press Enter. On the trace page, "Map" in the View switch shows the map of all sites with the VLAN highlighted; "← VLAN N" on the map leads back with your filters still set.
+
+### Devices by maker
+Every device the switches have seen has a maker (from its MAC address), shown as an icon. Click the maker name in "Connected devices", or type `maker acme` in the search box, or open "Devices by maker" on the VLANs page. You get a list of all devices of that maker: switch, port, VLAN, name, address. Pick one VLAN or all of them, filter by text and sort the list. "Map" shows the switches that have such devices; "← Devices: …" on the map leads back with your choices still set.
+
+### More filters in the VLAN list
+On the page of a VLAN you can now also filter by link (up or down), ports with a client, without a client, or empty (no link, no client), ports that deliver PoE, with or without a description and with or without an LLDP neighbour. Type a maker or an address in the text field to find its ports. Sort by description, device, neighbour, link speed or number of VLANs. A trunk shows how many VLANs it carries.
+
+### Lists as a handout
+"Handout (PDF)" on the page of a VLAN and on the device list prints exactly what you see, in the order you chose, with the filters written on the sheet. Long lists run over several pages with the column heads on each page. Paper size and colour are the ones you chose for the switch handout.
+
+### The neighbour of a port, always in the same place
+The details next to the front panel always show the same eight lines for the neighbour: name, its port, address, MAC address, maker, DNS name, its description and the connection (trunk with the number of VLANs). What is not known stays blank, so the panel does not jump from port to port. If there is no LLDP neighbour but the address table has seen one device on the port, that device is shown.
+
+### A sensible map for users who see only some sites
+If someone may not see all sites, the map still shows the core and aggregate switches that join the switches they do see, so it is not a heap of separate islands. Those switches are drawn dashed with their name and their links only: no model, address, VLANs, ports or state, and they cannot be opened. Only the cores that are really needed to join the visible switches are shown, not every neighbour. The server leaves out everything else: nothing more of them is sent to the browser.
+
+### Your own heading in the top bar
+The heading administrators set for the login page (Users, Login page) now also replaces the title in the top bar. Without a heading the normal title stays.
+
 ## 0.1.7-beta
 Released: 2026-12-09
 

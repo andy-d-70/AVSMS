@@ -9,6 +9,7 @@ plain files for any web server. Needs requirements-dev.txt.
 from __future__ import annotations
 
 import json
+import urllib.parse
 import logging
 import secrets
 import shutil
@@ -105,6 +106,9 @@ def record(cfg: config.AppCfg) -> dict:
             get(f"/api/switches/{i}/devices")
         for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources"):
             get(path)
+        get("/api/vendors")
+        for maker in answers["/api/vendors"]["vendors"]:                      # the lists of devices by maker
+            get(f"/api/vendors?q={urllib.parse.quote(maker['name'], safe="!*'()")}")
         for site in ["", *(s.id for s in cfg.sites)]:
             get(f"/api/topology?site={site}")
         for vid in sorted({int(v) for i in ids for v in ((answers[f"/api/switches/{i}"]["data"] or {})

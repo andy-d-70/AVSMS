@@ -1446,17 +1446,17 @@ function renderSwitch(sites, sw, peek = null) {
   if (wantPort && wantPort.id === sw.id) { viewed.pinned = viewed.arrow = wantPort.port; wantPort = null; }     // chosen in the search
   const found = viewed.found;         // discovery results by port
   const actions = (...args) => (peek ? "" : neighborActions(...args));     // the window only shows
-  const select = (n, click) => {
+  const select = (n, click, again) => {
     const p = d.ports.find((q) => q.port === n);
-    if (!p || (viewed.pinned !== null && !click)) return;   // hovering must not replace a clicked port
+    if (!p || (viewed.pinned !== null && !click && !again)) return;   // hovering must not replace a clicked port
     if (click) viewed.pinned = n;
     if (viewed.arrow !== null && viewed.arrow !== viewed.pinned) viewed.arrow = null;
     front.select(n);
     front.point(viewed.arrow);
     rows.forEach((tr, port) => tr.classList.toggle("selected", port === n));
+    viewed.shown = n;
     const several = p.neighbors.length > 1, only = several ? null : p.neighbors[0];
-    detail.replaceChildren(el("h4", {}, `Port ${p.port}`),
-      several ? "" : el("div", { class: "nbr" }, ...neighborLines(only)),
+    detail.replaceChildren(el("h4", {}, `Port ${p.port}`), neighborBlock(p, several, only),
       line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : p.media === "combo" ? " · combo port (copper or SFP+)" : ""}`),
       p.stp ? line("Spanning tree", p.stp === "blocked" ? "blocked (STP)" : p.stp) : "",
       p.lag ? line("Link aggregation", p.lag) : "",
@@ -1466,6 +1466,33 @@ function renderSwitch(sites, sw, peek = null) {
       several ? neighborList(p) : (only && actions(sw, p, only, found, discover)) || "");
   };
   const line = (k, v, hover) => el("div", { class: "row", title: hover || "" }, el("span", {}, k), el("span", {}, v || "–"));
+  // The neighbour of the port: always the same eight lines, so that the panel does not jump from port to port.
+  // An LLDP neighbour is first; else the one device the address table has seen there; what is unknown stays blank.
+  viewed.shown = null;
+  const clientsOn = (p) => (viewed.devices?.items || []).filter((c) => c.port === p.port && !c.uplink);
+  const neighborBlock = (p, several, only) => {
+    const devs = clientsOn(p);
+    const same = only && devs.find((c) => (c.lldp && c.lldp === only.sys_name) || (only.address && c.ips.includes(only.address)));
+    const one = !only && !several && devs.length === 1 ? devs[0] : null;
+    const c = same || one;
+    let name = "", theirs = "", address = "", desc = "", hover = "";
+    if (several) name = `${p.neighbors.length} neighbours, listed below`;
+    else if (only) { name = neighbor(only); theirs = neighborPort(only) || ""; address = only.address || ""; desc = only.port_desc || ""; hover = neighborRaw(only); }
+    else if (devs.length > 1) name = `${devs.length} devices, see Connected devices`;
+    else if (one) name = one.dns || one.lldp || one.ips[0] || (one.vendor ? `${one.vendor.split(",")[0].slice(0, 28)} device` : "");
+    if (c) address = address || c.ips.join(", ");
+    const chassis = only && /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(only.chassis || "") ? only.chassis : "";
+    const mac = c ? c.mac.replace(/(..)(?=.)/g, "$1:") : chassis;
+    const maker = c ? c.vendor : "";
+    const vlans = new Set([...p.untagged, ...p.tagged]).size;
+    const trunk = p.neighbors.some((x) => x.switch_id) || p.tagged.length > 1 ? `Trunk · ${vlans} VLAN${vlans === 1 ? "" : "s"}` : "";
+    const cell = (k, v, title) => el("div", { class: "row", title: title || v || "" }, el("span", {}, k), el("span", {}, v || ""));
+    return el("div", { class: "nbr fixed" }, cell("Neighbour", name, hover), cell("Its port", theirs, hover), cell("Address", address),
+      cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Maker"), el("span", {}, maker ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent(maker)}`, title: "All devices of this maker" }, maker) : "")),
+      cell("DNS name", c ? c.dns || "" : ""), cell("Its description", desc), cell("Connection", trunk));
+  };
+  // the devices of the address table arrive after the panel: draw the shown port again, without making it the chosen one
+  viewed.redetail = () => { if (viewed.shown !== null && d.ports.some((q) => q.port === viewed.shown)) select(viewed.shown, false, true); };
   const neighborLines = (n) => [line("Neighbor", n ? neighbor(n) : "", n ? neighborRaw(n) : ""),
     line("Neighbor address", n ? n.address : ""), line("Neighbor port", n ? neighborPort(n) : "", n ? neighborRaw(n) : ""),
     ...(n && n.entries ? [line("LLDP entries", `${n.entries} (one device)`)] : [])];
@@ -1714,7 +1741,7 @@ function devicesCard(sw, showPort) {
         el("td", { class: "num" }, String(r.port)),
         el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name,
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
-        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), r.vendor),
+        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), r.vendor ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent(r.vendor)}`, title: "All devices of this maker" }, r.vendor) : ""),
         el("td", {}, r.vlan === null ? "" : String(r.vlan)), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
     count.textContent = !here.devices ? "looking …" : `${all.filter((r) => !r.fold).length} seen${words.length ? ` · ${found.length} match` : ""}`
       + (here.devices.days ? "" : " · client devices are not collected (client_search_days: 0)");
@@ -1726,7 +1753,7 @@ function devicesCard(sw, showPort) {
     oninput: (e) => { here.deviceFilter = e.target.value; draw(); } });
   draw();
   if (!sw.preview && here.devices?.at !== sw.last_poll) {
-    api(`/api/switches/${encodeURIComponent(sw.id)}/devices`).then((found) => { here.devices = { ...found, at: sw.last_poll }; draw(); })
+    api(`/api/switches/${encodeURIComponent(sw.id)}/devices`).then((found) => { here.devices = { ...found, at: sw.last_poll }; draw(); here.redetail?.(); })
       .catch((e) => { if (!(e instanceof LoginRequired)) count.textContent = e.message; });
   } else if (sw.preview) { here.devices = { days: 1, items: [] }; draw(); }
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Connected devices"), count, el("span", { class: "spacer" }), search),
@@ -2318,7 +2345,8 @@ async function render() {
   const page = match || look;                     // both use the switch page
   const map = /^#\/map(?:\/(.+))?$/.exec(location.hash);
   const vlan = /^#\/vlans(?:\/(\d+))?$/.exec(location.hash);
-  if (!map) { mapWalk = null; mapFrom = null; $("#peek").close(); }
+  const makers = /^#\/devices(?:\/(.*))?$/.exec(location.hash);
+  if (!map) { mapWalk = null; mapFrom = null; mapMark = null; mapPick = undefined; $("#peek").close(); }
   try {
     me = await api("/api/me");
     if (nav !== navigation) return;
@@ -2345,6 +2373,13 @@ async function render() {
     if (vlan) {
       const data = await api(vlan[1] ? `/api/vlans/${vlan[1]}` : "/api/vlans");
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); (vlan[1] ? renderTrace : renderVlans)(data); }
+      return;
+    }
+    if (makers) {
+      let q = "";
+      try { q = decodeURIComponent(makers[1] || ""); } catch { /* a broken address: the list of makers */ }
+      const data = await api(`/api/vendors?q=${encodeURIComponent(q)}`);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderVendors(data); }
       return;
     }
     if (location.hash === "#/status" && me.admin) {

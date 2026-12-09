@@ -1,4 +1,6 @@
 """Topology map data and saved layouts (no network)."""
+import copy
+import json
 import tempfile
 import unittest
 
@@ -55,6 +57,80 @@ class BuildTest(unittest.TestCase):
         marks = {n["id"]: n["external"] for n in data["nodes"]}
         self.assertEqual((marks["one"], marks["three"], marks["two"]), (True, False, True))      # all are drawn
         self.assertEqual(len(data["links"]), 1)
+
+
+SPINE = {"sites": [
+    {"name": "A", "switches": [{"name": "one", "host": "192.0.2.1"}]},
+    {"name": "B", "switches": [{"name": "two", "host": "192.0.2.2"}]},
+    {"name": "Core", "switches": [{"name": "core-a", "host": "198.51.100.1"}, {"name": "core-b", "host": "198.51.100.2"},
+                                  {"name": "far-edge", "host": "198.51.100.3"}]}]}
+
+
+def spine_rows():
+    """one and two reach each other only through the redundant cores; far-edge hangs off core-a alone."""
+    def row(name, *ports):
+        r = snap(name, *ports)
+        r["snapshot"]["model"] = f"secret-model-{name}"
+        return r
+    return {"one": row("one", port(1, [10], "core-a", "0/1"), port(2, [10], "core-b", "0/1")),
+            "two": row("two", port(1, [10], "core-a", "0/2"), port(2, [10], "core-b", "0/2")),
+            "core-a": row("core-a", port(1, [10, 777], "one", "0/1"), port(2, [10, 777], "two", "0/1"), port(3, [], "far-edge", "0/1")),
+            "core-b": row("core-b", port(1, [10], "one", "0/2"), port(2, [10], "two", "0/2")),
+            "far-edge": row("far-edge", port(1, [777], "core-a", "0/3"))}
+
+
+class SpineTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg = config.parse(SPINE)
+        self.rows = spine_rows()
+        self.visible = {"one", "two"}
+        self.links = topology.build(self.cfg, self.rows)["links"]
+
+    def test_the_cores_that_join_the_visible_switches_and_not_a_leaf(self):
+        self.assertEqual(topology.needed_spine(self.cfg, self.visible, self.links), {"core-a", "core-b"})
+
+    def test_nothing_is_needed_when_the_visible_switches_are_linked_or_alone(self):
+        self.assertEqual(topology.needed_spine(self.cfg, {"one"}, self.links), set())
+        self.assertEqual(topology.needed_spine(self.cfg, {"one", "two", "core-a", "core-b"}, self.links), set())
+
+    def test_a_disabled_core_is_not_used(self):
+        cfg = config.parse({**SPINE, "disabled": ["core-b"]}) if False else self.cfg
+        cfg.disabled = {"core-a"}
+        self.assertEqual(topology.needed_spine(cfg, self.visible, self.links), {"core-b"})
+
+    def test_bare_nodes_tell_the_name_and_the_links_only(self):
+        from switch_overview import access
+        seen = access.view(self.cfg, {"sites": {"a", "b"}, "admin": False})
+        visible_rows = access.rows_for(self.cfg, seen, copy.deepcopy(self.rows))
+        data = topology.build(seen, visible_rows, [])
+        self.assertEqual({n["id"] for n in data["nodes"]}, {"one", "two"})
+        topology.add_spine(data, self.cfg, seen, visible_rows, copy.deepcopy(self.rows), [])
+        bare = {n["id"]: n for n in data["nodes"] if n.get("bare")}
+        self.assertEqual(sorted(bare), ["core-a", "core-b"])
+        self.assertEqual(sorted(tuple(sorted((l["a"], l["b"]))) for l in data["links"]),
+                         [("core-a", "one"), ("core-a", "two"), ("core-b", "one"), ("core-b", "two")])
+        text = json.dumps(data)
+        for secret in ("198.51.100", "secret-model-core", "777", "far-edge"):
+            self.assertNotIn(secret, text)
+        for node in bare.values():
+            self.assertEqual((node["host"], node["model"], node["vlans"], node["state"], node["problems"]), ("", "", [], "none", []))
+        for link in data["links"]:                          # only the port of the visible end is told
+            self.assertTrue((link["a_port"] is None) != (link["b_port"] is None))
+
+    def test_site_map_marks_them_external(self):
+        from switch_overview import access
+        seen = access.view(self.cfg, {"sites": {"a", "b"}, "admin": False})
+        visible_rows = access.rows_for(self.cfg, seen, copy.deepcopy(self.rows))
+        data = topology.build(seen, visible_rows, ["a"])
+        topology.add_spine(data, self.cfg, seen, visible_rows, copy.deepcopy(self.rows), ["a"])
+        self.assertTrue(all(n["external"] for n in data["nodes"] if n.get("bare")))
+
+    def test_an_administrator_gets_the_real_map(self):
+        from switch_overview import access
+        seen = access.view(self.cfg, {"sites": None, "admin": True})
+        data = topology.build(seen, self.rows, [])
+        topology.add_spine(data, self.cfg, seen, self.rows, self.rows, [])
+        self.assertFalse(any(n.get("bare") for n in data["nodes"]))
 
 
 class LayoutTest(unittest.TestCase):

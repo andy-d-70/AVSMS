@@ -3,8 +3,9 @@
 
 const vlanSites = new Set();          // chosen sites; empty = all
 let vlanFilter = "";
-let mapFrom = null;                  // VLAN whose trace page opened the map: the map offers a way back
+let mapFrom = null;                  // { text, hash }: the list page that opened the map; the map offers a way back
 let mapVlan = null;                   // VLAN to highlight when the map opens next
+let mapMark = null;                   // { name, switches: Set, ports: Set("switch:port") }: devices of a maker, highlighted on the map
 
 const vlanSwatch = (vid) => { const b = el("span", { class: "box" }); b.style.background = color(vid); return b; };
 
@@ -81,23 +82,51 @@ function renderVlans(data) {
     oninput: (e) => { vlanFilter = e.target.value; draw(); search.focus(); },
     onkeydown: (e) => { if (e.key === "Enter" && /^\d+$/.test(vlanFilter.trim())) location.hash = `#/vlans/${Number(vlanFilter)}`; } });
   draw();
-  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "VLANs"), el("a", { class: "nlink", href: "#/" }, "← Sites"), search), body);
+  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "VLANs"), el("a", { class: "nlink", href: "#/" }, "← Sites"), search,
+    el("a", { class: "nlink", href: "#/devices" }, "Devices by maker →")), body);
 }
 
 // filters of the VLAN page; they stay while moving from VLAN to VLAN
-const traceFilter = { how: "", kind: "", up: false, text: "", view: "ports" };
+const traceFilter = { how: "", kind: "", link: "", usage: "", poe: "", desc: "", nbr: "", text: "", view: "ports", sort: "port", dir: 1 };
 const ROWS_SHOWN = 500;
 const wanted = (sw, p) => (!traceFilter.how || p.how === traceFilter.how)
   && (!traceFilter.kind || p.trunk === (traceFilter.kind === "trunk"))
-  && (!traceFilter.up || p.up)
-  && traceFilter.text.toLowerCase().split(/\s+/).every((w) => `${sw.name} ${p.alias} ${deviceName(p.neighbor)} ${p.link_to}`.toLowerCase().includes(w));
+  && (!traceFilter.link || p.up === (traceFilter.link === "up"))
+  && (!traceFilter.usage || (traceFilter.usage === "has" ? p.clients > 0 : traceFilter.usage === "none" ? p.clients === 0 : p.empty))
+  && (!traceFilter.poe || (p.poe === "delivering") === (traceFilter.poe === "yes"))
+  && (!traceFilter.desc || !!p.alias === (traceFilter.desc === "has"))
+  && (!traceFilter.nbr || p.has_neighbor === (traceFilter.nbr === "has"))
+  && traceFilter.text.toLowerCase().split(/\s+/).every((w) => `${sw.name} ${p.alias} ${deviceName(p.neighbor)} ${p.link_to} ${p.device} ${p.device_words}`.toLowerCase().includes(w));
 const linkText = (p) => (p.up ? (p.speed >= 1000 ? `${p.speed / 1000}G` : p.speed ? `${p.speed}M` : "up") : "down");
-const trunkText = (p) => (p.link_to ? `trunk to ${p.link_to}` : p.trunk ? "trunk" : "");
+// a link to another switch, or any port with several VLANs: "trunk" with how many VLANs it carries
+const trunkText = (p) => (p.trunk ? `${p.link_to ? `trunk to ${p.link_to}` : "trunk"} · ${p.vlans} VLAN${p.vlans === 1 ? "" : "s"}` : "");
+const poeText = (p) => (p.poe === "delivering" ? "delivers PoE" : p.poe && p.poe !== "disabled" ? p.poe : "");
+const TRACE_SORTS = [["port", "Switch and port"], ["alias", "Description"], ["device", "Device"], ["neighbor", "Neighbour"], ["speed", "Link speed"], ["vlans", "VLANs on the port"]];
+const FILTER_CHOICES = [
+  ["how", "Tagging", { untagged: "untagged", tagged: "tagged" }], ["kind", "Port kind", { trunk: "trunk", access: "not a trunk" }],
+  ["link", "Link", { up: "up", down: "down" }], ["usage", "Ports", { has: "with a client", none: "without a client", empty: "empty (no link, no client)" }],
+  ["poe", "PoE", { yes: "delivers PoE", no: "does not deliver PoE" }], ["desc", "Description", { has: "has one", none: "has none" }],
+  ["nbr", "Neighbour", { has: "has an LLDP neighbour", none: "has none" }]];
+// the filters in words, for the screen and for the sheet
+const traceFilterText = (sites) => [
+  ...FILTER_CHOICES.filter(([key]) => traceFilter[key]).map(([key, label, names]) => `${label}: ${names[traceFilter[key]]}`),
+  traceFilter.text ? `text "${traceFilter.text}"` : "", vlanSites.size ? `sites: ${sites.map((s) => s.name).join(", ")}` : ""].filter(Boolean);
+// the order of the list: by site, switch and port as it comes, or by one of the columns (empty ones last)
+function sortTrace(rows) {
+  if (traceFilter.sort === "port") return traceFilter.dir > 0 ? rows : [...rows].reverse();
+  const key = (r) => (traceFilter.sort === "speed" || traceFilter.sort === "vlans" ? r.p[traceFilter.sort] : deviceName(r.p[traceFilter.sort] || "").toLowerCase());
+  const empty = (v) => v === "" || v === 0;
+  return rows.map((r, i) => [r, i]).sort(([a, i], [b, j]) => {
+    const x = key(a), y = key(b);
+    if (empty(x) !== empty(y)) return empty(x) ? 1 : -1;
+    return (typeof x === "string" ? x.localeCompare(y, undefined, { numeric: true }) : x - y) * traceFilter.dir || i - j;
+  }).map(([r]) => r);
+}
 
 // the map of all sites, with this VLAN highlighted (whatever the map showed before: a part, another VLAN)
 function showOnMap(vid) {
-  mapFrom = vid;
-  mapVlan = vid; mapCentre = null; mapWalk = null;
+  mapFrom = { text: `VLAN ${vid}`, hash: `#/vlans/${vid}` };
+  mapVlan = vid; mapMark = null; mapCentre = null; mapWalk = null;
   if (location.hash === "#/map") render(); else location.hash = "#/map";
 }
 
@@ -107,17 +136,18 @@ function renderTrace(data) {
   const body = el("div"), open = new Set();
   const linkCell = (p) => el("td", {}, dot(p.up ? "ok" : "none"), linkText(p), p.blocked ? el("span", { class: "stp" }, "blocked (STP)") : null);
   const portCells = (p) => [el("td", { class: "num" }, String(p.port)), el("td", {}, el("span", { class: p.how === "untagged" ? "how u" : "how" }, p.how)),
-    el("td", {}, trunkText(p)), linkCell(p), el("td", {}, p.alias),
-    el("td", { title: readable(p.neighbor) ? "" : rawText(p.neighbor) }, deviceName(p.neighbor))];
-  const HEAD = ["Port", "VLAN is", "Trunk", "Link", "Description", "Neighbor (LLDP)"];
+    el("td", {}, trunkText(p)), linkCell(p), el("td", {}, poeText(p)), el("td", {}, p.alias),
+    el("td", { title: readable(p.neighbor) ? "" : rawText(p.neighbor) }, deviceName(p.neighbor)),
+    el("td", { title: p.device_words }, p.device ? deviceName(p.device) : "")];
+  const HEAD = ["Port", "VLAN is", "Trunk", "Link", "PoE", "Description", "Neighbor (LLDP)", "Device"];
   const head = (...first) => el("thead", {}, el("tr", {}, ...[...first, ...HEAD].map((t) => el("th", {}, t))));
-  const portTable = (sw) => el("table", { class: "ports" }, head(), el("tbody", {}, ...sw.ports.filter((p) => wanted(sw, p)).map((p) =>
-    el("tr", { class: p.up ? "" : "down" }, ...portCells(p)))));
+  const portTable = (sw) => el("table", { class: "ports" }, head(), el("tbody", {}, ...sortTrace(sw.ports.filter((p) => wanted(sw, p)).map((p) => ({ p })))
+    .map(({ p }) => el("tr", { class: p.up ? "" : "down" }, ...portCells(p)))));
   // every port in one list; a switch shown in two sites is listed once
   const allRows = (sites) => {
     const done = new Set();
-    return sites.flatMap((site) => site.switches.filter((sw) => !done.has(sw.id) && done.add(sw.id))
-      .flatMap((sw) => sw.ports.filter((p) => wanted(sw, p)).map((p) => ({ site, sw, p }))));
+    return sortTrace(sites.flatMap((site) => site.switches.filter((sw) => !done.has(sw.id) && done.add(sw.id))
+      .flatMap((sw) => sw.ports.filter((p) => wanted(sw, p)).map((p) => ({ site, sw, p })))));
   };
   let everything = false;
   const flat = (rows) => el("div", { class: "card scroll" },
@@ -153,7 +183,7 @@ function renderTrace(data) {
   };
   const bySwitch = (sites) => sites.map((site) => {
     const have = site.switches.filter((s) => s.state === "ports" || s.state === "defined");
-    const narrowed = traceFilter.how || traceFilter.kind || traceFilter.up || traceFilter.text;
+    const narrowed = FILTER_CHOICES.some(([key]) => traceFilter[key]) || traceFilter.text;
     const listed = narrowed ? have.filter((s) => s.ports.some((p) => wanted(s, p))) : have;
     const names = (state) => site.switches.filter((s) => s.state === state).map((s) => s.name).join(", ");
     return el("div", { class: have.length ? "card" : "card not-here" },      // greyed out
@@ -169,10 +199,8 @@ function renderTrace(data) {
     el("button", { type: "button", class: traceFilter[key] === value ? "on" : "", "aria-pressed": String(traceFilter[key] === value),
       onclick: () => { if (value === "map") showOnMap(data.id); else { traceFilter[key] = value; draw(); } } }, text)));
   const filters = el("div", { class: "filters" });
-  const search = el("input", { class: "search", type: "search", placeholder: "Switch, description or device", value: traceFilter.text,
+  const search = el("input", { class: "search", type: "search", placeholder: "Switch, description, device, vendor or IP", value: traceFilter.text,
     "aria-label": "Filter the ports", oninput: (e) => { traceFilter.text = e.target.value.trim(); drawList(); } });
-  const upOnly = el("input", { type: "checkbox", onchange: (e) => { traceFilter.up = e.target.checked; drawList(); } });
-  upOnly.checked = traceFilter.up;
   const drawList = () => {
     const sites = chosenSites(data.sites), rows = allRows(sites);
     const notRead = sites.flatMap((s) => s.switches).filter((s) => s.state === "nodata" || s.state === "disabled").length;
@@ -180,12 +208,37 @@ function renderTrace(data) {
       notRead ? el("span", { class: "muted" }, ` ${notRead} switch${notRead === 1 ? " is" : "es are"} without current data.`) : null),
       ...(traceFilter.view === "ports" ? [rows.length ? flat(rows) : el("p", { class: "muted" }, "No port matches.")] : bySwitch(sites)));
   };
+  const sortBox = el("select", { "aria-label": "Sort the list by", onchange: (e) => { traceFilter.sort = e.target.value; drawList(); } },
+    ...TRACE_SORTS.map(([value, text]) => el("option", { value }, text)));
+  sortBox.value = traceFilter.sort;
+  const dirButton = el("button", { type: "button", class: "btn light", "aria-label": "Sort order", title: "Ascending or descending",
+    onclick: () => { traceFilter.dir = -traceFilter.dir; dirButton.textContent = traceFilter.dir > 0 ? "↑" : "↓"; drawList(); } }, traceFilter.dir > 0 ? "↑" : "↓");
+  const reset = el("button", { type: "button", class: "btn light", onclick: () => {
+    for (const [key] of FILTER_CHOICES) traceFilter[key] = "";
+    traceFilter.text = ""; search.value = ""; draw();
+  } }, "Clear filters");
+  const printList = el("button", { type: "button", class: "btn light", title: "A sorted list as a PDF, with the filters printed on it", onclick: async () => {
+    try {
+      const sites = chosenSites(data.sites), rows = allRows(sites), usedFilters = traceFilterText(sites);
+      await downloadList({ title: `VLAN ${data.id}${data.name ? ` · ${data.name}` : ""}`, file: `vlan-${data.id}`,
+        subtitle: [(data.notes || {})[data.id], `${rows.length} port${rows.length === 1 ? "" : "s"}, sorted by ${TRACE_SORTS.find(([k]) => k === traceFilter.sort)[1].toLowerCase()} ${traceFilter.dir > 0 ? "ascending" : "descending"}`].filter(Boolean).join(" · "),
+        filters: usedFilters.join(" · "), rows,
+        columns: [{ head: "Site", width: 9, get: (r) => r.site.name }, { head: "Switch", width: 12, bold: true, get: (r) => r.sw.name },
+          { head: "Port", width: 4, bold: true, get: (r) => String(r.p.port) }, { head: "VLAN is", width: 6, get: (r) => r.p.how },
+          { head: "Trunk", width: 13, get: (r) => trunkText(r.p) }, { head: "Link", width: 5, get: (r) => linkText(r.p) + (r.p.blocked ? " (STP)" : "") },
+          { head: "PoE", width: 6, get: (r) => poeText(r.p) }, { head: "Description", width: 14, get: (r) => r.p.alias },
+          { head: "Neighbour (LLDP)", width: 12, get: (r) => deviceName(r.p.neighbor) }, { head: "Device", width: 14, get: (r) => (r.p.device ? deviceName(r.p.device) : "") }] },
+        await handoutChoice());
+    } catch (e) { window.alert(e.message); }
+  } }, "Handout (PDF)");
   const draw = () => {
-    filters.replaceChildren(siteChips(data.sites, draw), el("div", { class: "filter-row" },
-      choice("Tagging", "how", [["", "Untagged and tagged"], ["untagged", "Untagged only"], ["tagged", "Tagged only"]]),
-      choice("Port kind", "kind", [["", "All ports"], ["trunk", "Trunks"], ["access", "Not trunks"]]),
-      el("label", { class: "check" }, upOnly, " Link up only"), search, el("span", { class: "spacer" }),
-      choice("View", "view", [["ports", "Port list"], ["switches", "By switch"], ["map", "Map"]])));
+    const sites = chosenSites(data.sites);
+    reset.hidden = !(traceFilterText(sites).length);
+    filters.replaceChildren(siteChips(data.sites, draw),
+      el("div", { class: "filter-row" }, ...FILTER_CHOICES.slice(0, 3).map(([key, label, names]) => choice(label, key, [["", `${label}: any`], ...Object.entries(names)]))),
+      el("div", { class: "filter-row" }, ...FILTER_CHOICES.slice(3).map(([key, label, names]) => choice(label, key, [["", `${label}: any`], ...Object.entries(names)]))),
+      el("div", { class: "filter-row" }, search, el("label", { class: "check" }, "Sort ", sortBox), dirButton, reset, el("span", { class: "spacer" }),
+        choice("View", "view", [["ports", "Port list"], ["switches", "By switch"], ["map", "Map"]]), printList));
     drawList();
   };
   draw();
@@ -235,4 +288,93 @@ function noteBox(data) {
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
   return el("div", { class: "vlan-note-edit" }, input, el("button", { class: "btn light", type: "button", onclick: save }, "Save note"), msg);
+}
+
+// --- devices by maker ---------------------------------------------------------------------
+// Every client device whose MAC address belongs to a maker (the vendor icon), in one VLAN or in all: a list like
+// the VLAN trace, on the map and as a handout.
+const vendorView = { vlan: "", text: "", sort: "site", dir: 1, view: "list" };
+const VENDOR_SORTS = [["site", "Site and switch"], ["name", "Device"], ["ip", "IP address"], ["mac", "MAC address"], ["vlan", "VLAN"], ["seen", "Last seen"]];
+const ipKey = (ips) => (ips[0] || "").split(".").map((n) => n.padStart(3, "0")).join(".");
+
+function renderVendors(data) {
+  colors = data.vlan_colors || {};
+  const q = data.q, body = el("div");
+  const hash = `#/devices/${encodeURIComponent(q)}`;
+  const vlanIds = [...new Set(data.items.map((i) => i.vlan).filter((v) => v !== null))].sort((a, b) => a - b);
+  if (vendorView.vlan && !vlanIds.includes(Number(vendorView.vlan))) vendorView.vlan = "";
+  const shown = () => {
+    const words = vendorView.text.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = data.items.filter((i) => (!vendorView.vlan || i.vlan === Number(vendorView.vlan))
+      && words.every((w) => `${i.site} ${i.switch_name} ${i.name} ${i.dns} ${i.vendor} ${i.mac} ${i.ips.join(" ")}`.toLowerCase().includes(w)));
+    const key = { site: (i) => `${i.site}\u0000${i.switch_name}\u0000${String(i.port).padStart(4, "0")}`, name: (i) => i.name.toLowerCase(),
+      ip: (i) => ipKey(i.ips), mac: (i) => i.mac, vlan: (i) => i.vlan ?? 99999, seen: (i) => i.seen || 0 }[vendorView.sort];
+    return found.map((r, n) => [r, n]).sort(([a, i], [b, j]) => {
+      const x = key(a), y = key(b);
+      return (typeof x === "string" ? x.localeCompare(y, undefined, { numeric: true }) : x - y) * vendorView.dir || i - j;
+    }).map(([r]) => r);
+  };
+  const macText = (m) => m.replace(/(..)(?=.)/g, "$1:");
+  const filterWords = () => [vendorView.vlan ? `VLAN ${vendorView.vlan}` : "", vendorView.text ? `text "${vendorView.text}"` : ""].filter(Boolean);
+  const toMap = () => {
+    const rows = shown();
+    mapMark = { name: q, switches: new Set(rows.map((i) => i.switch)), ports: new Set(rows.map((i) => `${i.switch}:${i.port}`)) };
+    mapFrom = { text: `Devices: ${q}`, hash };
+    mapVlan = vendorView.vlan ? Number(vendorView.vlan) : null; mapCentre = null; mapWalk = null;
+    if (location.hash === "#/map") render(); else location.hash = "#/map";
+  };
+  const table = () => {
+    const rows = shown();
+    return [el("p", { class: "trace-summary" }, `${rows.length} device${rows.length === 1 ? "" : "s"} of ${q}`,
+      el("span", { class: "muted" }, `${filterWords().length ? ` · ${filterWords().join(" · ")}` : ""}${data.more ? ` · ${data.more} more are not listed` : ""}`)),
+      rows.length ? el("div", { class: "card scroll" }, el("table", { class: "ports" },
+        el("thead", {}, el("tr", {}, ...["Site", "Switch", "Port", "VLAN", "Device", "IP address", "MAC address", "DNS name", "Seen"].map((t) => el("th", {}, t)))),
+        el("tbody", {}, ...rows.slice(0, ROWS_SHOWN).map((i) => el("tr", {}, el("td", { class: "muted" }, i.site),
+          el("td", {}, el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(i.switch)}`, onclick: () => { wantPort = { id: i.switch, port: i.port }; } }, i.switch_name)),
+          el("td", { class: "num" }, String(i.port), i.uplink ? el("small", { class: "muted", title: "Only seen behind a link to another switch" }, " via link") : null),
+          el("td", {}, i.vlan === null ? "" : el("span", {}, vlanSwatch(i.vlan), ` ${i.vlan}`)),
+          el("td", {}, vendorIcon(i.vendor), deviceName(i.name)), el("td", {}, i.ips.join(", ")), el("td", { class: "mono" }, macText(i.mac)),
+          el("td", {}, i.dns), el("td", { class: "muted" }, i.seen ? age(i.seen) : "now")))))) : el("p", { class: "muted" }, "No device matches."),
+      rows.length > ROWS_SHOWN ? el("p", { class: "muted" }, `The first ${ROWS_SHOWN} are shown; the handout has up to ${LIST_ROWS_MAX}.`) : null];
+  };
+  const draw = () => body.replaceChildren(...table());
+  const choose = (label, key, options) => el("div", { class: "segment", role: "group", "aria-label": label }, ...options.map(([value, text]) =>
+    el("button", { type: "button", class: vendorView[key] === value ? "on" : "", "aria-pressed": String(vendorView[key] === value),
+      onclick: () => { if (value === "map") toMap(); else { vendorView[key] = value; filters(); } } }, text)));
+  const vlanBox = el("select", { "aria-label": "Only this VLAN", onchange: (e) => { vendorView.vlan = e.target.value; draw(); } },
+    el("option", { value: "" }, "All VLANs"), ...vlanIds.map((v) => el("option", { value: String(v) }, `VLAN ${v}`)));
+  vlanBox.value = vendorView.vlan;
+  const search = el("input", { class: "search", type: "search", placeholder: "Name, IP, MAC or switch", value: vendorView.text, "aria-label": "Filter the devices",
+    oninput: (e) => { vendorView.text = e.target.value.trim(); draw(); } });
+  const sortBox = el("select", { "aria-label": "Sort the list by", onchange: (e) => { vendorView.sort = e.target.value; draw(); } },
+    ...VENDOR_SORTS.map(([value, text]) => el("option", { value }, text)));
+  sortBox.value = vendorView.sort;
+  const dirButton = el("button", { type: "button", class: "btn light", "aria-label": "Sort order", title: "Ascending or descending",
+    onclick: () => { vendorView.dir = -vendorView.dir; dirButton.textContent = vendorView.dir > 0 ? "↑" : "↓"; draw(); } }, vendorView.dir > 0 ? "↑" : "↓");
+  const printList = el("button", { type: "button", class: "btn light", title: "A sorted list as a PDF", onclick: async () => {
+    try {
+      const rows = shown();
+      await downloadList({ title: `Devices: ${q}`, file: `devices-${q}`, filters: filterWords().join(" · "), rows,
+        subtitle: `${rows.length} device${rows.length === 1 ? "" : "s"}, sorted by ${VENDOR_SORTS.find(([k]) => k === vendorView.sort)[1].toLowerCase()} ${vendorView.dir > 0 ? "ascending" : "descending"}`,
+        columns: [{ head: "Site", width: 10, get: (i) => i.site }, { head: "Switch", width: 12, bold: true, get: (i) => i.switch_name },
+          { head: "Port", width: 4, bold: true, get: (i) => String(i.port) + (i.uplink ? " (via link)" : "") }, { head: "VLAN", width: 4, get: (i) => (i.vlan === null ? "" : String(i.vlan)) },
+          { head: "Device", width: 16, get: (i) => deviceName(i.name) }, { head: "IP address", width: 10, get: (i) => i.ips.join(", ") },
+          { head: "MAC address", width: 10, get: (i) => macText(i.mac) }, { head: "Maker", width: 14, get: (i) => i.vendor }, { head: "DNS name", width: 14, get: (i) => i.dns }] },
+        await handoutChoice());
+    } catch (e) { window.alert(e.message); }
+  } }, "Handout (PDF)");
+  const bar = el("div", { class: "filters" });
+  const filters = () => { bar.replaceChildren(el("div", { class: "filter-row" }, el("label", { class: "check" }, "Show ", vlanBox), search,
+    el("label", { class: "check" }, "Sort ", sortBox), dirButton, el("span", { class: "spacer" }), choose("View", "view", [["list", "List"], ["map", "Map"]]), printList)); draw(); };
+  // pick a maker: the makers seen, with how many devices each
+  const makerBox = el("input", { class: "search", type: "search", list: "makers", placeholder: "Maker, for example Acme", value: q, "aria-label": "Maker",
+    onkeydown: (e) => { if (e.key === "Enter" && makerBox.value.trim()) location.hash = `#/devices/${encodeURIComponent(makerBox.value.trim())}`; } });
+  const list = el("datalist", { id: "makers" }, ...data.vendors.map((v) => el("option", { value: v.name }, `${v.count} device${v.count === 1 ? "" : "s"}`)));
+  const makers = el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Makers"), el("span", { class: "muted" }, "Click one to list its devices.")),
+    el("div", { class: "makers" }, ...data.vendors.map((v) => el("a", { class: "maker", href: `#/devices/${encodeURIComponent(v.name)}` },
+      vendorIcon(v.name), el("span", {}, v.name), el("small", { class: "muted" }, String(v.count))))),
+    !data.vendors.length ? el("p", { class: "trace-note" }, data.days ? "No device with a known maker has been seen yet." : "Client devices are not collected (client_search_days: 0).") : null);
+  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, ...(q ? [vendorIcon(q), `Devices: ${q}`] : ["Devices by maker"])),
+    el("a", { class: "nlink", href: "#/" }, "← Sites"), makerBox, list), ...(q ? [bar, body] : [makers]));
+  if (q) filters();
 }

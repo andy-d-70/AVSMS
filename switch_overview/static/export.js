@@ -36,30 +36,36 @@ const toPng = async (node, width, height) => {
 
 // --- PDF: one page, the sheet as a lossless image. No library: a PDF is a few objects. ---------
 const PAPER = { a4: [842, 595], a3: [1191, 842], letter: [792, 612], legal: [1008, 612] };      // landscape, points
-async function toPdf(node, width, height, paper) {
+// pages: [{ node, width, height }]; each becomes one page with the sheet as an image. They are made one after
+// the other, and only the compressed bytes are kept, so that a long list does not need much memory.
+async function toPdfPages(pages, paper, scale = 2.5) {
   const [pw, ph] = PAPER[paper] || PAPER.a4;
-  const canvas = await toCanvas(node, width, height, 2.5);
-  const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
-  const rgb = new Uint8Array(canvas.width * canvas.height * 3);
-  for (let i = 0, o = 0; i < data.length; i += 4) { rgb[o++] = data[i]; rgb[o++] = data[i + 1]; rgb[o++] = data[i + 2]; }
-  const packed = new Uint8Array(await new Response(new Blob([rgb]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
-  const fit = Math.min(pw / width, ph / height), w = width * fit, h = height * fit, x = (pw - w) / 2, y = (ph - h) / 2;
   const text = new TextEncoder(), parts = [], offsets = [];
   let size = 0;
   const put = (bytes) => { const b = typeof bytes === "string" ? text.encode(bytes) : bytes; parts.push(b); size += b.length; };
   const object = (n, head, body) => { offsets[n] = size; put(`${n} 0 obj\n${head}\n`); if (body) { put("stream\n"); put(body); put("\nendstream\n"); } put("endobj\n"); };
-  const content = `q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im0 Do Q`;
+  const kids = pages.map((_, i) => `${3 + 3 * i} 0 R`).join(" ");
   put("%PDF-1.4\n");
   object(1, "<< /Type /Catalog /Pages 2 0 R >>");
-  object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-  object(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
-  object(4, `<< /Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${packed.length} >>`, packed);
-  object(5, `<< /Length ${content.length} >>`, content);
-  const xref = size;
-  put(`xref\n0 6\n0000000000 65535 f \n${[1, 2, 3, 4, 5].map((n) => `${String(offsets[n]).padStart(10, "0")} 00000 n \n`).join("")}`);
-  put(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  object(2, `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`);
+  for (const [i, { node, width, height }] of pages.entries()) {
+    const canvas = await toCanvas(node, width, height, scale);
+    const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    const rgb = new Uint8Array(canvas.width * canvas.height * 3);
+    for (let k = 0, o = 0; k < data.length; k += 4) { rgb[o++] = data[k]; rgb[o++] = data[k + 1]; rgb[o++] = data[k + 2]; }
+    const packed = new Uint8Array(await new Response(new Blob([rgb]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+    const fit = Math.min(pw / width, ph / height), w = width * fit, h = height * fit, x = (pw - w) / 2, y = (ph - h) / 2;
+    const content = `q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im0 Do Q`, n = 3 + 3 * i;
+    object(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${n + 1} 0 R >> >> /Contents ${n + 2} 0 R >>`);
+    object(n + 1, `<< /Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${packed.length} >>`, packed);
+    object(n + 2, `<< /Length ${content.length} >>`, content);
+  }
+  const total = 3 + 3 * pages.length, xref = size;
+  put(`xref\n0 ${total}\n0000000000 65535 f \n${Array.from({ length: total - 1 }, (_, k) => `${String(offsets[k + 1]).padStart(10, "0")} 00000 n \n`).join("")}`);
+  put(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   return new Blob(parts, { type: "application/pdf" });
 }
+const toPdf = (node, width, height, paper) => toPdfPages([{ node, width, height }], paper);
 
 function download(blob, name) {
   const url = URL.createObjectURL(blob), link = el("a", { href: url, download: name });
@@ -190,6 +196,54 @@ async function downloadHandout(sw, choice) {
   const when = new Date(), sheet = handoutSheet(sw, choice.mono, when), base = `${fileName(sw.name)}-${stampName(when)}`;
   if (choice.format === "png") download(await toPng(sheet.node, sheet.width, sheet.height), `${base}.png`);
   else download(await toPdf(sheet.node, sheet.width, sheet.height, choice.paper), `${base}.pdf`);
+}
+
+// --- list handout -------------------------------------------------------------------------
+// A simple list on landscape sheets: heading, what was filtered, one line per row, the column heads on every page.
+// spec: { title, subtitle, filters: text, columns: [{ head, width (share), get(row) -> text, bold }], rows }
+const LIST_ROWS_MAX = 3000;
+function listSheets(spec, mono = false, when = new Date()) {
+  const { w: W, h: H, m: M } = SHEET;
+  const ruler = el("canvas").getContext("2d");
+  const wide = (text, size, bold) => { ruler.font = `${bold ? 700 : 400} ${size}px ${FONT}`; return ruler.measureText(text).width; };
+  const fit = (value, max, size, bold = false) => {
+    let t = String(value);
+    while (t.length > 1 && wide(t, size, bold) > max) t = `${t.slice(0, -2)}…`;
+    return t;
+  };
+  const rows = spec.rows.slice(0, LIST_ROWS_MAX), cut = spec.rows.length - rows.length;
+  const rowH = 17, size = 11.5, top = 96, perPage = Math.floor((H - M - 8 - top) / rowH);
+  const share = spec.columns.reduce((n, c) => n + c.width, 0), usable = W - 2 * M - 8 * spec.columns.length;
+  let x0 = M;
+  const cols = spec.columns.map((c) => { const col = { ...c, x: x0, w: (usable * c.width) / share }; x0 += col.w + 8; return col; });
+  const pages = Math.max(1, Math.ceil(rows.length / perPage)), out = [];
+  for (let page = 0; page < pages; page++) {
+    const root = svg("svg", { xmlns: "http://www.w3.org/2000/svg", "font-family": FONT, viewBox: `0 0 ${W} ${H}` });
+    svg("rect", { x: 0, y: 0, width: W, height: H, fill: "#ffffff" }, root);
+    const text = (x, y, value, sz = 12, extra = {}) => { svg("text", { x, y, "font-size": sz, fill: "#111111", ...extra }, root).textContent = value; };
+    text(M, 38, spec.title, 22, { "font-weight": 700 });
+    text(M, 56, fit(spec.subtitle || "", W - 2 * M - 220, 12), 12, { fill: "#444" });
+    text(W - M, 38, `page ${page + 1} of ${pages}`, 12, { fill: "#444", "text-anchor": "end" });
+    text(W - M, 56, `created ${stampText(when)}`, 12, { fill: "#444", "text-anchor": "end" });
+    if (spec.filters) text(M, 74, fit(`Shown: ${spec.filters}`, W - 2 * M, 11), 11, { fill: "#444" });
+    for (const c of cols) text(c.x, top - 6, fit(c.head, c.w, 11, true), 11, { "font-weight": 700, fill: "#444" });
+    svg("line", { x1: M, y1: top - 2, x2: W - M, y2: top - 2, stroke: "#999" }, root);
+    rows.slice(page * perPage, (page + 1) * perPage).forEach((row, i) => {
+      const base = top + (i + 1) * rowH - 5;
+      for (const c of cols) text(c.x, base, fit(c.get(row) || "", c.w, size, !!c.bold), size, c.bold ? { "font-weight": 700 } : {});
+      svg("line", { x1: M, y1: base + 4, x2: W - M, y2: base + 4, stroke: "#ddd", "stroke-width": 0.6 }, root);
+    });
+    if (cut > 0 && page === pages - 1) text(M, H - M + 4, `${cut} more rows are not printed (at most ${LIST_ROWS_MAX}); narrow the filters.`, 11, { fill: "#444" });
+    if (mono) greyscale(root, ruler);
+    out.push({ node: root, width: W, height: H });
+  }
+  return out;
+}
+
+// lists are always PDF (several pages); paper and ink as chosen for the switch handout
+async function downloadList(spec, choice) {
+  const when = new Date(), sheets = listSheets(spec, choice.mono, when);
+  download(await toPdfPages(sheets, choice.paper, 1.7), `${fileName(spec.file || spec.title)}-${stampName(when)}.pdf`);
 }
 
 // --- map cut-out -------------------------------------------------------------------------

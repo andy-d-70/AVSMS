@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Path
 
-from . import access, neighbors
+from . import access, clients, neighbors
 from .config import AppCfg
 
 
@@ -33,6 +33,29 @@ def _members(snap: dict[str, Any]) -> dict[int, list[tuple[dict, str]]]:
             for vid in port.get(how) or []:
                 found.setdefault(int(vid), []).append((port, how))
     return found
+
+
+def _device_label(item: dict[str, Any]) -> str:
+    return item.get("name") or item.get("mac") or ""
+
+
+def _port(p: dict[str, Any], how: str, link: str, devs: list[dict[str, Any]]) -> dict[str, Any]:
+    """One port of a VLAN trace, with what the filters and the handout need."""
+    found = neighbors.of(p)
+    up = p.get("oper") == "up"
+    vlans = set(p.get("untagged") or []) | set(p.get("tagged") or [])
+    first = _device_label(devs[0]) if devs else ""
+    return {
+        "link_to": link, "trunk": bool(link) or len(p.get("tagged") or []) > 1,
+        "port": p.get("port"), "how": how, "up": up, "speed": p.get("speed") or 0,
+        "alias": p.get("alias") or "",
+        "neighbor": _neighbor(p), "blocked": p.get("stp") == "blocked",
+        "poe": p.get("poe") or "", "vlans": len(vlans),
+        "has_neighbor": bool(found), "clients": len(devs),
+        "device": f"{first} +{len(devs) - 1}" if first and len(devs) > 1 else first,
+        "device_words": " ".join(w for d in devs[:20] for w in (d.get("vendor"), d.get("mac"), *d.get("ips", [])) if w),
+        "empty": not up and not found and not devs,
+    }
 
 
 def _shown(cfg: AppCfg, site) -> list:
@@ -73,8 +96,10 @@ def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
         for vid in sorted(vlans)]}
 
 
-def trace(cfg: AppCfg, rows: dict[str, dict[str, Any]], vid: int) -> dict[str, Any]:
-    """One VLAN: every switch, and on the switches that have it every port."""
+def trace(cfg: AppCfg, rows: dict[str, dict[str, Any]], vid: int,
+          devices: dict[tuple[str, int], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+    """One VLAN: every switch, and on the switches that have it every port. devices: client devices by (switch, port)."""
+    devices = devices or {}
     sites, name = [], Counter()
     sys_names = access.sys_names(rows)
 
@@ -97,13 +122,8 @@ def trace(cfg: AppCfg, rows: dict[str, dict[str, Any]], vid: int) -> dict[str, A
                 entry["vlan_name"] = (snap.get("vlans") or {}).get(str(vid)) or ""
                 if entry["vlan_name"]:
                     name[entry["vlan_name"]] += 1
-                entry["ports"] = [{
-                    "link_to": (link := other_end(sw.id, p)),
-                    "trunk": bool(link) or len(p.get("tagged") or []) > 1,
-                    "port": p.get("port"), "how": how, "up": p.get("oper") == "up", "speed": p.get("speed") or 0,
-                    "alias": p.get("alias") or "",
-                    "neighbor": _neighbor(p), "blocked": p.get("stp") == "blocked",
-                } for p, how in _members(snap).get(vid, [])]
+                entry["ports"] = [_port(p, how, other_end(sw.id, p), devices.get((sw.id, p.get("port")), []))
+                                  for p, how in _members(snap).get(vid, [])]
                 entry["ports"].sort(key=lambda p: p["port"])
                 known = str(vid) in (snap.get("vlans") or {})
                 entry["state"] = "ports" if entry["ports"] else "defined" if known else "absent"
@@ -130,8 +150,26 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
     async def vlan_trace(vid: int = Path(ge=1, le=4094), user=Depends(require_user)):
         if not access.vlan_ok(access.view(cfg, user), vid):
             raise HTTPException(404, f"VLAN {vid} is on no switch")
-        data = await answer(user, trace, vid)
+        seen = access.view(cfg, user)
+        items = await asyncio.to_thread(clients.items_for, state["store"], cfg, seen)
+        data = await answer(user, trace, vid, clients.by_port(items))
         if not any(sw["state"] in ("ports", "defined") for s in data["sites"] for sw in s["switches"]):
             if not any(sw["state"] == "nodata" for s in data["sites"] for sw in s["switches"]):
                 raise HTTPException(404, f"VLAN {vid} is on no switch")
         return data
+
+    @app.get("/api/vendors")
+    async def vendors(q: str = "", user=Depends(require_user)):
+        """Who makes the client devices (from the MAC addresses), and with q the devices of the makers matching it."""
+        seen = access.view(cfg, user)
+        items = await asyncio.to_thread(clients.items_for, state["store"], cfg, seen)
+        names = Counter(i["vendor"] for i in items if i["vendor"])
+        word = q.strip().casefold()[:80]
+        found = [i for i in items if word and word in i["vendor"].casefold()] if word else []
+        found.sort(key=lambda i: (i["site"], i["switch_name"], i["port"], i["mac"]))
+        return {"days": cfg.client_search_days, "q": q.strip()[:80],
+                "vendors": [{"name": n, "count": c} for n, c in sorted(names.items(), key=lambda x: x[0].casefold())][:500],
+                "items": [{k: i[k] for k in ("switch", "switch_name", "site", "port", "name", "mac", "ips", "vendor", "dns", "vlan", "seen", "uplink")}
+                          for i in found[:3000]],
+                "more": max(0, len(found) - 3000),
+                "vlan_colors": await vlan_colors("", user), "vlan_types": await vlan_types("", user)}

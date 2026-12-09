@@ -118,6 +118,25 @@ def index(cfg: AppCfg, seen: AppCfg, rows: dict[str, dict[str, Any]], sightings:
     return items
 
 
+def items_for(store, cfg: AppCfg, seen: AppCfg) -> list[dict[str, Any]]:
+    """All client devices this user may see (the index of the device search). Blocking."""
+    if not cfg.client_search_days:
+        return []
+    sightings, addresses = store.clients_all()
+    if not dns_enabled(store):
+        addresses = unnamed(addresses)
+    return index(cfg, seen, store.snapshots_all(), sightings, addresses)
+
+
+def by_port(items: list[dict[str, Any]]) -> dict[tuple[str, int], list[dict[str, Any]]]:
+    """Devices that are connected to a port (not merely learned over a link to another switch)."""
+    found: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for item in items:
+        if not item["uplink"]:
+            found.setdefault((item["switch"], item["port"]), []).append(item)
+    return found
+
+
 class Source(BaseModel):
     host: str = Field(max_length=64)
     snmp_from: str = Field(inventory.DEFAULTS, max_length=255)

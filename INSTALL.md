@@ -1,6 +1,6 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.1.7 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
+Version 0.1.8 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
 switches. The older M4300-48X is recognised (ports 45-48 shown as combo), its data not yet checked. **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
 with a real provider. Newer functions (network scan, autodiscover, map discovery, device search, hardware health,
 several sites, change history, live view, the outbound proxy and the installer's newest questions) are tested with demo data and test servers only.
@@ -14,9 +14,13 @@ sudo /opt/switch-overview/install.sh
 
 If there is a newer release, the installer lists it: **Enter installs the newest**, a number
 picks another, `0` stays (use that when you run it only to apply a config change). It only
-goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.1.7-beta`).
+goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.1.8-beta`).
 
 Coming from 0.1.2 or earlier, once: `sudo git -C /opt/switch-overview pull`, then the installer.
+
+**`sudo /opt/switch-overview/install.sh` updates all prerequisites** (the Debian packages listed
+under *Software* and the Python libraries) **and asks about the latest features** that are not
+set up yet. Each question comes once; answer it, or skip it and use `--setup NAME` later.
 
 That is usually all. The installer keeps config, users and data, repairs common mistakes in
 the config (asking first), asks once about what is not set up yet (reverse proxy on another
@@ -45,6 +49,7 @@ HTTP proxy (see *Behind an outbound proxy*).
 | `apache2-utils` | `htpasswd` (web users) | `install.sh` |
 | `openssl` | built-in HTTPS | `install.sh` |
 | `logrotate` | rotating the log files | `install.sh` |
+| `ieee-data` | device vendor names in the device search | `install.sh` |
 | Python libraries (`requirements.txt`) | the app | `install.sh` (pip, into `venv/`) |
 | `snmp` | optional: `snmpwalk` for troubleshooting | you |
 | `nodejs`, `npm`, `pm2` | only with pm2 | `install.sh`, after asking |
@@ -336,7 +341,8 @@ For a wall display add its user to `auth.idle_exempt: [name]`; the login still e
 `auth.session_hours` (12). After updating from 0.1.3 or earlier everybody logs in once again.
 
 **Viewers see only the sites selected for them** (Users page, *Edit*) - none until then, also
-after an update from an earlier version. Administrators see everything.
+after an update from an earlier version. Administrators see everything. On the map they also see the
+core and aggregate switches that join their switches, as dashed boxes with name and links only.
 
 **Roles** (Users page): viewers only look. A role adds rights - *disable and enable switches*,
 *discover, add and move switches*, *set VLAN colours* - and is assigned to a user or to a
@@ -344,6 +350,10 @@ directory group for chosen sites, which they then also see. LDAP groups: enter t
 only direct memberships count and `auth.ldap.user_base` is needed. `color_editors` and
 `discovery.users` in the config still work, on the sites the user sees. Discovery needs
 `discovery.networks` in any case.
+
+**Colour tags** (Users page, administrators): coloured dots on sites and switches, for example *Core* red.
+A user or an LDAP/SSO group given a tag sees what carries it, in addition to their sites, to look only.
+Everybody can filter the Sites page by tag.
 
 **Disable a switch** that is offline on purpose (☰ on its tile or page): it is not polled
 until enabled again, shown greyed, and its ports are left out of VLAN list and search.
@@ -402,6 +412,7 @@ providers work the same way: give the issuer URL instead of a tenant ID.
 **VLANs** (top bar) lists every VLAN with the sites it is on; pick all, one or several sites.
 Click a VLAN (or type `vlan 17` in the search box) for every port with it; filter by untagged,
 tagged, trunks, link or text. From the stored poll data. Administrators set a VLAN's colour in the list.
+The *Trace VLAN* box in the top bar opens a VLAN by number; *Map* in the View switch shows it highlighted on the map of all sites.
 
 **Switch page:** *Connected devices* lists LLDP neighbours and the client devices seen on its ports
 (`client_search_days`, see below). A search hit points at its port with an arrow.
