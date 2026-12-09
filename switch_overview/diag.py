@@ -14,6 +14,8 @@ from .config import SwitchCfg
 
 LLDP_LOC_PORT_ID = "1.0.8802.1.1.2.1.3.7.1.3"          # lldpLocPortId.{lldpLocPortNum}
 NETGEAR_STP = "1.3.6.1.4.1.4526.10.1.2.15"             # vendor spanning tree tables; meaning UNVERIFIED
+STD_STP = "1.3.6.1.2.1.17.2"                           # BRIDGE-MIB spanning tree: scalars, dot1dStpPortTable (15), RSTP extension (19)
+IGMP_MIB = "1.3.6.1.2.1.85"                            # IGMP-STD-MIB: igmpInterfaceTable (querier, version, timers)
 PORT_NAME = re.compile(r"^(\d{1,3}/){0,3}\d{1,4}$|^(lag|ch|vlan) ?\d{1,4}$", re.I)
 MAX_VALUES, MAX_LISTED = 6, 8
 
@@ -38,23 +40,36 @@ def lldp_report(if_names: dict[str, Any], local_ids: dict[str, Any], remote: dic
     return lines if count else ["LLDP: no neighbours"]
 
 
-def column_report(table: dict[str, Any]) -> list[str]:
+def column_report(table: dict[str, Any], title: str = "STP (vendor table)") -> list[str]:
     """Integer columns (index ends in the port number) in which a few values differ."""
     columns: dict[str, dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
     for index, value in table.items():
         column, _, port = index.rpartition(".")
         if column and port.isdigit() and isinstance(value, int):
             columns[column][value].append(int(port))
-    lines = ["STP (vendor table): columns in which ports differ"]
+    lines = [f"{title}: columns in which ports differ"]
     for column, values in columns.items():
         if 1 < len(values) <= MAX_VALUES:
             parts = [f"{v}: ports {sorted(p)}" if len(p) <= MAX_LISTED else f"{v}: {len(p)} ports"
                      for v, p in sorted(values.items())]
             lines.append(f"  column {column}  ->  " + " | ".join(parts))
-    return lines if len(lines) > 1 else ["STP (vendor table): nothing answered, or all ports are alike"]
+    return lines if len(lines) > 1 else [f"{title}: nothing answered, or all ports are alike"]
 
 
-async def diagnose(sw: SwitchCfg) -> list[str]:
+def scalar_report(table: dict[str, Any], title: str) -> list[str]:
+    """Whole-number scalars of a table ("7.0" = 3), which say how the switch is set (priority, cost, root port ...)."""
+    found = sorted(((int(i.split(".")[0]), v) for i, v in table.items()
+                    if re.fullmatch(r"\d{1,3}\.0", i) and isinstance(v, int) and not isinstance(v, bool)))
+    return [f"{title}: scalars " + (", ".join(f"{n}={v}" for n, v in found) if found else "none answered")]
+
+
+def standard_report(std: dict[str, Any], igmp: dict[str, Any]) -> list[str]:
+    """The standard bridge spanning tree tables and the IGMP table: only whole numbers are printed."""
+    return (scalar_report(std, "STP (standard BRIDGE-MIB)") + column_report(std, "STP (standard BRIDGE-MIB)")
+            + [""] + [f"IGMP (standard IGMP-STD-MIB): {len(igmp)} value(s) read"] + column_report(igmp, "IGMP (standard)"))
+
+
+async def diagnose(sw: SwitchCfg, extended: bool = False) -> list[str]:
     try:
         s = snmp.Session(sw)
         await s.open()
@@ -63,6 +78,9 @@ async def diagnose(sw: SwitchCfg) -> list[str]:
         local_ids = await s.walk(LLDP_LOC_PORT_ID)
         remote = await s.walk(snmp.LLDP_REM_PORT_ID_SUBTYPE)
         stp = await s.walk(NETGEAR_STP)
+        std = await s.walk(STD_STP) if extended else {}
+        igmp = await s.walk(IGMP_MIB) if extended else {}
     except (ConnectionError, OSError) as exc:
         raise ConnectionError(snmp.explain(exc)) from None
-    return lldp_report(if_names, local_ids, remote) + [""] + column_report(stp)
+    lines = lldp_report(if_names, local_ids, remote) + [""] + column_report(stp)
+    return lines + ([""] + standard_report(std, igmp) if extended else [])

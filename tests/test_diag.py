@@ -18,6 +18,19 @@ class DiagTest(unittest.TestCase):
         for secret in ("secret", "192.0.2", "aa:bb"):
             self.assertNotIn(secret, out)
 
+    def test_standard_tables_print_numbers_only(self):
+        std = {"2.0": 32768, "6.0": 0, "7.0": 0, "5.0": b"\xaa\xbb\xcc\xdd\xee\xff", "1.0": 3, "9.0": b"192.0.2.9", "8.0": "secretname",
+               **{f"19.1.4.{p}": (1 if p < 5 else 2) for p in range(1, 11)}, **{f"15.1.5.{p}": 20000 for p in range(1, 11)}}
+        igmp = {"1.1.5.1": 2, "1.1.5.2": 1, "1.1.6.1": b"192.0.2.77"}
+        lines = diag.standard_report(std, igmp)
+        text = "\n".join(lines)
+        self.assertIn("scalars 1=3, 2=32768, 6=0, 7=0", text)
+        self.assertIn("column 19.1.4  ->  1: ports [1, 2, 3, 4] | 2: ports [5, 6, 7, 8, 9, 10]", text)
+        self.assertIn("IGMP (standard IGMP-STD-MIB): 3 value(s) read", text)
+        for secret in ("192.0.2", "secret", "aa:bb", "aabb"):
+            self.assertNotIn(secret, text)
+        self.assertEqual(diag.scalar_report({}, "X"), ["X: scalars none answered"])
+
     def test_columns_that_differ(self):
         table = {f"7.1.5.{p}": (2 if p == 11 else 5) for p in range(1, 41)}
         table.update({f"7.1.1.{p}": 1 for p in range(1, 41)})                 # all alike: left out

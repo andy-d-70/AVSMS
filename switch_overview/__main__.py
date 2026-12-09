@@ -100,10 +100,17 @@ def cmd_diag(cfg: config.AppCfg, args) -> int:
         print("demo mode: there is no switch to ask", file=sys.stderr)
         return 2
     try:
-        print("\n".join(asyncio.run(diag.diagnose(sw))))
+        print("\n".join(asyncio.run(diag.diagnose(sw, args.extended))))
     except ConnectionError as exc:
         print(f"FAIL {exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def cmd_switches(cfg: config.AppCfg, args) -> int:
+    for site in cfg.sites:
+        for sw in site.switches:
+            print(f"{sw.id}\t{site.name}\t{sw.name}\t{sw.host}")
     return 0
 
 
@@ -246,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("switch_id")
     d = sub.add_parser("diag", help="read-only facts about LLDP and spanning tree, safe to pass on")
     d.add_argument("switch_id")
+    d.add_argument("--extended", action="store_true", help="also the standard BRIDGE-MIB spanning tree and IGMP tables")
+    sub.add_parser("switches", help="list the switches of the config: id, site, name, address (for scripts)")
     serve = sub.add_parser("serve", help="run the web app and background polling")
     serve.add_argument("--log-file", help="also write the log to this file")
     pw = sub.add_parser("passwd", help="add/change (bcrypt) or delete a local user")
@@ -261,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
         _log_to_file(args.log_file)
     if args.cmd == "passwd" and args.file:
         return cmd_passwd(None, args)
-    cmds = {"check-config": cmd_check_config, "poll": cmd_poll, "show": cmd_show, "diag": cmd_diag,
+    cmds = {"check-config": cmd_check_config, "poll": cmd_poll, "show": cmd_show, "diag": cmd_diag, "switches": cmd_switches,
             "serve": cmd_serve, "passwd": cmd_passwd}
     try:
         cfg = config.load(args.config)

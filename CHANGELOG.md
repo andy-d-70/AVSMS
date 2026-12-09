@@ -23,6 +23,8 @@ Features added:
 + Map: clicking a link opens a glowing box next to the click; it names the switch and port where spanning tree blocks the link and lists the VLANs the two ends carry differently (each VLAN opens its trace)
 + Map of one or several sites: the cores and aggregates of other sites that join the shown switches appear dimmed for everybody (as limited users already had), with "Show core" to hide them
 + Status page (administrators): spanning tree advice from the last polls (root not the best connected switch, equal priorities, no backup root, several roots, blocked links, a faster link blocked); read only, never changes a switch
++ tools/diag.sh: interactive, reads LLDP, spanning tree and IGMP facts from chosen switches into one file safe to pass on (checked for addresses and names)
++ diag --extended: also the standard BRIDGE-MIB spanning tree (roles, path cost, edge ports) and IGMP tables; new command "switches" lists the config's switches
 
 Changes:
 ~ Map: pan, zoom and dragging draw at most once per frame; blur, shadows and endless animations rest while the map moves

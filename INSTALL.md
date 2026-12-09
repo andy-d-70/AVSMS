@@ -197,6 +197,12 @@ so show SWITCH_ID
 so diag SWITCH_ID      # LLDP numbering and spanning tree facts, safe to pass on
 ```
 
+Or interactive, several switches into one file (numbers only; it checks for addresses and names):
+
+```bash
+sudo tools/diag.sh
+```
+
 ## 4. Status and logs
 
 | Log | Contains | Kept |
