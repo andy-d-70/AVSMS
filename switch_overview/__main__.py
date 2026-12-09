@@ -108,6 +108,7 @@ def cmd_diag(cfg: config.AppCfg, args) -> int:
 
 
 def cmd_switches(cfg: config.AppCfg, args) -> int:
+    _open_store(cfg).close()                # adds the switches that were added in the web UI, like poll and diag
     for site in cfg.sites:
         for sw in site.switches:
             print(f"{sw.id}\t{site.name}\t{sw.name}\t{sw.host}")

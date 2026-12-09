@@ -15,8 +15,13 @@ so() {
   else (cd "$HERE" && sudo -u "$APP_USER" "$PY" -m switch_overview --config "$CONFIG" "$@"); fi
 }
 
-mapfile -t ROWS < <(so switches 2>/dev/null)
-((${#ROWS[@]})) || { echo "No switches in $CONFIG (or the config does not load: so check-config)." >&2; exit 1; }
+LISTING="$(so switches 2>&1 | grep -Ev "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:,]+ ")"
+mapfile -t ROWS < <(grep -P '\t' <<<"$LISTING")
+if ((${#ROWS[@]} == 0)); then
+  echo "No switches found (config: $CONFIG, includes the ones added in the web UI)." >&2
+  [[ -n $LISTING ]] && echo "The program said: $LISTING" >&2
+  exit 1
+fi
 IDS=()
 echo "Switches:"
 for i in "${!ROWS[@]}"; do

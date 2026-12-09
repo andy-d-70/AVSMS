@@ -36,3 +36,25 @@ class DiagTest(unittest.TestCase):
         table.update({f"7.1.1.{p}": 1 for p in range(1, 41)})                 # all alike: left out
         table.update({f"7.1.9.{p}": p for p in range(1, 41)})                 # a counter: left out
         self.assertEqual(diag.column_report(table)[1:], ["  column 7.1.5  ->  2: ports [11] | 5: 39 ports"])
+
+
+class SwitchesCommandTest(unittest.TestCase):
+    def test_the_list_includes_switches_added_in_the_web_ui(self):
+        import io
+        import types
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        from switch_overview import __main__ as cli, config
+
+        cfg = config.parse({"sites": [{"name": "A", "switches": [{"name": "one", "host": "192.0.2.1"}]}]})
+
+        def added(c):                          # what _open_store does: the switches of the database join the config
+            c.sites[0].switches.append(types.SimpleNamespace(id="two", name="two", host="192.0.2.2"))
+            return mock.Mock()
+
+        out = io.StringIO()
+        with mock.patch.object(cli, "_open_store", side_effect=added) as opened, redirect_stdout(out):
+            self.assertEqual(cli.cmd_switches(cfg, None), 0)
+        opened.assert_called_once()
+        self.assertEqual([line.split("\t")[2] for line in out.getvalue().splitlines()], ["one", "two"])
