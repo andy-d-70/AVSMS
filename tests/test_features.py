@@ -104,6 +104,19 @@ class BracketTest(unittest.TestCase):
                 config.parse(raw)
 
 
+class OfflineAckTest(unittest.TestCase):
+    def test_ack_ends_with_the_next_answer(self):
+        from switch_overview.store import OFFLINE_ACK
+        store = Store(":memory:")
+        store.save_error("one", 100.0, "timeout", 1.0)
+        store.ack_set("one", OFFLINE_ACK, "ann", 101.0)
+        self.assertEqual(store.acks_all()["one"][OFFLINE_ACK]["by"], "ann")
+        store.save_error("one", 200.0, "timeout", 1.0)            # still down: stays acknowledged
+        self.assertIn("one", store.acks_all())
+        store.save_ok("one", 300.0, {"ports": []})                  # answers (no health table at all)
+        self.assertNotIn("one", store.acks_all())
+
+
 class SpeedTest(unittest.TestCase):
     def test_view_does_not_wait_for_the_poll(self):
         cfg = config.parse({**BASE, "refresh_on_view_seconds": 0, "database": ":memory:"})

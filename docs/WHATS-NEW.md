@@ -18,6 +18,9 @@ Devices that are no longer on a switch (about 40 minutes without a sighting) no 
 ### Offline switches
 A switch that stops answering is asked again after 2 minutes, then at the normal interval. Its tile and page say when it was last checked.
 
+### Acknowledge a switch that is offline
+A switch that does not answer pulses red on the Sites page. Planned outage? Click "Acknowledge until it answers" on its tile, on its page, or in the list behind the pulse in the top bar: it stays red but stops pulsing and no longer turns the top-bar pulse red. When the switch answers again the acknowledgement ends by itself.
+
 ### Saved lists
 "Save this search" under the list keeps the search and its VLAN under a name. Recalling it runs the search again, so the result is always current. Lists are private; administrators can share one with everybody.
 

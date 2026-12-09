@@ -26,7 +26,7 @@ from . import access, admin, clients, config, demo, dns as dnslib, find, invento
 from .worker import Worker
 from .models import is_switch
 from .poller import Poller
-from .store import SCANNED, Store
+from .store import OFFLINE_ACK, SCANNED, Store
 
 log = logging.getLogger("switch_overview.web")
 STATIC = Path(__file__).parent / "static"
@@ -166,6 +166,12 @@ class LoginText(BaseModel):
 
 class AlsoIn(BaseModel):
     sites: list[str] = Field(max_length=100)
+
+    model_config = {"extra": "forbid"}
+
+
+class Offline(BaseModel):
+    ack: bool = True
 
     model_config = {"extra": "forbid"}
 
@@ -474,11 +480,16 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             sw = seen.switch(switch_id)
             return {"id": switch_id, "name": sw.name, "site": seen.site(sw.site_id).name, **more}
 
+        acks = await asyncio.to_thread(state["store"].acks_all)
+
+        def quiet(i: str) -> dict[str, Any] | None:          # somebody said: known, until it answers again
+            return (acks.get(i) or {}).get(OFFLINE_ACK)
+
         broken = [named(i, problems=found) for i in shown
                   if (found := ((status.get(i) or {}).get("summary") or {}).get("problems"))]
         polled = await asyncio.to_thread(state["store"].polled)
-        return {"switches": len(shown), "offline": sum(1 for i in shown if i in failing), "hardware": len(broken),
-                "silent": [named(i) for i in shown if i in failing][:200], "attention": broken[:200],
+        return {"switches": len(shown), "offline": sum(1 for i in shown if i in failing and not quiet(i)), "hardware": len(broken),
+                "silent": [named(i, acked=(quiet(i) or {}).get("by")) for i in shown if i in failing][:200], "attention": broken[:200],
                 "waiting": sum(1 for i in shown if i not in polled),            # server below: admins only
                 "warnings": await asyncio.to_thread(state["status_warnings"]) if user["admin"] else []}
 
@@ -578,6 +589,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                           "own_colors": True} for s in seen.sites if s.id in own}
 
         marks = await asyncio.to_thread(tags.labels, state["store"])
+        acks = await asyncio.to_thread(state["store"].acks_all)
         if user.get("vlans") is not None:          # the small front panels name the VLANs of each port
             status = {i: {**st, "summary": vlanrules.limit_summary(st.get("summary"), user["vlans"])} for i, st in status.items()}
 
@@ -597,7 +609,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 **colored.get(site.id, {}),
                 "switches": [{"id": sw.id, "name": sw.name, "host": sw.host, **placed(sw, seen), "guest": cfg.switch(sw.id).site_id != site.id,
                               "tags": marks.get(("switch", sw.id), []),
-                              **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id)}
+                              **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id),
+                              "offline_ack": (acks.get(sw.id) or {}).get(OFFLINE_ACK)}
                              for sw in ordered("switch", site.switches + [s for s in seen.all_switches() if site.id in s.also])],
             } for site in ordered("site", seen.sites)],
         }
@@ -1042,6 +1055,20 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 cfg.disabled[sw.id] = since
             log.warning("user %s %s switch %s", user["username"], "enabled" if body.enabled else "disabled", sw.id)
         return {"disabled": since}
+
+    @app.post("/api/switches/{switch_id}/offline", dependencies=[Depends(same_origin)])
+    async def acknowledge_offline(switch_id: str, body: Offline, user=Depends(operator)):
+        """A switch that does not answer is known (planned): no red pulse until it answers again."""
+        sw = access.view(cfg, user).switch(switch_id)
+        if not sw:
+            raise HTTPException(404, "unknown switch")
+        if body.ack and switch_id not in await asyncio.to_thread(state["store"].failing):
+            raise HTTPException(409, "the switch answers")
+        await asyncio.to_thread(state["store"].ack_set, sw.id, OFFLINE_ACK,
+                                user["username"] if body.ack else None, time.time())
+        log.warning("user %s %s the missing answer of switch %s", user["username"],
+                    "acknowledged" if body.ack else "took back the acknowledgement of", sw.id)
+        return {"ok": True}
 
     @app.post("/api/switches/{switch_id}/problems", dependencies=[Depends(same_origin)])
     async def acknowledge(switch_id: str, body: Acknowledge, user=Depends(operator)):

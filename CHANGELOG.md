@@ -29,6 +29,7 @@ Features added:
 + Devices by maker: click a column header to sort; Sites and switch page show when an unreachable switch was last checked
 + A switch that stops answering is polled again after 2 minutes (once), not only after the full interval
 + The login page heading is also the title of the browser tab on the login page
++ A switch that does not answer pulses red on its tile; "Acknowledge until it answers" (tile, switch page, heartbeat list) quiets it and the top-bar pulse until the switch answers again
 
 Changes:
 ~ Map: pan, zoom and dragging draw at most once per frame; blur, shadows and endless animations rest while the map moves

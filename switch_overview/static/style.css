@@ -697,3 +697,10 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 .stp-item p { margin:4px 0 0; }
 .stp-item .stp-switches { font-size:13px; }
 table.ports th.sortable { cursor:pointer; user-select:none; } table.ports th.sortable:hover { color:var(--text, inherit); }
+
+/* a switch that does not answer pulses red until somebody acknowledges it (then it stays red, quiet) */
+.tile.alarm { animation:alarm 2s ease-in-out infinite; }
+@keyframes alarm { 0%, 100% { box-shadow:0 0 0 0 rgba(255,82,82,0); } 50% { box-shadow:0 0 0 4px rgba(255,82,82,.45); } }
+@media (prefers-reduced-motion:reduce) { .tile.alarm { animation:none; box-shadow:0 0 0 2px rgba(255,82,82,.55); } }
+.tile .ackline { font-size:12px; color:var(--muted); }
+.tile-ack { margin:4px 0; }

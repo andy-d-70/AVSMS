@@ -259,7 +259,7 @@ const tagDots = (item) => (item.tags || []).length ? el("span", { class: "tagdot
   return d;
 })) : null;
 
-function tile(sw, here) {
+function tile(sw, here, mayAck = false) {
   const sum = sw.summary || {};
   const ports = (sum.panel || []).map(([port, fiber, s, vid, tagged]) =>
     ({ port, fiber: !!fiber, up: s === 2, disabled: s === 0, vid, tagged }));
@@ -268,11 +268,14 @@ function tile(sw, here) {
   const note = sw.disabled ? `disabled ${age(sw.disabled)}`
     : sw.error ? (sw.last_ok ? `unreachable · data from ${age(sw.last_ok)}` : `unreachable: ${sw.error}`) + (sw.last_poll ? ` · checked ${age(sw.last_poll)}` : "")
     : sw.last_ok ? `updated ${age(sw.last_ok)}` : "no data yet";
-  return el("a", { class: sw.disabled ? "tile disabled" : sw.error ? "tile offline" : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
+  return el("a", { class: sw.disabled ? "tile disabled" : sw.error ? `tile offline${sw.offline_ack ? " acked" : " alarm"}` : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
     picture,
     el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname" }, sw.name), tagDots(sw)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
     otherSites(sw, here).length || sum.problems?.length ? el("div", { class: "t4" }, hardware(sum.problems), alsoMark(sw, here)) : null,
+    sw.error && !sw.disabled ? (sw.offline_ack ? el("div", { class: "t4 ackline" }, `✓ acknowledged by ${sw.offline_ack.by}`)
+      : mayAck ? el("button", { type: "button", class: "ack tile-ack", title: "Known, for example planned: stop the red pulse until it answers again",
+        onclick: (e) => { e.preventDefault(); e.stopPropagation(); acknowledgeOffline(sw.id).then(render); } }, "Acknowledge until it answers") : null) : null,
     el("div", { class: "t3" }, el("span", {}, note),
       el("span", {}, sum.ports_total ? `${sum.ports_up}/${sum.ports_total} up` : "")));
 }
@@ -343,7 +346,7 @@ function renderSites(data, discovered = []) {
       const bad = unreachable(inside), off = inside.filter((s) => s.disabled).length;
       colors = site.vlan_colors || data.vlan_colors || {};     // the panels of this site
       const tiles = open ? el("div", { class: "tiles" }, ...shown.map((sw) => {
-        const node = tile(sw, site.id);
+        const node = tile(sw, site.id, canOn(site, "switches") && (me.admin || !sw.guest));
         node.dataset.id = sw.id;
         if (arranging) {
           node.setAttribute("draggable", "false");        // no native link drag
@@ -1430,7 +1433,13 @@ function renderSwitch(sites, sw, peek = null) {
     content.append(el("p", { class: "alert off" }, `Disabled ${age(sw.disabled)}: not polled.`,
       sw.last_ok ? ` The data below is from ${age(sw.last_ok)}.` : "",
       canOn(site, "switches") ? el("button", { class: "btn light", type: "button", onclick: () => setEnabled(sw, true) }, "Enable") : null));
-  } else if (sw.error) content.append(el("p", { class: "alert" }, `Switch did not answer: ${sw.error}`));
+  } else if (sw.error) {
+    const quiet = (sw.acked || {}).offline;
+    content.append(el("p", { class: "alert" }, `Switch did not answer: ${sw.error}`,
+      !peek && !sw.preview && canOn(sites.sites.find((s) => s.id === sw.site.id), "switches")
+        ? el("button", { class: "btn light", type: "button", onclick: () => acknowledgeOffline(sw.id, !quiet).then(render) }, quiet ? `✓ Acknowledged by ${quiet.by} · undo` : "Acknowledge until it answers")
+        : quiet ? ` ✓ acknowledged by ${quiet.by}` : ""));
+  }
   if (!d) { content.append(el("p", {}, "No data from this switch yet.")); return; }
   if (peek && otherSites(sw, sw.site.id).length) content.append(el("p", {}, alsoMark(sw, sw.site.id)));
   const mayAck = !peek && !sw.preview && canOn(sites.sites.find((s) => s.id === sw.site.id), "switches");
@@ -2494,6 +2503,12 @@ const acknowledge = async (id, problem, ack = true) => {
     await heartbeat();
   } catch (e) { window.alert(e.message); }
 };
+const acknowledgeOffline = async (id, ack = true) => {
+  try {
+    await api(`/api/switches/${encodeURIComponent(id)}/offline`, { method: "POST", body: JSON.stringify({ ack }) });
+    await heartbeat();
+  } catch (e) { window.alert(e.message); }
+};
 // "Core A, Stage Left and 4 more"
 const someNames = (list) => `${list.slice(0, 4).map((s) => s.name).join(", ")}${list.length > 4 ? ` and ${list.length - 4} more` : ""}`;
 
@@ -2509,7 +2524,9 @@ async function showTroubles() {
   const mayAck = (id) => sites?.sites.some((site) => canOn(site, "switches") && site.switches.some((sw) => sw.id === id && (me.admin || !sw.guest)));
   const row = (s, ...rest) => el("div", { class: "trouble" }, link(s), el("small", {}, s.site), ...rest);
   box.append(...[
-    h.silent.length ? el("h4", {}, `Do not answer (${h.offline})`) : null, ...h.silent.map((s) => row(s)),
+    h.silent.length ? el("h4", {}, `Do not answer (${h.offline}${h.silent.length > h.offline ? ` of ${h.silent.length}` : ""})`) : null,
+    ...h.silent.map((s) => row(s, mayAck(s.id) ? el("button", { type: "button", class: "ack", title: s.acked ? `Acknowledged by ${s.acked}` : "Known, for example planned: stop the red pulse until it answers again",
+      onclick: async () => { await acknowledgeOffline(s.id, !s.acked); await showTroubles(); } }, s.acked ? "✓ Acknowledged · undo" : "Acknowledge until it answers") : s.acked ? el("small", {}, `✓ acknowledged by ${s.acked}`) : null)),
     h.attention.length ? el("h4", {}, `Hardware problems (${h.hardware})`) : null,
     ...h.attention.map((s) => row(s, ...s.problems.map((p) => el("div", { class: "what" }, el("span", {}, `⚠ ${p}`),
       mayAck(s.id) ? el("button", { type: "button", class: "ack", onclick: async () => { await acknowledge(s.id, p); await showTroubles(); } }, "Acknowledge") : null)))),

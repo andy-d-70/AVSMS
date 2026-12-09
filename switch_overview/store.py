@@ -268,6 +268,9 @@ SCANNED = "(scan)"        # discovered.seen_on of what a network scan found
 MAX_CLIENT_ROWS = 300_000
 
 
+OFFLINE_ACK = "offline"        # in the acks table: a switch that does not answer is known; ends with its next answer
+
+
 class Store:
     def __init__(self, path: str):
         self.path = path
@@ -340,6 +343,7 @@ class Store:
         data = json.dumps(snapshot, separators=(",", ":"))
         summary = json.dumps(summarize(snapshot), separators=(",", ":"))
         with self._lock:
+            self._db.execute("DELETE FROM acks WHERE switch_id=? AND problem=?", (switch_id, OFFLINE_ACK))
             present = (snapshot.get("health") or {}).get("problems") or []
             if "health" in snapshot:                    # an ack ends with the problem it was for
                 self._db.execute(f"DELETE FROM acks WHERE switch_id=? AND problem NOT IN ({','.join('?' * len(present))})",
