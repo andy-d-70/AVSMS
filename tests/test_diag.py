@@ -77,8 +77,8 @@ class DiagnoseTest(unittest.TestCase):
             async def open(self): pass
             async def get(self, oids): return {oids[0]: b"M4250-26G4XF-PoE+ 24x1G, 1.2.3.4 host=core.example 192.0.2.5"}
             async def walk(self, base, limit=None):
-                if base == diag.NETGEAR_PRIVATE + ".1.2":
-                    return {f"30.1.4.{p}": (1 if p == 45 else 2) for p in range(1, 49)}
+                if base == diag.NETGEAR_PRIVATE + ".1.2.30":
+                    return {f"1.4.{p}": (1 if p == 45 else 2) for p in range(1, 49)}
                 if base == diag.Q_TP_GROUP:
                     return {"1.2.101.1.0.94.0.1.1": b"\x80"}
                 return {}

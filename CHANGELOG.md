@@ -32,6 +32,7 @@ Features added:
 + Per port spanning tree values read: path cost (link speed), edge, Root Guard, TCN Guard, a probable BPDU counter
 + diag: multicast groups per VLAN and port (Q-BRIDGE); --tree walks branch by branch and lists per port columns where few ports differ
 + diag output starts with a line "DUMP OF: model ..." (model and program version only) so dumps can be told apart
+- diag --tree stopped inside the huge branch 1.2 and never reached the others; it now cuts at three numbers and lists single-value branches as one line
 + The login page heading is also the title of the browser tab on the login page
 + A switch that does not answer pulses red on its tile; "Acknowledge until it answers" (tile, switch page, heartbeat list) quiets it and the top-bar pulse until the switch answers again
 

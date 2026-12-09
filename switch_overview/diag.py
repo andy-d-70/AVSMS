@@ -103,12 +103,16 @@ def tree_report(table: dict[str, Any], depth: int = TREE_DEPTH, capped: frozense
              + ("   (the walk stopped at the limit)" if len(table) >= TREE_ROWS else "")
              + ("   (branches marked * were cut off at %d values)" % BRANCH_ROWS if capped else "")]
     key = lambda k: [int(x) if x.isdigit() else 0 for x in k.split(".")]      # noqa: E731
-    for name in sorted(branches, key=key)[:TREE_LINES]:
+    single = [n for n, b in branches.items() if b["n"] == 1]          # scalars: one number each, not worth a line
+    shown = [n for n in branches if n not in single]
+    if single:
+        lines.append(f"  ({len(single)} branches with a single value are not listed)")
+    for name in sorted(shown, key=key)[:TREE_LINES]:
         b = branches[name]
         kinds = ", ".join(f"{k} {v}" for k, v in sorted(b["kinds"].items()))
         lines.append(f"  {name:<14} {b['n']:>6} values  {len(b['cols']):>3} columns  ({kinds}){' *' if any(name.startswith(c) for c in capped) else ''}")
-    if len(branches) > TREE_LINES:
-        lines.append(f"  ... {len(branches) - TREE_LINES} more branches")
+    if len(shown) > TREE_LINES:
+        lines.append(f"  ... {len(shown) - TREE_LINES} more branches")
     return lines
 
 
@@ -166,7 +170,7 @@ def multicast_report(group: dict[str, Any], forward_all: dict[str, Any], unregis
     return lines
 
 
-async def walk_branches(s: "snmp.Session", root: str, depth: int = 2) -> tuple[dict[str, Any], frozenset[str]]:
+async def walk_branches(s: "snmp.Session", root: str, depth: int = TREE_DEPTH) -> tuple[dict[str, Any], frozenset[str]]:
     """The whole MIB under root, branch by branch (the first `depth` numbers): a branch with more than BRANCH_ROWS values
     is cut off and the walk goes on after it. -> ({index: value}, branches that were cut off)"""
     out: dict[str, Any] = {}
