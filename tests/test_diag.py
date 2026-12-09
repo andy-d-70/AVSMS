@@ -75,7 +75,7 @@ class DiagnoseTest(unittest.TestCase):
         class Fake:
             def __init__(self, sw): pass
             async def open(self): pass
-            async def get(self, oids): return {}
+            async def get(self, oids): return {oids[0]: b"M4250-26G4XF-PoE+ 24x1G, 1.2.3.4 host=core.example 192.0.2.5"}
             async def walk(self, base, limit=None):
                 if base == diag.NETGEAR_PRIVATE + ".1.2":
                     return {f"30.1.4.{p}": (1 if p == 45 else 2) for p in range(1, 49)}
@@ -88,6 +88,9 @@ class DiagnoseTest(unittest.TestCase):
         with mock.patch.object(diag.snmp, "Session", Fake):
             lines = asyncio.run(diag.diagnose(object(), extended=True, tree=True))
         text = "\n".join(lines)
+        self.assertEqual(text.splitlines()[0].split(" | ")[0], "DUMP OF: model M4250-26G4XF-PoE+")
+        self.assertNotIn("example", text.splitlines()[0])
+        self.assertNotIn("=", text.splitlines()[0])
         self.assertIn("1 group(s) in 1 VLAN(s)", text)
         self.assertIn("column 1.2.30.1.4  ->  1: ports [45] | 2: 47 ports", text)
 

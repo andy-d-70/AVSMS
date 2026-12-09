@@ -10,7 +10,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from . import snmp
+from . import __version__, models, snmp
 from .config import SwitchCfg
 
 LLDP_LOC_PORT_ID = "1.0.8802.1.1.2.1.3.7.1.3"          # lldpLocPortId.{lldpLocPortNum}
@@ -26,6 +26,16 @@ COLUMN_ROWS = (20, 400)     # per port tables: a column with this many values; s
 Q_TP_GROUP = "1.3.6.1.2.1.17.7.1.2.3"                  # dot1qTpGroupTable: multicast groups per VLAN, learnt by IGMP snooping
 Q_FORWARD_ALL = "1.3.6.1.2.1.17.7.1.2.4"               # dot1qForwardAllTable: ports that get all multicast (router ports)
 Q_FORWARD_UNREG = "1.3.6.1.2.1.17.7.1.2.5"             # dot1qForwardUnregisteredTable
+
+
+SAFE_TEXT = re.compile(r"[^A-Za-z0-9._+-]")
+
+
+def identity(model_names: dict[str, Any], descr: Any) -> str:
+    """One line to tell the dumps apart: the switch model (letters, digits and - + . only, 40 characters at most) and the
+    version of this program. Not what the switch calls itself: that can hold a name or an address."""
+    model = models.detect_model(*(snmp.text(v) for v in model_names.values()), snmp.text(descr)) or ""
+    return f"DUMP OF: model {SAFE_TEXT.sub('', model)[:40] or '?'} | switch-overview {__version__}"
 
 
 def _name(value: Any) -> str:
@@ -179,7 +189,8 @@ async def diagnose(sw: SwitchCfg, extended: bool = False, tree: bool = False) ->
     try:
         s = snmp.Session(sw)
         await s.open()
-        await s.get([snmp.SYS_DESCR])                     # fails early with a clear message
+        descr = (await s.get([snmp.SYS_DESCR])).get(snmp.SYS_DESCR)       # fails early with a clear message
+        model_names = await s.walk(snmp.ENT_MODEL)
         if_names = await s.walk(snmp.IF_NAME)
         local_ids = await s.walk(LLDP_LOC_PORT_ID)
         remote = await s.walk(snmp.LLDP_REM_PORT_ID_SUBTYPE)
@@ -193,7 +204,7 @@ async def diagnose(sw: SwitchCfg, extended: bool = False, tree: bool = False) ->
                 *[s.walk(o) for o in (Q_TP_GROUP, Q_FORWARD_ALL, Q_FORWARD_UNREG, snmp.BASEPORT_IFINDEX)])
     except (ConnectionError, OSError) as exc:
         raise ConnectionError(snmp.explain(exc)) from None
-    lines = lldp_report(if_names, local_ids, remote) + [""] + column_report(stp)
+    lines = [identity(model_names, descr), ""] + lldp_report(if_names, local_ids, remote) + [""] + column_report(stp)
     if extended:
         lines += [""] + standard_report(std, igmp) + [""] + multicast_report(
             group, forward_all, unreg, {int(k): v for k, v in base.items() if k.isdigit() and isinstance(v, int)})
