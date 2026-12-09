@@ -55,6 +55,18 @@ class DiagTest(unittest.TestCase):
         table.update({f"1.2.31.1.1.{p}": (p % 2) for p in range(1, 41)})           # half and half: no port stands out
         self.assertEqual(diag.private_columns_report(table)[1:], ["  column 1.2.30.1.4  ->  1: ports [45] | 2: 47 ports"])
 
+    def test_port_list_columns(self):
+        table = {"13.4.1.1.1": b"\x00\x00\x00\x00\x00\x08", "13.4.1.1.2": b"\x00\x00\x00\x00\x00\x08",    # port 45 set twice
+                 "13.5.1.1.1": b"\xff\xff\xff\xff\xff\xff", "14.1.1.1.1": b"192.0.2.9"[:0] or 5}             # all set / not bytes
+        text = "\n".join(diag.bitmap_columns_report(table))
+        self.assertIn("column 13.4.1.1  ->  2 row(s), ports set: 45 x2", text)
+        self.assertNotIn("13.5.1", text)
+
+    def test_snooping_table_names_the_router_port(self):
+        table = {f"1.1.1.{port}.101.1": (1 if port == 45 else 0) for port in range(1, 49)}
+        text = "\n".join(diag.snooping_report("static router ports", table))
+        self.assertIn("column 1.1.1  ->  0: 47 entries | 1: [45]", text)
+
     def test_multicast_groups_per_vlan_and_port(self):
         group = {"1.3.101.1.0.94.0.1.1": b"\xff",                              # column 3 (learnt ports) is not counted
                  "1.2.101.1.0.94.0.1.1": b"\xa0\x00", "1.2.101.1.0.94.0.1.2": b"\x80\x00", "1.2.102.1.0.94.0.1.3": b"\x20\x00"}
