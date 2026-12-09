@@ -15,6 +15,9 @@ On "Devices by maker" (VLANs page, or type `maker acme` in the search box) the b
 ### Unplugged devices leave the lists
 Devices that are no longer on a switch (about 40 minutes without a sighting) no longer show in a switch's device list, the VLAN trace or the maker lists. The device search still finds them, with where they were last seen, for the usual 7 days. In "Devices by maker" a click on a column header sorts the list, and a device without a name shows as "<Maker> device".
 
+### IGMP snooping on the Status page
+Administrators see, per switch, whether snooping is on, in how many VLANs, which VLANs have a querier, which ports are static multicast router ports and how many groups were learnt, plus advice: no querier anywhere, snooping off, VLANs without snooping, a switch probably behind a client port. Read only.
+
 ### Offline switches
 A switch that stops answering is asked again after 2 minutes, then at the normal interval. Its tile and page say when it was last checked.
 

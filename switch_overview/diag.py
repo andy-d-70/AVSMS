@@ -26,7 +26,9 @@ COLUMN_ROWS = (20, 400)     # per port tables: a column with this many values; s
 # agentSwitchConfigGroup (NETGEAR fastpathswitching MIB, from the published M4250 MIBs): .6 snooping global, .7 per interface
 # (index ifIndex.protocol), .8 per VLAN (vlan.protocol), .9 static multicast router ports (ifIndex.vlan.protocol), .20 querier
 SNOOPING = [("global", "1.3.6.1.4.1.4526.10.1.2.8.6"), ("per interface", "1.3.6.1.4.1.4526.10.1.2.8.7"), ("per VLAN", "1.3.6.1.4.1.4526.10.1.2.8.8"),
-            ("static router ports (ifIndex.VLAN)", "1.3.6.1.4.1.4526.10.1.2.8.9"), ("querier", "1.3.6.1.4.1.4526.10.1.2.8.20")]
+            ("querier", "1.3.6.1.4.1.4526.10.1.2.8.20")]
+STATIC_ROUTERS = "1.3.6.1.4.1.4526.10.1.2.8.9"           # one row per interface and VLAN: too many to print, only the enabled are
+STATIC_ROUTER_ROWS = 60000
 Q_TP_GROUP = "1.3.6.1.2.1.17.7.1.2.3"                  # dot1qTpGroupTable: multicast groups per VLAN, learnt by IGMP snooping
 Q_FORWARD_ALL = "1.3.6.1.2.1.17.7.1.2.4"               # dot1qForwardAllTable: ports that get all multicast (router ports)
 Q_FORWARD_UNREG = "1.3.6.1.2.1.17.7.1.2.5"             # dot1qForwardUnregisteredTable
@@ -176,6 +178,20 @@ def snooping_report(name: str, table: dict[str, Any]) -> list[str]:
     return lines
 
 
+def static_router_report(table: dict[str, Any], to_name: dict[int, str] | None = None) -> list[str]:
+    """Static multicast router ports (ifIndex.VLAN.protocol, 1 = enabled): only the enabled rows, per port with its VLANs."""
+    found: dict[int, set[int]] = defaultdict(set)
+    for index, value in table.items():
+        parts = index.split(".")
+        if len(parts) >= 6 and value == 1 and parts[3].isdigit() and parts[4].isdigit() and parts[5] == "1":
+            found[int(parts[3])].add(int(parts[4]))
+    lines = [f"IGMP snooping, static router ports: {len(table)} row(s) read, {sum(len(v) for v in found.values())} enabled"]
+    for port, vlans in sorted(found.items())[:60]:
+        shown = sorted(vlans)
+        lines.append(f"  port {(to_name or {}).get(port, port)}: {len(vlans)} VLAN(s): " + ", ".join(str(v) for v in shown[:30]) + (" ..." if len(shown) > 30 else ""))
+    return lines
+
+
 def bitmap_ports(value: Any, to_if: dict[int, int]) -> list[int]:
     """Ports set in a Q-BRIDGE port list (first bit = bridge port 1), as interface numbers where known."""
     if not isinstance(value, (bytes, bytearray)):
@@ -260,6 +276,7 @@ async def diagnose(sw: SwitchCfg, extended: bool = False, tree: bool = False) ->
         enterprise = await enterprise_branches(s) if tree else []
         snooping = [snooping_report(n, t) for n, t in zip((n for n, _ in SNOOPING), await asyncio.gather(
             *[s.walk(o, 5000) for _, o in SNOOPING]))] if extended else []
+        routers = await s.walk(STATIC_ROUTERS, STATIC_ROUTER_ROWS) if extended else {}
         group, forward_all, unreg, base = ({}, {}, {}, {})
         if extended:
             group, forward_all, unreg, base = await asyncio.gather(
@@ -270,6 +287,7 @@ async def diagnose(sw: SwitchCfg, extended: bool = False, tree: bool = False) ->
     if extended:
         for block in snooping:
             lines += [""] + block
+        lines += [""] + static_router_report(routers, {int(k): _name(v) for k, v in if_names.items() if k.isdigit()})
         lines += [""] + standard_report(std, igmp) + [""] + multicast_report(
             group, forward_all, unreg, {int(k): v for k, v in base.items() if k.isdigit() and isinstance(v, int)})
     if tree:

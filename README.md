@@ -41,7 +41,8 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Heartbeat line next to the version: green, red when a switch does not answer, amber for
   hardware or server problems; click it for the list of switches, and acknowledge harmless
   hardware messages. Administrators get from there to the Status page: polling time per switch,
-  CPU, memory, disk, certificate and login figures with a week of history, kept locally
+  CPU, memory, disk, certificate and login figures with a week of history, kept locally,
+  plus spanning tree and IGMP snooping advice (read only)
 - Light, dark or automatic colour mode (follows the device); log file with rotation set up by the installer
 - Optional password reset by mail (SMTP or Microsoft 365) for users created in the app:
   [docs/MAIL.md](docs/MAIL.md)
@@ -169,6 +170,7 @@ communities.
 | Device search | `dot1qTpFdbPort`, `dot1qVlanFdbId`, `ipNetToMediaPhysAddress`, `ipNetToPhysicalPhysAddress` (untested on gateways) |
 | Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemChassisId`, `lldpRemManAddrTable` |
 | Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15`: `.11.1.1` and `.9.1.5` (port state), `.9.1.12` (path cost), `.9.1.1` and `.9.1.4` (edge port operating, configured), `.9.1.17` Root Guard, `.9.1.18` TCN Guard, `.7.1.4` (probably BPDUs received), `.10.1` (bridge priority). Decoded on an M4250 against its configuration; M4350 not yet checked |
+| IGMP snooping | NETGEAR `1.3.6.1.4.1.4526.10.1.2.8` (places from the published M4250, M4350 and M4300 MIBs, identical on all three): `.6.1.1.2` global, `.7.1.1.7` router port per interface, `.8.1.1.1` per VLAN, `.20.1.1.1` and `.20.2.1.2` querier; learnt groups from Q-BRIDGE `dot1qTpGroupEgressPorts` (capped at 4000). Read from the M4250 data, not yet checked live; IPv4 only |
 | Health | NETGEAR box services `1.3.6.1.4.1.4526.10.43.1`: fans, power supplies, temperature, SFP diagnostics (codes as in NETGEAR-BOXSERVICES-PRIVATE-MIB) |
 
 ## Tests

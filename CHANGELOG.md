@@ -35,6 +35,9 @@ Features added:
 - diag --tree stopped inside the huge branch 1.2 and never reached the others; it now cuts at three numbers and lists single-value branches as one line
 ~ diag --tree: branches cut at 5000 values (marked *), spanning tree branch in the per port column report, lists the branches under the NETGEAR enterprise number, port list (bytes) columns
 + diag --extended: the IGMP snooping tables read directly (global, per interface, per VLAN, static router ports, querier), places taken from the published NETGEAR MIBs
++ Status page (administrators): IGMP snooping overview per switch (snooping on/off, VLANs on and off, querier VLANs, static router ports, learnt groups) with advice (no querier, snooping off, switch probably behind a client port)
++ Polls read the NETGEAR IGMP snooping tables (same places on M4250, M4350 and M4300) and the learnt multicast groups per port (capped at 4000)
++ diag --extended: static multicast router ports read with a higher limit, only enabled entries printed (port: VLANs)
 + The login page heading is also the title of the browser tab on the login page
 + A switch that does not answer pulses red on its tile; "Acknowledge until it answers" (tile, switch page, heartbeat list) quiets it and the top-bar pulse until the switch answers again
 

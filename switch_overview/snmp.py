@@ -70,6 +70,14 @@ NETGEAR_STP_PORT = "1.3.6.1.4.1.4526.10.1.2.15.9.1"
 STP_OPER_EDGE, STP_ADMIN_EDGE, STP_COST = (f"{NETGEAR_STP_PORT}.{n}" for n in (1, 4, 12))
 STP_ROOT_GUARD, STP_TCN_GUARD = f"{NETGEAR_STP_PORT}.17", f"{NETGEAR_STP_PORT}.18"
 STP_BPDU_IN = "1.3.6.1.4.1.4526.10.1.2.15.7.1.4"                 # UNVERIFIED: BPDUs received
+SNOOP = "1.3.6.1.4.1.4526.10.1.2.8"                            # agentSwitchConfigGroup (same on M4250, M4350, M4300 MIBs); protocol 1 = IGMP
+SNOOP_ON = f"{SNOOP}.6.1.1.2"                                  # global admin mode, .{protocol}: 1 enable, 2 disable
+SNOOP_ROUTER = f"{SNOOP}.7.1.1.7"                              # multicast router mode, .{ifIndex}.{protocol}: 1 enable
+SNOOP_VLAN = f"{SNOOP}.8.1.1.1"                                # snooping on a VLAN, .{vlan}.{protocol}: 1 enable, 0 disable
+SNOOP_QUERIER_ON = f"{SNOOP}.20.1.1.1"                         # querier admin mode, .{protocol}: 1 enable, 2 disable
+SNOOP_QUERIER_VLAN = f"{SNOOP}.20.2.1.2"                       # querier oper mode, .{vlan}.{protocol}: 0 off, 1 querier, 2 non-querier
+Q_GROUP_PORTS = "1.3.6.1.2.1.17.7.1.2.3.1.2"                   # dot1qTpGroupEgressPorts.{vlan}.{group}
+MAX_GROUPS = 4000
 STP_COLUMNS = [STP_OPER_EDGE, STP_ADMIN_EDGE, STP_COST, STP_ROOT_GUARD, STP_TCN_GUARD, STP_BPDU_IN]
 # 1 discarding (blocked), 3 forwarding, 4 disabled (no link) seen; 2 and 5 are assumed from the NETGEAR MSTP port state list
 STP_STATES = {1: "blocked", 2: "learning", 3: "forwarding", 4: "disabled", 5: "manual forwarding"}
@@ -119,7 +127,8 @@ COLUMNS = [IF_IN_ERRORS, IF_OUT_ERRORS, LAG_ATTACHED, PETH_MAIN_POWER, PETH_MAIN
            BASEPORT_IFINDEX, Q_PVID, Q_VLAN_NAME, Q_CUR_EGRESS, Q_CUR_UNTAGGED,
            Q_STATIC_EGRESS, Q_STATIC_UNTAGGED, PETH_DETECT,
            LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID, LLDP_REM_PORT_ID_SUBTYPE,
-           LLDP_REM_MAN_ADDR, LLDP_REM_CHASSIS_ID, NETGEAR_STP_STATE, *STP_COLUMNS, *HEALTH_COLUMNS]
+           LLDP_REM_MAN_ADDR, LLDP_REM_CHASSIS_ID, NETGEAR_STP_STATE, *STP_COLUMNS, *HEALTH_COLUMNS,
+           SNOOP_ON, SNOOP_ROUTER, SNOOP_VLAN, SNOOP_QUERIER_ON, SNOOP_QUERIER_VLAN]
 
 ETHERNET_IFTYPES = {6, 62, 69, 117}
 OPER_STATES = {1: "up", 2: "down", 3: "testing", 4: "unknown", 5: "dormant",
@@ -456,6 +465,10 @@ async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
             log.info("%s: optional table %s not available: %s", sw.id, col, res)
             res = {}
         w[col] = res
+    try:                   # can be long on a big network: capped
+        w[Q_GROUP_PORTS] = await s.walk(Q_GROUP_PORTS, MAX_GROUPS)
+    except ConnectionError as exc:
+        log.info("%s: multicast groups not read: %s", sw.id, exc)
     snapshot = build_snapshot(sw, sysv, w, round((time.monotonic() - t0) * 1000))
     if collect_clients:
         try:             # taken out again before the snapshot is stored (poller.py)
@@ -534,6 +547,37 @@ def stp_port(w: dict[str, dict[str, Any]], ifindex: int) -> dict[str, Any] | Non
     return {k: v for k, v in found.items() if v is not None} or None
 
 
+def igmp_port(w: dict[str, dict[str, Any]], ifindex: int) -> dict[str, Any] | None:
+    """IGMP snooping facts of one port: multicast router port (static), and how many learnt groups reach it."""
+    router = w.get(SNOOP_ROUTER, {}).get(f"{ifindex}.1") == 1
+    groups = w.get("_group_count", {}).get(ifindex, 0)
+    return {k: v for k, v in (("router", router), ("groups", groups)) if v} or None
+
+
+def igmp_switch(w: dict[str, dict[str, Any]], vids: list[int], to_if) -> dict[str, Any] | None:
+    """IGMP snooping of the whole switch, or None when the NETGEAR tables gave nothing."""
+    on, querier = w.get(SNOOP_ON, {}).get("1"), w.get(SNOOP_QUERIER_ON, {}).get("1")
+    per_vlan = {int(k.split(".")[0]): v for k, v in w.get(SNOOP_VLAN, {}).items() if k.endswith(".1") and k.split(".")[0].isdigit()}
+    if on is None and not per_vlan:
+        return None
+    oper = {int(k.split(".")[0]): v for k, v in w.get(SNOOP_QUERIER_VLAN, {}).items() if k.endswith(".1") and k.split(".")[0].isdigit()}
+    return {"on": on == 1, "querier_on": querier == 1,
+            "vlans_on": sorted(v for v in vids if per_vlan.get(v) == 1),
+            "vlans_off": sorted(v for v in vids if per_vlan.get(v) == 0),
+            "queriers": sorted(v for v, m in oper.items() if m == 1 and v in vids),
+            "groups": len(w.get(Q_GROUP_PORTS, {}))}
+
+
+def group_counts(w: dict[str, dict[str, Any]], to_if) -> dict[int, int]:
+    """Learnt multicast groups reaching each port (interface number)."""
+    count: dict[int, int] = {}
+    for value in w.get(Q_GROUP_PORTS, {}).values():
+        if isinstance(value, bytes):
+            for bp in portlist(value):
+                count[to_if(bp)] = count.get(to_if(bp), 0) + 1
+    return count
+
+
 def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, Any]],
                    poll_ms: int) -> dict[str, Any]:
     """Pure function: raw SNMP tables -> snapshot dict (unit-testable)."""
@@ -569,6 +613,7 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             poe[int(parts[1])] = POE_STATES.get(v, str(v))
 
     lldp = lldp_neighbors(w)
+    w = {**w, "_group_count": group_counts(w, to_if)}
     stp = _num(w.get(NETGEAR_STP_STATE, {}))
     sfp = optics(w)
     lag_of = _num(w.get(LAG_ATTACHED, {}))
@@ -611,6 +656,7 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             # a port without link blocks nothing worth showing
             "stp": STP_STATES.get(stp.get(ifindex)) if oper.get(ifindex) == 1 else None,
             **({"stpx": more} if (more := stp_port(w, ifindex)) else {}),
+            **({"mcast": cast} if (cast := igmp_port(w, ifindex)) else {}),
             **({"optic": sfp[ifindex]} if ifindex in sfp else {}),
             # a port that is not aggregated names itself or nothing
             **({"lag": names[lag_of[ifindex]]} if lag_of.get(ifindex) not in (None, 0, ifindex)
@@ -628,6 +674,7 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
         **({"poe_budget": budget} if budget["total"] > 0 else {}),
         **({"health": box} if box else {}),
         **({"rstp": rstp} if rstp else {}),
+        **({"igmp": snoop} if (snoop := igmp_switch(w, sorted(vlans), to_if)) else {}),
         "model": model,
         "sys": {"name": text(sysv.get(SYS_NAME)), "descr": text(sysv.get(SYS_DESCR)),
                 "location": text(sysv.get(SYS_LOCATION)),
