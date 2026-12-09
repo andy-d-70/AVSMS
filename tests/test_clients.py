@@ -60,7 +60,7 @@ class LocateTest(unittest.TestCase):
                           "02005effffff": [(self.core, 48, 1, 1, now)],       # same maker, far away: a device
                           "02005f000001": [(self.core, 48, 200, 1, now)]}     # another maker: a device
         found = clients.index(self.cfg, self.cfg, self.rows, self.sightings, {})
-        self.assertEqual(sorted(i["mac"] for i in found), ["02005f000001", "02005effffff"])
+        self.assertEqual(sorted(i["mac"] for i in found), ["02005effffff", "02005f000001"])
 
     def test_a_hidden_vlan_is_not_named(self):
         limited = config.parse(CFG)
