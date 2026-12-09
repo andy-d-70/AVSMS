@@ -123,7 +123,7 @@ after updates. To look locally: `python3 -m http.server -d dist/demo -b 127.0.0.
 | `check-config` | validate the config file |
 | `poll [SWITCH_ID ...]` | poll now and store the result |
 | `show SWITCH_ID` | print stored port/VLAN data |
-| `diag SWITCH_ID [--extended]` | LLDP port numbers and spanning tree columns, without addresses or names; `--extended` adds the standard BRIDGE-MIB spanning tree and IGMP tables. `tools/diag.sh` does it interactively for several switches |
+| `diag SWITCH_ID [--extended]` | LLDP port numbers and spanning tree columns, without addresses or names; `--extended` adds the standard BRIDGE-MIB spanning tree and IGMP tables, `--tree` an overview of the NETGEAR private tree (counts per branch, no values). `tools/diag.sh` does it interactively for several switches |
 | `switches` | the switches of the config (id, site, name, address), for scripts |
 | `serve` | web app + background polling |
 | `passwd USER [--delete] [--file PATH]` | add, change or remove a local user (bcrypt) |

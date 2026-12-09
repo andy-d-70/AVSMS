@@ -24,6 +24,7 @@ Features added:
 + Map of one or several sites: the cores and aggregates of other sites that join the shown switches appear dimmed for everybody (as limited users already had), with "Show core" to hide them
 + Status page (administrators): spanning tree advice from the last polls (root not the best connected switch, equal priorities, no backup root, several roots, blocked links, a faster link blocked); read only, never changes a switch
 + tools/diag.sh: interactive, reads LLDP, spanning tree and IGMP facts from chosen switches into one file safe to pass on (checked for addresses and names)
++ diag --tree: overview of the NETGEAR private tree (values, columns and kinds per branch, no values printed) to find tables such as IGMP snooping; asked by tools/diag.sh
 + diag --extended: also the standard BRIDGE-MIB spanning tree (roles, path cost, edge ports) and IGMP tables; new command "switches" lists the config's switches
 
 Changes:

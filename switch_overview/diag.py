@@ -15,9 +15,11 @@ from .config import SwitchCfg
 LLDP_LOC_PORT_ID = "1.0.8802.1.1.2.1.3.7.1.3"          # lldpLocPortId.{lldpLocPortNum}
 NETGEAR_STP = "1.3.6.1.4.1.4526.10.1.2.15"             # vendor spanning tree tables; meaning UNVERIFIED
 STD_STP = "1.3.6.1.2.1.17.2"                           # BRIDGE-MIB spanning tree: scalars, dot1dStpPortTable (15), RSTP extension (19)
+NETGEAR_PRIVATE = "1.3.6.1.4.1.4526.10"                # the whole NETGEAR switching MIB: for the tree overview only
 IGMP_MIB = "1.3.6.1.2.1.85"                            # IGMP-STD-MIB: igmpInterfaceTable (querier, version, timers)
 PORT_NAME = re.compile(r"^(\d{1,3}/){0,3}\d{1,4}$|^(lag|ch|vlan) ?\d{1,4}$", re.I)
 MAX_VALUES, MAX_LISTED = 6, 8
+TREE_ROWS, TREE_LINES, TREE_DEPTH = 40000, 250, 3
 
 
 def _name(value: Any) -> str:
@@ -69,7 +71,31 @@ def standard_report(std: dict[str, Any], igmp: dict[str, Any]) -> list[str]:
             + [""] + [f"IGMP (standard IGMP-STD-MIB): {len(igmp)} value(s) read"] + column_report(igmp, "IGMP (standard)"))
 
 
-async def diagnose(sw: SwitchCfg, extended: bool = False) -> list[str]:
+def tree_report(table: dict[str, Any], depth: int = TREE_DEPTH) -> list[str]:
+    """Where a MIB has data: per branch (the first numbers of the index) how many values, in how many columns, of which
+    kinds. Counts only: no value, address or name is printed. Finds tables whose place is not known (IGMP snooping ...)."""
+    branches: dict[str, dict[str, Any]] = defaultdict(lambda: {"n": 0, "cols": set(), "kinds": defaultdict(int)})
+    for index, value in table.items():
+        parts = index.split(".")
+        b = branches[".".join(parts[:depth])]
+        b["n"] += 1
+        b["cols"].add(".".join(parts[:depth + 1]))
+        b["kinds"]["number" if isinstance(value, int) and not isinstance(value, bool) else "text" if isinstance(value, str) else "other"] += 1
+    if not branches:
+        return ["NETGEAR private tree: nothing answered"]
+    lines = [f"NETGEAR private tree {NETGEAR_PRIVATE}: branch -> values, columns, kinds"
+             + ("   (the walk stopped at the limit)" if len(table) >= TREE_ROWS else "")]
+    key = lambda k: [int(x) if x.isdigit() else 0 for x in k.split(".")]      # noqa: E731
+    for name in sorted(branches, key=key)[:TREE_LINES]:
+        b = branches[name]
+        kinds = ", ".join(f"{k} {v}" for k, v in sorted(b["kinds"].items()))
+        lines.append(f"  {name:<14} {b['n']:>6} values  {len(b['cols']):>3} columns  ({kinds})")
+    if len(branches) > TREE_LINES:
+        lines.append(f"  ... {len(branches) - TREE_LINES} more branches")
+    return lines
+
+
+async def diagnose(sw: SwitchCfg, extended: bool = False, tree: bool = False) -> list[str]:
     try:
         s = snmp.Session(sw)
         await s.open()
@@ -80,7 +106,9 @@ async def diagnose(sw: SwitchCfg, extended: bool = False) -> list[str]:
         stp = await s.walk(NETGEAR_STP)
         std = await s.walk(STD_STP) if extended else {}
         igmp = await s.walk(IGMP_MIB) if extended else {}
+        private = await s.walk(NETGEAR_PRIVATE, TREE_ROWS) if tree else {}
     except (ConnectionError, OSError) as exc:
         raise ConnectionError(snmp.explain(exc)) from None
     lines = lldp_report(if_names, local_ids, remote) + [""] + column_report(stp)
-    return lines + ([""] + standard_report(std, igmp) if extended else [])
+    lines += [""] + standard_report(std, igmp) if extended else []
+    return lines + ([""] + tree_report(private) if tree else [])

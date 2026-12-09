@@ -43,10 +43,12 @@ else
 fi
 read -r -p "Also the standard spanning tree (port roles, path cost, edge ports) and IGMP tables? [Y/n]: " EXT
 EXTRA=(--extended); [[ $EXT =~ ^[nN] ]] && EXTRA=()
+read -r -p "Also an overview of the NETGEAR private tree (counts per branch, no values; finds where IGMP lives; slower)? [y/N]: " TREE
+[[ $TREE =~ ^[yY] ]] && EXTRA+=(--tree)
 
 OUT="$(umask 077; mktemp "/tmp/switch-diag-$(date +%Y%m%d-%H%M)-XXXX.txt")"
 {
-  echo "switch-overview diag, $(date +%Y-%m-%d), extended: $([[ ${#EXTRA[@]} -gt 0 ]] && echo yes || echo no)"
+  echo "switch-overview diag, $(date +%Y-%m-%d), options: ${EXTRA[*]:-none}"
   n=0
   for i in "${PICK[@]}"; do
     n=$((n + 1)); echo; echo "=== switch $n of ${#PICK[@]} ==="

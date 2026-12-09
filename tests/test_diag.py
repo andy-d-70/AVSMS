@@ -31,6 +31,18 @@ class DiagTest(unittest.TestCase):
             self.assertNotIn(secret, text)
         self.assertEqual(diag.scalar_report({}, "X"), ["X: scalars none answered"])
 
+    def test_tree_overview_counts_only(self):
+        table = {"1.2.15.7.1.1.3": 3, "1.2.15.7.1.1.4": 5, "1.2.15.7.1.2.3": 2, "1.2.15.9.1.1.1": 1,
+                 "3.4.1.1.1.1": b"192.0.2.9", "3.4.1.1.2.1": "secretname"}
+        text = "\n".join(diag.tree_report(table))
+        self.assertIn("1.2.15", text)
+        self.assertIn("4 values", text)
+        self.assertIn("3.4.1", text)
+        for secret in ("192.0.2", "secret"):
+            self.assertNotIn(secret, text)
+        self.assertEqual(diag.tree_report({}), ["NETGEAR private tree: nothing answered"])
+        self.assertIn("stopped at the limit", "\n".join(diag.tree_report({str(i): 1 for i in range(diag.TREE_ROWS)})))
+
     def test_columns_that_differ(self):
         table = {f"7.1.5.{p}": (2 if p == 11 else 5) for p in range(1, 41)}
         table.update({f"7.1.1.{p}": 1 for p in range(1, 41)})                 # all alike: left out

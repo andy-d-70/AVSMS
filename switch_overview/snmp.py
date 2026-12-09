@@ -232,8 +232,8 @@ class Session:
             raise ConnectionError(status.prettyPrint())
         return {str(name): _val(val) for name, val in binds}
 
-    async def walk(self, base: str) -> dict[str, Any]:
-        """Walks one column, returns {index-suffix: value}. Missing tables give {}."""
+    async def walk(self, base: str, limit: int | None = None) -> dict[str, Any]:
+        """Walks one column, returns {index-suffix: value}. Missing tables give {}. limit: stop after that many values."""
         out: dict[str, Any] = {}
         prefix = base + "."
         async with self.sem:
@@ -252,6 +252,8 @@ class Session:
                     v = _val(val)
                     if v is not None:
                         out[oid[len(prefix):]] = v
+                    if limit and len(out) >= limit:
+                        return out
         return out
 
 
