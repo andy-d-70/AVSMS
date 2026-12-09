@@ -115,6 +115,18 @@ class ClientPortTest(unittest.TestCase):
         self.assertIn("one: 3.", found["Client ports without Root Guard"])
         self.assertIn("one: 4.", found["Client ports without TCN Guard"])
 
+    def test_new_rules(self):
+        import time
+        edge = {**GOOD, "admin_edge": True}
+        found = self.advice(client(1, **{**edge, "bpdu_guard": False}), client(2, **{**GOOD, "auto_edge": False}),
+                            client(3, **{**GOOD, "bpdu_filter": True}), client(4, **{**GOOD, "bpdu": 9, "bpdu_at": time.time() - 3600}),
+                            client(5, **{**GOOD, "bpdu": 9, "bpdu_at": time.time() - 30 * 86400}))
+        self.assertIn("one: 1.", found["Edge client ports without BPDU Guard"])
+        self.assertIn("one: 2.", found["Client ports with Auto Edge off"])
+        self.assertIn("one: 3.", found["Client ports with BPDU Filter on"])
+        self.assertIn("one: 4.", found["Spanning tree messages keep arriving on client ports"])
+        self.assertIn("one: 5.", found["Client ports that received spanning tree messages"])
+
     def test_shut_ports_links_and_unread_switches_are_left_out(self):
         link = {**client(1, **{**GOOD, "edge": False}), "neighbors": [{"address": "192.0.2.2"}]}
         member = {**client(2, **{**GOOD, "root_guard": False}), "lag": "lag 1"}
@@ -131,12 +143,41 @@ class StpColumnsTest(unittest.TestCase):
     def test_per_port_values(self):
         from switch_overview import snmp
         w = {snmp.STP_OPER_EDGE: {"7": 1}, snmp.STP_ADMIN_EDGE: {"7": 2}, snmp.STP_COST: {"7": 20000, "8": 0},
-             snmp.STP_ROOT_GUARD: {"7": 1}, snmp.STP_TCN_GUARD: {"7": 2}, snmp.STP_BPDU_IN: {"7": 33}}
+             snmp.STP_ROOT_GUARD: {"7": 1}, snmp.STP_TCN_GUARD: {"7": 2}, snmp.STP_BPDU_COLUMNS[1]: {"7": 30}, snmp.STP_BPDU_COLUMNS[0]: {"7": 3},
+             snmp.STP_BPDU_GUARD: {"7": 2}, snmp.STP_BPDU_FILTER: {"7": 1}, snmp.STP_AUTO_EDGE: {"7": 2}, snmp.STP_LOOP_GUARD: {"7": 2}}
         self.assertEqual(snmp.stp_port(w, 7), {"edge": True, "admin_edge": False, "root_guard": True, "tcn_guard": False,
-                                               "cost": 20000, "bpdu": 33})
+                                               "cost": 20000, "bpdu": 33, "bpdu_guard": False, "bpdu_filter": True,
+                                               "auto_edge": False, "loop_guard": False})
         self.assertIsNone(snmp.stp_port(w, 9))
         self.assertIsNone(snmp.stp_port(w, 8))
         self.assertEqual(snmp.STP_STATES[4], "disabled")
+        self.assertEqual(snmp.STP_STATES[6], "not participating")
+
+
+class BpduRiseTest(unittest.TestCase):
+    def test_rise_is_marked_and_kept_until_the_counter_resets(self):
+        from switch_overview import history
+        snap = lambda n, **kw: {"ports": [{"port": 1, "stpx": {"bpdu": n, **kw}}]}
+        new = snap(5)
+        history.bpdu_rises(snap(3), new, 100.0)
+        self.assertEqual(new["ports"][0]["stpx"]["bpdu_at"], 100.0)
+        same = snap(5)
+        history.bpdu_rises(new, same, 200.0)                       # standing still: the old time stays
+        self.assertEqual(same["ports"][0]["stpx"]["bpdu_at"], 100.0)
+        reset = snap(1)
+        history.bpdu_rises(same, reset, 300.0)                     # counter fell: starts again
+        self.assertNotIn("bpdu_at", reset["ports"][0]["stpx"])
+        first = snap(9)
+        history.bpdu_rises(None, first, 400.0)                     # nothing to compare with
+        self.assertNotIn("bpdu_at", first["ports"][0]["stpx"])
+
+    def test_store_keeps_the_time_of_the_last_rise(self):
+        from switch_overview.store import Store
+        store = Store(":memory:")
+        snap = lambda n: {"model": "m", "sys": {}, "ports": [{"port": 1, "stpx": {"bpdu": n}}]}
+        for when, n in ((10.0, 1), (20.0, 4), (30.0, 4)):
+            store.save_ok("one", when, snap(n))
+        self.assertEqual(store.get("one")["snapshot"]["ports"][0]["stpx"], {"bpdu": 4, "bpdu_at": 20.0})
 
 
 if __name__ == "__main__":

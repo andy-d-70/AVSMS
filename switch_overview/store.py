@@ -340,7 +340,6 @@ class Store:
 
     # --- sync API (used from worker threads / CLI) ---------------------------
     def save_ok(self, switch_id: str, when: float, snapshot: dict[str, Any], took: float | None = None) -> None:
-        data = json.dumps(snapshot, separators=(",", ":"))
         summary = json.dumps(summarize(snapshot), separators=(",", ":"))
         with self._lock:
             self._db.execute("DELETE FROM acks WHERE switch_id=? AND problem=?", (switch_id, OFFLINE_ACK))
@@ -349,7 +348,10 @@ class Store:
                 self._db.execute(f"DELETE FROM acks WHERE switch_id=? AND problem NOT IN ({','.join('?' * len(present))})",
                                  (switch_id, *present))
             before = self._db.execute("SELECT snapshot FROM switch_state WHERE switch_id=?", (switch_id,)).fetchone()
-            found = history.changes(json.loads(before[0]), snapshot) if before and before[0] and before[0] != data else []
+            last = json.loads(before[0]) if before and before[0] else None
+            history.bpdu_rises(last, snapshot, when)
+            data = json.dumps(snapshot, separators=(",", ":"))
+            found = history.changes(last, snapshot) if last and before[0] != data else []
             if found:
                 self._db.executemany("INSERT INTO changes VALUES (?, ?, ?, ?)",
                                      [(switch_id, when, port, what[:300]) for port, what in found])

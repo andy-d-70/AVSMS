@@ -35,6 +35,9 @@ Features added:
 - diag --tree stopped inside the huge branch 1.2 and never reached the others; it now cuts at three numbers and lists single-value branches as one line
 ~ diag --tree: branches cut at 5000 values (marked *), spanning tree branch in the per port column report, lists the branches under the NETGEAR enterprise number, port list (bytes) columns
 + diag --extended: the IGMP snooping tables read directly (global, per interface, per VLAN, static router ports, querier), places taken from the published NETGEAR MIBs
++ Spanning tree advice for client ports: BPDUs still arriving (counter rose within a week), edge ports without BPDU Guard, Auto Edge off, BPDU Filter on
++ Per port BPDU Guard, BPDU Filter, Auto Edge and Loop Guard read; BPDUs received now add up MSTP, RSTP and STP (before: RSTP only)
+~ Spanning tree port state 6 (not participating) is named; places of the spanning tree columns checked against the NETGEAR MIBs (M4250, M4350, M4300)
 + Status page (administrators): IGMP snooping overview per switch (snooping on/off, VLANs on and off, querier VLANs, static router ports, learnt groups) with advice (no querier, snooping off, switch probably behind a client port)
 + Polls read the NETGEAR IGMP snooping tables (same places on M4250, M4350 and M4300) and the learnt multicast groups per port (capped at 4000)
 + diag --extended: static multicast router ports read with a higher limit, only enabled entries printed (port: VLANs)

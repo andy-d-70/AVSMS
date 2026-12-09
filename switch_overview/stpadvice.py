@@ -9,6 +9,7 @@ The NETGEAR spanning tree tables are read as "inferred, unverified" (see the REA
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import defaultdict
 from typing import Any
 
@@ -41,6 +42,7 @@ def _components(ids: set[str], links: list[dict[str, Any]]) -> list[set[str]]:
 
 
 LISTED_PORTS = 12
+RECENT_S = 7 * 86400          # a BPDU counter that rose within a week: something behind the port still sends
 
 
 def _ports(numbers: list[int]) -> str:
@@ -52,8 +54,8 @@ def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, 
     """Advice on the ports that devices are plugged into (not a link to another switch, not part of an aggregation).
     Uses the per port values of the NETGEAR table (snmp.stp_port); a switch that gave none is left out."""
     sys_names = {sid: (((r.get("snapshot") or {}).get("sys") or {}).get("name") or "") for sid, r in rows.items()}
-    found: dict[str, dict[str, list[tuple[str, list[int]]]]] = {k: {} for k in ("edge", "bpdu", "root", "tcn", "unused")}
-    read = 0
+    found: dict[str, dict[str, list[tuple[str, list[int]]]]] = {k: {} for k in ("edge", "bpdu", "bpdu_now", "root", "tcn", "unused", "guard", "autoedge", "filter")}
+    read, now = 0, time.time()
     for sw in cfg.all_switches():
         snap = (rows.get(sw.id) or {}).get("snapshot")
         if not snap or sw.id in cfg.disabled:
@@ -73,8 +75,16 @@ def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, 
                 bad["unused"].append(port["port"])
             if more.get("edge") is False and up and port.get("stp") == "forwarding":
                 bad["edge"].append(port["port"])
-            if (more.get("bpdu") or 0) > 0:
+            if more.get("bpdu_at") and now - more["bpdu_at"] <= RECENT_S:
+                bad["bpdu_now"].append(port["port"])
+            elif (more.get("bpdu") or 0) > 0:
                 bad["bpdu"].append(port["port"])
+            if up and (more.get("admin_edge") or more.get("edge")) and more.get("bpdu_guard") is False:
+                bad["guard"].append(port["port"])
+            if up and more.get("auto_edge") is False and not more.get("admin_edge"):
+                bad["autoedge"].append(port["port"])
+            if more.get("bpdu_filter") is True:
+                bad["filter"].append(port["port"])
             if more.get("root_guard") is False:
                 bad["root"].append(port["port"])
             if more.get("tcn_guard") is False:
@@ -93,8 +103,15 @@ def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, 
     add("warn", "Client ports that are not acting as edge ports", "A device is plugged in, but spanning tree does not treat the port as an edge "
         "port: it waits before forwarding and a topology change follows when the device starts. Auto Edge may be off, or the device sends spanning tree "
         "messages (a small switch). Ports:", "edge")
-    add("info", "Client ports that received spanning tree messages", "Something behind these ports sends BPDUs (a small switch, or a device with its own "
-        "spanning tree) or did once, when its link came up. The count is read from a column that is probably 'BPDUs received'. Ports:", "bpdu")
+    add("warn", "Spanning tree messages keep arriving on client ports", "The BPDU counter of these ports rose within the last week: something behind them "
+        "(a small switch, or a device with its own spanning tree) is sending BPDUs. Without BPDU Guard it can join the tree. Ports:", "bpdu_now")
+    add("info", "Client ports that received spanning tree messages", "These ports counted BPDUs (MSTP, RSTP or STP), but none was seen to arrive since this "
+        "server has watched: a device that sent some when its link came up, or before. Ports:", "bpdu")
+    add("info", "Edge client ports without BPDU Guard", "These ports are edge ports, but BPDU Guard is not in effect: a switch plugged in here would join the "
+        "spanning tree instead of being shut down. Ports:", "guard")
+    add("info", "Client ports with Auto Edge off", "Auto Edge is off and the port is not set as an edge port by hand, so it never becomes one by itself. Ports:", "autoedge")
+    add("warn", "Client ports with BPDU Filter on", "The port neither sends nor accepts BPDUs, so a loop made behind it is never seen by spanning tree. "
+        "Use it only where you really need it. Ports:", "filter")
     add("info", "Client ports without Root Guard", "Your baseline has Root Guard on every client port, so a device behind it can never become the root. Ports:", "root")
     add("info", "Client ports without TCN Guard", "Your baseline has TCN Guard on every client port, so a device that comes and goes does not "
         "flush the address tables of the network. Ports:", "tcn")
@@ -175,7 +192,7 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 NOTE = ("Advice from the last polls: bridge priority, root and blocked ports of the NETGEAR table (its meaning is inferred, not verified), "
-        "and the LLDP links; for client ports also edge, Root Guard, TCN Guard and a probable BPDU counter (decoded on an M4250). "
+        "and the LLDP links; for client ports also edge, Root Guard, TCN Guard BPDU Guard, Auto Edge, BPDU Filter and the BPDUs received (MSTP, RSTP, STP; places from the NETGEAR MIBs, decoded on an M4250). "
         "The client port checks follow one baseline (edge, Root Guard and TCN Guard on, unused ports shut). Nothing is changed on any switch.")
 
 

@@ -35,6 +35,20 @@ def _port(old: dict[str, Any], new: dict[str, Any], vlans: bool) -> list[str]:
     return found
 
 
+def bpdu_rises(old: dict[str, Any] | None, new: dict[str, Any], when: float) -> None:
+    """Marks in `new` (in place) the ports whose BPDU counter rose since the last poll: stpx["bpdu_at"] = time of the last rise,
+    carried over from the last snapshot while the counter stands still. A counter that fell (switch restarted) starts again."""
+    before = {p.get("port"): (p.get("stpx") or {}) for p in (old or {}).get("ports") or []}
+    for port in new.get("ports") or []:
+        now, was = port.get("stpx"), before.get(port.get("port")) or {}
+        if not now or not isinstance(now.get("bpdu"), int):
+            continue
+        if isinstance(was.get("bpdu"), int) and now["bpdu"] > was["bpdu"]:
+            now["bpdu_at"] = when
+        elif isinstance(was.get("bpdu"), int) and now["bpdu"] >= was["bpdu"] and was.get("bpdu_at"):
+            now["bpdu_at"] = was["bpdu_at"]
+
+
 def changes(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[int | None, str]]:
     """[(port or None for the switch itself, text)]"""
     if old.get("model") and new.get("model") and old["model"] != new["model"]:

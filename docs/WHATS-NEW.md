@@ -18,6 +18,9 @@ Devices that are no longer on a switch (about 40 minutes without a sighting) no 
 ### IGMP snooping on the Status page
 Administrators see, per switch, whether snooping is on, in how many VLANs, which VLANs have a querier, which ports are static multicast router ports and how many groups were learnt, plus advice: no querier anywhere, snooping off, VLANs without snooping, a switch probably behind a client port. Read only.
 
+### More spanning tree advice for client ports
+The advice now also says where BPDUs keep arriving (a small switch or a device with its own spanning tree behind a client port), edge ports without BPDU Guard, ports with Auto Edge off and ports with BPDU Filter on (a loop behind them would go unseen). BPDUs are counted for MSTP, RSTP and STP, not only RSTP. Still read only, administrators only.
+
 ### Offline switches
 A switch that stops answering is asked again after 2 minutes, then at the normal interval. Its tile and page say when it was last checked.
 

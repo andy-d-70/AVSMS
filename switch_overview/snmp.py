@@ -69,7 +69,11 @@ NETGEAR_STP_STATE = "1.3.6.1.4.1.4526.10.1.2.15.11.1.1.0"      # = column 9.1.5
 NETGEAR_STP_PORT = "1.3.6.1.4.1.4526.10.1.2.15.9.1"
 STP_OPER_EDGE, STP_ADMIN_EDGE, STP_COST = (f"{NETGEAR_STP_PORT}.{n}" for n in (1, 4, 12))
 STP_ROOT_GUARD, STP_TCN_GUARD = f"{NETGEAR_STP_PORT}.17", f"{NETGEAR_STP_PORT}.18"
-STP_BPDU_IN = "1.3.6.1.4.1.4526.10.1.2.15.7.1.4"                 # UNVERIFIED: BPDUs received
+# NETGEAR MIBs (M4250, M4350, M4300 alike): per port table 7 = agentStpPortEntry: .2 MSTP, .4 RSTP, .6 STP BPDUs received
+# (M4250 and M4350 also .8 SSTP; the M4300 has none: left out)
+STP_BPDU_COLUMNS = [f"1.3.6.1.4.1.4526.10.1.2.15.7.1.{n}" for n in (2, 4, 6)]
+# agentStpCstPortEntry (9.1.x), 1 enable / 2 disable: .13 BPDU Guard effect, .14 BPDU Filter, .16 Auto Edge, .19 Loop Guard
+STP_BPDU_GUARD, STP_BPDU_FILTER, STP_AUTO_EDGE, STP_LOOP_GUARD = (f"{NETGEAR_STP_PORT}.{n}" for n in (13, 14, 16, 19))
 SNOOP = "1.3.6.1.4.1.4526.10.1.2.8"                            # agentSwitchConfigGroup (same on M4250, M4350, M4300 MIBs); protocol 1 = IGMP
 SNOOP_ON = f"{SNOOP}.6.1.1.2"                                  # global admin mode, .{protocol}: 1 enable, 2 disable
 SNOOP_ROUTER = f"{SNOOP}.7.1.1.7"                              # multicast router mode, .{ifIndex}.{protocol}: 1 enable
@@ -78,9 +82,10 @@ SNOOP_QUERIER_ON = f"{SNOOP}.20.1.1.1"                         # querier admin m
 SNOOP_QUERIER_VLAN = f"{SNOOP}.20.2.1.2"                       # querier oper mode, .{vlan}.{protocol}: 0 off, 1 querier, 2 non-querier
 Q_GROUP_PORTS = "1.3.6.1.2.1.17.7.1.2.3.1.2"                   # dot1qTpGroupEgressPorts.{vlan}.{group}
 MAX_GROUPS = 4000
-STP_COLUMNS = [STP_OPER_EDGE, STP_ADMIN_EDGE, STP_COST, STP_ROOT_GUARD, STP_TCN_GUARD, STP_BPDU_IN]
-# 1 discarding (blocked), 3 forwarding, 4 disabled (no link) seen; 2 and 5 are assumed from the NETGEAR MSTP port state list
-STP_STATES = {1: "blocked", 2: "learning", 3: "forwarding", 4: "disabled", 5: "manual forwarding"}
+STP_COLUMNS = [STP_OPER_EDGE, STP_ADMIN_EDGE, STP_COST, STP_ROOT_GUARD, STP_TCN_GUARD, *STP_BPDU_COLUMNS,
+               STP_BPDU_GUARD, STP_BPDU_FILTER, STP_AUTO_EDGE, STP_LOOP_GUARD]
+# NETGEAR MIB: 1 discarding (shown as "blocked"), 2 learning, 3 forwarding, 4 disabled, 5 manual forwarding, 6 not participating
+STP_STATES = {1: "blocked", 2: "learning", 3: "forwarding", 4: "disabled", 5: "manual forwarding", 6: "not participating"}
 # 802.1t long path cost = 20 Tbit/s divided by the speed
 STP_COST_SPEED = {2000000: 10, 200000: 100, 20000: 1000, 4000: 5000, 2000: 10000, 800: 25000, 500: 40000, 200: 100000}
 
@@ -540,10 +545,12 @@ def stp_port(w: dict[str, dict[str, Any]], ifindex: int) -> dict[str, Any] | Non
         v = w.get(column, {}).get(str(ifindex))
         return {1: True, 2: False}.get(v) if isinstance(v, int) else None
 
-    cost, bpdu = w.get(STP_COST, {}).get(str(ifindex)), w.get(STP_BPDU_IN, {}).get(str(ifindex))
+    cost = w.get(STP_COST, {}).get(str(ifindex))
+    counts = [v for c in STP_BPDU_COLUMNS if isinstance(v := w.get(c, {}).get(str(ifindex)), int) and v >= 0]
     found = {"edge": flag(STP_OPER_EDGE), "admin_edge": flag(STP_ADMIN_EDGE), "root_guard": flag(STP_ROOT_GUARD),
              "tcn_guard": flag(STP_TCN_GUARD), "cost": cost if isinstance(cost, int) and cost > 0 else None,
-             "bpdu": bpdu if isinstance(bpdu, int) and bpdu >= 0 else None}
+             "bpdu": sum(counts) if counts else None, "bpdu_guard": flag(STP_BPDU_GUARD), "bpdu_filter": flag(STP_BPDU_FILTER),
+             "auto_edge": flag(STP_AUTO_EDGE), "loop_guard": flag(STP_LOOP_GUARD)}
     return {k: v for k, v in found.items() if v is not None} or None
 
 
