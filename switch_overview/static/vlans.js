@@ -309,7 +309,7 @@ function renderVendors(data) {
     const words = vendorView.text.toLowerCase().split(/\s+/).filter(Boolean);
     const found = data.items.filter((i) => (!vendorView.vlan || i.vlan === Number(vendorView.vlan))
       && words.every((w) => `${i.site} ${i.switch_name} ${i.name} ${i.dns} ${i.vendor} ${i.lldp} ${i.mac} ${i.ips.join(" ")}`.toLowerCase().includes(w)));
-    const key = { site: (i) => `${i.site}\u0000${i.switch_name}\u0000${String(i.port).padStart(4, "0")}`, name: (i) => i.name.toLowerCase(),
+    const key = { site: (i) => `${i.site}\u0000${i.switch_name}\u0000${String(i.port).padStart(4, "0")}`, name: (i) => clientName(i).toLowerCase(),
       ip: (i) => ipKey(i.ips), mac: (i) => i.mac, vlan: (i) => i.vlan ?? 99999, seen: (i) => i.seen || 0 }[vendorView.sort];
     return found.map((r, n) => [r, n]).sort(([a, i], [b, j]) => {
       const x = key(a), y = key(b);
@@ -330,16 +330,23 @@ function renderVendors(data) {
     return [el("p", { class: "trace-summary" }, `${rows.length} device${rows.length === 1 ? "" : "s"} ${what} ${q}`,
       el("span", { class: "muted" }, `${filterWords().length ? ` · ${filterWords().join(" · ")}` : ""}${data.more ? ` · ${data.more} more are not listed` : ""}`)),
       rows.length ? el("div", { class: "card scroll" }, el("table", { class: "ports" },
-        el("thead", {}, el("tr", {}, ...["Site", "Switch", "Port", "VLAN", "Device", "Neighbour", "IP address", "MAC address", "DNS name", "Seen"].map((t) => el("th", {}, t)))),
+        el("thead", {}, el("tr", {}, ...[["Site", "site"], ["Switch", "site"], ["Port", ""], ["VLAN", "vlan"], ["Device", "name"], ["Neighbour", ""], ["IP address", "ip"], ["MAC address", "mac"], ["DNS name", ""], ["Seen", "seen"]].map(([t, k]) => k
+          ? el("th", { class: "sortable", tabindex: "0", role: "button", title: "Sort by this column", "aria-sort": vendorView.sort === k ? (vendorView.dir > 0 ? "ascending" : "descending") : "none",
+              onclick: () => sortBy(k), onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sortBy(k); } } }, t, vendorView.sort === k ? (vendorView.dir > 0 ? " ↑" : " ↓") : "")
+          : el("th", {}, t)))),
         el("tbody", {}, ...rows.slice(0, ROWS_SHOWN).map((i) => el("tr", {}, el("td", { class: "muted" }, i.site),
           el("td", {}, el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(i.switch)}`, onclick: () => { wantPort = { id: i.switch, port: i.port }; } }, i.switch_name)),
           el("td", { class: "num" }, String(i.port), i.uplink ? el("small", { class: "muted", title: "Only seen behind a link to another switch" }, " via link") : null),
           el("td", {}, i.vlan === null ? "" : el("span", {}, vlanSwatch(i.vlan), ` ${i.vlan}`)),
-          el("td", {}, vendorIcon(i.vendor), tagDots(i), deviceName(i.name)),
+          el("td", {}, vendorIcon(i.vendor), tagDots(i), clientName(i)),
           el("td", {}, i.lldp ? el("a", { class: "nlink", href: here(i.lldp, "neighbour"), title: "All devices behind this neighbour" }, i.lldp) : ""),
           el("td", {}, i.ips.join(", ")), el("td", { class: "mono" }, macText(i.mac)),
           el("td", {}, i.dns), el("td", { class: "muted" }, i.seen ? age(i.seen) : "now")))))) : el("p", { class: "muted" }, "No device matches."),
       rows.length > ROWS_SHOWN ? el("p", { class: "muted" }, `The first ${ROWS_SHOWN} are shown; the handout has up to ${LIST_ROWS_MAX}.`) : null];
+  };
+  const sortBy = (k) => {
+    if (vendorView.sort === k) vendorView.dir = -vendorView.dir; else { vendorView.sort = k; vendorView.dir = 1; }
+    sortBox.value = vendorView.sort; dirButton.textContent = vendorView.dir > 0 ? "↑" : "↓"; draw();
   };
   const draw = () => body.replaceChildren(...table());
   const choose = (label, key, options) => el("div", { class: "segment", role: "group", "aria-label": label }, ...options.map(([value, text]) =>
@@ -362,7 +369,7 @@ function renderVendors(data) {
         subtitle: `${rows.length} device${rows.length === 1 ? "" : "s"}, sorted by ${VENDOR_SORTS.find(([k]) => k === vendorView.sort)[1].toLowerCase()} ${vendorView.dir > 0 ? "ascending" : "descending"}`,
         columns: [{ head: "Site", width: 10, get: (i) => i.site }, { head: "Switch", width: 12, bold: true, get: (i) => i.switch_name },
           { head: "Port", width: 4, bold: true, get: (i) => String(i.port) + (i.uplink ? " (via link)" : "") }, { head: "VLAN", width: 4, get: (i) => (i.vlan === null ? "" : String(i.vlan)) },
-          { head: "Device", width: 16, get: (i) => deviceName(i.name) }, { head: "Neighbour", width: 12, get: (i) => i.lldp || "" }, { head: "IP address", width: 10, get: (i) => i.ips.join(", ") },
+          { head: "Device", width: 16, get: (i) => clientName(i) }, { head: "Neighbour", width: 12, get: (i) => i.lldp || "" }, { head: "IP address", width: 10, get: (i) => i.ips.join(", ") },
           { head: "MAC address", width: 10, get: (i) => macText(i.mac) }, { head: "Maker", width: 14, get: (i) => i.vendor }, { head: "DNS name", width: 14, get: (i) => i.dns }] },
         await handoutChoice());
     } catch (e) { window.alert(e.message); }

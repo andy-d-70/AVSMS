@@ -90,7 +90,7 @@ function showLogin() {
 async function loginText() {
   const text = await api("/api/login-page").catch(() => null);
   if (!text) return;
-  $("#login-heading").textContent = text.heading; $("#login-sub").textContent = text.subtitle;
+  $("#login-heading").textContent = text.heading; if (text.heading) document.title = text.heading; $("#login-sub").textContent = text.subtitle;
   $("#sso").textContent = text.sso || ""; $("#sso").hidden = !text.sso;
   $("#forgot-link").hidden = !text.reset;
 }
@@ -266,7 +266,7 @@ function tile(sw, here) {
   const picture = ports.length ? panel(sum.model, ports, { mini: true }).node
     : el("div", { class: "nopanel" }, "no port data yet");
   const note = sw.disabled ? `disabled ${age(sw.disabled)}`
-    : sw.error ? (sw.last_ok ? `unreachable · data from ${age(sw.last_ok)}` : `unreachable: ${sw.error}`)
+    : sw.error ? (sw.last_ok ? `unreachable · data from ${age(sw.last_ok)}` : `unreachable: ${sw.error}`) + (sw.last_poll ? ` · checked ${age(sw.last_poll)}` : "")
     : sw.last_ok ? `updated ${age(sw.last_ok)}` : "no data yet";
   return el("a", { class: sw.disabled ? "tile disabled" : sw.error ? "tile offline" : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
     picture,
@@ -1405,7 +1405,7 @@ function renderSwitch(sites, sw, peek = null) {
   $("#crumb").replaceChildren(el("a", { href: "#/" }, sw.preview ? "Not added" : sw.site.name), el("span", { class: "sep" }, "›"),
     el("b", {}, sw.name), el("span", { class: "ip" }, sw.host), el("span", { class: "model" }, d ? d.model || "" : ""));
   $("#fresh").replaceChildren(dot(sw.disabled ? "none" : sw.error ? "bad" : "ok"),
-    sw.preview ? (sw.error ? "no answer" : `read ${age(sw.last_ok)}`) : sw.disabled ? "disabled" : sw.error ? (sw.last_ok ? `last poll failed · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
+    sw.preview ? (sw.error ? "no answer" : `read ${age(sw.last_ok)}`) : sw.disabled ? "disabled" : sw.error ? (sw.last_ok ? `last poll failed ${age(sw.last_poll || sw.last_ok)} · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
     sw.refreshing ? " · updating …" : "");
   if (viewed.id !== sw.id && !sw.preview) openSites.add(sw.site.id);             // the shown switch is visible in the list
   const side = sidebar(sites, sw.preview ? null : sw.id, {

@@ -696,3 +696,4 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 .stp-item.warn { border-left-color:#e5a000; }
 .stp-item p { margin:4px 0 0; }
 .stp-item .stp-switches { font-size:13px; }
+table.ports th.sortable { cursor:pointer; user-select:none; } table.ports th.sortable:hover { color:var(--text, inherit); }

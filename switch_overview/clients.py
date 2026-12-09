@@ -118,14 +118,21 @@ def index(cfg: AppCfg, seen: AppCfg, rows: dict[str, dict[str, Any]], sightings:
     return items
 
 
+def present(cfg: AppCfg, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Only the devices a switch still showed in its last polls: unplugged ones stay in the device search
+    (kept client_search_days) but not in the lists of ports, the VLAN trace and the makers."""
+    limit = time.time() - 2.5 * cfg.poll_interval_s
+    return [i for i in items if (i.get("seen") or 0) >= limit]
+
+
 def items_for(store, cfg: AppCfg, seen: AppCfg) -> list[dict[str, Any]]:
-    """All client devices this user may see (the index of the device search). Blocking."""
+    """The client devices this user may see that are still plugged in. Blocking."""
     if not cfg.client_search_days:
         return []
     sightings, addresses = store.clients_all()
     if not dns_enabled(store):
         addresses = unnamed(addresses)
-    return index(cfg, seen, store.snapshots_all(), sightings, addresses)
+    return present(cfg, index(cfg, seen, store.snapshots_all(), sightings, addresses))
 
 
 def by_port(items: list[dict[str, Any]]) -> dict[tuple[str, int], list[dict[str, Any]]]:

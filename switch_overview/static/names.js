@@ -14,6 +14,9 @@ function readable(s) {
 // "" stays "": nothing was reported
 const deviceName = (s) => (!s ? "" : readable(s) ? s : UNKNOWN);
 
+// a client device in a list: its name, else "<maker> device" (a MAC address as name reads "Unknown device")
+const clientName = (i) => readable(i.name) ? i.name : i.vendor ? `${i.vendor.split(",")[0].slice(0, 28)} device` : UNKNOWN;
+
 // the reported value with everything unusual written out, e.g. "ÿ"
 const rawText = (s) => JSON.stringify(s || "").slice(1, -1)
   .replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);

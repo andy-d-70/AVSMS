@@ -12,6 +12,12 @@ Released: 2026-12-09
 ### Search devices by maker pattern or neighbour
 On "Devices by maker" (VLANs page, or type `maker acme` in the search box) the box takes a pattern: several makers with `,` or `|`, `*` and `?` as wildcards, and a leading `-` to leave one out, for example `acme, axis*, -axis bar`. Switch the box to "Neighbour" (or type `neighbour core*`) to list the devices behind an LLDP neighbour; neighbour names in the list are links to that search.
 
+### Unplugged devices leave the lists
+Devices that are no longer on a switch (about 40 minutes without a sighting) no longer show in a switch's device list, the VLAN trace or the maker lists. The device search still finds them, with where they were last seen, for the usual 7 days. In "Devices by maker" a click on a column header sorts the list, and a device without a name shows as "<Maker> device".
+
+### Offline switches
+A switch that stops answering is asked again after 2 minutes, then at the normal interval. Its tile and page say when it was last checked.
+
 ### Saved lists
 "Save this search" under the list keeps the search and its VLAN under a name. Recalling it runs the search again, so the result is always current. Lists are private; administrators can share one with everybody.
 

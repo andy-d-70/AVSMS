@@ -19,6 +19,7 @@ from .store import Store
 log = logging.getLogger("switch_overview.poller")
 
 POLL_TIMEOUT_S = 60      # hard limit for one switch poll
+RETRY_S = 120            # a switch that has just stopped answering is asked again after this, once
 TICK_S = 10              # how often the scheduler checks for due switches
 
 PollFn = Callable[[SwitchCfg], Awaitable[dict[str, Any]]]
@@ -32,6 +33,7 @@ class Poller:
         self.sem = asyncio.Semaphore(cfg.max_parallel_polls)
         self.locks: dict[str, asyncio.Lock] = {s.id: asyncio.Lock() for s in cfg.all_switches()}
         self.next_due: dict[str, float] = {}
+        self.failing: set[str] = set()       # switches whose last poll failed (the quick retry is used up)
         self._task: asyncio.Task | None = None
         self._running: set[asyncio.Task] = set()
 
@@ -47,6 +49,7 @@ class Poller:
             if sw.id in self.cfg.disabled:       # also one that was waiting for its turn
                 return False
             when, begun = time.time(), time.monotonic()
+            retry = False
             try:
                 snap = await asyncio.wait_for(self.poll_fn(sw), POLL_TIMEOUT_S)
             except Exception as exc:  # unreachable, timeout, bad community ...
@@ -54,6 +57,8 @@ class Poller:
                 log.warning("poll %s failed: %s", sw.id, msg)
                 await self.store.asave_error(sw.id, when, msg, time.monotonic() - begun)
                 ok = False
+                retry = sw.id not in self.failing
+                self.failing.add(sw.id)
             else:
                 seen = snap.pop("seen", None)           # client devices have their own, short-lived tables
                 await self.store.asave_ok(sw.id, when, snap, time.monotonic() - begun)
@@ -61,7 +66,9 @@ class Poller:
                     await asyncio.to_thread(self.store.clients_save, sw.id, seen, when)
                 log.debug("poll %s ok in %s ms", sw.id, snap.get("poll_ms"))
                 ok = True
-        self.next_due[sw.id] = when + self.cfg.poll_interval_s
+                self.failing.discard(sw.id)
+        quick = not ok and retry and RETRY_S < self.cfg.poll_interval_s
+        self.next_due[sw.id] = when + (RETRY_S if quick else self.cfg.poll_interval_s)
         return ok
 
     def enable(self, switch_id: str) -> None:
@@ -72,6 +79,7 @@ class Poller:
     def forget(self, switch_id: str) -> None:
         """A switch was removed: its id may be used again later."""
         self.next_due.pop(switch_id, None)
+        self.failing.discard(switch_id)
         self.cfg.disabled.pop(switch_id, None)
 
     # --- on view -------------------------------------------------------------

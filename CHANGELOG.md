@@ -26,12 +26,17 @@ Features added:
 + tools/diag.sh: interactive, reads LLDP, spanning tree and IGMP facts from chosen switches into one file safe to pass on (checked for addresses and names)
 + diag --tree: overview of the NETGEAR private tree (values, columns and kinds per branch, no values printed) to find tables such as IGMP snooping; asked by tools/diag.sh
 + diag --extended: also the standard BRIDGE-MIB spanning tree (roles, path cost, edge ports) and IGMP tables; new command "switches" lists the config's switches
++ Devices by maker: click a column header to sort; Sites and switch page show when an unreachable switch was last checked
++ A switch that stops answering is polled again after 2 minutes (once), not only after the full interval
++ The login page heading is also the title of the browser tab on the login page
 
 Changes:
 ~ Map: pan, zoom and dragging draw at most once per frame; blur, shadows and endless animations rest while the map moves
 ~ The heading set for the login page also replaces the title in the top bar and the browser tab
 ~ "Show on map" on the VLAN page always opens the map of all sites with that VLAN (no earlier highlight or centre)
 - Map: a highlighted VLAN was lost when another site was chosen; it now stays until cleared or until the map is left
+- Unplugged client devices stayed in the port list, VLAN trace and maker lists for 7 days; only the device search keeps them now
+- Devices by maker showed "Unknown device" when the name was a MAC address; it shows "<Maker> device"
 ~ The demo records the lists of devices by maker
 ~ INSTALL.md: update hint (install.sh updates the prerequisites and asks about new features), tags, tracer, ieee-data
 ```
