@@ -28,6 +28,9 @@ Features added:
 + diag --extended: also the standard BRIDGE-MIB spanning tree (roles, path cost, edge ports) and IGMP tables; new command "switches" lists the config's switches
 + Devices by maker: click a column header to sort; Sites and switch page show when an unreachable switch was last checked
 + A switch that stops answering is polled again after 2 minutes (once), not only after the full interval
++ Spanning tree advice for client ports: not acting as edge port, BPDUs received, no Root Guard or TCN Guard, unused ports not shut down (admin only, one baseline)
++ Per port spanning tree values read: path cost (link speed), edge, Root Guard, TCN Guard, a probable BPDU counter
++ diag: multicast groups per VLAN and port (Q-BRIDGE); --tree walks branch by branch and lists per port columns where few ports differ
 + The login page heading is also the title of the browser tab on the login page
 + A switch that does not answer pulses red on its tile; "Acknowledge until it answers" (tile, switch page, heartbeat list) quiets it and the top-bar pulse until the switch answers again
 
@@ -38,6 +41,7 @@ Changes:
 - Map: a highlighted VLAN was lost when another site was chosen; it now stays until cleared or until the map is left
 - Unplugged client devices stayed in the port list, VLAN trace and maker lists for 7 days; only the device search keeps them now
 - Devices by maker showed "Unknown device" when the name was a MAC address; it shows "<Maker> device"
+~ Spanning tree port states: 4 = disabled, 2 learning, 5 manual forwarding (decoded on an M4250)
 ~ The demo records the lists of devices by maker
 ~ INSTALL.md: update hint (install.sh updates the prerequisites and asks about new features), tags, tracer, ieee-data
 ```

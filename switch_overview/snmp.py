@@ -17,7 +17,7 @@ import hashlib
 from pysnmp.hlapi.v3arch import asyncio as hl
 from pysnmp.hlapi.v3arch.asyncio import (
     CommunityData, ContextData, ObjectIdentity, ObjectType, SnmpEngine,
-    UdpTransportTarget, UsmUserData, bulk_walk_cmd, get_cmd,
+    UdpTransportTarget, UsmUserData, bulk_walk_cmd, get_cmd, next_cmd,
 )
 
 from .config import SwitchCfg
@@ -61,12 +61,20 @@ LLDP_REM_SYS_NAME = "1.0.8802.1.1.2.1.4.1.1.9"
 # The management address is part of the index. UNVERIFIED on NETGEAR.
 LLDP_REM_MAN_ADDR = "1.0.8802.1.1.2.1.4.2.1.3"
 MAX_NEIGHBORS = 64                    # devices kept per port
-# --- NETGEAR spanning tree ---------------------------------------------------
-# Port state of instance 0 (CIST), indexed {ifIndex}: 1 discarding, 3 forwarding,
-# 4 disabled. The standard dot1dStp tables are absent. UNVERIFIED: meaning of the
-# values is inferred from M4350 output; M4250 untested.
-NETGEAR_STP_STATE = "1.3.6.1.4.1.4526.10.1.2.15.11.1.1.0"
-STP_STATES = {1: "blocked", 3: "forwarding"}
+# --- NETGEAR spanning tree ----------------------------------------------------------
+# The standard dot1dStp tables are absent. Per port (instance 0, CIST), indexed {ifIndex}. Decoded on an M4250 by
+# changing single settings and comparing (2026-12): state, cost, edge, Root Guard, TCN Guard, and a counter that
+# is probably BPDUs received (its rate on the root port is one per 2 s). M4350 untested.
+NETGEAR_STP_STATE = "1.3.6.1.4.1.4526.10.1.2.15.11.1.1.0"      # = column 9.1.5
+NETGEAR_STP_PORT = "1.3.6.1.4.1.4526.10.1.2.15.9.1"
+STP_OPER_EDGE, STP_ADMIN_EDGE, STP_COST = (f"{NETGEAR_STP_PORT}.{n}" for n in (1, 4, 12))
+STP_ROOT_GUARD, STP_TCN_GUARD = f"{NETGEAR_STP_PORT}.17", f"{NETGEAR_STP_PORT}.18"
+STP_BPDU_IN = "1.3.6.1.4.1.4526.10.1.2.15.7.1.4"                 # UNVERIFIED: BPDUs received
+STP_COLUMNS = [STP_OPER_EDGE, STP_ADMIN_EDGE, STP_COST, STP_ROOT_GUARD, STP_TCN_GUARD, STP_BPDU_IN]
+# 1 discarding (blocked), 3 forwarding, 4 disabled (no link) seen; 2 and 5 are assumed from the NETGEAR MSTP port state list
+STP_STATES = {1: "blocked", 2: "learning", 3: "forwarding", 4: "disabled", 5: "manual forwarding"}
+# 802.1t long path cost = 20 Tbit/s divided by the speed
+STP_COST_SPEED = {2000000: 10, 200000: 100, 20000: 1000, 4000: 5000, 2000: 10000, 800: 25000, 500: 40000, 200: 100000}
 
 # --- for the device search -----------------------------------------------------
 Q_FDB_PORT = "1.3.6.1.2.1.17.7.1.2.2.1.2"         # dot1qTpFdbPort.{fdbId}.{6 octets of the MAC}
@@ -111,7 +119,7 @@ COLUMNS = [IF_IN_ERRORS, IF_OUT_ERRORS, LAG_ATTACHED, PETH_MAIN_POWER, PETH_MAIN
            BASEPORT_IFINDEX, Q_PVID, Q_VLAN_NAME, Q_CUR_EGRESS, Q_CUR_UNTAGGED,
            Q_STATIC_EGRESS, Q_STATIC_UNTAGGED, PETH_DETECT,
            LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID, LLDP_REM_PORT_ID_SUBTYPE,
-           LLDP_REM_MAN_ADDR, LLDP_REM_CHASSIS_ID, NETGEAR_STP_STATE, *HEALTH_COLUMNS]
+           LLDP_REM_MAN_ADDR, LLDP_REM_CHASSIS_ID, NETGEAR_STP_STATE, *STP_COLUMNS, *HEALTH_COLUMNS]
 
 ETHERNET_IFTYPES = {6, 62, 69, 117}
 OPER_STATES = {1: "up", 2: "down", 3: "testing", 4: "unknown", 5: "dormant",
@@ -231,6 +239,14 @@ class Session:
         if status:
             raise ConnectionError(status.prettyPrint())
         return {str(name): _val(val) for name, val in binds}
+
+    async def after(self, oid: str) -> str | None:
+        """The next OID the switch has after this one (for jumping over a subtree), None at the end of the MIB."""
+        err, status, _idx, binds = await next_cmd(
+            engine(self.engine_key), self.auth, self.target, ContextData(), ObjectType(ObjectIdentity(oid)))
+        if err or status or not binds:
+            return None
+        return str(binds[0][0])
 
     async def walk(self, base: str, limit: int | None = None) -> dict[str, Any]:
         """Walks one column, returns {index-suffix: value}. Missing tables give {}. limit: stop after that many values."""
@@ -505,6 +521,19 @@ def bridge(table: dict[str, Any]) -> dict[str, Any] | None:
     return {"priority": priority, "root": isinstance(own, bytes) and own == root}
 
 
+def stp_port(w: dict[str, dict[str, Any]], ifindex: int) -> dict[str, Any] | None:
+    """What the vendor table says about one port, or None where it says nothing. Truth values: 1 true, 2 false."""
+    def flag(column: str) -> bool | None:
+        v = w.get(column, {}).get(str(ifindex))
+        return {1: True, 2: False}.get(v) if isinstance(v, int) else None
+
+    cost, bpdu = w.get(STP_COST, {}).get(str(ifindex)), w.get(STP_BPDU_IN, {}).get(str(ifindex))
+    found = {"edge": flag(STP_OPER_EDGE), "admin_edge": flag(STP_ADMIN_EDGE), "root_guard": flag(STP_ROOT_GUARD),
+             "tcn_guard": flag(STP_TCN_GUARD), "cost": cost if isinstance(cost, int) and cost > 0 else None,
+             "bpdu": bpdu if isinstance(bpdu, int) and bpdu >= 0 else None}
+    return {k: v for k, v in found.items() if v is not None} or None
+
+
 def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, Any]],
                    poll_ms: int) -> dict[str, Any]:
     """Pure function: raw SNMP tables -> snapshot dict (unit-testable)."""
@@ -581,6 +610,7 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             "neighbors": lldp.get(ifindex, []),
             # a port without link blocks nothing worth showing
             "stp": STP_STATES.get(stp.get(ifindex)) if oper.get(ifindex) == 1 else None,
+            **({"stpx": more} if (more := stp_port(w, ifindex)) else {}),
             **({"optic": sfp[ifindex]} if ifindex in sfp else {}),
             # a port that is not aggregated names itself or nothing
             **({"lag": names[lag_of[ifindex]]} if lag_of.get(ifindex) not in (None, 0, ifindex)

@@ -90,5 +90,54 @@ class ApiTest(unittest.TestCase):
         self.assertIn("note", r.json())
 
 
+def client(n, **stpx):
+    return {"port": n, "name": f"0/{n}", "oper": "up", "admin": "up", "stp": "forwarding", "neighbors": [], "stpx": stpx}
+
+
+GOOD = {"edge": True, "root_guard": True, "tcn_guard": True, "bpdu": 0}
+
+
+class ClientPortTest(unittest.TestCase):
+    def advice(self, *ports):
+        rows = {"one": {"snapshot": {"sys": {"name": "one"}, "ports": list(ports), "rstp": {"priority": 32768, "root": True}}}}
+        cfg = config.parse({"sites": [{"name": "A", "switches": [{"name": "one", "host": "192.0.2.1"}, {"name": "two", "host": "192.0.2.2"}]}]})
+        return {a["title"]: a["text"] for a in stpadvice.advise(cfg, rows)["advice"]}
+
+    def test_good_client_ports_say_nothing(self):
+        self.assertEqual(self.advice(client(1, **GOOD), client(2, **GOOD)), {})
+
+    def test_each_rule(self):
+        found = self.advice(client(1, **{**GOOD, "edge": False}), client(2, **{**GOOD, "bpdu": 42}),
+                            client(3, **{**GOOD, "root_guard": False}), client(4, **{**GOOD, "tcn_guard": False}))
+        self.assertEqual(len(found), 4)
+        self.assertIn("Ports: one: 1.", found["Client ports that are not acting as edge ports"])
+        self.assertIn("one: 2.", found["Client ports that received spanning tree messages"])
+        self.assertIn("one: 3.", found["Client ports without Root Guard"])
+        self.assertIn("one: 4.", found["Client ports without TCN Guard"])
+
+    def test_shut_ports_links_and_unread_switches_are_left_out(self):
+        link = {**client(1, **{**GOOD, "edge": False}), "neighbors": [{"address": "192.0.2.2"}]}
+        member = {**client(2, **{**GOOD, "root_guard": False}), "lag": "lag 1"}
+        shut = {**client(3, **{**GOOD, "tcn_guard": False}), "admin": "down", "oper": "down"}
+        self.assertEqual(self.advice(link, member, shut), {})
+        self.assertEqual(self.advice({"port": 1, "oper": "up", "admin": "up", "neighbors": []}), {})
+
+    def test_unused_port_is_enabled_without_link(self):
+        idle = {**client(5, **GOOD), "oper": "down", "stp": None}
+        self.assertIn("one: 5.", self.advice(client(1, **GOOD), idle)["Unused ports that are not shut down"])
+
+
+class StpColumnsTest(unittest.TestCase):
+    def test_per_port_values(self):
+        from switch_overview import snmp
+        w = {snmp.STP_OPER_EDGE: {"7": 1}, snmp.STP_ADMIN_EDGE: {"7": 2}, snmp.STP_COST: {"7": 20000, "8": 0},
+             snmp.STP_ROOT_GUARD: {"7": 1}, snmp.STP_TCN_GUARD: {"7": 2}, snmp.STP_BPDU_IN: {"7": 33}}
+        self.assertEqual(snmp.stp_port(w, 7), {"edge": True, "admin_edge": False, "root_guard": True, "tcn_guard": False,
+                                               "cost": 20000, "bpdu": 33})
+        self.assertIsNone(snmp.stp_port(w, 9))
+        self.assertIsNone(snmp.stp_port(w, 8))
+        self.assertEqual(snmp.STP_STATES[4], "disabled")
+
+
 if __name__ == "__main__":
     unittest.main()

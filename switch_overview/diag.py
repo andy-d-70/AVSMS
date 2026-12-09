@@ -20,6 +20,11 @@ IGMP_MIB = "1.3.6.1.2.1.85"                            # IGMP-STD-MIB: igmpInter
 PORT_NAME = re.compile(r"^(\d{1,3}/){0,3}\d{1,4}$|^(lag|ch|vlan) ?\d{1,4}$", re.I)
 MAX_VALUES, MAX_LISTED = 6, 8
 TREE_ROWS, TREE_LINES, TREE_DEPTH = 40000, 250, 3
+BRANCH_ROWS = 3000          # a branch with more values than this (address tables, counters) is cut off, the walk goes on after it
+COLUMN_ROWS = (20, 400)     # per port tables: a column with this many values; shorter are scalars, longer are address tables
+Q_TP_GROUP = "1.3.6.1.2.1.17.7.1.2.3"                  # dot1qTpGroupTable: multicast groups per VLAN, learnt by IGMP snooping
+Q_FORWARD_ALL = "1.3.6.1.2.1.17.7.1.2.4"               # dot1qForwardAllTable: ports that get all multicast (router ports)
+Q_FORWARD_UNREG = "1.3.6.1.2.1.17.7.1.2.5"             # dot1qForwardUnregisteredTable
 
 
 def _name(value: Any) -> str:
@@ -71,7 +76,7 @@ def standard_report(std: dict[str, Any], igmp: dict[str, Any]) -> list[str]:
             + [""] + [f"IGMP (standard IGMP-STD-MIB): {len(igmp)} value(s) read"] + column_report(igmp, "IGMP (standard)"))
 
 
-def tree_report(table: dict[str, Any], depth: int = TREE_DEPTH) -> list[str]:
+def tree_report(table: dict[str, Any], depth: int = TREE_DEPTH, capped: frozenset[str] = frozenset()) -> list[str]:
     """Where a MIB has data: per branch (the first numbers of the index) how many values, in how many columns, of which
     kinds. Counts only: no value, address or name is printed. Finds tables whose place is not known (IGMP snooping ...)."""
     branches: dict[str, dict[str, Any]] = defaultdict(lambda: {"n": 0, "cols": set(), "kinds": defaultdict(int)})
@@ -84,15 +89,89 @@ def tree_report(table: dict[str, Any], depth: int = TREE_DEPTH) -> list[str]:
     if not branches:
         return ["NETGEAR private tree: nothing answered"]
     lines = [f"NETGEAR private tree {NETGEAR_PRIVATE}: branch -> values, columns, kinds"
-             + ("   (the walk stopped at the limit)" if len(table) >= TREE_ROWS else "")]
+             + ("   (the walk stopped at the limit)" if len(table) >= TREE_ROWS else "")
+             + ("   (branches marked * were cut off at %d values)" % BRANCH_ROWS if capped else "")]
     key = lambda k: [int(x) if x.isdigit() else 0 for x in k.split(".")]      # noqa: E731
     for name in sorted(branches, key=key)[:TREE_LINES]:
         b = branches[name]
         kinds = ", ".join(f"{k} {v}" for k, v in sorted(b["kinds"].items()))
-        lines.append(f"  {name:<14} {b['n']:>6} values  {len(b['cols']):>3} columns  ({kinds})")
+        lines.append(f"  {name:<14} {b['n']:>6} values  {len(b['cols']):>3} columns  ({kinds}){' *' if any(name.startswith(c) for c in capped) else ''}")
     if len(branches) > TREE_LINES:
         lines.append(f"  ... {len(branches) - TREE_LINES} more branches")
     return lines
+
+
+def private_columns_report(table: dict[str, Any]) -> list[str]:
+    """Per port columns of the private tree in which a few ports differ from the rest (a setting on one port, for example
+    a multicast router port): finds where a setting lives when the configuration shows on which ports it is set.
+    Branch 1.2.15 is the spanning tree, reported on its own."""
+    columns: dict[str, dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
+    for index, value in table.items():
+        column, _, port = index.rpartition(".")
+        if column and port.isdigit() and isinstance(value, int) and not isinstance(value, bool) and not column.startswith("1.2.15."):
+            columns[column][value].append(int(port))
+    lines = ["NETGEAR private tree: per port columns in which only a few ports differ"]
+    for column in sorted(columns, key=lambda c: [int(x) if x.isdigit() else 0 for x in c.split(".")]):
+        values = columns[column]
+        rows = sum(len(p) for p in values.values())
+        if COLUMN_ROWS[0] <= rows <= COLUMN_ROWS[1] and 1 < len(values) <= MAX_VALUES and min(len(p) for p in values.values()) <= MAX_LISTED:
+            lines.append(f"  column {column}  ->  " + " | ".join(
+                f"{v}: ports {sorted(p)}" if len(p) <= MAX_LISTED else f"{v}: {len(p)} ports" for v, p in sorted(values.items())))
+    return lines[:150] if len(lines) > 1 else lines + ["  (none)"]
+
+
+def bitmap_ports(value: Any, to_if: dict[int, int]) -> list[int]:
+    """Ports set in a Q-BRIDGE port list (first bit = bridge port 1), as interface numbers where known."""
+    if not isinstance(value, (bytes, bytearray)):
+        return []
+    found = [8 * i + b + 1 for i, byte in enumerate(value) for b in range(8) if byte & (0x80 >> b)]
+    return sorted(to_if.get(n, n) for n in found)
+
+
+def multicast_report(group: dict[str, Any], forward_all: dict[str, Any], unregistered: dict[str, Any], to_if: dict[int, int]) -> list[str]:
+    """Multicast groups learnt by IGMP snooping (Q-BRIDGE): how many per VLAN, and how many groups reach each port. Group
+    addresses are not printed."""
+    per_vlan: dict[int, int] = defaultdict(int)
+    per_port: dict[int, int] = defaultdict(int)
+    for index, value in group.items():
+        parts = index.split(".")
+        if len(parts) >= 3 and parts[1] == "2" and parts[2].isdigit():            # entry.column(2 = egress ports).vlan.group
+            per_vlan[int(parts[2])] += 1
+            for port in bitmap_ports(value, to_if):
+                per_port[port] += 1
+    lines = [f"Multicast groups (Q-BRIDGE dot1qTpGroupTable): {sum(per_vlan.values())} group(s) in {len(per_vlan)} VLAN(s)"]
+    if per_vlan:
+        lines.append("  per VLAN: " + ", ".join(f"{v}: {n}" for v, n in sorted(per_vlan.items())[:40]))
+        lines.append("  groups reaching each port: " + ", ".join(f"{p}: {n}" for p, n in sorted(per_port.items())[:80]))
+    for title, table in (("Forward-all (router) ports", forward_all), ("Forward-unregistered ports", unregistered)):
+        seen: dict[str, list[str]] = defaultdict(list)
+        for index, value in table.items():
+            parts = index.split(".")
+            if len(parts) >= 3 and parts[-1].isdigit():
+                ports = bitmap_ports(value, to_if)
+                if ports:
+                    seen[parts[1] if len(parts) > 2 else "?"].append(f"VLAN {parts[-1]}: {ports[:20]}{' ...' if len(ports) > 20 else ''}")
+        lines.append(f"{title}: " + ("; ".join(f"[column {c}] " + " ".join(v[:10]) for c, v in sorted(seen.items())) if seen else "none"))
+    return lines
+
+
+async def walk_branches(s: "snmp.Session", root: str, depth: int = 2) -> tuple[dict[str, Any], frozenset[str]]:
+    """The whole MIB under root, branch by branch (the first `depth` numbers): a branch with more than BRANCH_ROWS values
+    is cut off and the walk goes on after it. -> ({index: value}, branches that were cut off)"""
+    out: dict[str, Any] = {}
+    capped: set[str] = set()
+    cursor = root
+    while len(out) < TREE_ROWS:
+        nxt = await s.after(cursor)
+        if not nxt or not nxt.startswith(root + "."):
+            break
+        branch = ".".join(nxt[len(root) + 1:].split(".")[:depth])
+        found = await s.walk(f"{root}.{branch}", BRANCH_ROWS)
+        out.update({f"{branch}.{k}": v for k, v in found.items()})
+        if len(found) >= BRANCH_ROWS:
+            capped.add(branch + ".")
+        cursor = f"{root}.{branch}.4294967295"
+    return out, frozenset(capped)
 
 
 async def diagnose(sw: SwitchCfg, extended: bool = False, tree: bool = False) -> list[str]:
@@ -106,9 +185,16 @@ async def diagnose(sw: SwitchCfg, extended: bool = False, tree: bool = False) ->
         stp = await s.walk(NETGEAR_STP)
         std = await s.walk(STD_STP) if extended else {}
         igmp = await s.walk(IGMP_MIB) if extended else {}
-        private = await s.walk(NETGEAR_PRIVATE, TREE_ROWS) if tree else {}
+        private, capped = await walk_branches(s, NETGEAR_PRIVATE) if tree else ({}, frozenset())
+        group, forward_all, unreg, base = ({}, {}, {}, {})
+        if extended:
+            group, forward_all, unreg, base = (await s.walk(o) for o in (Q_TP_GROUP, Q_FORWARD_ALL, Q_FORWARD_UNREG, snmp.BASEPORT_IFINDEX))
     except (ConnectionError, OSError) as exc:
         raise ConnectionError(snmp.explain(exc)) from None
     lines = lldp_report(if_names, local_ids, remote) + [""] + column_report(stp)
-    lines += [""] + standard_report(std, igmp) if extended else []
-    return lines + ([""] + tree_report(private) if tree else [])
+    if extended:
+        lines += [""] + standard_report(std, igmp) + [""] + multicast_report(
+            group, forward_all, unreg, {int(k): v for k, v in base.items() if k.isdigit() and isinstance(v, int)})
+    if tree:
+        lines += [""] + tree_report(private, capped=capped) + [""] + private_columns_report(private)
+    return lines

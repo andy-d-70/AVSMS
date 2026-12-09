@@ -49,6 +49,23 @@ class DiagTest(unittest.TestCase):
         table.update({f"7.1.9.{p}": p for p in range(1, 41)})                 # a counter: left out
         self.assertEqual(diag.column_report(table)[1:], ["  column 7.1.5  ->  2: ports [11] | 5: 39 ports"])
 
+    def test_private_columns_find_a_setting_on_one_port(self):
+        table = {f"1.2.30.1.4.{p}": (1 if p == 45 else 2) for p in range(1, 49)}
+        table.update({f"1.2.30.1.5.{p}": 7 for p in range(1, 49)})                 # alike: left out
+        table.update({f"1.2.15.9.1.4.{p}": (1 if p == 45 else 2) for p in range(1, 49)})   # spanning tree: reported elsewhere
+        table.update({f"1.2.31.1.1.{p}": (p % 2) for p in range(1, 41)})           # half and half: no port stands out
+        self.assertEqual(diag.private_columns_report(table)[1:], ["  column 1.2.30.1.4  ->  1: ports [45] | 2: 47 ports"])
+
+    def test_multicast_groups_per_vlan_and_port(self):
+        group = {"1.3.101.1.0.94.0.1.1": b"\xff",                              # column 3 (learnt ports) is not counted
+                 "1.2.101.1.0.94.0.1.1": b"\xa0\x00", "1.2.101.1.0.94.0.1.2": b"\x80\x00", "1.2.102.1.0.94.0.1.3": b"\x20\x00"}
+        text = "\n".join(diag.multicast_report(group, {"1.2.101": b"\x01"}, {}, {1: 11, 3: 13, 8: 18}))
+        self.assertIn("3 group(s) in 2 VLAN(s)", text)
+        self.assertIn("per VLAN: 101: 2, 102: 1", text)
+        self.assertIn("groups reaching each port: 11: 2, 13: 2", text)
+        self.assertIn("VLAN 101: [18]", text)
+        self.assertNotIn("0.94", text)
+
 
 class SwitchesCommandTest(unittest.TestCase):
     def test_the_list_includes_switches_added_in_the_web_ui(self):

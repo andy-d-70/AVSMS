@@ -14,7 +14,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException
 
-from . import topology
+from . import neighbors, topology
 from .config import AppCfg
 
 DEFAULT_PRIORITY = 32768
@@ -38,6 +38,68 @@ def _components(ids: set[str], links: list[dict[str, Any]]) -> list[set[str]]:
         left -= group
         found.append(group)
     return found
+
+
+LISTED_PORTS = 12
+
+
+def _ports(numbers: list[int]) -> str:
+    shown = ", ".join(str(n) for n in sorted(numbers)[:LISTED_PORTS])
+    return shown + (f" and {len(numbers) - LISTED_PORTS} more" if len(numbers) > LISTED_PORTS else "")
+
+
+def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, str]) -> tuple[list[dict[str, Any]], int]:
+    """Advice on the ports that devices are plugged into (not a link to another switch, not part of an aggregation).
+    Uses the per port values of the NETGEAR table (snmp.stp_port); a switch that gave none is left out."""
+    sys_names = {sid: (((r.get("snapshot") or {}).get("sys") or {}).get("name") or "") for sid, r in rows.items()}
+    found: dict[str, dict[str, list[tuple[str, list[int]]]]] = {k: {} for k in ("edge", "bpdu", "root", "tcn", "unused")}
+    read = 0
+    for sw in cfg.all_switches():
+        snap = (rows.get(sw.id) or {}).get("snapshot")
+        if not snap or sw.id in cfg.disabled:
+            continue
+        ports = snap.get("ports") or []
+        if not any(p.get("stpx") for p in ports):
+            continue
+        read += 1
+        bad: dict[str, list[int]] = {k: [] for k in found}
+        for port in ports:
+            if port.get("lag") or any(neighbors.known_switch(cfg, sw.id, n, sys_names) for n in neighbors.of(port)):
+                continue                                    # a link, or a member of one: not a client port
+            more, up, shut = port.get("stpx") or {}, port.get("oper") == "up", port.get("admin") == "down"
+            if shut:
+                continue
+            if not up and not port.get("neighbors"):
+                bad["unused"].append(port["port"])
+            if more.get("edge") is False and up and port.get("stp") == "forwarding":
+                bad["edge"].append(port["port"])
+            if (more.get("bpdu") or 0) > 0:
+                bad["bpdu"].append(port["port"])
+            if more.get("root_guard") is False:
+                bad["root"].append(port["port"])
+            if more.get("tcn_guard") is False:
+                bad["tcn"].append(port["port"])
+        for kind, numbers in bad.items():
+            if numbers:
+                found[kind].setdefault(sw.id, []).append(("", numbers))
+    out: list[dict[str, Any]] = []
+
+    def add(level: str, title: str, text: str, kind: str) -> None:
+        if found[kind]:
+            lines = "; ".join(f"{names.get(i, i)}: {_ports(v[0][1])}" for i, v in sorted(found[kind].items(), key=lambda x: names.get(x[0], x[0]))[:20])
+            out.append({"level": level, "title": title, "text": f"{text} {lines}.",
+                        "switches": [{"id": i, "name": names.get(i, i)} for i in sorted(found[kind])][:50]})
+
+    add("warn", "Client ports that are not acting as edge ports", "A device is plugged in, but spanning tree does not treat the port as an edge "
+        "port: it waits before forwarding and a topology change follows when the device starts. Auto Edge may be off, or the device sends spanning tree "
+        "messages (a small switch). Ports:", "edge")
+    add("info", "Client ports that received spanning tree messages", "Something behind these ports sends BPDUs (a small switch, or a device with its own "
+        "spanning tree) or did once, when its link came up. The count is read from a column that is probably 'BPDUs received'. Ports:", "bpdu")
+    add("info", "Client ports without Root Guard", "Your baseline has Root Guard on every client port, so a device behind it can never become the root. Ports:", "root")
+    add("info", "Client ports without TCN Guard", "Your baseline has TCN Guard on every client port, so a device that comes and goes does not "
+        "flush the address tables of the network. Ports:", "tcn")
+    add("info", "Unused ports that are not shut down", "Your baseline shuts unused ports down. These are enabled with no link and no neighbour. Ports:", "unused")
+    return out, read
 
 
 def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -106,13 +168,15 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
              f"({link['speed'] // 1000 if link['speed'] >= 1000 else link['speed']}{'G' if link['speed'] >= 1000 else 'M'}) "
              + ("while slower links carry the traffic. Lower the priority of the switch that should be nearer the root, or set the path cost, so the fast link is used."
                 if faster else "as the redundant path. That is normal for a loop; check it is the one you want held back.")), [link["a"], link["b"]])
+    advice += client_ports(cfg, rows, names)[0]
     order = {"warn": 0, "info": 1}
     advice.sort(key=lambda a: order[a["level"]])
     return {"advice": advice, "networks": len(networks), "checked": len(info), "note": NOTE}
 
 
 NOTE = ("Advice from the last polls: bridge priority, root and blocked ports of the NETGEAR table (its meaning is inferred, not verified), "
-        "and the LLDP links. Path costs, edge ports and BPDU guard are not read. Nothing is changed on any switch.")
+        "and the LLDP links; for client ports also edge, Root Guard, TCN Guard and a probable BPDU counter (decoded on an M4250). "
+        "The client port checks follow one baseline (edge, Root Guard and TCN Guard on, unused ports shut). Nothing is changed on any switch.")
 
 
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user) -> None:

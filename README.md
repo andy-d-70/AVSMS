@@ -123,7 +123,7 @@ after updates. To look locally: `python3 -m http.server -d dist/demo -b 127.0.0.
 | `check-config` | validate the config file |
 | `poll [SWITCH_ID ...]` | poll now and store the result |
 | `show SWITCH_ID` | print stored port/VLAN data |
-| `diag SWITCH_ID [--extended]` | LLDP port numbers and spanning tree columns, without addresses or names; `--extended` adds the standard BRIDGE-MIB spanning tree and IGMP tables, `--tree` an overview of the NETGEAR private tree (counts per branch, no values). `tools/diag.sh` does it interactively for several switches |
+| `diag SWITCH_ID [--extended]` | LLDP port numbers and spanning tree columns, without addresses or names; `--extended` adds the standard BRIDGE-MIB spanning tree and IGMP tables, `--tree` an overview of the NETGEAR private tree (counts per branch, huge branches cut off) and the per port columns in which only a few ports differ; `--extended` also lists the multicast groups per VLAN and port (Q-BRIDGE) without addresses. `tools/diag.sh` does it interactively for several switches |
 | `switches` | the switches of the config (id, site, name, address), for scripts |
 | `serve` | web app + background polling |
 | `passwd USER [--delete] [--file PATH]` | add, change or remove a local user (bcrypt) |
@@ -168,7 +168,7 @@ communities.
 | Errors, aggregation | `ifInErrors`, `ifOutErrors`, `dot3adAggPortAttachedAggID` |
 | Device search | `dot1qTpFdbPort`, `dot1qVlanFdbId`, `ipNetToMediaPhysAddress`, `ipNetToPhysicalPhysAddress` (untested on gateways) |
 | Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemChassisId`, `lldpRemManAddrTable` |
-| Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15.11.1.1` (port state; meaning inferred, unverified), `…15.10.1` (bridge priority) |
+| Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15`: `.11.1.1` and `.9.1.5` (port state), `.9.1.12` (path cost), `.9.1.1` and `.9.1.4` (edge port operating, configured), `.9.1.17` Root Guard, `.9.1.18` TCN Guard, `.7.1.4` (probably BPDUs received), `.10.1` (bridge priority). Decoded on an M4250 against its configuration; M4350 not yet checked |
 | Health | NETGEAR box services `1.3.6.1.4.1.4526.10.43.1`: fans, power supplies, temperature, SFP diagnostics (codes as in NETGEAR-BOXSERVICES-PRIVATE-MIB) |
 
 ## Tests

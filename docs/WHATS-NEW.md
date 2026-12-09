@@ -21,6 +21,9 @@ A switch that stops answering is asked again after 2 minutes, then at the normal
 ### Acknowledge a switch that is offline
 A switch that does not answer pulses red on the Sites page. Planned outage? Click "Acknowledge until it answers" on its tile, on its page, or in the list behind the pulse in the top bar: it stays red but stops pulsing and no longer turns the top-bar pulse red. When the switch answers again the acknowledgement ends by itself.
 
+### Spanning tree advice for client ports
+The advice on the Status page now also looks at the ports devices are plugged into: ports that do not act as edge ports (a switch or a loop behind them, or Auto Edge off), ports that received spanning tree messages, ports without Root Guard or TCN Guard, and unused ports that are not shut down. The last three follow one baseline (Root Guard and TCN Guard on every client port, unused ports shut down). The columns were decoded on an M4250; check an advice before acting on it.
+
 ### Saved lists
 "Save this search" under the list keeps the search and its VLAN under a name. Recalling it runs the search again, so the result is always current. Lists are private; administrators can share one with everybody.
 
