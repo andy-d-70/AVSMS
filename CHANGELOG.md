@@ -2,7 +2,7 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.1.6-beta (2026-12-09)
 
 ```
 Features added:
@@ -24,6 +24,8 @@ Bugs fixed:
 Changes:
 ~ Handout is one white A4 landscape sheet: front panel, short VLAN legend, up to 48 port lines
 ~ Handout joins neighbouring ports with the same VLANs into one line ("9-13")
+~ Handout file name and sheet carry date and time (2026-12-09-14-35)
+~ Installer check says why a 403 is expected (the server's own address is not on the client list)
 ~ Devices that are not switches are never shown to users who are not administrators
 ~ The first site starts collapsed after login
 ```

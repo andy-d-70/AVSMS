@@ -317,7 +317,9 @@ def probe(scheme, host, port):
                 print(f"{url} answers (HTTP {r.status})")
                 return
         except urllib.error.HTTPError as e:
-            print(f"{url} answers (HTTP {e.code})")
+            # 403 is the allowlist refusing this installer's own address: the server is up
+            note = f": expected, {host} is not in web.allowed_clients" if e.code == 403 else ""
+            print(f"{url} answers (HTTP {e.code}{note})")
             return
         except OSError as e:
             error = e

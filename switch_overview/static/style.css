@@ -573,3 +573,6 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 .news-topic p { margin:0 0 4px; line-height:1.45; }
 .news-box details { border-top:1px solid var(--line); padding:6px 0; }
 .news-box summary { cursor:pointer; font-weight:700; }
+.news-head { display:flex; align-items:center; gap:12px; position:sticky; top:-20px; background:#fff; padding:6px 0; margin:-6px 0 4px; z-index:1; }
+.news-head h2 { margin:0; flex:1; }
+:root[data-theme="dark"] .news-head { background:var(--surface); }

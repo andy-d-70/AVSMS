@@ -1,6 +1,6 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.1.5 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
+Version 0.1.6 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
 switches. The older M4300-48X is recognised (ports 45-48 shown as combo), its data not yet checked. **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
 with a real provider. Newer functions (network scan, autodiscover, map discovery, device search, hardware health,
 several sites, change history, live view, the outbound proxy and the installer's newest questions) are tested with demo data and test servers only.
@@ -14,7 +14,7 @@ sudo /opt/switch-overview/install.sh
 
 If there is a newer release, the installer lists it: **Enter installs the newest**, a number
 picks another, `0` stays (use that when you run it only to apply a config change). It only
-goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.1.5-beta`).
+goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.1.6-beta`).
 
 Coming from 0.1.2 or earlier, once: `sudo git -C /opt/switch-overview pull`, then the installer.
 
@@ -249,6 +249,9 @@ certificate has under 30 days left. Failed logins and errors are counted since t
 
 `web.allowed_clients` is empty by default: **nobody** can open the web interface
 until you add the client IPs or networks, e.g. `allowed_clients: [192.0.2.0/24]`.
+The installer's last check asks from the server itself and so shows `HTTP 403: expected`: the
+service runs, and `127.0.0.1` is not on the list (add it only if you want local `curl` checks;
+the answer is then 200).
 
 The built-in HTTPS speaks **TLS 1.3 only**. Behind a reverse proxy, the proxy decides what
 browsers may use: set TLS 1.3 there too.

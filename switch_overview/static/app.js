@@ -2434,7 +2434,7 @@ $("#news").addEventListener("click", async () => {
     body.replaceChildren(...parts);
   } catch (e) { body.replaceChildren(el("p", { class: "error" }, e.message)); }
 });
-$("#news-close").addEventListener("click", () => $("#news-box").close());
+for (const id of ["#news-close", "#news-close-top"]) $(id).addEventListener("click", () => $("#news-box").close());
 $(".brand").addEventListener("dblclick", () => {     // back to the default view: all sites folded
   openSites.clear(); sitesInitialised = true; filterText = ""; discFilter = ""; discChosen.clear(); arranging = false;
   if (location.hash === "#/" || !location.hash) render(); else location.hash = "#/";

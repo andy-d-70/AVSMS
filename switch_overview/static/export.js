@@ -6,6 +6,9 @@ const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 const MAX_PIXELS = 8000;          // longest side of a picture; browsers refuse larger canvases
 
 const fileName = (text) => text.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "switch";
+const two = (n) => String(n).padStart(2, "0");
+const stampName = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}-${two(d.getMinutes())}`;     // 2026-12-09-14-35, for file names
+const stampText = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;      // 2026-12-09 14:35, to read
 const today = () => new Date().toLocaleDateString("sv-SE");        // 2026-01-31
 
 function toCanvas(node, width, height, wanted = 2) {
@@ -71,7 +74,7 @@ function download(blob, name) {
 // legend and one line per port (up to 48 in two columns). No addresses, no neighbours: it is meant
 // to be handed to people who plug things in.
 const SHEET = { w: 1123, h: 794, m: 28 };
-function handoutSheet(sw, mono = false) {
+function handoutSheet(sw, mono = false, when = new Date()) {
   const d = sw.data, names = d.vlans || {};
   const { w: W, h: H, m: M } = SHEET;
   const root = svg("svg", { xmlns: "http://www.w3.org/2000/svg", "font-family": FONT, viewBox: `0 0 ${W} ${H}` });
@@ -88,7 +91,7 @@ function handoutSheet(sw, mono = false) {
 
   text(M, 38, sw.name, 24, { "font-weight": 700 });
   text(M, 57, [sw.site?.name, d.model].filter(Boolean).join(" · "), 13, { fill: "#444" });
-  text(W - M, 57, `as of ${new Date((sw.last_ok || Date.now() / 1000) * 1000).toLocaleDateString("sv-SE")}`, 12,
+  text(W - M, 57, `data of ${stampText(new Date((sw.last_ok || when.getTime() / 1000) * 1000))} · created ${stampText(when)}`, 12,
     { fill: "#444", "text-anchor": "end" });
 
   const front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber" || p.media === "combo", up: true,
@@ -180,7 +183,7 @@ function greyscale(root, ruler) {
 
 // choice: { format: "pdf" | "png", paper, mono }
 async function downloadHandout(sw, choice) {
-  const sheet = handoutSheet(sw, choice.mono), base = `${fileName(sw.name)}-${today()}`;
+  const when = new Date(), sheet = handoutSheet(sw, choice.mono, when), base = `${fileName(sw.name)}-${stampName(when)}`;
   if (choice.format === "png") download(await toPng(sheet.node, sheet.width, sheet.height), `${base}.png`);
   else download(await toPdf(sheet.node, sheet.width, sheet.height, choice.paper), `${base}.pdf`);
 }

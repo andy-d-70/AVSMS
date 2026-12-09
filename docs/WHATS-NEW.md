@@ -5,6 +5,26 @@ for developers: how to find and use what is new. Per release only things that ne
 explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading of a release
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 
+## 0.1.6-beta
+
+### Handout as a PDF
+The "Handout" button now makes a one-page PDF: the front panel, a short VLAN legend and one line per port. Neighbouring ports with the same VLANs are joined into one line, for example "9-13". Next to the button you choose, for this browser, the format (PDF in A4, A3, Letter or Legal, or a PNG picture) and the ink (colour or black and white). Administrators set the defaults under Users, General options. File name and sheet carry the date and time.
+
+### Colour tags
+Administrators make tags with a colour (Users page, Colour tags), put them on sites and switches, and give them to users. A tag shows as a small coloured dot. A user who has a tag also sees what carries it, in addition to their own sites, and can only look.
+
+### Automatic colour mode
+The colour button in the top bar now goes round: automatic (follows your device or browser), light, dark.
+
+### Names and icons of connected devices
+The list of connected devices shows the DNS name next to the IP address, an icon with the vendor, and the port on the neighbour's side. Administrators can switch the DNS names off (General options).
+
+### Devices that are not switches
+Routers, servers and other devices found by discovery are shown to administrators only. They can fade them out with "Fade other devices" on the map and on the discovered list.
+
+### This window
+"What's new" next to the version explains the new parts of the running release. Administrators have a "Debug: colour source" tick on a VLAN page that shows where the colour of that VLAN is defined.
+
 ## 0.1.5-beta
 
 ### Where does a VLAN go?
