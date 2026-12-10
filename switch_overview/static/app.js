@@ -2332,10 +2332,12 @@ function renderUsers(data, roles) {
   };
   const row = (u) => el("tr", {}, el("td", { class: "num" }, u.username, u.me ? " (you)" : "",
     u.email ? el("div", { class: "muted mail" }, u.email) : null), el("td", {}, SOURCE[u.source]),
-    el("td", {}, u.from_config ? "admin (config.yaml)" : u.role), el("td", {}, may(u)), el("td", {}, u.otp ? u.otp + (u.otp_exempt ? " (exempt)" : "") : "–"),
+    el("td", {}, u.from_config ? "admin (config.yaml)" : u.role), el("td", {}, may(u)), el("td", {}, u.otp ? u.otp + (u.otp_exempt ? " (exempt)" : "") : u.source === "oidc" ? "provider" : "–"),
     el("td", { class: "choices" },
       u.me || !u.otp || u.otp === "off" ? null : el("button", { class: "btn light", type: "button", title: "The user sets it up again at the next login (lost phone)", onclick: () => openUser("otp-reset", u) }, "Reset OTP"),
-      u.me || !u.otp || u.otp === "off" ? null : el("button", { class: "btn light", type: "button", title: u.otp_exempt ? "Remove OTP exemption — the user will need a one-time password again." : "Exempt this user from one-time passwords even when OTP is required.", onclick: () => openUser("otp-exempt", u) }, u.otp_exempt ? "Un-exempt OTP" : "Exempt OTP"),
+      u.me ? null : (u.source === "oidc"
+        ? el("button", { class: "btn light", type: "button", disabled: true, title: "SSO users use their provider's MFA — exemption not applicable." }, "Exempt OTP")
+        : (!u.otp || u.otp === "off" ? null : el("button", { class: "btn light", type: "button", title: u.otp_exempt ? "Remove OTP exemption — the user will need a one-time password again." : "Exempt this user from one-time passwords even when OTP is required.", onclick: () => openUser("otp-exempt", u) }, u.otp_exempt ? "Un-exempt OTP" : "Exempt OTP"))),
       u.me && u.source === "local" ? el("button", { class: "btn light", type: "button", onclick: () => openUser("email", u) }, "Mail address") : null,
       u.me || (u.from_config && u.source !== "local") ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("edit", u, {}, data.sites) }, "Edit"),
       u.me || u.source === "htpasswd" ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("delete", u) }, "Delete")));
