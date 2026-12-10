@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -125,14 +126,31 @@ def present(cfg: AppCfg, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [i for i in items if (i.get("seen") or 0) >= limit]
 
 
+_raw_cache: dict = {"gen": -1, "sightings": {}, "addresses": {}, "rows": {}}
+_raw_lock = threading.Lock()
+
+
+def _raw(store) -> tuple:
+    """Cached (sightings, addresses, snapshot rows): rebuilt only after a new successful poll."""
+    gen = store.generation()
+    with _raw_lock:
+        if _raw_cache["gen"] == gen:
+            return _raw_cache["sightings"], _raw_cache["addresses"], _raw_cache["rows"]
+    sightings, addresses = store.clients_all()
+    rows = store.snapshots_all()
+    with _raw_lock:
+        _raw_cache.update({"gen": gen, "sightings": sightings, "addresses": addresses, "rows": rows})
+    return sightings, addresses, rows
+
+
 def items_for(store, cfg: AppCfg, seen: AppCfg) -> list[dict[str, Any]]:
     """The client devices this user may see that are still plugged in. Blocking."""
     if not cfg.client_search_days:
         return []
-    sightings, addresses = store.clients_all()
+    sightings, addresses, rows = _raw(store)
     if not dns_enabled(store):
         addresses = unnamed(addresses)
-    return present(cfg, index(cfg, seen, store.snapshots_all(), sightings, addresses))
+    return present(cfg, index(cfg, seen, rows, sightings, addresses))
 
 
 def by_port(items: list[dict[str, Any]]) -> dict[tuple[str, int], list[dict[str, Any]]]:

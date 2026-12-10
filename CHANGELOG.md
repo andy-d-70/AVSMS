@@ -2,10 +2,16 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## 0.1.8-beta (2026-12-09)
+## 0.1.8-beta (2026-12-10)
 
 ```
 Features added:
++ OTP exempt per user: admins can mark individual users as exempt from one-time passwords (service accounts, hardware-token users)
++ Admin journal: append-only log of admin-initiated changes (add/change/delete user, OTP reset/exempt) on the Journal page
+~ SNMP GETBULK maxRepetitions raised from 25 to 50 (fewer UDP round trips; faster polls on large IGMP group tables)
+~ Device index cache on the store generation counter: DB reads skipped on /api/devices and /api/vendors between polls
+
+Features added (earlier):
 + Tag filter on the Sites page: show only what carries the chosen tags (a site tag covers its switches and subsites)
 + Colour tags can be given to LDAP/SSO groups, not only to users
 + "Trace VLAN" box in the top bar: type a VLAN number, press Enter

@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
-from . import mail, reset, roles, tags, vlanrules
+from . import journal, mail, reset, roles, tags, vlanrules
 
 log = logging.getLogger("switch_overview.admin")
 
@@ -52,6 +52,10 @@ class Change(Confirm):
 class OwnPassword(Confirm):
     own_password: str = Field(max_length=authmod.MAX_PASSWORD)
     password: str = Field(max_length=authmod.MAX_PASSWORD)
+
+
+class OtpExempt(Confirm):
+    exempt: bool
 
 
 class Order(_Body):
@@ -126,8 +130,10 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         for u in found:
             u["me"] = is_me(user, u["source"], u["username"])
             row = otps.get((u["source"], u["username"]))
-            u["otp"] = (None if not state["auth"].otp_applies(u["source"]) else "on" if row and row["enabled"]
+            applies = state["auth"].otp_applies(u["source"])
+            u["otp"] = (None if not applies else "on" if row and row["enabled"]
                         else f"{row['grace'] if row else state['auth'].cfg.otp_grace_logins} left" if state["auth"].cfg.otp == "required" else "off")
+            u["otp_exempt"] = bool(row and row.get("exempt")) if applies else None
             u["sites"] = sorted(s for s in grants.get((u["source"], u["username"]), []) if cfg.site(s))
         return {"users": found, "ldap": state["auth"].ldap is not None, "sso": state["auth"].sso is not None,
                 "sites": [{"id": s.id, "name": cfg.label(s)} for s in cfg.sites]}
@@ -163,6 +169,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
             await run(state["store"].user_email, name, email)
         await grant(body.source, name, body.sites)
         log.warning("user %s added %s user %s (%s)", user["username"], body.source, name, body.role)
+        journal.record(state["store"], user, "user_add", f"{body.source}/{name}", body.role)
         return {"ok": True}
 
     @app.post("/api/users/{source}/{username}", dependencies=[Depends(same_origin)])
@@ -190,8 +197,10 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
             await grant(source, name, body.sites)
         if hashed:
             await run(state["store"].session_delete_user, source, name)
+        detail = body.role + (", password changed" if hashed else "")
         log.warning("user %s changed %s user %s: %s%s", user["username"], source, name, body.role,
                     ", new password" if hashed else "")
+        journal.record(state["store"], user, "user_change", f"{source}/{name}", detail)
         return {"ok": True}
 
     @app.post("/api/users/{source}/{username}/delete", dependencies=[Depends(same_origin)])
@@ -205,6 +214,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         await run(state["store"].user_delete, source, name)
         await run(state["store"].session_delete_user, source, name)
         log.warning("user %s deleted %s user %s", user["username"], source, name)
+        journal.record(state["store"], user, "user_delete", f"{source}/{name}")
         return {"ok": True}
 
     @app.post("/api/users/{source}/{username}/otp-reset", dependencies=[Depends(same_origin)])
@@ -218,6 +228,19 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         await run(state["store"].otp_reset, source, name, 0)
         await run(state["store"].session_delete_user, source, name)
         log.warning("user %s reset the one-time password of %s user %s", user["username"], source, name)
+        journal.record(state["store"], user, "otp_reset", f"{source}/{name}")
+        return {"ok": True}
+
+    @app.post("/api/users/{source}/{username}/otp-exempt", dependencies=[Depends(same_origin)])
+    async def otp_exempt(source: Source, username: str, body: OtpExempt, user=Depends(admin)):
+        await confirm(user, body.own_password)
+        name = (await existing(source, username))["username"]
+        if source not in authmod.OTP_SOURCES:
+            raise HTTPException(422, "single sign-on users get their second factor from the provider")
+        await run(state["store"].otp_set_exempt, source, name, body.exempt)
+        action = "otp_exempt" if body.exempt else "otp_unexempt"
+        log.warning("user %s %s %s user %s", user["username"], "exempted" if body.exempt else "un-exempted", source, name)
+        journal.record(state["store"], user, action, f"{source}/{name}")
         return {"ok": True}
 
     @app.post("/api/me/password", dependencies=[Depends(same_origin)])
@@ -254,3 +277,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         await run(state["store"].order_set, [])
         log.info("user %s reset the order of sites and switches", user["username"])
         return {"ok": True}
+
+    @app.get("/api/journal")
+    async def get_journal(user=Depends(admin), limit: int = 100, offset: int = 0):
+        rows = await run(state["store"].journal_get, min(limit, 500), max(offset, 0))
+        return {"rows": rows}

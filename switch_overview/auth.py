@@ -576,13 +576,14 @@ class Authenticator:
         if self.otp_applies(source):
             name = name_key(source, username)
             row = await asyncio.to_thread(self.store.otp_get, source, name)
-            if row and row["enabled"]:
-                return {"otp": "code", "ticket": self._ticket(kind="login", source=source, name=name, username=username, groups=groups, ip=client_ip)}
-            if self.cfg.otp == "required" and await asyncio.to_thread(self.store.otp_take_grace, source, name, self.cfg.otp_grace_logins) < 0:
-                setup = self._setup(source, name)
-                token = self._ticket(kind="enroll", source=source, name=name, username=username, groups=groups, secret=setup["secret"],
-                                     ip=client_ip)
-                return {"otp": "enroll", "ticket": token, **setup}
+            if not (row and row.get("exempt")):
+                if row and row["enabled"]:
+                    return {"otp": "code", "ticket": self._ticket(kind="login", source=source, name=name, username=username, groups=groups, ip=client_ip)}
+                if self.cfg.otp == "required" and await asyncio.to_thread(self.store.otp_take_grace, source, name, self.cfg.otp_grace_logins) < 0:
+                    setup = self._setup(source, name)
+                    token = self._ticket(kind="enroll", source=source, name=name, username=username, groups=groups, secret=setup["secret"],
+                                         ip=client_ip)
+                    return {"otp": "enroll", "ticket": token, **setup}
         return await self._session_new(username, source, groups, 0, client_ip)
 
     def attempts(self, kind: str) -> int:

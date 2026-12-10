@@ -7,7 +7,13 @@ exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
 ## 0.1.8-beta
-Released: 2026-12-09
+Released: 2026-12-10
+
+### OTP exempt for selected users
+Administrators can exempt individual users from the one-time-password requirement — useful for service accounts and users whose hardware tokens are managed elsewhere. The toggle is on the Users page next to "Reset OTP"; the site-wide `auth.otp` setting is unchanged for everyone else.
+
+### Admin journal
+A new **Journal** page (top bar, admins only) shows an append-only log of admin actions: who added, changed or deleted a user, and who reset or changed the OTP exemption of a user, and when. The log cannot be edited or deleted.
 
 ### Search devices by maker pattern or neighbour
 On "Devices by maker" (VLANs page, or type `maker acme` in the search box) the box takes a pattern: several makers with `,` or `|`, `*` and `?` as wildcards, and a leading `-` to leave one out, for example `acme, axis*, -axis bar`. Switch the box to "Neighbour" (or type `neighbour core*`) to list the devices behind an LLDP neighbour; neighbour names in the list are links to that search.

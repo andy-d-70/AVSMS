@@ -1,0 +1,27 @@
+"use strict";
+// Admin journal page. Uses el(), age(), $ of app.js. No innerHTML.
+
+const ACTION_LABELS = {
+  user_add: "Added user", user_change: "Changed user", user_delete: "Deleted user",
+  otp_reset: "Reset OTP", otp_exempt: "Exempted from OTP", otp_unexempt: "Removed OTP exemption",
+  switch_enable: "Enabled switch", switch_disable: "Disabled switch",
+};
+
+function renderJournal(data) {
+  const fmt = (ts) => new Date(ts * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+  const rows = (data.rows || []).map((r) =>
+    el("tr", {},
+      el("td", { class: "num" }, fmt(r.ts)),
+      el("td", {}, r.admin, el("span", { class: "muted" }, ` (${r.source})`)),
+      el("td", {}, ACTION_LABELS[r.action] || r.action),
+      el("td", {}, r.target),
+      el("td", { class: "muted" }, r.detail)));
+  const body = rows.length
+    ? el("table", { class: "ports" },
+        el("thead", {}, el("tr", {}, ...["Time", "Admin", "Action", "Target", "Detail"].map((t) => el("th", {}, t)))),
+        el("tbody", {}, ...rows))
+    : el("p", { class: "muted empty" }, "No admin actions recorded yet.");
+  $("#sites").replaceChildren(
+    el("div", { class: "toolbar" }, el("h1", {}, "Admin journal"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
+    el("div", { class: "card discovered" }, body));
+}

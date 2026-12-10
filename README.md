@@ -142,6 +142,8 @@ A login is always required. New passwords need at least 14 characters. Users com
 - One-time passwords (TOTP, RFC 6238) for htpasswd, local and LDAP users (`auth.otp: required | optional | off`):
   QR code or key for any authenticator app, 8 backup codes (stored as hashes, each works once), a used code is
   refused again, wrong codes are rate limited; secrets encrypted with `otp.key` next to the database.
+  Per-user OTP exempt (admin toggle in Users) for service accounts or users with hardware tokens managed elsewhere.
+- Admin journal: append-only log of admin-initiated changes (add/change/delete user, OTP reset/exempt) on the Journal page.
 
 Sessions are stored server-side (only a hash of the token) and end after 30 minutes without
 activity (`auth.idle_minutes`), at the latest after `auth.session_hours`. After 5 failed logins

@@ -270,7 +270,7 @@ class Session:
         prefix = base + "."
         async with self.sem:
             async for err, status, _idx, binds in bulk_walk_cmd(
-                    engine(self.engine_key), self.auth, self.target, ContextData(), 0, 25,
+                    engine(self.engine_key), self.auth, self.target, ContextData(), 0, 50,
                     ObjectType(ObjectIdentity(base)), lexicographicMode=False):
                 if err:
                     raise ConnectionError(str(err))

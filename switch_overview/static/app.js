@@ -1953,7 +1953,9 @@ function openUser(mode, user = null, directories = {}, sites = []) {
   }));
   $("#user-title").textContent = mode === "add" ? "Add user" : mode === "mine" ? "Change my password"
     : mode === "email" ? "My mail address"
-    : mode === "delete" ? `Delete ${user.username}` : mode === "otp-reset" ? `Reset the one-time password of ${user.username}` : `Edit ${user.username}`;
+    : mode === "delete" ? `Delete ${user.username}` : mode === "otp-reset" ? `Reset the one-time password of ${user.username}`
+    : mode === "otp-exempt" ? (user.otp_exempt ? `Remove OTP exemption from ${user.username}` : `Exempt ${user.username} from one-time passwords`)
+    : `Edit ${user.username}`;
   const local = mode === "add" || mode === "mine" || (user && user.source === "local");
   $("#user-name-row").hidden = mode !== "add";
   $("#user-type-row").hidden = mode !== "add" || !(directories.ldap || directories.sso);
@@ -1961,19 +1963,19 @@ function openUser(mode, user = null, directories = {}, sites = []) {
   $('#user-type option[value="oidc"]').hidden = !directories.sso;
   $("#user-own-row").hidden = !!me.sso;             // SSO users confirm by signing in again
   $("#user-own").required = !me.sso;
-  $("#user-role-row").hidden = ["delete", "mine", "email", "otp-reset"].includes(mode);
+  $("#user-role-row").hidden = ["delete", "mine", "email", "otp-reset", "otp-exempt"].includes(mode);
   $("#user-email").value = (user && user.email) || "";
   $("#user-role").value = user ? user.role : "viewer";
   $("#user-role").disabled = !!(user && user.from_config);
   if (user && user.from_config) $("#user-role").value = "admin";
-  $("#user-pass-rows").hidden = mode === "delete" || mode === "email" || mode === "otp-reset" || !local;
+  $("#user-pass-rows").hidden = mode === "delete" || mode === "email" || mode === "otp-reset" || mode === "otp-exempt" || !local;
   $("#user-pass-label").textContent = mode === "edit" ? "New password, 14+ characters (empty = keep)" : "New password, 14+ characters";
   $("#user-msg").textContent = "";
   userFields();
   $("#user").showModal();
 }
 function siteChoice() {          // only viewers are limited to sites
-  $("#user-sites-row").hidden = ["delete", "mine", "email", "otp-reset"].includes(userTask.mode) || $("#user-role").value !== "viewer";
+  $("#user-sites-row").hidden = ["delete", "mine", "email", "otp-reset", "otp-exempt"].includes(userTask.mode) || $("#user-role").value !== "viewer";
 }
 $("#user-role").addEventListener("change", siteChoice);
 function userFields() {
@@ -2001,6 +2003,7 @@ $("#user form").addEventListener("submit", async (ev) => {
       : mode === "email" ? [path, { role: user.role, email, own_password: own }]
       : mode === "delete" ? [`${path}/delete`, { own_password: own }]
       : mode === "otp-reset" ? [`${path}/otp-reset`, { own_password: own }]
+      : mode === "otp-exempt" ? [`${path}/otp-exempt`, { own_password: own, exempt: !user.otp_exempt }]
         : ["/api/me/password", { password, own_password: own }];
   try {
     await api(url, { method: "POST", body: JSON.stringify(body) });
@@ -2329,9 +2332,10 @@ function renderUsers(data, roles) {
   };
   const row = (u) => el("tr", {}, el("td", { class: "num" }, u.username, u.me ? " (you)" : "",
     u.email ? el("div", { class: "muted mail" }, u.email) : null), el("td", {}, SOURCE[u.source]),
-    el("td", {}, u.from_config ? "admin (config.yaml)" : u.role), el("td", {}, may(u)), el("td", {}, u.otp || "–"),
+    el("td", {}, u.from_config ? "admin (config.yaml)" : u.role), el("td", {}, may(u)), el("td", {}, u.otp ? u.otp + (u.otp_exempt ? " (exempt)" : "") : "–"),
     el("td", { class: "choices" },
       u.me || !u.otp || u.otp === "off" ? null : el("button", { class: "btn light", type: "button", title: "The user sets it up again at the next login (lost phone)", onclick: () => openUser("otp-reset", u) }, "Reset OTP"),
+      u.me || !u.otp || u.otp === "off" ? null : el("button", { class: "btn light", type: "button", title: u.otp_exempt ? "Remove OTP exemption — the user will need a one-time password again." : "Exempt this user from one-time passwords even when OTP is required.", onclick: () => openUser("otp-exempt", u) }, u.otp_exempt ? "Un-exempt OTP" : "Exempt OTP"),
       u.me && u.source === "local" ? el("button", { class: "btn light", type: "button", onclick: () => openUser("email", u) }, "Mail address") : null,
       u.me || (u.from_config && u.source !== "local") ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("edit", u, {}, data.sites) }, "Edit"),
       u.me || u.source === "htpasswd" ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("delete", u) }, "Delete")));
@@ -2374,7 +2378,7 @@ async function render() {
     version.title = me.admin ? "Check for updates (asks github.com)" : ""; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
-    $("#users-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner();
+    $("#users-link").hidden = !me.admin; $("#journal-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner();
     if (map) {
       const chosen = map[1] ? [...new Set(map[1].split(",").map(decodeURIComponent).filter(Boolean))] : [];
       if (chosen.length) mapCentre = null;            // hops are counted across all sites
@@ -2400,6 +2404,11 @@ async function render() {
       const [lists] = await Promise.all([api("/api/lists").catch(() => ({ lists: [] }))]);
       data.saved = lists.lists;
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderVendors(data); }
+      return;
+    }
+    if (location.hash === "#/journal" && me.admin) {
+      const data = await api("/api/journal");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderJournal(data); }
       return;
     }
     if (location.hash === "#/status" && me.admin) {

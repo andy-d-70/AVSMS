@@ -86,13 +86,14 @@ CREATE TABLE IF NOT EXISTS grants (          -- a role for a user or directory g
     PRIMARY KEY (kind, source, name, role, site)
 );
 CREATE TABLE IF NOT EXISTS user_otp (        -- one-time passwords (TOTP) of password users
-    source    TEXT NOT NULL,
-    username  TEXT NOT NULL,                 -- as in users (ldap: lower case)
-    secret    TEXT NOT NULL DEFAULT '',      -- encrypted (otp.Vault); '' = not set up
-    enabled   INTEGER NOT NULL DEFAULT 0,
-    last_step INTEGER NOT NULL DEFAULT 0,    -- a code (step) is accepted once
-    grace     INTEGER NOT NULL,              -- logins left without a one-time password
-    backup    TEXT NOT NULL DEFAULT '[]',    -- hashes of unused backup codes
+    source     TEXT NOT NULL,
+    username   TEXT NOT NULL,                -- as in users (ldap: lower case)
+    secret     TEXT NOT NULL DEFAULT '',     -- encrypted (otp.Vault); '' = not set up
+    enabled    INTEGER NOT NULL DEFAULT 0,
+    last_step  INTEGER NOT NULL DEFAULT 0,   -- a code (step) is accepted once
+    grace      INTEGER NOT NULL,             -- logins left without a one-time password
+    backup     TEXT NOT NULL DEFAULT '[]',   -- hashes of unused backup codes
+    otp_exempt INTEGER NOT NULL DEFAULT 0,   -- 1: OTP skipped for this user (admin set)
     PRIMARY KEY (source, username)
 );
 CREATE TABLE IF NOT EXISTS sso_ids (         -- which provider account a SSO user name belongs to
@@ -197,6 +198,16 @@ CREATE TABLE IF NOT EXISTS acks (          -- hardware problems somebody declare
     at         REAL NOT NULL,
     PRIMARY KEY (switch_id, problem)
 );
+CREATE TABLE IF NOT EXISTS admin_journal (  -- append-only log of admin-initiated changes
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts      REAL NOT NULL,
+    source  TEXT NOT NULL,     -- admin's auth source
+    admin   TEXT NOT NULL,     -- admin's username
+    action  TEXT NOT NULL,
+    target  TEXT NOT NULL DEFAULT '',
+    detail  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS admin_journal_ts ON admin_journal (ts DESC);
 CREATE TABLE IF NOT EXISTS removed (       -- config.yaml sites and switches removed in the web UI
     kind  TEXT NOT NULL,                   -- 'site' or 'switch'
     id    TEXT NOT NULL,
@@ -291,6 +302,7 @@ class Store:
                 os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._lock = threading.Lock()
+        self._gen = 0          # incremented on every successful poll; clients.py cache key
         with self._lock:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=NORMAL")
@@ -310,6 +322,8 @@ class Store:
                 self._db.execute("ALTER TABLE sessions ADD COLUMN stamp TEXT NOT NULL DEFAULT ''")
             if "email" not in {r[1] for r in self._db.execute("PRAGMA table_info(users)")}:
                 self._db.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+            if "otp_exempt" not in {r[1] for r in self._db.execute("PRAGMA table_info(user_otp)")}:
+                self._db.execute("ALTER TABLE user_otp ADD COLUMN otp_exempt INTEGER NOT NULL DEFAULT 0")
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(vlan_colors)")}
             if "type" not in cols:
                 self._db.execute("ALTER TABLE vlan_colors ADD COLUMN type TEXT NOT NULL DEFAULT ''")
@@ -349,6 +363,10 @@ class Store:
             self._db.close()
 
     # --- sync API (used from worker threads / CLI) ---------------------------
+    def generation(self) -> int:
+        """Monotonically increasing; incremented on every successful poll. Used by the clients index cache."""
+        return self._gen
+
     def save_ok(self, switch_id: str, when: float, snapshot: dict[str, Any], took: float | None = None) -> None:
         summary = json.dumps(summarize(snapshot), separators=(",", ":"))
         with self._lock:
@@ -374,6 +392,7 @@ class Store:
                 "last_poll=excluded.last_poll, last_ok=excluded.last_ok, error=NULL, "
                 "snapshot=excluded.snapshot, summary=excluded.summary, took=excluded.took",
                 (switch_id, when, when, data, summary, took))
+            self._gen += 1
 
     def save_error(self, switch_id: str, when: float, error: str, took: float | None = None) -> None:
         # keeps the last good snapshot, only records the failed attempt
@@ -893,14 +912,19 @@ class Store:
     # --- one-time passwords ------------------------------------------------------
     def otp_get(self, source: str, username: str) -> dict[str, Any] | None:
         with self._lock:
-            row = self._db.execute("SELECT secret, enabled, last_step, grace, backup FROM user_otp WHERE source=? AND username=?",
+            row = self._db.execute("SELECT secret, enabled, last_step, grace, backup, otp_exempt FROM user_otp WHERE source=? AND username=?",
                                    (source, username)).fetchone()
-        return {"secret": row[0], "enabled": bool(row[1]), "last_step": row[2], "grace": row[3], "backup": json.loads(row[4])} if row else None
+        return {"secret": row[0], "enabled": bool(row[1]), "last_step": row[2], "grace": row[3], "backup": json.loads(row[4]), "exempt": bool(row[5])} if row else None
 
     def otp_all(self) -> dict[tuple[str, str], dict[str, Any]]:
         with self._lock:
-            rows = self._db.execute("SELECT source, username, enabled, grace, backup FROM user_otp").fetchall()
-        return {(r[0], r[1]): {"enabled": bool(r[2]), "grace": r[3], "backup": len(json.loads(r[4]))} for r in rows}
+            rows = self._db.execute("SELECT source, username, enabled, grace, backup, otp_exempt FROM user_otp").fetchall()
+        return {(r[0], r[1]): {"enabled": bool(r[2]), "grace": r[3], "backup": len(json.loads(r[4])), "exempt": bool(r[5])} for r in rows}
+
+    def otp_set_exempt(self, source: str, username: str, exempt: bool) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR IGNORE INTO user_otp (source, username, grace) VALUES (?, ?, 0)", (source, username))
+            self._db.execute("UPDATE user_otp SET otp_exempt=? WHERE source=? AND username=?", (int(exempt), source, username))
 
     def otp_take_grace(self, source: str, username: str, start: int) -> int:
         """One login without a one-time password: the logins left after it, or -1 when none was left (set up first)."""
@@ -1203,6 +1227,20 @@ class Store:
                 self._db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
             if username:
                 self._db.execute("DELETE FROM sessions WHERE username = ?", (username,))
+
+    # --- admin journal -------------------------------------------------------
+    def journal_add(self, source: str, admin: str, action: str, target: str = "", detail: str = "") -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO admin_journal (ts, source, admin, action, target, detail) VALUES (?, ?, ?, ?, ?, ?)",
+                (time.time(), source, admin, action[:80], target[:200], detail[:500]))
+
+    def journal_get(self, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT ts, source, admin, action, target, detail FROM admin_journal "
+                "ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
+        return [{"ts": r[0], "source": r[1], "admin": r[2], "action": r[3], "target": r[4], "detail": r[5]} for r in rows]
 
     # --- async wrappers ------------------------------------------------------
     async def asave_ok(self, *a) -> None:
