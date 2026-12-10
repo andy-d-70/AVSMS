@@ -6,6 +6,12 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
 ```
 Features added:
++ Drag a switch tile from one site to another: grab any tile, drop it on the target site section
++ Right-click on a site section opens a context menu (New site, New subsite, Rename, Discover, Delete/Remove)
++ Switch detail page: "Move to …" dropdown in the breadcrumb for users with discover rights
++ Sidebar: ▼▼ / ▶▶ buttons to expand or collapse all sites at once
++ Sites page: Vendors link → Devices by vendor page
+- Clicking a vendor name in the vendor list now shows only that exact vendor, not all substring matches
 + OTP exempt per user: admins can mark individual users as exempt from one-time passwords (service accounts, hardware-token users)
 + Admin journal: append-only log of admin-initiated changes (add/change/delete user, OTP reset/exempt) on the Journal page
 ~ SNMP GETBULK maxRepetitions raised from 25 to 50 (fewer UDP round trips; faster polls on large IGMP group tables)
