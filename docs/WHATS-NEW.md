@@ -9,6 +9,24 @@ Under it, a line `Released: 2026-12-09` gives the date shown next to the version
 ## 0.1.8-beta
 Released: 2026-12-10
 
+### VLAN groups
+Administrators can define named sets of VLANs on the Users page — for example **audio-vlans = 10, 11, 12, 50** or **lighting-vlans = 20, 21**. Use a group name instead of typing individual IDs in the "VLANs per user" table. As you type in the picker, matching group names and VLAN names appear in a dropdown — click one to append its IDs. Add a new VLAN to a group and every user who references that group picks it up automatically.
+
+### Move switches between sites by dragging
+On the Sites page, grab any switch tile and drop it onto another site's title row. A confirmation dialog appears before the move. Requires discover rights on both sites. Config.yaml-only switches cannot be moved this way.
+
+### Right-click on a site
+Right-clicking anywhere on a site row opens a context menu with the same options as the ☰ site menu: New site, New subsite, Rename, Discover, Delete/Remove.
+
+### Sidebar: expand or collapse all sites
+Two small buttons next to "Sites" in the left sidebar expand all sites at once (▼▼) or collapse them all (▶▶).
+
+### Move a switch from the switch page
+On a switch's own page, a "Move to …" dropdown appears in the breadcrumb for users with discover rights, listing all other sites they can move to.
+
+### Vendors link on the Sites page
+A "Vendors" button in the Sites toolbar goes straight to the Devices by vendor page.
+
 ### OTP exempt for selected users
 Administrators can exempt individual users from the one-time-password requirement — useful for service accounts and users whose hardware tokens are managed elsewhere. The toggle is on the Users page next to "Reset OTP"; the site-wide `auth.otp` setting is unchanged for everyone else.
 

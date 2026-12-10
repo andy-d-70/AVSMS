@@ -727,3 +727,11 @@ table.ports th.sortable { cursor:pointer; user-select:none; } table.ports th.sor
 /* --- move-to-site select in switch breadcrumb ----------------------------------- */
 .move-sel { font-size:12px; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--text); cursor:pointer; }
 .move-sel:hover { border-color:var(--accent); }
+/* --- VLAN group + limits picker ------------------------------------------------- */
+.vlan-picker-wrap { position:relative; }
+.vlan-picker { width:100%; font-size:13px; padding:3px 6px; border:1px solid var(--line); border-radius:5px; background:var(--surface); color:var(--text); }
+.vlan-picker:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+.vlan-picker-list { position:absolute; top:100%; left:0; min-width:260px; max-width:420px; background:var(--surface); border:1px solid var(--line); border-radius:6px; box-shadow:0 4px 16px rgba(0,0,0,.12); list-style:none; margin:2px 0 0; padding:4px 0; z-index:200; }
+.vlan-picker-list li { padding:5px 12px; cursor:pointer; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.vlan-picker-list li:hover { background:var(--accent); color:#fff; }
+.vlan-picker-list li small { margin-left:6px; opacity:.7; font-size:11px; }

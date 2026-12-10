@@ -2314,19 +2314,100 @@ function tagsCard(users) {
     el("div", { class: "tags-form" }, body, el("label", {}, "Your own password, to save", own), save, msg));
 }
 
+// VLAN groups: named sets used as shortcuts in per-user VLAN limits
+function vlanGroupsCard(vg) {
+  const { groups } = vg;
+  const msg = el("p", { class: "muted", role: "status" });
+  const tbody = el("tbody");
+  const draw = (list) => tbody.replaceChildren(...list.map((g) => {
+    const nameIn = el("input", { type: "text", maxlength: "100", value: g.name, class: "vlan-limit" });
+    const idsIn  = el("input", { type: "text", maxlength: "400", value: g.vlan_ids.join(", "), class: "vlan-limit", placeholder: "1, 10-20, 100" });
+    const descIn = el("input", { type: "text", maxlength: "400", value: g.description, class: "vlan-limit", placeholder: "description" });
+    const save = el("button", { type: "button", class: "btn light", onclick: async () => {
+      try {
+        const ids = idsIn.value.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => n >= 1 && n <= 4094);
+        await api(`/api/vlan-groups/${g.id}`, { method: "PUT", body: JSON.stringify({ name: nameIn.value.trim(), vlan_ids: ids, description: descIn.value.trim() }) });
+        msg.textContent = "Saved."; reload();
+      } catch (e) { adminError(msg, e); }
+    } }, "Save");
+    const del = el("button", { type: "button", class: "btn light", onclick: async () => {
+      if (!window.confirm(`Delete group “${g.name}”?`)) return;
+      try { await api(`/api/vlan-groups/${g.id}`, { method: "DELETE" }); reload(); }
+      catch (e) { adminError(msg, e); }
+    } }, "Delete");
+    return el("tr", {}, el("td", {}, nameIn), el("td", {}, idsIn), el("td", {}, descIn), el("td", { style: "white-space:nowrap" }, save, " ", del));
+  }));
+  // add-new row
+  const newName = el("input", { type: "text", maxlength: "100", class: "vlan-limit", placeholder: "Group name" });
+  const newIds  = el("input", { type: "text", maxlength: "400", class: "vlan-limit", placeholder: "1, 10-20, 100" });
+  const newDesc = el("input", { type: "text", maxlength: "400", class: "vlan-limit", placeholder: "description" });
+  const add = el("button", { type: "button", class: "btn primary", onclick: async () => {
+    const name = newName.value.trim(); if (!name) return;
+    const ids = newIds.value.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => n >= 1 && n <= 4094);
+    try {
+      await api("/api/vlan-groups", { method: "POST", body: JSON.stringify({ name, vlan_ids: ids, description: newDesc.value.trim() }) });
+      newName.value = ""; newIds.value = ""; newDesc.value = ""; msg.textContent = ""; reload();
+    } catch (e) { adminError(msg, e); }
+  } }, "Add group");
+  const reload = () => api("/api/vlan-groups").then((d) => { vg.groups = d.groups; vg.vlan_names = d.vlan_names; draw(d.groups); }).catch((e) => { msg.textContent = e.message; });
+  draw(groups);
+  return el("div", { class: "card" },
+    el("div", { class: "card-head" }, el("h2", {}, "VLAN groups"), el("span", { class: "muted" }, "Named sets of VLANs — use a group name in the VLAN limits below instead of typing individual IDs.")),
+    el("div", { class: "tags-form" },
+      el("div", { class: "scroll" }, el("table", { class: "ports" },
+        el("thead", {}, el("tr", {}, el("th", {}, "Name"), el("th", {}, "VLANs"), el("th", {}, "Description"), el("th", {}))),
+        tbody,
+        el("tfoot", {}, el("tr", {}, el("td", {}, newName), el("td", {}, newIds), el("td", {}, newDesc), el("td", {}, add))))),
+      msg));
+}
+
 // Viewers who may see only some VLANs: "1, 10-20, 100-120". Empty = all. Enforced by the server.
-function vlanLimitsCard(users) {
+function vlanLimitsCard(users, vg = { groups: [], vlan_names: {} }) {
   const msg = el("p", { class: "muted", role: "status" }), table = el("tbody");
   const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password", "aria-label": "Your own password, to save" });
   const inputs = new Map();
+
+  function makePicker(target) {
+    const wrap = el("div", { class: "vlan-picker-wrap" });
+    const inp  = el("input", { type: "text", class: "vlan-picker", placeholder: "Add group or VLAN…", autocomplete: "off", spellcheck: "false" });
+    const list = el("ul", { class: "vlan-picker-list" });
+    const append = (spec) => {
+      const cur = target.value.trim();
+      target.value = cur ? cur + ", " + spec : spec;
+      inp.value = ""; list.hidden = true;
+    };
+    inp.addEventListener("input", () => {
+      const q = inp.value.trim().toLowerCase(); if (!q) { list.hidden = true; return; }
+      const hits = [];
+      for (const g of (vg.groups || [])) {
+        if (g.name.toLowerCase().includes(q))
+          hits.push({ label: g.name, sub: g.vlan_ids.slice(0, 6).join(", ") + (g.vlan_ids.length > 6 ? "…" : ""), spec: g.vlan_ids.join(", ") });
+      }
+      for (const [vid, name] of Object.entries(vg.vlan_names || {})) {
+        if (vid.includes(q) || name.toLowerCase().includes(q))
+          hits.push({ label: `VLAN ${vid}${name ? " – " + name : ""}`, sub: "", spec: vid });
+      }
+      if (!hits.length) { list.hidden = true; return; }
+      list.replaceChildren(...hits.slice(0, 10).map((h) => {
+        const li = el("li", {}, el("b", {}, h.label), h.sub ? el("small", {}, " → " + h.sub) : null);
+        li.addEventListener("mousedown", (e) => { e.preventDefault(); append(h.spec); });
+        return li;
+      }));
+      list.hidden = false;
+    });
+    inp.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
+    wrap.append(inp, list);
+    return wrap;
+  }
+
   const load = (d) => {
     const given = new Map(d.users.map((u) => [`${u.source}|${u.username}`, u.spec]));
     inputs.clear();
     table.replaceChildren(...users.users.filter((u) => u.role !== "admin" && !u.from_config).map((u) => {
       const key = `${u.source}|${u.username}`;
-      const input = el("input", { type: "text", maxlength: "200", value: given.get(key) || "", placeholder: "all VLANs", class: "vlan-limit", "aria-label": `VLANs of ${u.username}` });
+      const input = el("input", { type: "text", maxlength: "400", value: given.get(key) || "", placeholder: "all VLANs", class: "vlan-limit", "aria-label": `VLANs of ${u.username}` });
       inputs.set(key, input);
-      return el("tr", {}, el("td", {}, `${u.username} `, el("small", { class: "muted" }, u.source)), el("td", {}, input));
+      return el("tr", {}, el("td", {}, `${u.username} `, el("small", { class: "muted" }, u.source)), el("td", {}, input, makePicker(input)));
     }));
   };
   const save = el("button", { class: "btn primary", type: "button", onclick: async () => {
@@ -2339,7 +2420,7 @@ function vlanLimitsCard(users) {
   } }, "Save VLAN lists");
   api("/api/vlan-limits").then(load).catch((e) => { msg.textContent = e.message; });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "VLANs per user"),
-    el("span", { class: "muted" }, "Limit a viewer to some VLANs, for example 1, 10-20, 100-120. Empty: all. Administrators always see all.")),
+    el("span", { class: "muted" }, "Limit a viewer to specific VLANs. Type IDs (1, 10-20) or pick a group name from the picker. Empty: all. Administrators always see all.")),
     el("div", { class: "tags-form" }, el("div", { class: "scroll" }, el("table", { class: "ports" },
       el("thead", {}, el("tr", {}, el("th", {}, "User"), el("th", {}, "May see these VLANs"))), table)),
       el("label", {}, "Your own password, to save", own), save, msg));
@@ -2410,7 +2491,7 @@ function rolesCard(roles, users) {
     roles.roles.length ? grantForm : el("p", { class: "trace-note" }, "Create a role first, then assign it."));
 }
 
-function renderUsers(data, roles) {
+function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }) {
   const may = (u) => {
     if (u.role === "admin" || u.from_config) return "all";
     const names = data.sites.filter((s) => u.sites.includes(s.id)).map((s) => s.name);
@@ -2434,7 +2515,7 @@ function renderUsers(data, roles) {
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", "One-time password", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    rolesCard(roles, data), tagsCard(data), vlanLimitsCard(data), mailCard(), sourcesCard(), optionsCard(), loginTextCard());
+    rolesCard(roles, data), tagsCard(data), vlanGroupsCard(vgroups), vlanLimitsCard(data, vgroups), mailCard(), sourcesCard(), optionsCard(), loginTextCard());
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -2507,8 +2588,8 @@ async function render() {
       return;
     }
     if (location.hash === "#/users" && me.admin) {
-      const [users, roles] = await Promise.all([api("/api/users"), api("/api/roles")]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles); }
+      const [users, roles, vgroups] = await Promise.all([api("/api/users"), api("/api/roles"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} }))]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles, vgroups); }
       return;
     }
     if (look) {

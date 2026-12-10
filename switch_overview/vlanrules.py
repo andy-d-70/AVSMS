@@ -119,6 +119,11 @@ class Note(BaseModel):
     vlan: int = Field(ge=1, le=4094)
     text: str = Field("", max_length=MAX_NOTE)
 
+class VlanGroupBody(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    vlan_ids: list[int] = []
+    description: str = Field("", max_length=400)
+
     model_config = {"extra": "forbid"}
 
 
@@ -157,3 +162,30 @@ def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin) -
         await asyncio.to_thread(state["store"].vlan_note_set, body.vlan, text)
         log.info("user %s %s the note of VLAN %d", user["username"], "changed" if text else "removed", body.vlan)
         return {"vlan": body.vlan, "text": text}
+
+    @app.get("/api/vlan-groups")
+    async def get_vlan_groups(user=Depends(admin)):
+        groups = await asyncio.to_thread(state["store"].vlan_groups_all)
+        vlan_names = await asyncio.to_thread(state["store"].vlan_names_known)
+        return {"groups": groups, "vlan_names": {str(k): v for k, v in vlan_names.items()}}
+
+    @app.post("/api/vlan-groups", dependencies=[Depends(same_origin)])
+    async def create_vlan_group(body: VlanGroupBody, user=Depends(admin)):
+        bad = [v for v in body.vlan_ids if not (1 <= v <= 4094)]
+        if bad:
+            raise HTTPException(422, f"VLANs out of range 1-4094: {bad[:5]}")
+        await asyncio.to_thread(state["store"].vlan_group_save, None, body.name.strip(), body.vlan_ids, body.description)
+        return {"ok": True}
+
+    @app.put("/api/vlan-groups/{gid}", dependencies=[Depends(same_origin)])
+    async def update_vlan_group(gid: int, body: VlanGroupBody, user=Depends(admin)):
+        bad = [v for v in body.vlan_ids if not (1 <= v <= 4094)]
+        if bad:
+            raise HTTPException(422, f"VLANs out of range 1-4094: {bad[:5]}")
+        await asyncio.to_thread(state["store"].vlan_group_save, gid, body.name.strip(), body.vlan_ids, body.description)
+        return {"ok": True}
+
+    @app.delete("/api/vlan-groups/{gid}", dependencies=[Depends(same_origin)])
+    async def delete_vlan_group(gid: int, user=Depends(admin)):
+        await asyncio.to_thread(state["store"].vlan_group_delete, gid)
+        return {"ok": True}

@@ -173,6 +173,12 @@ CREATE TABLE IF NOT EXISTS vlan_notes (      -- one short note per VLAN, written
     vlan INTEGER PRIMARY KEY,
     text TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS vlan_groups (     -- named sets of VLANs for per-user limits and capability rules
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    vlan_ids    TEXT NOT NULL,               -- JSON array of integers, sorted
+    description TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS switch_sites (  -- config.yaml switches moved in the web UI
     switch_id  TEXT PRIMARY KEY,
     site_id    TEXT NOT NULL,
@@ -1130,6 +1136,38 @@ class Store:
                 self._db.execute("INSERT OR REPLACE INTO vlan_notes VALUES (?, ?)", (vlan, text))
             else:
                 self._db.execute("DELETE FROM vlan_notes WHERE vlan=?", (vlan,))
+
+    def vlan_groups_all(self) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute("SELECT id, name, vlan_ids, description FROM vlan_groups ORDER BY name COLLATE NOCASE").fetchall()
+        return [{"id": r[0], "name": r[1], "vlan_ids": json.loads(r[2]), "description": r[3]} for r in rows]
+
+    def vlan_group_save(self, gid: int | None, name: str, vlan_ids: list[int], description: str = "") -> None:
+        ids = json.dumps(sorted({int(v) for v in vlan_ids}))
+        with self._lock:
+            if gid:
+                self._db.execute("UPDATE vlan_groups SET name=?, vlan_ids=?, description=? WHERE id=?", (name, ids, description, gid))
+            else:
+                self._db.execute("INSERT INTO vlan_groups (name, vlan_ids, description) VALUES (?,?,?)", (name, ids, description))
+
+    def vlan_group_delete(self, gid: int) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM vlan_groups WHERE id=?", (gid,))
+
+    def vlan_names_known(self) -> dict[int, str]:
+        """VLAN names from all stored switch snapshots."""
+        result: dict[int, str] = {}
+        with self._lock:
+            rows = self._db.execute("SELECT snapshot FROM switch_state WHERE snapshot IS NOT NULL").fetchall()
+        for (snap_json,) in rows:
+            try:
+                snap = json.loads(snap_json)
+                for vid, vdata in (snap.get("vlans") or {}).items():
+                    if vid.isdigit() and (name := (vdata.get("name") or "")):
+                        result[int(vid)] = name
+            except Exception:
+                pass
+        return result
 
     def sites_all_users(self) -> dict[tuple[str, str], list[str]]:
         found: dict[tuple[str, str], list[str]] = {}
