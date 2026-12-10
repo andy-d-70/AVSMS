@@ -60,6 +60,9 @@ auth:
   otp: required                     # one-time password (any authenticator app) for password users: required | optional | off
   otp_grace_logins: 5               # required: logins without one, counting down to 0; then it must be set up at login
   # otp_issuer: Switch Overview     # the name the authenticator app shows; SSO users get their second factor from the provider
+  # lockout_failures: 5             # wrong passwords before account/IP lockout (default 5)
+  # lockout_minutes: 5              # lockout duration in minutes (default 5); writes to system log
+  # admin_allowed_ips: []           # if set, admin login only from these IPs/subnets, e.g. [192.0.2.0/24, 198.51.100.1]
   # Local users, bcrypt only; at least 14 characters. Create with:
   #   htpasswd -B -C 12 /etc/switch-overview/htpasswd USER   (apache2-utils; -C 12 = cost)
   #   python -m switch_overview passwd USER

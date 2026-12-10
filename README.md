@@ -47,7 +47,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Light, dark or automatic colour mode (follows the device); log file with rotation set up by the installer
 - Optional password reset by mail (SMTP or Microsoft 365) for users created in the app:
   [docs/MAIL.md](docs/MAIL.md)
-- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on; one-time passwords (TOTP, any authenticator app) for password users, required by default after 5 logins, with backup codes and reset by an administrator or on the server
+- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on; one-time passwords (TOTP, any authenticator app) for password users, required by default after 5 logins, with backup codes and reset by an administrator or on the server; configurable login lockout (N failures → X minutes, writes to system log); optional admin-login IP restriction
   (OpenID Connect, e.g. Microsoft Entra ID)
 - Users only look, and only at their sites. Admins can define roles and assign them per site
   to users or directory groups

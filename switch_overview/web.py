@@ -31,6 +31,21 @@ from .store import OFFLINE_ACK, SCANNED, Store
 log = logging.getLogger("switch_overview.web")
 STATIC = Path(__file__).parent / "static"
 
+# index.html with version-stamped static URLs, built once at import time.
+# Browsers always revalidate index.html (no-cache); stamped URLs bust the
+# cache for JS/CSS on version bumps while allowing browser caching between them.
+def _build_index() -> bytes:
+    import re as _re
+    raw = (STATIC / "index.html").read_text()
+    raw = _re.sub(
+        r'((?:href|src)="/static/[^"]+\.[a-z]+)',
+        lambda m: f'{m.group(1)}?v={__version__}',
+        raw,
+    )
+    return raw.encode()
+
+_INDEX_HTML: bytes = _build_index()
+
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; "
                                "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
@@ -283,7 +298,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         poller = Poller(cfg, store, worker.wrap(
             poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_switch)))
         state.update(store=store, poller=poller,
-                     auth=authmod.Authenticator(auth_cfg, store, ldap, sso))
+                     auth=authmod.Authenticator(auth_cfg, store, ldap, sso,
+                                               admins=frozenset(cfg.admins)))
         inventory.apply(cfg, store.discovered_all(), store.moves_all(),     # before start(): it prunes unknown ids
                         store.removed_all(), store.sites_created(), store.site_parents(), store.also_all())
         cfg.discovery_added = tuple(store.networks_all())
@@ -541,7 +557,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return stored.get("login_heading") or cfg.title
 
     @app.get("/api/me")
-    async def me(user=Depends(require_user)):
+    async def me(request: Request, user=Depends(require_user)):
         return {"user": user["username"], "title": await headline(), "demo": cfg.demo, "version": __version__,
                 "idle_minutes": state["auth"].idle_limit(user) / 60,
                 "admin": user["admin"], "can_change_password": user["source"] == "local",
@@ -549,7 +565,23 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "otp": await state["auth"].otp_status(user["source"], user["username"]),
                 "can_edit_colors": roles.may(user, "colors") or listed(user, cfg.color_editors),
                 "can_discover": (roles.may(user, "discover") or listed(user, cfg.discovery_users))
-                                and bool(cfg.discovery_networks)}
+                                and bool(cfg.discovery_networks),
+                "client_ip": client_ip(request)}
+
+    _web_cfg_parsed = WebCfg(**(cfg.web or {}))
+
+    @app.get("/api/security/network")
+    async def security_network(request: Request, user=Depends(require_user)):
+        if not user["admin"]:
+            raise HTTPException(403, "only administrators may view network security settings")
+        auth = state["auth"]
+        return {
+            "your_ip": client_ip(request),
+            "allowed_clients": list(_web_cfg_parsed.allowed_clients),
+            "admin_allowed_ips": list(auth.cfg.admin_allowed_ips),
+            "lockout_failures": auth.cfg.lockout_failures,
+            "lockout_minutes": auth.cfg.lockout_minutes,
+        }
 
     def imported(site: str) -> dict[int, tuple[str, str]]:
         """Imports that apply to a site: its own over the one for all sites."""
@@ -1173,13 +1205,15 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     async def not_found(request: Request, exc):
         if request.url.path.startswith("/api/"):
             return JSONResponse({"detail": getattr(exc, "detail", "not found")}, status_code=404)
-        return FileResponse(STATIC / "index.html")  # SPA: unknown paths load the UI
+        return Response(_INDEX_HTML, media_type="text/html",
+                        headers={"Cache-Control": "no-cache"})
 
     # --- static UI (no secrets in it; data comes from the API) ----------------
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
     async def index():
-        return FileResponse(STATIC / "index.html")
+        return Response(_INDEX_HTML, media_type="text/html",
+                        headers={"Cache-Control": "no-cache"})
 
     return app

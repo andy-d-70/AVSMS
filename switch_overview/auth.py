@@ -317,12 +317,17 @@ class RateLimiter:
     def blocked(self, key: str, now: float | None = None) -> bool:
         return len(self._recent(key, now or time.time())) >= self.max_failures
 
-    def fail(self, key: str, now: float | None = None) -> None:
+    def fail(self, key: str, now: float | None = None) -> bool:
+        """Record a failure. Returns True when this failure first causes a lockout."""
         now = now or time.time()
         if len(self._fails) >= self.max_keys:  # bounded memory under attack
             for k in list(self._fails)[: self.max_keys // 10]:
                 self._fails.pop(k, None)
-        self._fails.setdefault(key, []).append(now)
+        lst = self._recent(key, now)
+        was_blocked = len(lst) >= self.max_failures
+        lst.append(now)
+        self._fails[key] = lst
+        return not was_blocked and len(lst) >= self.max_failures
 
     def reset(self, key: str) -> None:
         self._fails.pop(key, None)
@@ -340,6 +345,9 @@ class AuthCfg:
     otp: str = "required"                  # required | optional | off: one-time passwords for password users
     otp_grace_logins: int = 5              # logins without one before it must be set up (required)
     otp_issuer: str = "Switch Overview"    # the name the authenticator app shows
+    lockout_failures: int = 5             # wrong passwords before lockout
+    lockout_minutes: int = 5              # how long the lockout lasts
+    admin_allowed_ips: tuple[str, ...] = ()  # if set, admin login only from these IPs/subnets
 
 
 OTP_SOURCES = ("local", "htpasswd", "ldap")   # SSO users: the provider asks for its own second factor
@@ -350,7 +358,9 @@ MAX_TICKETS = 1000
 
 
 def parse(raw: dict[str, Any]) -> AuthCfg:
-    unknown = set(raw) - {"htpasswd", "ldap", "oidc", "session_hours", "idle_minutes", "idle_exempt", "otp", "otp_grace_logins", "otp_issuer"}
+    unknown = set(raw) - {"htpasswd", "ldap", "oidc", "session_hours", "idle_minutes", "idle_exempt",
+                          "otp", "otp_grace_logins", "otp_issuer",
+                          "lockout_failures", "lockout_minutes", "admin_allowed_ips"}
     if unknown:
         raise ConfigError(f"unknown auth option(s): {', '.join(sorted(unknown))}")
     cfg = AuthCfg(htpasswd=raw.get("htpasswd"), ldap=parse_ldap(raw.get("ldap")),
@@ -378,18 +388,36 @@ def parse(raw: dict[str, Any]) -> AuthCfg:
         raise ConfigError("auth: configure 'htpasswd', 'ldap' and/or 'oidc' (login is always required)")
     if not 0.1 <= cfg.session_hours <= 168:
         raise ConfigError("auth.session_hours must be between 0.1 and 168")
+    failures = raw.get("lockout_failures", 5)
+    if not isinstance(failures, int) or isinstance(failures, bool) or not 1 <= failures <= 100:
+        raise ConfigError("auth.lockout_failures must be a whole number from 1 to 100")
+    cfg.lockout_failures = failures
+    minutes = raw.get("lockout_minutes", 5)
+    if not isinstance(minutes, int) or isinstance(minutes, bool) or not 1 <= minutes <= 1440:
+        raise ConfigError("auth.lockout_minutes must be a whole number from 1 to 1440")
+    cfg.lockout_minutes = minutes
+    admin_ips = raw.get("admin_allowed_ips") or []
+    if not isinstance(admin_ips, list) or not all(isinstance(x, str) and x for x in admin_ips):
+        raise ConfigError("auth.admin_allowed_ips must be a list of IP addresses or CIDR subnets")
+    from . import netaccess as _na
+    _na.parse_networks(admin_ips, "admin_allowed_ips")   # validates syntax
+    cfg.admin_allowed_ips = tuple(admin_ips)
     return cfg
 
 
 class Authenticator:
     def __init__(self, cfg: AuthCfg, store: Store, ldap: LdapAuth | None = None,
-                 sso: ssomod.Oidc | None = None):
+                 sso: ssomod.Oidc | None = None, admins: frozenset[str] = frozenset()):
         self.cfg = cfg
         self.store = store
+        self._admin_names_lower = frozenset(a.lower() for a in admins)
+        from . import netaccess as _na
+        self._admin_nets = _na.parse_networks(list(cfg.admin_allowed_ips), "admin_allowed_ips") if cfg.admin_allowed_ips else []
         self.htpasswd = Htpasswd(cfg.htpasswd)
         self.ldap = ldap or (LdapAuth(cfg.ldap) if cfg.ldap else None)
         self.sso = sso or (ssomod.Oidc(cfg.oidc) if cfg.oidc else None)
-        self.limiter = RateLimiter()
+        self.limiter = RateLimiter(max_failures=cfg.lockout_failures,
+                                   window_s=cfg.lockout_minutes * 60)
         self._attempts = {kind: deque(maxlen=10000) for kind in ("failed", "blocked")}     # Status page
         path = getattr(store, "path", ":memory:")         # no store (some tests): a key for this run only
         self.vault = otpmod.Vault(None if path == ":memory:" else os.path.join(os.path.dirname(os.path.abspath(path)), "otp.key"))
@@ -571,9 +599,21 @@ class Authenticator:
                 source = "ldap"
         if not source:
             self._attempts["failed"].append(time.time())
-            self.limiter.fail(ip_key)
-            self.limiter.fail(user_key)
+            ip_locked = self.limiter.fail(ip_key)
+            user_locked = self.limiter.fail(user_key)
             log.warning("login failed for user %r from %s", username[:64], client_ip)
+            if user_locked:
+                log.warning("account locked out: %r from %s (%d failures in %d min)",
+                            username[:64], client_ip,
+                            self.cfg.lockout_failures, self.cfg.lockout_minutes)
+                try:
+                    self.store.journal_add("system", "system", "lockout",
+                                           username[:64], f"from {client_ip}")
+                except Exception:
+                    log.debug("journal write failed for lockout", exc_info=True)
+            elif ip_locked:
+                log.warning("IP locked out: %s (%d failures in %d min)",
+                            client_ip, self.cfg.lockout_failures, self.cfg.lockout_minutes)
             return None
         self.limiter.reset(user_key)
         if self.otp_applies(source):
@@ -587,6 +627,13 @@ class Authenticator:
                     token = self._ticket(kind="enroll", source=source, name=name, username=username, groups=groups, secret=setup["secret"],
                                          ip=client_ip)
                     return {"otp": "enroll", "ticket": token, **setup}
+        if self._admin_nets and username.lower() in self._admin_names_lower:
+            from . import netaccess as _na
+            ip_obj = _na.parse_ip(client_ip)
+            if not _na.allowed(ip_obj, self._admin_nets):
+                log.warning("admin login from unauthorized IP %s for %r", client_ip, username[:64])
+                self._attempts["blocked"].append(time.time())
+                return None
         return await self._session_new(username, source, groups, 0, client_ip)
 
     def attempts(self, kind: str) -> int:

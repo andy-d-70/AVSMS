@@ -2605,7 +2605,26 @@ function rolesCard(roles, users) {
     roles.roles.length ? grantForm : el("p", { class: "trace-note" }, "Create a role first, then assign it."));
 }
 
-function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }) {
+function networkSecurityCard(net) {
+  const ipRow = (label, ips) => ips.length
+    ? el("div", { class: "card-row" }, el("span", { class: "muted" }, label),
+        el("span", {}, ips.map((ip, i) => el("code", { class: i ? "ml8" : "" }, ip))))
+    : null;
+  const yourIp = el("div", { class: "card-row" },
+    el("span", { class: "muted" }, "Your current IP"),
+    el("code", { class: "accent" }, net.your_ip || "unknown"));
+  return el("div", { class: "card" },
+    el("h2", {}, "Network access"),
+    yourIp,
+    ipRow("Allowed clients (all users)", net.allowed_clients.length ? net.allowed_clients : ["(all — not restricted)"]),
+    ipRow("Admin login restricted to", net.admin_allowed_ips.length ? net.admin_allowed_ips : ["(all — not restricted)"]),
+    el("div", { class: "card-row" },
+      el("span", { class: "muted" }, "Login lockout"),
+      el("span", {}, `${net.lockout_failures} failures → ${net.lockout_minutes} min lockout`)),
+    el("p", { class: "muted" }, "To change these settings, edit ", el("code", {}, "config.yaml"), "."));
+}
+
+function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }, net = null) {
   const may = (u) => {
     if (u.role === "admin" || u.from_config) return "all";
     const names = data.sites.filter((s) => u.sites.includes(s.id)).map((s) => s.name);
@@ -2629,7 +2648,8 @@ function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }) {
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", "One-time password", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    rolesCard(roles, data), tagsCard(data), vlanGroupsCard(vgroups), vlanLimitsCard(data, vgroups), mailCard(), sourcesCard(), optionsCard(), loginTextCard());
+    rolesCard(roles, data), tagsCard(data), vlanGroupsCard(vgroups), vlanLimitsCard(data, vgroups),
+    net ? networkSecurityCard(net) : null, mailCard(), sourcesCard(), optionsCard(), loginTextCard());
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -2702,8 +2722,12 @@ async function render() {
       return;
     }
     if (location.hash === "#/users" && me.admin) {
-      const [users, roles, vgroups] = await Promise.all([api("/api/users"), api("/api/roles"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} }))]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles, vgroups); }
+      const [users, roles, vgroups, net] = await Promise.all([
+        api("/api/users"), api("/api/roles"),
+        api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })),
+        api("/api/security/network").catch(() => null),
+      ]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles, vgroups, net); }
       return;
     }
     if (look) {

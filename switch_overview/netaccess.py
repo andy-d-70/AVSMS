@@ -64,6 +64,11 @@ def allowed(ip, allowlist: list[Network]) -> bool:
     return _in(ip, allowlist)
 
 
+def parse_ip(value: str | None):
+    """Parse a client IP string (may include port or be IPv6-mapped) to an address object."""
+    return _ip(value)
+
+
 class LogThrottle:
     """Allows one log line per key per interval; bounded memory."""
 
