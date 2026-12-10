@@ -495,7 +495,10 @@ class Authenticator:
         if enrolled:
             out["backup_left"] = len(row["backup"])
         elif self.cfg.otp == "required":
-            out["left"] = row["grace"] if row else self.cfg.otp_grace_logins
+            if row and row.get("exempt"):
+                out["exempt"] = True
+            else:
+                out["left"] = row["grace"] if row else self.cfg.otp_grace_logins
         return out
 
     async def otp_begin(self, user: dict[str, Any]) -> dict[str, Any]:

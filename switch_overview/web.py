@@ -380,9 +380,14 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             roles.permissions, s, cfg, state["store"], listed)
         s["tag_switches"], s["vlans"] = set(), None
         if not s["admin"]:                       # a list of VLANs limits what they see of every switch
+            spec = await asyncio.to_thread(
+                state["store"].vlan_limit_of, s["source"], authmod.name_key(s["source"], s["username"]))
+            groups_by_name: dict[str, frozenset[int]] = {}
+            if spec:
+                groups_raw = await asyncio.to_thread(state["store"].vlan_groups_all)
+                groups_by_name = {g["name"].lower(): frozenset(g["vlan_ids"]) for g in groups_raw}
             try:
-                s["vlans"] = vlanrules.parse(await asyncio.to_thread(
-                    state["store"].vlan_limit_of, s["source"], authmod.name_key(s["source"], s["username"])))
+                s["vlans"] = vlanrules.expand(spec, groups_by_name)
             except ValueError:                    # a damaged entry: see nothing rather than everything
                 s["vlans"] = frozenset()
         if not s["admin"]:                       # colour tags add to the sites; they only give the right to look

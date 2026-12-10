@@ -1,4 +1,4 @@
-# local / private - never commit
+# local
 devnotes/
 old/
 config.yaml
@@ -26,7 +26,6 @@ __pycache__/
 # built static demo
 dist/
 
-# NETGEAR MIB files stay local (not ours to publish)
 *.mib
 *.my
 *-mibs.zip

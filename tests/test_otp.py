@@ -168,6 +168,30 @@ class OptionalAndOffTest(WebOtpTest):
     test_secret_is_stored_encrypted = test_cli_reset = test_ticket_belongs_to_the_client = None
 
 
+class ExemptTest(WebOtpTest):
+    def test_exempt_suppresses_banner_and_grace(self):
+        c = self.client()
+        admin_c = TestClient(self.app, base_url="http://testserver", client=("192.0.2.50", 1))
+        admin_c.__enter__()
+        self.addCleanup(admin_c.__exit__, None, None, None)
+        # admin exempts bob
+        admin_c.post("/api/login", json={"username": "alice", "password": PW})
+        r = admin_c.post("/api/users/htpasswd/bob/otp-exempt",
+                         json={"own_password": PW, "exempt": True})
+        self.assertEqual(r.status_code, 200)
+        # bob logs in directly (no otp step)
+        r = self.login(c).json()
+        self.assertTrue(r.get("ok"), r)
+        # /api/me/otp must not include "left" (which triggers the banner)
+        otp_status = c.get("/api/me/otp").json()
+        self.assertNotIn("left", otp_status)
+        self.assertTrue(otp_status.get("exempt"))
+        self.assertFalse(otp_status.get("enrolled"))
+
+    test_ticket_ends_after_five_wrong_codes = test_set_up_from_a_session_and_admin_reset = None
+    test_secret_is_stored_encrypted = test_cli_reset = test_ticket_belongs_to_the_client = None
+
+
 class OffTest(unittest.TestCase):
     def test_off_and_config_checks(self):
         with tempfile.TemporaryDirectory() as tmp:

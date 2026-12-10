@@ -20,8 +20,8 @@ from . import auth as authmod
 
 log = logging.getLogger("switch_overview.vlanrules")
 
-MAX_SPEC, MAX_NOTE, MAX_ENTRIES = 200, 200, 2000
-PART = re.compile(r"^(\d{1,4})(?:\s*-\s*(\d{1,4}))?$")
+MAX_SPEC, MAX_NOTE, MAX_ENTRIES = 500, 200, 2000
+PART = re.compile(r"^(\d{1,4})(?:-(\d{1,4}))?$")
 
 
 @lru_cache(maxsize=512)          # read again on every request of a limited user; the sets are immutable
@@ -33,7 +33,6 @@ def parse(spec: str) -> frozenset[int] | None:
     if len(spec) > MAX_SPEC:
         raise ValueError(f"at most {MAX_SPEC} characters")
     found: set[int] = set()
-    # "10 - 20" with spaces is one range: close them up before splitting
     for part in re.split(r"[,;\s]+", re.sub(r"\s*-\s*", "-", spec).strip(" ,;")):
         m = PART.match(part)
         if not m:
@@ -43,6 +42,34 @@ def parse(spec: str) -> frozenset[int] | None:
             raise ValueError(f"{part!r}: VLANs are 1 to 4094, a range runs upwards")
         found.update(range(low, high + 1))
     return frozenset(found)
+
+
+def expand(spec: str, groups_by_name: dict[str, frozenset[int]]) -> frozenset[int] | None:
+    """Like parse() but also resolves VLAN group names (case-insensitive).
+    Groups are looked up in groups_by_name (name.lower() → ids).
+    Unknown tokens raise ValueError."""
+    spec = (spec or "").strip()
+    if not spec:
+        return None
+    if len(spec) > MAX_SPEC:
+        raise ValueError(f"at most {MAX_SPEC} characters")
+    found: set[int] = set()
+    for raw in re.split(r"[,;]+", spec):
+        part = raw.strip()
+        if not part:
+            continue
+        m = PART.match(re.sub(r"\s*-\s*", "-", part))
+        if m:
+            low, high = int(m[1]), int(m[2] or m[1])
+            if not (1 <= low <= high <= 4094):
+                raise ValueError(f"{part!r}: VLANs are 1 to 4094, a range runs upwards")
+            found.update(range(low, high + 1))
+        else:
+            vids = groups_by_name.get(part.lower())
+            if vids is None:
+                raise ValueError(f"{part!r} is not a VLAN, a range, or a known group name")
+            found.update(vids)
+    return frozenset(found) if found else None
 
 
 def spec_of(vids: frozenset[int] | set[int]) -> str:
@@ -139,17 +166,20 @@ def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin, r
     @app.post("/api/vlan-limits", dependencies=[Depends(same_origin)])
     async def set_limits(body: Limits, user=Depends(admin)):
         await confirm(user, body.own_password)
+        groups_raw = await asyncio.to_thread(state["store"].vlan_groups_all)
+        groups_by_name = {g["name"].lower(): frozenset(g["vlan_ids"]) for g in groups_raw}
         found: dict[tuple[str, str], str] = {}
         for l in body.users:
             name = l.username.strip()
             if not name or not name.isprintable():
                 raise HTTPException(422, "a user name: printable characters, 1 to 64")
             try:
-                vids = parse(l.spec)
+                vids = expand(l.spec, groups_by_name)
             except ValueError as exc:
                 raise HTTPException(422, f"{name}: {exc}")
             if vids:
-                found[(l.source, authmod.name_key(l.source, name))] = spec_of(vids)
+                # store the original spec (may contain group names); strip whitespace only
+                found[(l.source, authmod.name_key(l.source, name))] = l.spec.strip()
         await asyncio.to_thread(state["store"].vlan_limits_replace, found)
         log.warning("user %s changed the VLAN lists: %d user(s) limited", user["username"], len(found))
         return await listing()

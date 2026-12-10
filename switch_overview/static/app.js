@@ -2792,6 +2792,7 @@ function otpDialog() {
   $("#otp-setup").hidden = true; $("#otp-codes-box").hidden = true; $("#otp-codes").replaceChildren();
   $("#otp-own-row").hidden = false;
   $("#otp-state").textContent = o.enrolled ? `Set up. ${o.backup_left} backup code${o.backup_left === 1 ? "" : "s"} left.`
+    : o.exempt ? "Not set up. You are exempt from one-time passwords."
     : o.mode === "required" ? "Not set up yet. It is required for your account." : "Not set up. You can add it for more safety.";
   $("#otp-go").hidden = !!o.enrolled; $("#otp-go").textContent = "Set up";
   $("#otp-renew").hidden = !o.enrolled; $("#otp-off").hidden = !(o.enrolled && o.mode === "optional");
