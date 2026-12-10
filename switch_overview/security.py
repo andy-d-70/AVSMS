@@ -35,6 +35,10 @@ class Lockout(_Body):
     minutes: int | None = Field(None, ge=1, le=1440)
 
 
+class Unlock(_Body):
+    key: str = Field(..., min_length=3, max_length=300)
+
+
 class IpRule(_Body):
     cidrs: list[str] = Field(default_factory=list, max_length=50)    # empty = no own limit
 
@@ -82,6 +86,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
                              for (s, n), c in rules.items()), key=lambda r: r["username"].casefold()),
             "sessions": [{k: v for k, v in s.items() if k != "_hash"} | {"me": s["_hash"] == own} for s in sessions],
             "backup": await run(backup_view),
+            "locked": auth.locked(),
+            "failures": auth.failures(),
         }
 
     @app.post("/api/security/lockout", dependencies=[Depends(same_origin)])
@@ -133,6 +139,15 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
         log.warning("user %s set the login networks of %s user %s: %s", user["username"], source, name, detail)
         journal.record(state["store"], user, "ip_rule_set" if canonical else "ip_rule_removed", f"{source}/{name}", detail)
         return {"ok": True, "cidrs": canonical, "ended": ended}
+
+    @app.post("/api/security/unlock", dependencies=[Depends(same_origin)])
+    async def unlock(body: Unlock, user=Depends(admin)):
+        await confirm(user, body.own_password)
+        if not state["auth"].unlock(body.key):
+            raise HTTPException(404, "not locked (any more)")
+        log.warning("user %s ended the lockout %r", user["username"], body.key[:100])
+        journal.record(state["store"], user, "unlock", body.key[:100])
+        return {"ok": True}
 
     @app.post("/api/security/sessions/{session_id}/end", dependencies=[Depends(same_origin)])
     async def end_session(session_id: int, body: _Body, request: Request, user=Depends(admin)):

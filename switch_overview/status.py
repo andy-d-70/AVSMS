@@ -192,6 +192,11 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
         if cert["expires"] is not None and cert["expires"] - time.time() < CERT_DAYS * DAY_S:
             days = int((cert["expires"] - time.time()) // DAY_S)
             out.append(f"The certificate expires in {days} days" if days >= 0 else "The certificate has expired")
+        default = [] if cfg.demo else [s.name for s in found["switches"] if s.snmp.default_community]
+        if default:
+            out.append(f"{len(default)} switch{'es' if len(default) > 1 else ''} use{'' if len(default) > 1 else 's'} "
+                       f"the factory SNMP community (public/private): {', '.join(default[:5])}"
+                       + (" …" if len(default) > 5 else ""))
         out += backup_warnings()
         return out
 

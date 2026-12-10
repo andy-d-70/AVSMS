@@ -89,6 +89,25 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.store.sessions_of("ldap", auth.name_key("ldap", "Ärzte")), [("h1", HOME)])
         self.assertEqual(self.store.sessions_of("htpasswd", "bob"), [])          # local names keep their case
 
+    def test_limiter_lists_locks(self):
+        lim = auth.RateLimiter(max_failures=2, window_s=60)
+        lim.fail("ip:x", now=100)
+        self.assertEqual(lim.locked(now=101), [])
+        lim.fail("ip:x", now=110)
+        self.assertEqual(lim.locked(now=111), [("ip:x", 2, 160)])
+        self.assertEqual(lim.locked(now=161), [])
+
+    def test_default_community(self):
+        from switch_overview import config
+        self.assertTrue(config.SnmpCreds().default_community)
+        self.assertTrue(config.SnmpCreds(community="Private").default_community)
+        self.assertFalse(config.SnmpCreds(community="s3cret-av").default_community)
+        self.assertFalse(config.SnmpCreds(version="3", user="u").default_community)
+        with self.assertLogs("switch_overview.config", "WARNING") as logs:
+            config.parse({"auth": {"htpasswd": "/x"}, "sites": [{"name": "A", "switches": [
+                {"name": f"S{n}", "host": f"192.0.2.{n}"} for n in range(1, 4)]}]})
+        self.assertEqual(len([m for m in logs.output if "factory SNMP community" in m]), 1)  # once, not per switch
+
     def test_damaged_rule_refuses(self):
         a = self.make()
         self.store.user_ips_set("htpasswd", "alice", ["not-a-network"])
@@ -212,6 +231,34 @@ class SecurityPageTest(unittest.TestCase):
         self.assertEqual(self.post(admin, f"/api/security/sessions/{theirs['id']}/end").status_code, 200)
         self.assertEqual(other.get("/api/me").status_code, 401)
         self.assertEqual(self.post(admin, f"/api/security/sessions/{theirs['id']}/end").status_code, 404)
+
+    def test_failed_logins_listed_and_unlocked(self):
+        admin = self.client()
+        bad = self.bare(AWAY)
+        for _ in range(5):
+            bad.post("/api/login", json={"username": "viewer", "password": "x" * 14})
+        self.assertEqual(bad.post("/api/login", json={"username": "viewer", "password": PW}).status_code, 429)
+        d = admin.get("/api/security").json()
+        self.assertEqual(d["failures"][0]["reason"], "locked out")
+        self.assertEqual(d["failures"][-1], {**d["failures"][-1], "username": "viewer", "ip": AWAY,
+                                              "reason": "wrong user name or password"})
+        keys = {l["key"] for l in d["locked"]}
+        self.assertEqual(keys, {f"ip:{AWAY}", "user:viewer"})
+        self.assertEqual(self.post(admin, "/api/security/unlock", key="ip:192.0.2.1").status_code, 404)
+        self.assertEqual(self.post(admin, "/api/security/unlock", key="user:viewer", own_password="wrong").status_code, 403)
+        for key in keys:
+            self.assertEqual(self.post(admin, "/api/security/unlock", key=key).status_code, 200)
+        self.assertEqual(bad.post("/api/login", json={"username": "viewer", "password": PW}).status_code, 200)
+        rows = sqlite3.connect(self.cfg.database).execute("SELECT target FROM admin_journal WHERE action='unlock'").fetchall()
+        self.assertEqual(sorted(r[0] for r in rows), sorted(keys))
+        self.assertEqual(self.post(self.client(HOME, "viewer"), "/api/security/unlock", key="user:x").status_code, 403)
+
+    def test_factory_community_warned(self):
+        admin = self.client()
+        self.assertFalse([w for w in admin.get("/api/status").json()["warnings"] if "community" in w])   # demo: no SNMP
+        self.cfg.demo = False
+        warnings = admin.get("/api/status").json()["warnings"]
+        self.assertIn("1 switch uses the factory SNMP community (public/private): SW 1", warnings)
 
     def test_backup_state_shown_without_secrets(self):
         d = self.client().get("/api/security").json()["backup"]

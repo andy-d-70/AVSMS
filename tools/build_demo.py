@@ -104,7 +104,7 @@ def record(cfg: config.AppCfg) -> dict:
         for i in ids:
             get(f"/api/switches/{i}")
             get(f"/api/switches/{i}/devices")
-        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources"):
+        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security"):
             get(path)
         get("/api/vendors")
         for maker in answers["/api/vendors"]["vendors"]:                      # the lists of devices by maker

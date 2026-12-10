@@ -335,6 +335,20 @@ class RateLimiter:
     def count(self, key: str, now: float | None = None) -> int:
         return len(self._recent(key, now or time.time()))
 
+    def locked(self, now: float | None = None) -> list[tuple[str, int, float]]:
+        """(key, failures, locked until) of every key locked now."""
+        now = now or time.time()
+        out = []
+        for key in list(self._fails):
+            lst = self._recent(key, now)
+            if len(lst) >= self.max_failures:
+                out.append((key, len(lst), lst[-self.max_failures] + self.window_s))
+        return out
+
+
+RECENT_FAILURES = 200          # failed or refused logins kept in memory for the Security page
+LOCK_KINDS = {"ip": "address", "user": "user name", "otp": "one-time password of", "otpip": "one-time passwords from"}
+
 
 # --- facade --------------------------------------------------------------------
 @dataclass
@@ -438,6 +452,7 @@ class Authenticator:
         self.limiter = RateLimiter(max_failures=cfg.lockout_failures,
                                    window_s=cfg.lockout_minutes * 60)
         self._attempts = {kind: deque(maxlen=10000) for kind in ("failed", "blocked")}     # Status page
+        self._failures: deque[dict[str, Any]] = deque(maxlen=RECENT_FAILURES)                 # Security page
         path = getattr(store, "path", ":memory:")         # no store (some tests): a key for this run only
         self.vault = otpmod.Vault(None if path == ":memory:" else os.path.join(os.path.dirname(os.path.abspath(path)), "otp.key"))
         self._tickets: dict[str, dict[str, Any]] = {}       # token hash -> a login or a set-up waiting for its code
@@ -459,6 +474,28 @@ class Authenticator:
     def would_lock(self, client_ip: str, username: str, failures: int) -> bool:
         """Whether this client or user would be locked out at once with this many failures allowed."""
         return max(self.limiter.count(f"ip:{client_ip}"), self.limiter.count(f"user:{username.lower()}")) >= failures
+
+    def _note(self, username: str, client_ip: str, reason: str) -> None:
+        """One failed or refused login for the Security page (in memory; the system log keeps them all)."""
+        self._failures.append({"at": time.time(), "username": username[:64], "ip": client_ip[:64], "reason": reason})
+
+    def failures(self, limit: int = 100) -> list[dict[str, Any]]:
+        return list(self._failures)[::-1][:limit]
+
+    def locked(self) -> list[dict[str, Any]]:
+        """What is locked out now: {key, kind, name, failures, until}."""
+        out = []
+        for key, n, until in self.limiter.locked():
+            kind, _, name = key.partition(":")
+            out.append({"key": key, "kind": LOCK_KINDS.get(kind, kind), "name": name[:128], "failures": n, "until": until})
+        return sorted(out, key=lambda x: -x["until"])
+
+    def unlock(self, key: str) -> bool:
+        """Ends one lockout early. False if that key is not locked."""
+        if not any(k == key for k, _, _ in self.limiter.locked()):
+            return False
+        self.limiter.reset(key)
+        return True
 
     # --- where a user may log in from ------------------------------------------------
     def _is_admin(self, source: str, username: str, groups: list[str]) -> bool:
@@ -493,6 +530,7 @@ class Authenticator:
         if not why:
             return True
         self._attempts["blocked"].append(time.time())
+        self._note(username, client_ip, f"refused: {why}")
         log.warning("login of %s user %r from %s refused: %s", source, username[:64], client_ip, why)
         if count:
             self.limiter.fail(f"ip:{client_ip}")
@@ -557,10 +595,12 @@ class Authenticator:
     def _limited(self, keys: list[str]) -> None:
         if any(self.limiter.blocked(k) for k in keys):
             self._attempts["blocked"].append(time.time())
+            self._note(keys[0].split(":")[-1], keys[1].partition(":")[2], "one-time password locked out")
             raise PermissionError("too many wrong codes, try again later")
 
     def _wrong(self, keys: list[str], token: str, t: dict[str, Any], who: str, client_ip: str) -> None:
         self._attempts["failed"].append(time.time())
+        self._note(who, client_ip, "wrong one-time password")
         for k in keys:
             self.limiter.fail(k)
         with self._tickets_lock:
@@ -673,6 +713,7 @@ class Authenticator:
         ip_key, user_key = f"ip:{client_ip}", f"user:{username.lower()}"
         if self.limiter.blocked(ip_key) or self.limiter.blocked(user_key):
             self._attempts["blocked"].append(time.time())
+            self._note(username, client_ip, "locked out")
             raise PermissionError("too many failed logins, try again later")
         source, groups = None, []
         if USERNAME_RE.match(username) and 0 < len(password) <= MAX_PASSWORD:
@@ -681,6 +722,7 @@ class Authenticator:
                 source = "ldap"
         if not source:
             self._attempts["failed"].append(time.time())
+            self._note(username, client_ip, "wrong user name or password")
             ip_locked = self.limiter.fail(ip_key)
             user_locked = self.limiter.fail(user_key)
             log.warning("login failed for user %r from %s", username[:64], client_ip)

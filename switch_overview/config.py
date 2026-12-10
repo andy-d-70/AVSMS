@@ -40,6 +40,7 @@ AUTH_PROTOCOLS = ("none", "MD5", "SHA", "SHA224", "SHA256", "SHA384", "SHA512")
 # AES192C/AES256C: after Reeder (Cisco style). Which one a switch uses: see its docs.
 PRIV_PROTOCOLS = ("none", "DES", "AES", "AES192", "AES256", "AES192C", "AES256C")
 WEAK = {"MD5", "DES"}
+DEFAULT_COMMUNITIES = {"public", "private"}   # factory settings: anyone on the network knows them
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,10 @@ class SnmpCreds:
     port: int = 161
     timeout: float = 2.0
     retries: int = 1
+
+    @property
+    def default_community(self) -> bool:
+        return self.version != "3" and self.community.lower() in DEFAULT_COMMUNITIES
 
     @property
     def level(self) -> str:
@@ -365,4 +370,9 @@ def parse(raw: dict[str, Any]) -> AppCfg:
             cfg._by_id[rwid] = router
             site.routers.append(router)
         cfg.sites.append(site)
+    default = [s.id for s in cfg._by_id.values() if s.snmp.default_community]
+    if default and not cfg.demo:
+        log.warning("%d switch(es) use the factory SNMP community (public/private), anyone on the network can read "
+                    "them: %s. Set your own on the switch and in config.yaml, or use SNMPv3",
+                    len(default), ", ".join(default[:10]) + (" ..." if len(default) > 10 else ""))
     return cfg

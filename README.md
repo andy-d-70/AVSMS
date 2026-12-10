@@ -47,7 +47,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Light, dark or automatic colour mode (follows the device); log file with rotation set up by the installer
 - Optional password reset by mail (SMTP or Microsoft 365) for users created in the app:
   [docs/MAIL.md](docs/MAIL.md)
-- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on; one-time passwords (TOTP, any authenticator app) for password users, required by default after 5 logins, with backup codes and reset by an administrator or on the server; login lockout (N failures → X minutes, changeable on the Security page); optional admin-login IP restriction; login networks per user (e.g. "alice only from 192.0.2.0/24"); open sessions listed and ended by administrators
+- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on; one-time passwords (TOTP, any authenticator app) for password users, required by default after 5 logins, with backup codes and reset by an administrator or on the server; login lockout (N failures → X minutes, changeable on the Security page); optional admin-login IP restriction; login networks per user (e.g. "alice only from 192.0.2.0/24"); open sessions listed and ended by administrators; failed logins and current lockouts with Unlock; warning for the factory SNMP community
   (OpenID Connect, e.g. Microsoft Entra ID)
 - Encrypted backups (AES-256-GCM, operator's password), scheduled to local, NFS, scp or SMB, each one checked
   by opening it; every update backs up first and stops if that fails; restore with `install.sh --restore`

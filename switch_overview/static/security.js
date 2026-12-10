@@ -49,6 +49,24 @@ function lockoutCard(d, own) {
   msg);
 }
 
+function failuresCard(d, own) {
+  const msg = el("p", { class: "muted", role: "status" });
+  const unlock = async (l) => {
+    if (await securitySend("/api/security/unlock", { key: l.key }, own, msg)) await render();
+  };
+  const locked = d.locked.map((l) => el("tr", {},
+    el("td", {}, l.kind), el("td", {}, el("code", {}, l.name)), el("td", { class: "num" }, String(l.failures)),
+    el("td", {}, secWhen(l.until)),
+    el("td", { class: "choices" }, el("button", { class: "btn light", type: "button", onclick: () => unlock(l) }, "Unlock"))));
+  const recent = d.failures.map((f) => el("tr", {},
+    el("td", {}, secWhen(f.at)), el("td", {}, el("code", {}, f.username)), el("td", {}, el("code", {}, f.ip)),
+    el("td", { class: f.reason.startsWith("refused") || f.reason.endsWith("locked out") ? "failed" : "" }, f.reason)));
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Failed logins"),
+    el("span", { class: "muted" }, "Locked now, and the latest failed or refused logins since the last restart (all of them are in the system log).")),
+  secTable(["Locked", "Name or address", "Failures", "Until", ""], locked, "Nothing is locked."),
+  secTable(["When", "User name typed", "Address", "What happened"], recent, "No failed logins since the last restart."), msg);
+}
+
 function ipRulesCard(d, users, own) {
   const msg = el("p", { class: "muted", role: "status" });
   const source = el("select", { "aria-label": "Type of user" }, ...Object.entries(SEC_SOURCE).map(([k, v]) => el("option", { value: k }, v)));
@@ -125,5 +143,5 @@ function renderSecurity(d, users) {
     el("div", { class: "toolbar" }, el("h1", {}, "Security"), el("a", { class: "nlink", href: "#/" }, "← Sites"),
       el("a", { class: "nlink", href: "#/journal" }, "Journal")),
     el("div", { class: "security" }, el("div", { class: "card" }, confirmRow),
-      networkCard(d), lockoutCard(d, own), ipRulesCard(d, users, own), sessionsCard(d, own), backupCard(d)));
+      networkCard(d), lockoutCard(d, own), failuresCard(d, own), ipRulesCard(d, users, own), sessionsCard(d, own), backupCard(d)));
 }

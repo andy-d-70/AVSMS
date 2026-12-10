@@ -10,6 +10,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + Login lockout (failures, minutes) changeable on the Security page; back to config.yaml with one click
 + Warning (y/n) before a lockout or network change would lock out the administrator making it
 + Open sessions with address, start and last activity; administrators can end any but their own
++ Failed logins on the Security page: what is locked now (Unlock button) and the last 200 failed or refused logins (in memory)
++ Warning (heartbeat, Status page, log) for switches still on the factory SNMP community public/private
 + Encrypted backups: database, config, OTP key, htpasswd; AES-256-GCM in 1 MiB chunks, key from the operator's password (scrypt); a cut or changed file is refused
 + Every update makes a backup first (/opt/switch-overview/backups); no backup = no update
 + Scheduled backups (systemd timer, also for pm2 installs) to local folder, NFS mount, scp, SMB; each one opened and checked before it is copied; result on the Security page, heartbeat and Journal
