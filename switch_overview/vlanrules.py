@@ -193,12 +193,21 @@ def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin, r
     if require_user:
         @app.get("/api/vlan-names")
         async def get_vlan_names(user=Depends(require_user)):
-            """VLAN IDs+names and VLAN group names for the find-as-you-type search box. All logged-in users."""
-            vlan_names, groups = await asyncio.gather(
+            """VLAN IDs+names+notes+types and VLAN group names for the find-as-you-type search box."""
+            vlan_names, groups, notes, colors = await asyncio.gather(
                 asyncio.to_thread(state["store"].vlan_names_known),
                 asyncio.to_thread(state["store"].vlan_groups_all),
+                asyncio.to_thread(state["store"].vlan_notes_all),
+                asyncio.to_thread(state["store"].colors_get),
             )
+            visible = (user or {}).get("vlans")   # frozenset or None
+            vlans = []
+            for vid, name in sorted(vlan_names.items()):
+                if visible is not None and vid not in visible:
+                    continue
+                _, vtype = colors.get(vid, ("", ""))
+                vlans.append({"id": vid, "name": name, "note": notes.get(vid, ""), "type": vtype})
             return {
-                "vlans": [{"id": k, "name": v} for k, v in sorted(vlan_names.items()) if v],
+                "vlans": vlans,
                 "groups": [{"name": g["name"], "vlan_ids": g["vlan_ids"], "description": g["description"]} for g in groups],
             }

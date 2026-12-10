@@ -482,25 +482,35 @@ function wireTracer() {
     if (!q || !vlanData) return;
     const low = q.toLowerCase();
     const rows = [];
+    const usedIds = new Set();
+    // groups: show as a single entry (not all individual VLANs)
     for (const g of vlanData.groups) {
       if (g.name.toLowerCase().includes(low) || g.description.toLowerCase().includes(low)) {
-        for (const id of g.vlan_ids) {
-          const name = vlanData.vlans.find((v) => v.id === id)?.name || "";
-          rows.push({ id, label: `${id}${name ? " · " + name : ""}`, group: g.name });
+        const firstId = g.vlan_ids[0];
+        if (firstId != null) {
+          rows.push({ id: firstId, isGroup: true, label: g.name, count: g.vlan_ids.length, note: g.description, type: "" });
+          g.vlan_ids.forEach((id) => usedIds.add(id));
         }
       }
     }
+    // individual VLANs: match on id, name, note (description), or type; skip VLANs already in a matched group
     for (const v of vlanData.vlans) {
-      if (!rows.some((r) => r.id === v.id) && (String(v.id).startsWith(low) || v.name.toLowerCase().includes(low)))
-        rows.push({ id: v.id, label: `${v.id} · ${v.name}` });
+      if (!usedIds.has(v.id) &&
+          (String(v.id).startsWith(low) || v.name.toLowerCase().includes(low) ||
+           v.note.toLowerCase().includes(low) || v.type.toLowerCase().includes(low)))
+        rows.push({ id: v.id, label: `${v.id}${v.name ? " · " + v.name : ""}`, type: v.type, note: v.note, isGroup: false });
     }
     if (!rows.length) return;
     const ul = el("ul", { class: "vlan-suggest" });
-    let cur = null;
     rows.slice(0, 20).forEach((r) => {
-      const li = el("li", { tabindex: "-1" },
-        r.group ? el("small", { class: "muted" }, r.group + " → ") : null,
-        r.label);
+      let content;
+      if (r.isGroup) {
+        content = [el("strong", {}, r.label), el("small", { class: "muted" }, ` · group · ${r.count} VLAN${r.count === 1 ? "" : "s"}${r.note ? " · " + r.note : ""}`)];
+      } else {
+        const hint = [r.type, r.note].filter(Boolean).join(" · ");
+        content = [r.label, hint ? el("small", { class: "muted" }, " · " + hint) : null];
+      }
+      const li = el("li", { tabindex: "-1" }, ...content.filter(Boolean));
       li.addEventListener("mousedown", (e) => { e.preventDefault(); navigate(r.id); });
       ul.append(li);
     });
@@ -524,22 +534,23 @@ function wireTracer() {
     await loadData();
     showPicker(box.value.trim());
   });
-  box.addEventListener("keydown", (e) => {
+  box.addEventListener("keydown", async (e) => {
     if (e.key === "ArrowDown" && pickerEl) { e.preventDefault(); pickerEl.querySelector("li")?.focus(); return; }
     if (e.key === "Escape") { closePicker(); return; }
     if (e.key !== "Enter") return;
     const q = box.value.trim();
     const n = Number(q);
     if (Number.isInteger(n) && n >= 1 && n <= 4094) { navigate(n); return; }
+    await loadData();
     if (vlanData) {
       const low = q.toLowerCase();
-      const match = vlanData.vlans.find((v) => v.name.toLowerCase() === low)
-        || vlanData.vlans.find((v) => v.name.toLowerCase().includes(low));
+      const match = vlanData.vlans.find((v) => v.name.toLowerCase() === low || v.type.toLowerCase() === low || v.note.toLowerCase() === low)
+        || vlanData.vlans.find((v) => v.name.toLowerCase().includes(low) || v.note.toLowerCase().includes(low) || v.type.toLowerCase().includes(low));
       if (match) { navigate(match.id); return; }
-      const grp = vlanData.groups.find((g) => g.name.toLowerCase() === low || g.name.toLowerCase().includes(low));
+      const grp = vlanData.groups.find((g) => g.name.toLowerCase() === low || g.name.toLowerCase().includes(low) || g.description.toLowerCase().includes(low));
       if (grp?.vlan_ids.length) { navigate(grp.vlan_ids[0]); return; }
     }
-    box.setCustomValidity("Type a VLAN number, name or group"); box.reportValidity();
+    box.setCustomValidity("Type a VLAN number (1–4094), name, or group name"); box.reportValidity();
   });
   box.addEventListener("blur", () => setTimeout(closePicker, 150));
 }
@@ -2386,17 +2397,33 @@ function tagsCard(users) {
 }
 
 // VLAN groups: named sets used as shortcuts in per-user VLAN limits
+// Parse "1, 100-190, 200-290" → sorted unique valid VLAN ID array
+function parseVlanIds(s) {
+  const ids = new Set();
+  for (const part of s.split(/[\s,]+/).filter(Boolean)) {
+    const range = /^(\d{1,4})-(\d{1,4})$/.exec(part);
+    if (range) {
+      const lo = Number(range[1]), hi = Number(range[2]);
+      if (lo >= 1 && hi <= 4094 && lo <= hi) for (let i = lo; i <= hi; i++) ids.add(i);
+    } else {
+      const n = Number(part);
+      if (Number.isInteger(n) && n >= 1 && n <= 4094) ids.add(n);
+    }
+  }
+  return [...ids].sort((a, b) => a - b);
+}
+
 function vlanGroupsCard(vg) {
   const { groups } = vg;
   const msg = el("p", { class: "muted", role: "status" });
   const tbody = el("tbody");
   const draw = (list) => tbody.replaceChildren(...list.map((g) => {
     const nameIn = el("input", { type: "text", maxlength: "100", value: g.name, class: "vlan-limit" });
-    const idsIn  = el("input", { type: "text", maxlength: "400", value: g.vlan_ids.join(", "), class: "vlan-limit", placeholder: "1, 10-20, 100" });
+    const idsIn  = el("input", { type: "text", maxlength: "400", value: g.vlan_ids.join(", "), class: "vlan-limit", placeholder: "e.g. 1, 100-190, 200-290", title: "Single IDs or ranges, separated by commas: 1, 100-190, 200-290" });
     const descIn = el("input", { type: "text", maxlength: "400", value: g.description, class: "vlan-limit", placeholder: "description" });
     const save = el("button", { type: "button", class: "btn light", onclick: async () => {
       try {
-        const ids = idsIn.value.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => n >= 1 && n <= 4094);
+        const ids = parseVlanIds(idsIn.value);
         await api(`/api/vlan-groups/${g.id}`, { method: "PUT", body: JSON.stringify({ name: nameIn.value.trim(), vlan_ids: ids, description: descIn.value.trim() }) });
         msg.textContent = "Saved."; reload();
       } catch (e) { adminError(msg, e); }
@@ -2410,11 +2437,11 @@ function vlanGroupsCard(vg) {
   }));
   // add-new row
   const newName = el("input", { type: "text", maxlength: "100", class: "vlan-limit", placeholder: "Group name" });
-  const newIds  = el("input", { type: "text", maxlength: "400", class: "vlan-limit", placeholder: "1, 10-20, 100" });
+  const newIds  = el("input", { type: "text", maxlength: "400", class: "vlan-limit", placeholder: "e.g. 1, 100-190, 200-290", title: "Single IDs or ranges, separated by commas: 1, 100-190, 200-290" });
   const newDesc = el("input", { type: "text", maxlength: "400", class: "vlan-limit", placeholder: "description" });
   const add = el("button", { type: "button", class: "btn primary", onclick: async () => {
     const name = newName.value.trim(); if (!name) return;
-    const ids = newIds.value.split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => n >= 1 && n <= 4094);
+    const ids = parseVlanIds(newIds.value);
     try {
       await api("/api/vlan-groups", { method: "POST", body: JSON.stringify({ name, vlan_ids: ids, description: newDesc.value.trim() }) });
       newName.value = ""; newIds.value = ""; newDesc.value = ""; msg.textContent = ""; reload();
@@ -2426,7 +2453,7 @@ function vlanGroupsCard(vg) {
     el("div", { class: "card-head" }, el("h2", {}, "VLAN groups"), el("span", { class: "muted" }, "Named sets of VLANs — use a group name in the VLAN limits below instead of typing individual IDs.")),
     el("div", { class: "tags-form" },
       el("div", { class: "scroll" }, el("table", { class: "ports" },
-        el("thead", {}, el("tr", {}, el("th", {}, "Name"), el("th", {}, "VLANs"), el("th", {}, "Description"), el("th", {}))),
+        el("thead", {}, el("tr", {}, el("th", {}, "Name"), el("th", {}, "VLANs", el("br"), el("small", { class: "muted", style: "font-weight:normal" }, "single or range: 1, 100-190")), el("th", {}, "Description"), el("th", {}))),
         tbody,
         el("tfoot", {}, el("tr", {}, el("td", {}, newName), el("td", {}, newIds), el("td", {}, newDesc), el("td", {}, add))))),
       msg));

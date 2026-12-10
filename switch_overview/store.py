@@ -1162,8 +1162,9 @@ class Store:
         for (snap_json,) in rows:
             try:
                 snap = json.loads(snap_json)
-                for vid, vdata in (snap.get("vlans") or {}).items():
-                    if vid.isdigit() and (name := (vdata.get("name") or "")):
+                for vid, name in (snap.get("vlans") or {}).items():
+                    # snapshot stores vlans as {str(vid): name_string}
+                    if vid.isdigit() and name and isinstance(name, str):
                         result[int(vid)] = name
             except Exception:
                 pass
