@@ -159,7 +159,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
         return data
 
     @app.get("/api/vendors")
-    async def vendors(q: str = "", by: str = "maker", user=Depends(require_user)):
+    async def vendors(q: str = "", by: str = "maker", exact: bool = False, user=Depends(require_user)):
         """Who makes the client devices (from the MAC addresses) and which neighbours they sit behind; with q (a pattern,
         see makers.py) the devices of the makers (by=maker) or behind the neighbours (by=neighbour) that match it."""
         seen = access.view(cfg, user)
@@ -167,9 +167,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
         items = await asyncio.to_thread(clients.items_for, state["store"], cfg, seen)
         names = Counter(i["vendor"] for i in items if i["vendor"])
         near = Counter(i["lldp"] for i in items if i["lldp"])
-        fits = makers.matcher(q)
-        exact = q.strip().casefold()           # a whole name that holds a comma (Foo, Inc.) is that name, not two terms
-        found = [i for i in items if fits(name := i["lldp"] if by == "neighbour" else i["vendor"]) or (name and name.casefold() == exact)] if exact else []
+        exact_name = q.strip().casefold()
+        if exact and by == "maker" and exact_name:
+            found = [i for i in items if (i.get("vendor") or "").casefold() == exact_name]
+        else:
+            fits = makers.matcher(q)
+            found = [i for i in items if fits(name := i["lldp"] if by == "neighbour" else i["vendor"]) or (name and name.casefold() == exact_name)] if exact_name else []
         found.sort(key=lambda i: (i["site"], i["switch_name"], i["port"], i["mac"]))
         found = found[:3000 + 1]
         more, found = max(0, len(found) - 3000), found[:3000]

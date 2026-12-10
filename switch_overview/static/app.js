@@ -282,6 +282,7 @@ function tile(sw, here, mayAck = false) {
 
 // --- arranging (admins): drag with mouse or finger ---------------------------------
 let arranging = false;
+let dragSw = null;             // {sw, fromSite} during a cross-site tile drag
 
 // makes 'handle' drag 'node' among the children of its parent that match 'selector'
 function draggable(node, handle, selector, done) {
@@ -355,8 +356,14 @@ function renderSites(data, discovered = []) {
         }
         if (arranging || (sw.guest && !me.admin) || !(canOn(site, "switches") || (me.can_discover && canOn(site, "discover")))) return node;
         // a button cannot sit inside the tile's link, so it lies on top of it
-        return el("div", { class: "tile-wrap" }, node,
+        const wrap = el("div", { class: "tile-wrap" }, node,
           ...burger(switchMenu(sw, site, data.sites), sw.name, "btn light burger tile-menu"));
+        if (me.can_discover && canOn(site, "discover")) {
+          wrap.setAttribute("draggable", "true");
+          wrap.addEventListener("dragstart", (e) => { dragSw = { sw, fromSite: site }; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", sw.id); });
+          wrap.addEventListener("dragend", () => { dragSw = null; document.querySelectorAll(".drag-over").forEach((d) => d.classList.remove("drag-over")); });
+        }
+        return wrap;
       })) : null;
       const handle = arranging ? el("span", { class: "handle", title: "Drag to move this site" }, "⠿") : null;
       const toggle = () => { toggleSite(data.sites, site); draw(); };
@@ -372,6 +379,42 @@ function renderSites(data, discovered = []) {
               el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
         tiles && !shown.length ? (below ? null : el("p", { class: "muted empty" }, "No switches yet. Move some here with the ☰ on a switch.")) : tiles);
       if (handle) draggable(section, handle, ".site-row", (ids) => sortLike(data.sites, ids));
+      if (!arranging) {
+        section.addEventListener("dragover", (e) => {
+          if (!dragSw || dragSw.fromSite.id === site.id || !canOn(site, "discover")) return;
+          e.preventDefault(); section.classList.add("drag-over");
+        });
+        section.addEventListener("dragleave", (e) => { if (!section.contains(e.relatedTarget)) section.classList.remove("drag-over"); });
+        section.addEventListener("drop", async (e) => {
+          e.preventDefault(); section.classList.remove("drag-over");
+          if (!dragSw || dragSw.fromSite.id === site.id) return;
+          const { sw: dsw } = dragSw; dragSw = null;
+          if (!window.confirm(`Move ${dsw.name} to ${site.name}?`)) return;
+          try { const r = await api(`/api/switches/${encodeURIComponent(dsw.id)}/move`, { method: "POST", body: JSON.stringify({ site: "existing", site_id: site.id }) }); openSites.add(r.site_id); await render(); }
+          catch (err) { window.alert(err.message); }
+        });
+        if ((me.admin || (me.can_discover && canOn(site, "discover")))) {
+          section.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            const items = [];
+            if (me.admin) items.push({ label: "New site …", action: () => newSite() });
+            if (me.admin && !site.parent) items.push({ label: `New subsite of “${site.name}” …`, action: () => newSite(site) });
+            if (me.admin && site.parent) items.push({ label: "Make top-level site", action: () => putUnder(site, null) });
+            if (me.admin) {
+              const sib = data.sites.filter((s) => !s.parent && s.id !== site.id && s.id !== site.parent);
+              const below = family(data.sites, site).length - 1;
+              if (!below && sib.length) { items.push("hr", { heading: "Move under" }); for (const p of sib) items.push({ label: p.name, action: () => putUnder(site, p) }); }
+            }
+            items.push("hr", { label: "Rename site …", action: () => openRename(site) });
+            if (me.can_discover) items.push({ label: "Add switches from list …", action: () => openPick(site, discovered) });
+            if (me.can_discover && canOn(site, "discover")) items.push({ label: "Discover all neighbours …", action: () => explore(`Discover neighbours: ${site.name}`, { site: site.id }) });
+            items.push("hr");
+            if (site.added) items.push({ label: "Delete site", action: () => deleteSite(site, family(data.sites, site).length - 1) });
+            else if (me.admin) items.push({ label: "Remove site from overview", action: () => removeSite(site) });
+            showCtxMenu(e.clientX, e.clientY, items);
+          });
+        }
+      }
       return section;
     }).filter(Boolean));
     colors = data.vlan_colors || {};
@@ -410,6 +453,7 @@ function renderSites(data, discovered = []) {
     me.admin && me.can_discover ? button("Autodiscover", openAuto) : null,
     me.admin ? button("New site", () => newSite()) : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
+    el("a", { class: "btn light", href: "#/devices" }, "Vendors"),
     me.can_edit_colors && (me.admin || data.sites.some((s) => canOn(s, "colors"))) ? el("button", { class: "btn light", type: "button", onclick: () => openImport(data) }, "Import VLAN colours") : null),
     !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", tagBar || "", list, discoveredCard(discovered, managed(data.sites)) || "",
     removedCard(data.removed) || "");
@@ -696,6 +740,26 @@ function burger(menu, what, look = "btn light burger") {
     menu.style.top = `${b.bottom + h + 8 > window.innerHeight ? Math.max(8, b.top - h - 4) : b.bottom + 4}px`;
   });
   return [button, menu];
+}
+
+// --- context menu (right-click) ---------------------------------------------------
+let ctxMenuEl = null;
+function showCtxMenu(x, y, items) {
+  ctxMenuEl?.remove();
+  const m = el("div", { class: "menu" });
+  m.style.cssText = `position:fixed;left:${x}px;top:${y}px;z-index:9999`;
+  for (const it of items) {
+    if (it === "hr") { m.append(el("hr")); continue; }
+    if (it.heading) { m.append(el("h4", {}, it.heading)); continue; }
+    m.append(el("button", { type: "button", onclick: () => { m.remove(); ctxMenuEl = null; it.action(); } }, it.label));
+  }
+  document.body.append(m);
+  ctxMenuEl = m;
+  const rect = m.getBoundingClientRect();
+  if (rect.right > window.innerWidth) m.style.left = `${Math.max(0, x - rect.width)}px`;
+  if (rect.bottom > window.innerHeight) m.style.top = `${Math.max(0, y - rect.height)}px`;
+  const close = (e) => { if (!m.contains(e.target)) { m.remove(); ctxMenuEl = null; document.removeEventListener("pointerdown", close, true); } };
+  setTimeout(() => document.addEventListener("pointerdown", close, true), 0);
 }
 
 // --- site menu --------------------------------------------------------------------
@@ -1355,7 +1419,13 @@ new ResizeObserver(() => {
 function sidebar(data, activeId, on) {
   const list = el("div", { class: "side-list" });
   reveal(data.sites);
-  const draw = () => list.replaceChildren(el("h3", {}, "Sites"), ...asTree(data.sites).flatMap((site) => {
+  const expandAll = () => { for (const s of data.sites) openSites.add(s.id); on.toggled(); };
+  const collapseAll = () => { openSites.clear(); on.toggled(); };
+  const draw = () => list.replaceChildren(
+    el("div", { class: "side-head" }, el("h3", {}, "Sites"),
+      el("button", { type: "button", class: "side-action", title: "Expand all", onclick: expandAll }, "▼▼"),
+      el("button", { type: "button", class: "side-action", title: "Collapse all", onclick: collapseAll }, "▶▶")),
+    ...asTree(data.sites).flatMap((site) => {
     if (site.parent && !openSites.has(site.parent)) return [];
     const open = openSites.has(site.id);
     const toggle = () => { toggleSite(data.sites, site); on.toggled(); };
@@ -1419,6 +1489,22 @@ function renderSwitch(sites, sw, peek = null) {
   const own = sw.preview ? null : sites.sites.find((s) => s.id === sw.site.id), listed = own?.switches.find((s) => s.id === sw.id);
   if (listed && (me.admin || !listed.guest) && (canOn(own, "switches") || (me.can_discover && canOn(own, "discover")))) {
     $("#crumb").querySelector(".ip").before(...burger(switchMenu(listed, own, sites.sites, { onPage: true }), sw.name, "btn burger"));
+  }
+  if (listed && me.can_discover && canOn(own, "discover") && !sw.preview) {
+    const mvSites = sites.sites.filter((s) => canOn(s, "discover") && s.id !== sw.site.id);
+    if (mvSites.length) {
+      const sel = el("select", { class: "move-sel", "aria-label": "Move this switch to another site",
+        onchange: async (e) => {
+          const tid = e.target.value; if (!tid) return;
+          const tname = mvSites.find((s) => s.id === tid)?.name || tid;
+          if (!window.confirm(`Move ${sw.name} to ${tname}?`)) { sel.value = ""; return; }
+          try { const r = await api(`/api/switches/${encodeURIComponent(sw.id)}/move`, { method: "POST", body: JSON.stringify({ site: "existing", site_id: tid }) }); openSites.add(r.site_id); await render(); }
+          catch (err) { window.alert(err.message); sel.value = ""; }
+        } },
+        el("option", { value: "" }, "Move to …"),
+        ...mvSites.map((s) => el("option", { value: s.id }, labelOf(s))));
+      $("#crumb").append(sel);
+    }
   }
   }
   if (!peek && otherSites(sw, sw.site.id).length) $("#crumb").append(alsoMark(sw, sw.site.id));
@@ -2401,8 +2487,10 @@ async function render() {
       let q = "";
       try { q = decodeURIComponent(makers[1] || ""); } catch { /* a broken address: the list of makers */ }
       const near = /^neighbou?r:(.*)$/i.exec(q);                 // "neighbour:name": the devices behind a neighbour
-      const [by, word] = near ? ["neighbour", near[1].trim()] : ["maker", q];
-      const data = await api(`/api/vendors?by=${by}&q=${encodeURIComponent(word)}`);
+      const isExact = !near && q.startsWith("=");
+      const cleanQ = isExact ? q.slice(1) : q;
+      const [by, word] = near ? ["neighbour", near[1].trim()] : ["maker", cleanQ];
+      const data = await api(`/api/vendors?by=${by}&q=${encodeURIComponent(word)}${isExact ? "&exact=1" : ""}`);
       const [lists] = await Promise.all([api("/api/lists").catch(() => ({ lists: [] }))]);
       data.saved = lists.lists;
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderVendors(data); }

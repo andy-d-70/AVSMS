@@ -415,7 +415,7 @@ function renderVendors(data) {
   drawSaved();
   const makers = el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, mode === "neighbour" ? "Neighbours" : "Makers"),
     el("span", { class: "muted" }, "Click one to list its devices.")),
-    el("div", { class: "makers" }, ...names.map((v) => el("a", { class: "maker", href: here(v.name) },
+    el("div", { class: "makers" }, ...names.map((v) => el("a", { class: "maker", href: here("=" + v.name) },
       mode === "neighbour" ? null : vendorIcon(v.name), el("span", {}, v.name), el("small", { class: "muted" }, String(v.count))))),
     !names.length ? el("p", { class: "trace-note" }, data.days ? "No device with a known maker or neighbour has been seen yet." : "Client devices are not collected (client_search_days: 0).") : null);
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, ...(q ? [mode === "neighbour" ? "" : vendorIcon(q), `Devices ${what}: ${q}`] : ["Devices by maker or neighbour"])),
