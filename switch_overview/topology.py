@@ -112,6 +112,7 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_ids: str | list[str
         site = cfg.site(sw.site_id)
         nodes.append({"id": sw.id, "name": sw.name, "host": sw.host, "site_id": site.id,
                       "site_name": cfg.label(site), "external": sw.id not in inside,
+                      "kind": sw.kind,
                       "model": (row.get("snapshot") or {}).get("model") or "",
                       "state": "disabled" if sw.id in cfg.disabled else
                                "bad" if row.get("error") else "ok" if row.get("snapshot") else "none",

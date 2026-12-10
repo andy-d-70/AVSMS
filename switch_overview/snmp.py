@@ -403,6 +403,67 @@ async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
         raise ConnectionError(explain(exc)) from None
 
 
+# --- RouterOS (MikroTik) polling ---------------------------------------------
+# mtxrInterfaceTable: 1.3.6.1.4.1.14988.1.1.24.1.1
+_MIKROTIK_IF = "1.3.6.1.4.1.14988.1.1.24.1.1"
+_MTX_IF_NAME    = f"{_MIKROTIK_IF}.2"
+_MTX_IF_COMMENT = f"{_MIKROTIK_IF}.3"
+_MTX_IF_TYPE    = f"{_MIKROTIK_IF}.4"
+
+
+def _vlan_id_from_name(name: str) -> int | None:
+    m = re.search(r"\.(\d+)$", name) or re.search(r"vlan(\d+)$", name, re.IGNORECASE)
+    if m:
+        v = int(m.group(1))
+        return v if 1 <= v <= 4094 else None
+    return None
+
+
+async def _poll_router(sw: SwitchCfg) -> dict[str, Any]:
+    t0 = time.monotonic()
+    s = Session(sw)
+    await s.open()
+    sysv = await s.get([SYS_DESCR, SYS_NAME])
+    descr = text(sysv.get(SYS_DESCR)) or ""
+    sys_name = text(sysv.get(SYS_NAME)) or sw.name
+
+    names, comments, types = await asyncio.gather(
+        s.walk(_MTX_IF_NAME), s.walk(_MTX_IF_COMMENT), s.walk(_MTX_IF_TYPE),
+    )
+
+    interfaces = []
+    for idx in sorted(names, key=lambda k: [int(x) for x in k.split(".") if x.isdigit()]):
+        iface_name = text(names.get(idx)) or ""
+        iface_type = text(types.get(idx)) or ""
+        iface_comment = text(comments.get(idx)) or ""
+        entry: dict[str, Any] = {
+            "name": iface_name, "type": iface_type, "comment": iface_comment,
+        }
+        if iface_type == "vlan":
+            vid = _vlan_id_from_name(iface_name)
+            if vid:
+                entry["vlan"] = vid
+        interfaces.append(entry)
+
+    return {
+        "sys": {"name": sys_name, "descr": descr},
+        "model": sw.model or ("RouterOS" if "RouterOS" in descr else detect_model(descr) or "RouterOS"),
+        "kind": "router",
+        "interfaces": interfaces,
+        "took": round(time.monotonic() - t0, 2),
+    }
+
+
+async def poll_device(sw: SwitchCfg) -> dict[str, Any]:
+    """Dispatcher: poll a switch or a router depending on sw.kind."""
+    if sw.kind == "router":
+        try:
+            return await _poll_router(sw)
+        except (ConnectionError, OSError) as exc:
+            raise ConnectionError(explain(exc)) from None
+    return await poll_switch(sw)
+
+
 def arp_pairs(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, str]]:
     """[(MAC as 12 hex digits, IPv4)] from either ARP table."""
     found = set()

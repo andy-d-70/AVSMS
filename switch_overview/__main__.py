@@ -29,7 +29,7 @@ def _refuse_root() -> None:
 
 
 def _backend(cfg: config.AppCfg):
-    return demo.poll_switch if cfg.demo else snmp.poll_switch
+    return demo.poll_switch if cfg.demo else snmp.poll_device
 
 
 def _validate_web(cfg: config.AppCfg):

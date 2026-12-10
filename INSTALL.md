@@ -1,6 +1,6 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.1.8 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
+Version 0.1.9 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
 switches. The older M4300-48X is recognised (ports 45-48 shown as combo), its data not yet checked. **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
 with a real provider. Newer functions (network scan, autodiscover, map discovery, device search, hardware health,
 several sites, change history, live view, the outbound proxy and the installer's newest questions) are tested with demo data and test servers only.

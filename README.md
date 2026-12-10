@@ -27,12 +27,13 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - A switch can be shown in several sites
 - Device search by maker pattern or neighbour, saved lists, tags that follow a maker; phone-sized layout
 - Colour tags (coloured dots) on sites and switches; give a user or an LDAP/SSO group a tag and they see what carries it, to look only; filter the Sites page by tag
-- Notes on VLANs, and a list of VLANs per user (e.g. `1, 10-20, 100-120`): a viewer sees only those, enforced on the server
+- Notes on VLANs, and a list of VLANs per user (e.g. `1, 10-20, 100`): a viewer sees only those, enforced on the server
 - Link aggregation, port error counters and the PoE budget; history of VLAN and port changes
 - Live view of a switch (read again every 10 to 60 seconds)
 - Handout of a switch as a one-page PDF (A4/A3/Letter/Legal, landscape) or PNG: front panel, VLANs, port lines; cut-out of the map to
   copy or download
 - Disable a switch that is offline on purpose: it is not polled and shown greyed
+- Routers (RouterOS 7.x) alongside switches in a site: shown on the Sites page and as diamond nodes on the topology map; polled via SNMP with the same credentials as switches
 - Discover all neighbours of a site, or step by step from the map: found devices are drawn
   around the switch that sees them, hop by hop
 - Autodiscover on click: follow neighbours hop by hop, or scan a network range
@@ -51,7 +52,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Users only look, and only at their sites. Admins can define roles and assign them per site
   to users or directory groups
 
-> **Status: BETA 0.1.8. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> **Status: BETA 0.1.9. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
 > port, VLAN and neighbor data, SNMP v2c) and an M4350. M4300-48X: model and ports checked from
 > its SNMP answers; VLANs, neighbours and spanning tree not yet. Not yet
 > verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,
@@ -61,6 +62,7 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 > autodiscover, discovery from the map and the outbound proxy (demo data and test servers only).
 > Device search, hardware health, the core from spanning tree priority and switches in several
 > sites are new: their SNMP tables were seen on M4350 answers, the functions not yet on hardware.
+> RouterOS router nodes and VLAN-group names in per-user VLAN limits: not yet tested on hardware.
 > Link aggregation, error counters, PoE budget, change history, live view and the acknowledging of
 > hardware messages are tested with demo and made-up data only. Seen on an M4250-8G2XF-PoE+: a
 > healthy fan reporting a code NETGEAR's definition does not list (shown as normal).

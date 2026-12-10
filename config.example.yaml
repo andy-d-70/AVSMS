@@ -128,6 +128,11 @@ sites:
         host: 192.0.2.12
         # model: "M4250-26G4F-PoE+"   # override auto-detection
         # fiber_ports: "27-30"        # override which ports are drawn as SFP
+    # routers: appear on the Sites page and on the topology map (diamond shape).
+    # They are polled via SNMP; use the same snmp: options as switches.
+    # routers:
+    #   - name: "Core Router"
+    #     host: 192.0.2.1
   - name: "Meeting Rooms"
     switches:
       - name: "Floor 2"

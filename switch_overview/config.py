@@ -75,6 +75,7 @@ class SwitchCfg:
     host: str
     site_id: str
     snmp: SnmpCreds
+    kind: str = "switch"                  # "switch" or "router"
     model: str | None = None              # override auto-detected model
     fiber_ports: tuple[int, ...] | None = None  # override which ports are drawn as SFP
     snmp_from: str | None = None          # added from discovery: config switch whose SNMP settings it uses
@@ -87,6 +88,7 @@ class SiteCfg:
     name: str
     description: str = ""
     switches: list[SwitchCfg] = field(default_factory=list)
+    routers: list[SwitchCfg] = field(default_factory=list)
     added: bool = False                   # site created in the web UI
     parent: str = ""                      # id of the site this is a subsite of (subsites.py)
 
@@ -344,5 +346,21 @@ def parse(raw: dict[str, Any]) -> AppCfg:
             )
             cfg._by_id[swid] = switch
             site.switches.append(switch)
+        for rw in s.get("routers") or []:
+            if not isinstance(rw, dict) or not rw.get("host"):
+                raise ConfigError(f"site '{site.name}': every router needs a 'host'")
+            host = str(rw["host"]).strip()
+            if not _valid_host(host):
+                raise ConfigError(f"site '{site.name}': invalid host '{host}'")
+            rwid = slug(rw.get("id") or rw.get("name") or host)
+            if rwid in cfg._by_id:
+                raise ConfigError(f"duplicate router id '{rwid}' (set an explicit 'id')")
+            router = SwitchCfg(
+                id=rwid, name=str(rw.get("name") or host), host=host, site_id=sid,
+                snmp=_creds(snmp_defaults, rw.get("snmp"), f"router '{rwid}'"),
+                kind="router",
+            )
+            cfg._by_id[rwid] = router
+            site.routers.append(router)
         cfg.sites.append(site)
     return cfg

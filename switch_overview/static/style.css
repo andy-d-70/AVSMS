@@ -38,6 +38,10 @@ button { font:inherit; cursor:pointer; }
 .site-row .name { font-weight:700; font-size:16px; }
 .stats { margin-left:auto; display:flex; gap:22px; color:var(--muted); font-size:13px; }
 .tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:16px; padding:18px 20px 20px; }
+.router-tiles { padding-top:0; }
+.router-tile { cursor:default; }
+.router-tile:hover { border-color:var(--accent); }
+.router-icon { font-size:36px; line-height:1; text-align:center; margin-bottom:8px; opacity:.7; }
 .tile { border:1px solid var(--line); border-radius:8px; padding:14px 16px 12px; background:#fcfcfd; min-width:0; }
 .tile:hover { border-color:var(--accent); }
 .tile.offline { background:#fff7f7; border-color:#f3c9c9; }
@@ -190,6 +194,9 @@ svg.map { display:block; width:100%; height:calc(100vh - 210px); min-height:420p
 .map .switch-node { cursor:pointer; }
 .map .switch-node .body { fill:#262d3d; stroke:#59647c; stroke-width:2; filter:drop-shadow(0 6px 10px rgba(0,0,0,.5)); }
 .map .switch-node:hover .body { fill:#303950; }
+.map .router-node .body { fill:#1e2a1e; stroke:#4a7c4a; }
+.map .router-node:hover .body { fill:#253325; }
+.map .router-node .title { text-anchor:middle; }
 .map .switch-node.external .body { stroke-dasharray:5 4; }
 .map .switch-node .title { fill:#fff; font-size:14px; font-weight:700; }
 .map .switch-node .sub { fill:#9aa6bf; font-size:11px; }

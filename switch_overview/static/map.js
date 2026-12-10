@@ -682,9 +682,26 @@ function renderMap(full, chosen, extra) {
     for (const n of front()) {
       const [x, y] = st.pos[n.id];
       const lit = on(n.vlans, n.state === "disabled") && marked(n);
-      // disabled, or not part of the highlighted VLAN: it steps back and floats
       const away = !lit || n.state === "disabled";
       const tier = auto.tier.get(n.id);
+      if (n.kind === "router") {
+        const rw = MAP.w / 2, rh = 32;
+        const outer = svg("g", { class: `switch-node router-node ${n.state}${away ? " away" : ""}`, "data-node": n.id }, root);
+        const g = svg("g", { class: away ? drift(n.id) : "" }, svg("g", { class: "recede" }, outer));
+        const box = svg("polygon", { points: `${x},${y - rh} ${x + rw},${y} ${x},${y + rh} ${x - rw},${y}`, class: "body" }, g);
+        if (tint && lit) { box.style.stroke = tint; box.style.strokeWidth = "4"; box.style.filter = glowing; }
+        else if (markTint && lit) { box.style.stroke = markTint; box.style.strokeWidth = "4"; box.style.filter = `drop-shadow(0 0 5px ${markTint}) drop-shadow(0 0 13px ${markTint})`; }
+        if (mapCentre && mapCentre.id === n.id) outer.classList.add("centre");
+        const label = n.name.length > 17 ? `${n.name.slice(0, 16)}…` : n.name;
+        svg("text", { x, y: y + 5, class: "title", "text-anchor": "middle" }, g).textContent = label;
+        const about = n.state === "disabled" ? "disabled" : framed.has(n.site_id) ? n.model || n.host : n.site_name;
+        svg("text", { x, y: y + rh + 16, class: "sub", "text-anchor": "middle" }, g).textContent = about.length > 27 ? `${about.slice(0, 26)}…` : about;
+        g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`,
+          n.state === "disabled" ? "disabled: not polled" : n.model || "no data yet"));
+        g.addEventListener("pointerleave", hide);
+        movable(g, () => [n.id], null);
+        continue;
+      }
       const outer = svg("g", { class: `switch-node ${n.state}${n.bare ? " bare" : ""}${away ? " away" : ""}${tier === 0 ? " core" : tier === 1 ? " agg" : ""}`, "data-node": n.id }, root);
       const g = svg("g", { class: away ? drift(n.id) : "" }, svg("g", { class: "recede" }, outer));
       const box = svg("rect", { x: x - MAP.w / 2, y: y - MAP.h / 2, width: MAP.w, height: MAP.h, rx: 9, class: "body" }, g);
@@ -863,7 +880,12 @@ function renderMap(full, chosen, extra) {
   const summary = () => {
     const waiting = data.nodes.filter((n) => n.found).length;
     const bare = data.nodes.filter((n) => n.bare).length;
-    const parts = [`${data.nodes.length - waiting - bare} switches`, ...(bare ? [`${bare} joining switch${bare === 1 ? "" : "es"} of other sites (name only)`] : []), `${data.links.length} links`, ...(waiting ? [`${waiting} found, not added (dashed)`] : [])];
+    const switchCount = data.nodes.filter((n) => !n.bare && !n.found && n.kind !== "router").length - waiting;
+    const routerCount = data.nodes.filter((n) => n.kind === "router").length;
+    const parts = [`${switchCount} switch${switchCount === 1 ? "" : "es"}`,
+      ...(routerCount ? [`${routerCount} router${routerCount === 1 ? "" : "s"}`] : []),
+      ...(bare ? [`${bare} joining switch${bare === 1 ? "" : "es"} of other sites (name only)`] : []),
+      `${data.links.length} links`, ...(waiting ? [`${waiting} found, not added (dashed)`] : [])];
     const blocked = data.links.filter((l) => l.blocked).length;
     if (blocked) parts.push(`${blocked} blocked by spanning tree (dashed)`);
     if (mismatches) parts.push(st.warn ? "⚠ = VLAN settings differ between the ends" : `${mismatches} with differing VLAN settings`);

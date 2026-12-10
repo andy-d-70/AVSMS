@@ -280,6 +280,18 @@ function tile(sw, here, mayAck = false) {
       el("span", {}, sum.ports_total ? `${sum.ports_up}/${sum.ports_total} up` : "")));
 }
 
+function routerTile(rw) {
+  const sum = rw.summary || {};
+  const note = rw.disabled ? `disabled ${age(rw.disabled)}`
+    : rw.error ? (rw.last_ok ? `unreachable · data from ${age(rw.last_ok)}` : `unreachable: ${rw.error}`) + (rw.last_poll ? ` · checked ${age(rw.last_poll)}` : "")
+    : rw.last_ok ? `updated ${age(rw.last_ok)}` : "no data yet";
+  return el("div", { class: rw.disabled ? "tile router-tile disabled" : rw.error ? "tile router-tile offline alarm" : "tile router-tile" },
+    el("div", { class: "router-icon" }, "⬡"),
+    el("div", { class: "t1", title: rw.name }, dot(state(rw)), el("span", { class: "tname" }, rw.name)),
+    el("div", { class: "t2" }, el("span", { class: "ip" }, rw.host), el("span", {}, sum.model || "")),
+    el("div", { class: "t3" }, el("span", {}, note)));
+}
+
 // --- arranging (admins): drag with mouse or finger ---------------------------------
 let arranging = false;
 let dragSw = null;             // {sw, fromSite} during a cross-site tile drag
@@ -344,8 +356,11 @@ function renderSites(data, discovered = []) {
       if (site.parent && !q && !tagFilter.size && !arranging && !openSites.has(site.parent)) return null;
       const open = q || tagFilter.size ? true : openSites.has(site.id);
       const inside = distinct(members.flatMap((s) => s.switches));        // a parent sums up its subsites
+      const allRouters = members.flatMap((s) => s.routers || []);
       const bad = unreachable(inside), off = inside.filter((s) => s.disabled).length;
       colors = site.vlan_colors || data.vlan_colors || {};     // the panels of this site
+      const routerTiles = open && (site.routers || []).length
+        ? el("div", { class: "tiles router-tiles" }, ...(site.routers || []).map((rw) => routerTile(rw))) : null;
       const tiles = open ? el("div", { class: "tiles" }, ...shown.map((sw) => {
         const node = tile(sw, site.id, canOn(site, "switches") && (me.admin || !sw.guest));
         node.dataset.id = sw.id;
@@ -375,9 +390,11 @@ function renderSites(data, discovered = []) {
           head("rest", el("span", { class: "muted" }, site.description || ""),
             el("span", { class: "stats" }, below ? el("span", {}, `${below} subsite${below === 1 ? "" : "s"}`) : null,
               `${inside.length} switch${inside.length === 1 ? "" : "es"}`,
+              allRouters.length ? el("span", {}, `${allRouters.length} router${allRouters.length === 1 ? "" : "s"}`) : null,
               off ? el("span", {}, `${off} disabled`) : null,
               el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
-        tiles && !shown.length ? (below ? null : el("p", { class: "muted empty" }, "No switches yet. Move some here with the ☰ on a switch.")) : tiles);
+        tiles && !shown.length ? (below ? null : el("p", { class: "muted empty" }, "No switches yet. Move some here with the ☰ on a switch.")) : tiles,
+        routerTiles);
       if (handle) draggable(section, handle, ".site-row", (ids) => sortLike(data.sites, ids));
       if (!arranging) {
         section.addEventListener("dragover", (e) => {
@@ -2396,7 +2413,7 @@ function tagsCard(users) {
 }
 
 // VLAN groups: named sets used as shortcuts in per-user VLAN limits
-// Parse "1, 100-190, 200-290" → sorted unique valid VLAN ID array
+// Parse "1, 10-20, 100" → sorted unique valid VLAN ID array
 function parseVlanIds(s) {
   const ids = new Set();
   for (const part of s.split(/[\s,]+/).filter(Boolean)) {
@@ -2418,7 +2435,7 @@ function vlanGroupsCard(vg) {
   const tbody = el("tbody");
   const draw = (list) => tbody.replaceChildren(...list.map((g) => {
     const nameIn = el("input", { type: "text", maxlength: "100", value: g.name, class: "vlan-limit" });
-    const idsIn  = el("input", { type: "text", maxlength: "400", value: g.vlan_ids.join(", "), class: "vlan-limit", placeholder: "e.g. 1, 100-190, 200-290", title: "Single IDs or ranges, separated by commas: 1, 100-190, 200-290" });
+    const idsIn  = el("input", { type: "text", maxlength: "400", value: g.vlan_ids.join(", "), class: "vlan-limit", placeholder: "e.g. 1, 10-20, 100", title: "Single IDs or ranges, separated by commas: 1, 10-20, 100" });
     const descIn = el("input", { type: "text", maxlength: "400", value: g.description, class: "vlan-limit", placeholder: "description" });
     const save = el("button", { type: "button", class: "btn light", onclick: async () => {
       try {
@@ -2436,7 +2453,7 @@ function vlanGroupsCard(vg) {
   }));
   // add-new row
   const newName = el("input", { type: "text", maxlength: "100", class: "vlan-limit", placeholder: "Group name" });
-  const newIds  = el("input", { type: "text", maxlength: "400", class: "vlan-limit", placeholder: "e.g. 1, 100-190, 200-290", title: "Single IDs or ranges, separated by commas: 1, 100-190, 200-290" });
+  const newIds  = el("input", { type: "text", maxlength: "400", class: "vlan-limit", placeholder: "e.g. 1, 10-20, 100", title: "Single IDs or ranges, separated by commas: 1, 10-20, 100" });
   const newDesc = el("input", { type: "text", maxlength: "400", class: "vlan-limit", placeholder: "description" });
   const add = el("button", { type: "button", class: "btn primary", onclick: async () => {
     const name = newName.value.trim(); if (!name) return;
@@ -2452,7 +2469,7 @@ function vlanGroupsCard(vg) {
     el("div", { class: "card-head" }, el("h2", {}, "VLAN groups"), el("span", { class: "muted" }, "Named sets of VLANs — use a group name in the VLAN limits below instead of typing individual IDs.")),
     el("div", { class: "tags-form" },
       el("div", { class: "scroll" }, el("table", { class: "ports" },
-        el("thead", {}, el("tr", {}, el("th", {}, "Name"), el("th", {}, "VLANs", el("br"), el("small", { class: "muted", style: "font-weight:normal" }, "single or range: 1, 100-190")), el("th", {}, "Description"), el("th", {}))),
+        el("thead", {}, el("tr", {}, el("th", {}, "Name"), el("th", {}, "VLANs", el("br"), el("small", { class: "muted", style: "font-weight:normal" }, "single or range: 1, 10-20")), el("th", {}, "Description"), el("th", {}))),
         tbody,
         el("tfoot", {}, el("tr", {}, el("td", {}, newName), el("td", {}, newIds), el("td", {}, newDesc), el("td", {}, add))))),
       msg));
@@ -2477,8 +2494,8 @@ function vlanLimitsCard(users, vg = { groups: [], vlan_names: {} }) {
       const q = inp.value.trim().toLowerCase(); if (!q) { list.hidden = true; return; }
       const hits = [];
       for (const g of (vg.groups || [])) {
-        if (g.name.toLowerCase().includes(q))
-          hits.push({ label: g.name, sub: g.vlan_ids.slice(0, 6).join(", ") + (g.vlan_ids.length > 6 ? "…" : ""), spec: g.vlan_ids.join(", ") });
+        if (g.name.toLowerCase().includes(q) || (g.description || "").toLowerCase().includes(q))
+          hits.push({ label: g.name, sub: g.vlan_ids.slice(0, 6).join(", ") + (g.vlan_ids.length > 6 ? "…" : ""), spec: g.name });
       }
       for (const [vid, name] of Object.entries(vg.vlan_names || {})) {
         if (vid.includes(q) || name.toLowerCase().includes(q))
@@ -2517,7 +2534,7 @@ function vlanLimitsCard(users, vg = { groups: [], vlan_names: {} }) {
   } }, "Save VLAN lists");
   api("/api/vlan-limits").then(load).catch((e) => { msg.textContent = e.message; });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "VLANs per user"),
-    el("span", { class: "muted" }, "Limit a viewer to specific VLANs. Type IDs (1, 10-20) or pick a group name from the picker. Empty: all. Administrators always see all.")),
+    el("span", { class: "muted" }, "Limit a viewer to specific VLANs. Type IDs (1, 10-20), ranges, or group names; or use the picker. Group names stay live — adding a VLAN to the group extends the limit automatically. Empty: all. Administrators always see all.")),
     el("div", { class: "tags-form" }, el("div", { class: "scroll" }, el("table", { class: "ports" },
       el("thead", {}, el("tr", {}, el("th", {}, "User"), el("th", {}, "May see these VLANs"))), table)),
       el("label", {}, "Your own password, to save", own), save, msg));

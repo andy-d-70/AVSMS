@@ -643,6 +643,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                               **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id),
                               "offline_ack": (acks.get(sw.id) or {}).get(OFFLINE_ACK)}
                              for sw in ordered("switch", site.switches + [s for s in seen.all_switches() if site.id in s.also])],
+                "routers": [{"id": rw.id, "name": rw.name, "host": rw.host,
+                              **(status.get(rw.id) or {}), "disabled": cfg.disabled.get(rw.id)}
+                             for rw in ordered("router", site.routers)],
             } for site in ordered("site", seen.sites)],
         }
 
