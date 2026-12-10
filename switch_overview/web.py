@@ -568,21 +568,6 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                                 and bool(cfg.discovery_networks),
                 "client_ip": client_ip(request)}
 
-    _web_cfg_parsed = WebCfg(**(cfg.web or {}))
-
-    @app.get("/api/security/network")
-    async def security_network(request: Request, user=Depends(require_user)):
-        if not user["admin"]:
-            raise HTTPException(403, "only administrators may view network security settings")
-        auth = state["auth"]
-        return {
-            "your_ip": client_ip(request),
-            "allowed_clients": list(_web_cfg_parsed.allowed_clients),
-            "admin_allowed_ips": list(auth.cfg.admin_allowed_ips),
-            "lockout_failures": auth.cfg.lockout_failures,
-            "lockout_minutes": auth.cfg.lockout_minutes,
-        }
-
     def imported(site: str) -> dict[int, tuple[str, str]]:
         """Imports that apply to a site: its own over the one for all sites."""
         store = state["store"]
@@ -1185,7 +1170,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     subsites.register(app, state, cfg, require_user, same_origin, inventory_lock, reapply)
     preview.register(app, state, cfg, discoverer, same_origin, entry, described, decorate,
                      vlan_colors, vlan_types, probe, visible)
-    admin.register(app, state, cfg, cookie, require_user, same_origin, listed)
+    admin.register(app, state, cfg, cookie, require_user, same_origin, listed, web)
     async def found_for(user: dict[str, Any]) -> list[dict[str, Any]]:
         """Discovered, not added devices this user may see: drawn on the map."""
         if not (cfg.discovery_networks and (roles.may(user, "discover") or listed(user, cfg.discovery_users))):

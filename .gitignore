@@ -30,3 +30,4 @@ dist/
 *.my
 *-mibs.zip
 mibs/
+backups/

@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
-from . import journal, mail, reset, roles, tags, vlanrules
+from . import journal, mail, reset, roles, security, tags, vlanrules
 
 log = logging.getLogger("switch_overview.admin")
 
@@ -64,7 +64,7 @@ class Order(_Body):
 
 
 def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user, same_origin,
-             listed) -> None:
+             listed, web_cfg) -> None:
     def admin(user=Depends(require_user)):
         if not user["admin"]:
             raise HTTPException(403, "only administrators may do this")
@@ -261,6 +261,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
     tags.register(app, state, cfg, admin, confirm, same_origin)
     vlanrules.register(app, state, admin, confirm, same_origin, require_user)
     reset.register(app, state, admin, confirm, same_origin)
+    security.register(app, state, cfg, admin, confirm, same_origin, cookie, everyone, is_me, web_cfg)
 
     @app.post("/api/order", dependencies=[Depends(same_origin)])
     async def order(body: Order, user=Depends(admin)):

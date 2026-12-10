@@ -134,7 +134,7 @@ function chip(vid, names, tagged) {
 // --- SVG front panel ------------------------------------------------------------
 // ports: [{port, fiber, up, disabled, vid (untagged or null), tagged: []}]
 // Models whose front panel has all ports in one row (add only after checking the hardware).
-const SINGLE_ROW = new Set(["M4250-10G2XF-PoE+"]);
+const SINGLE_ROW = new Set(["M4250-8G2XF-PoE+", "M4250-10G2F-PoE+", "M4250-10G2XF-PoE+"]);
 const VLANS_SHOWN = 5;                // more tagged VLANs than this: "T" on the panel, folded list
 let panelCount = 0;
 function panel(model, ports, { mini = false, onSelect = null } = {}) {
@@ -2605,26 +2605,7 @@ function rolesCard(roles, users) {
     roles.roles.length ? grantForm : el("p", { class: "trace-note" }, "Create a role first, then assign it."));
 }
 
-function networkSecurityCard(net) {
-  const ipRow = (label, ips) => ips.length
-    ? el("div", { class: "card-row" }, el("span", { class: "muted" }, label),
-        el("span", {}, ips.map((ip, i) => el("code", { class: i ? "ml8" : "" }, ip))))
-    : null;
-  const yourIp = el("div", { class: "card-row" },
-    el("span", { class: "muted" }, "Your current IP"),
-    el("code", { class: "accent" }, net.your_ip || "unknown"));
-  return el("div", { class: "card" },
-    el("h2", {}, "Network access"),
-    yourIp,
-    ipRow("Allowed clients (all users)", net.allowed_clients.length ? net.allowed_clients : ["(all — not restricted)"]),
-    ipRow("Admin login restricted to", net.admin_allowed_ips.length ? net.admin_allowed_ips : ["(all — not restricted)"]),
-    el("div", { class: "card-row" },
-      el("span", { class: "muted" }, "Login lockout"),
-      el("span", {}, `${net.lockout_failures} failures → ${net.lockout_minutes} min lockout`)),
-    el("p", { class: "muted" }, "To change these settings, edit ", el("code", {}, "config.yaml"), "."));
-}
-
-function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }, net = null) {
+function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }) {
   const may = (u) => {
     if (u.role === "admin" || u.from_config) return "all";
     const names = data.sites.filter((s) => u.sites.includes(s.id)).map((s) => s.name);
@@ -2649,7 +2630,10 @@ function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }, net 
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
     rolesCard(roles, data), tagsCard(data), vlanGroupsCard(vgroups), vlanLimitsCard(data, vgroups),
-    net ? networkSecurityCard(net) : null, mailCard(), sourcesCard(), optionsCard(), loginTextCard());
+    el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Security"),
+      el("span", { class: "muted" }, "Allowed networks, login lockout, networks per user, open sessions and backups: ",
+        el("a", { class: "nlink", href: "#/security" }, "Security page"), "."))),
+    mailCard(), sourcesCard(), optionsCard(), loginTextCard());
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -2681,7 +2665,7 @@ async function render() {
     version.title = me.admin ? "Check for updates (asks github.com)" : ""; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
-    $("#users-link").hidden = !me.admin; $("#journal-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner();
+    $("#users-link").hidden = !me.admin; $("#security-link").hidden = !me.admin; $("#journal-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner();
     if (map) {
       const chosen = map[1] ? [...new Set(map[1].split(",").map(decodeURIComponent).filter(Boolean))] : [];
       if (chosen.length) mapCentre = null;            // hops are counted across all sites
@@ -2722,12 +2706,16 @@ async function render() {
       return;
     }
     if (location.hash === "#/users" && me.admin) {
-      const [users, roles, vgroups, net] = await Promise.all([
+      const [users, roles, vgroups] = await Promise.all([
         api("/api/users"), api("/api/roles"),
         api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })),
-        api("/api/security/network").catch(() => null),
       ]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles, vgroups, net); }
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles, vgroups); }
+      return;
+    }
+    if (location.hash === "#/security" && me.admin) {
+      const [data, users] = await Promise.all([api("/api/security"), api("/api/users")]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSecurity(data, users.users); }
       return;
     }
     if (look) {

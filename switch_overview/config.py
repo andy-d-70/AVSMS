@@ -24,7 +24,7 @@ _COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 TOP_LEVEL_KEYS = {"title", "poll_interval_minutes", "refresh_on_view_seconds", "live_min_seconds", "max_parallel_polls", "client_search_days",
                   "database", "demo", "snmp_defaults", "vlan_colors", "auth", "web", "sites",
-                  "color_editors", "discovery", "admins"}
+                  "color_editors", "discovery", "admins", "backup"}
 
 
 class ConfigError(ValueError):
@@ -114,6 +114,7 @@ class AppCfg:
     snmp_defaults: SnmpCreds = field(default_factory=SnmpCreds)
     auth: dict[str, Any] = field(default_factory=dict)   # validated by the auth module
     web: dict[str, Any] = field(default_factory=dict)    # validated by the web module
+    backup: dict[str, Any] = field(default_factory=dict)  # validated by the backup module
     sites: list[SiteCfg] = field(default_factory=list)
     _by_id: dict[str, SwitchCfg] = field(default_factory=dict, repr=False)
     # config.yaml entries removed in the web UI: {("site"|"switch", id): since when}
@@ -304,6 +305,7 @@ def parse(raw: dict[str, Any]) -> AppCfg:
         demo=bool(raw.get("demo", False)),
         auth=dict(raw.get("auth") or {}),
         web=dict(raw.get("web") or {}),
+        backup=dict(raw.get("backup") or {}),
         admins=_names(raw.get("admins"), "admins"),
         color_editors=_names(raw.get("color_editors"), "color_editors"),
     )

@@ -1,0 +1,38 @@
+[Unit]
+Description=Switch Overview encrypted backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=switchoverview
+Group=switchoverview
+WorkingDirectory=/opt/switch-overview
+ExecStart=/opt/switch-overview/venv/bin/python -m switch_overview --config /etc/switch-overview/config.yaml --log-level info backup run
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=512M
+TasksMax=64
+UMask=0077
+# Hardening. /usr, /boot and /etc stay read-only; backup paths elsewhere (e.g. /opt, /mnt, /srv)
+# are writable as far as the service user may write there.
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

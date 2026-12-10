@@ -6,6 +6,24 @@ explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading o
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
+## 0.1.9-beta
+Released: 2026-12-10
+
+### Security page
+Administrators find **Security** in the top bar. It shows from where logins are allowed, the login lockout, login networks per user, all open sessions and the state of the backups. Changes there need your own password. If a change would lock you out (for example your own address is not in the list), the page asks before it saves.
+
+### Login networks per user
+On the Security page, limit a user to addresses or networks, e.g. **alice** only from 192.0.2.0/24. A login from anywhere else is refused like a wrong password. Saving ends the user's sessions from other addresses at once. Users without a list may log in from all allowed clients as before.
+
+### Login lockout and open sessions
+The number of wrong passwords before a lockout and its duration can be changed on the Security page; "Back to config.yaml" restores the server's setting. The list of open sessions shows who is logged in from where; "End" logs a session out.
+
+### Encrypted backups
+Every update now makes a backup first; if that fails, nothing is changed. Scheduled backups go to a local folder, an NFS mount, a server by scp or an SMB share. They are encrypted with a password you choose on the server (`install.sh --setup backup`); **without it no backup can be opened**, so keep it safe. Each backup is opened and checked before it is copied. Restore with `install.sh --restore FILE`.
+
+### Routers on the map
+MikroTik RouterOS routers can be listed per site (`routers:` in config.yaml) and appear as tiles and on the map.
+
 ## 0.1.8-beta
 Released: 2026-12-10
 

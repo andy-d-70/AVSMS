@@ -192,7 +192,26 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
         if cert["expires"] is not None and cert["expires"] - time.time() < CERT_DAYS * DAY_S:
             days = int((cert["expires"] - time.time()) // DAY_S)
             out.append(f"The certificate expires in {days} days" if days >= 0 else "The certificate has expired")
+        out += backup_warnings()
         return out
+
+    def backup_warnings() -> list[str]:
+        """Scheduled backups: the last one failed, or none for two days."""
+        from . import backup
+        try:
+            bcfg = backup.parse(cfg.backup)
+        except ValueError:
+            return ["The backup settings in config.yaml are not valid"]
+        if not bcfg.destinations or bcfg.schedule.lower() == "off":
+            return []
+        last = backup.read_status(cfg)
+        if not last:
+            return ["No scheduled backup has run yet"]
+        if not last.get("ok"):
+            return ["The last backup failed (Security page)"]
+        if time.time() - last.get("at", 0) > 2 * DAY_S:
+            return ["No backup for more than two days"]
+        return []
 
     def sample() -> None:
         found = figures()

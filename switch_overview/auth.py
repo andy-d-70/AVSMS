@@ -332,6 +332,9 @@ class RateLimiter:
     def reset(self, key: str) -> None:
         self._fails.pop(key, None)
 
+    def count(self, key: str, now: float | None = None) -> int:
+        return len(self._recent(key, now or time.time()))
+
 
 # --- facade --------------------------------------------------------------------
 @dataclass
@@ -405,10 +408,26 @@ def parse(raw: dict[str, Any]) -> AuthCfg:
     return cfg
 
 
+LOCKOUT_KEYS = ("lockout_failures", "lockout_minutes")     # settings table: set on the Security page
+
+
+def ip_rule_problem(cidrs: list[str]) -> str | None:
+    """Why this list of networks cannot be a login rule, or None."""
+    from . import netaccess as _na
+    if len(cidrs) > 50:
+        return "at most 50 networks per user"
+    try:
+        _na.parse_networks(cidrs, "network")
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
 class Authenticator:
     def __init__(self, cfg: AuthCfg, store: Store, ldap: LdapAuth | None = None,
                  sso: ssomod.Oidc | None = None, admins: frozenset[str] = frozenset()):
         self.cfg = cfg
+        self.config_lockout = (cfg.lockout_failures, cfg.lockout_minutes)   # before the Security page changed them
         self.store = store
         self._admin_names_lower = frozenset(a.lower() for a in admins)
         from . import netaccess as _na
@@ -423,6 +442,67 @@ class Authenticator:
         self.vault = otpmod.Vault(None if path == ":memory:" else os.path.join(os.path.dirname(os.path.abspath(path)), "otp.key"))
         self._tickets: dict[str, dict[str, Any]] = {}       # token hash -> a login or a set-up waiting for its code
         self._tickets_lock = threading.Lock()
+        try:
+            stored = store.settings_get()
+            if all(stored.get(k, "").isdigit() for k in LOCKOUT_KEYS):
+                self.set_lockout(int(stored["lockout_failures"]), int(stored["lockout_minutes"]))
+        except (AttributeError, ValueError):        # a test double without settings, or a damaged value
+            pass
+
+    def set_lockout(self, failures: int, minutes: int) -> None:
+        """Takes effect at once; counts already made stay."""
+        if not (1 <= failures <= 100 and 1 <= minutes <= 1440):
+            raise ValueError("failures 1-100, minutes 1-1440")
+        self.cfg.lockout_failures, self.cfg.lockout_minutes = failures, minutes
+        self.limiter.max_failures, self.limiter.window_s = failures, minutes * 60
+
+    def would_lock(self, client_ip: str, username: str, failures: int) -> bool:
+        """Whether this client or user would be locked out at once with this many failures allowed."""
+        return max(self.limiter.count(f"ip:{client_ip}"), self.limiter.count(f"user:{username.lower()}")) >= failures
+
+    # --- where a user may log in from ------------------------------------------------
+    def _is_admin(self, source: str, username: str, groups: list[str]) -> bool:
+        if username.lower() in self._admin_names_lower:
+            return True
+        row = self.store.user_get(source, name_key(source, username))
+        if row and row["role"] == "admin":
+            return True
+        oidc = self.cfg.oidc
+        return bool(source == "oidc" and oidc and set(groups) & set(oidc.admin_groups))
+
+    def ip_refusal(self, source: str, username: str, groups: list[str], client_ip: str) -> str | None:
+        """Why this user may not log in from this address (admin networks of config.yaml, the
+        user's own networks of the Security page), or None. Blocking; call in a thread."""
+        from . import netaccess as _na
+        ip = _na.parse_ip(client_ip)
+        if self._admin_nets and self._is_admin(source, username, groups) and not _na.allowed(ip, self._admin_nets):
+            return "administrator outside auth.admin_allowed_ips"
+        rule = self.store.user_ips_get(source, name_key(source, username))
+        if rule is not None:
+            try:
+                nets = _na.parse_networks(rule, "user_ips")
+            except ValueError:
+                return "damaged network rule"         # refuse rather than let everybody in
+            if not _na.allowed(ip, nets):
+                return "outside the user's allowed networks"
+        return None
+
+    async def _gate(self, source: str, username: str, groups: list[str], client_ip: str, count: bool) -> bool:
+        """False (and logged, and counted as a failed login) if the address is not allowed."""
+        why = await asyncio.to_thread(self.ip_refusal, source, username, groups, client_ip)
+        if not why:
+            return True
+        self._attempts["blocked"].append(time.time())
+        log.warning("login of %s user %r from %s refused: %s", source, username[:64], client_ip, why)
+        if count:
+            self.limiter.fail(f"ip:{client_ip}")
+            self.limiter.fail(f"user:{username.lower()}")
+        try:
+            await asyncio.to_thread(self.store.journal_add, "system", "system", "ip_refused",
+                                    f"{source}/{username[:64]}", f"from {client_ip}: {why}")
+        except Exception:
+            log.debug("journal write failed for ip_refused", exc_info=True)
+        return False
 
     # --- one-time passwords ------------------------------------------------------
     def otp_applies(self, source: str) -> bool:
@@ -511,6 +591,8 @@ class Authenticator:
             return None
         self._ticket_drop(token)
         self.limiter.reset(keys[0])
+        if not await self._gate(t["source"], t["username"], t["groups"], client_ip, count=False):
+            return None
         return await self._session_new(t["username"], t["source"], t["groups"], 0, client_ip), codes
 
     async def otp_status(self, source: str, username: str) -> dict[str, Any]:
@@ -569,6 +651,8 @@ class Authenticator:
         if not await asyncio.to_thread(self.store.sso_bind, name, identity["subject"]):
             raise ssomod.Denied(f"{name} now belongs to another account at the provider; "
                                 "an administrator has to delete the old user first")
+        if not await self._gate("oidc", name, identity["groups"], client_ip, count=False):
+            raise ssomod.Denied(f"{name} may not sign in from {client_ip}")
         await asyncio.to_thread(self.store.user_ensure, "oidc", name)
         until = time.time() + ssomod.FRESH_S * 2 if identity["confirmed"] else 0
         return await self._session_new(name, "oidc", identity["groups"], until, client_ip)
@@ -579,7 +663,7 @@ class Authenticator:
         now = time.time()
         await asyncio.to_thread(self.store.session_create, _hash(token), username, source,
                                 now, now + self.cfg.session_hours * 3600, groups, confirmed,
-                                await asyncio.to_thread(self.password_stamp, source, username))
+                                await asyncio.to_thread(self.password_stamp, source, username), client_ip)
         log.info("login %s (%s) from %s", username, source, client_ip)
         return token
 
@@ -593,9 +677,7 @@ class Authenticator:
         source, groups = None, []
         if USERNAME_RE.match(username) and 0 < len(password) <= MAX_PASSWORD:
             source = await asyncio.to_thread(self._verify_local, username, password)
-            if source:
-                pass
-            elif self.ldap and await asyncio.to_thread(self.ldap.verify, username, password, groups):
+            if not source and self.ldap and await asyncio.to_thread(self.ldap.verify, username, password, groups):
                 source = "ldap"
         if not source:
             self._attempts["failed"].append(time.time())
@@ -607,13 +689,16 @@ class Authenticator:
                             username[:64], client_ip,
                             self.cfg.lockout_failures, self.cfg.lockout_minutes)
                 try:
-                    self.store.journal_add("system", "system", "lockout",
-                                           username[:64], f"from {client_ip}")
+                    await asyncio.to_thread(self.store.journal_add, "system", "system", "lockout",
+                                            username[:64], f"from {client_ip}")
                 except Exception:
                     log.debug("journal write failed for lockout", exc_info=True)
             elif ip_locked:
                 log.warning("IP locked out: %s (%d failures in %d min)",
                             client_ip, self.cfg.lockout_failures, self.cfg.lockout_minutes)
+            return None
+        # where from, before the one-time password: a wrong network never gets that far
+        if not await self._gate(source, username, groups, client_ip, count=True):
             return None
         self.limiter.reset(user_key)
         if self.otp_applies(source):
@@ -627,13 +712,6 @@ class Authenticator:
                     token = self._ticket(kind="enroll", source=source, name=name, username=username, groups=groups, secret=setup["secret"],
                                          ip=client_ip)
                     return {"otp": "enroll", "ticket": token, **setup}
-        if self._admin_nets and username.lower() in self._admin_names_lower:
-            from . import netaccess as _na
-            ip_obj = _na.parse_ip(client_ip)
-            if not _na.allowed(ip_obj, self._admin_nets):
-                log.warning("admin login from unauthorized IP %s for %r", client_ip, username[:64])
-                self._attempts["blocked"].append(time.time())
-                return None
         return await self._session_new(username, source, groups, 0, client_ip)
 
     def attempts(self, kind: str) -> int:

@@ -6,6 +6,7 @@
   python -m switch_overview serve [--config FILE]
   python -m switch_overview passwd USERNAME [--config FILE | --file HTPASSWD]
   python -m switch_overview otp-reset USERNAME [--source local|htpasswd|ldap] [--config FILE]
+  python -m switch_overview backup run|verify FILE|extract FILE DIR|list|schedule|check-password
 """
 from __future__ import annotations
 
@@ -52,6 +53,10 @@ def cmd_check_config(cfg: config.AppCfg, _args) -> int:
           f"trusted proxies: {', '.join(web.trusted_proxies) or '-'}\n     "
           f"login: htpasswd={auth_cfg.htpasswd or '-'}, ldap={'on' if auth_cfg.ldap else 'off'}, "
           f"sso={auth_cfg.oidc.issuer if auth_cfg.oidc else 'off'}")
+    from . import backup
+    bcfg = backup.parse(cfg.backup)
+    print(f"     backup: {bcfg.schedule if bcfg.destinations else 'off'}"
+          f"{''.join(f'; {d.label}' for d in bcfg.destinations)}")
     n = len(cfg.all_switches())
     print(f"OK: {len(cfg.sites)} site(s), {n} switch(es), "
           f"poll every {cfg.poll_interval_s / 60:g} min, demo={cfg.demo}")
@@ -256,6 +261,77 @@ def cmd_otp_reset(cfg: config.AppCfg, args) -> int:
     return 0
 
 
+def _backup_password(bcfg, args) -> str:
+    """From the password file; asked for when that cannot be read (e.g. on a new server)."""
+    from . import backup
+    if not args.ask:
+        try:
+            return backup.read_password(args.password_file or bcfg.password_file)
+        except (backup.BackupError, OSError) as exc:
+            if not sys.stdin.isatty():
+                raise backup.BackupError(str(exc)) from None
+            print(f"{exc}", file=sys.stderr)
+    import getpass
+    return getpass.getpass("Backup password: ")
+
+
+def cmd_backup(cfg: config.AppCfg, args) -> int:
+    from . import backup
+    bcfg = backup.parse(cfg.backup)
+    try:
+        if args.action == "schedule":                   # for install.sh: the timer, or "off"
+            print(bcfg.schedule if bcfg.destinations and bcfg.schedule.lower() != "off" else "off")
+            return 0
+        if args.action == "check-password":             # for install.sh: the policy, password on stdin
+            problem = backup.password_problem(sys.stdin.read().rstrip("\r\n"))
+            if problem:
+                print(problem, file=sys.stderr)
+            return 1 if problem else 0
+        if args.action == "list":
+            dirs = [d.path for d in bcfg.destinations if d.type in ("local", "nfs")] + [backup.PRE_UPGRADE_DIR]
+            for path in dict.fromkeys(dirs):
+                try:
+                    names = sorted(n for n in os.listdir(path) if backup.NAME_RE.match(n))
+                except OSError as exc:
+                    print(f"{path}: {exc.strerror}")
+                    continue
+                print(f"{path}: {len(names)} backup(s)")
+                for n in names:
+                    print(f"  {n}  {os.path.getsize(os.path.join(path, n)) / 1e6:.1f} MB")
+            last = backup.read_status(cfg)
+            if last:
+                print(f"last scheduled backup: {time.strftime('%F %T', time.localtime(last['at']))} "
+                      f"{'OK' if last.get('ok') else 'FAILED'}")
+            return 0
+        if args.action == "run":
+            status = backup.run(cfg, args.config, bcfg, args.pre_upgrade_dir)
+            print(f"backup {status.get('file')}: made and checked ({status.get('size', 0) / 1e6:.1f} MB)")
+            for d in status["destinations"]:
+                print(f"  {d['name']}: {'OK' if d['ok'] else 'FAILED: ' + d.get('error', '')}")
+            if status.get("error"):
+                print(f"  {status['error']}")
+            return 0 if status["ok"] else 1
+        if not args.file:
+            print(f"backup {args.action} needs the backup file", file=sys.stderr)
+            return 2
+        password = _backup_password(bcfg, args)
+        if args.action == "verify":
+            manifest = backup.open_backup(args.file, password, None)
+            print(f"OK: {os.path.basename(args.file)} opens and is complete; made {manifest.get('created')} by "
+                  f"version {manifest.get('app')}; files: {', '.join(sorted(manifest['files']))}")
+            return 0
+        if not args.dir:
+            print("backup extract needs a directory", file=sys.stderr)
+            return 2
+        os.makedirs(args.dir, mode=0o700, exist_ok=False)
+        manifest = backup.open_backup(args.file, password, args.dir)
+        print(f"OK: extracted to {args.dir}: {', '.join(sorted(manifest['files']))}")
+        return 0
+    except backup.BackupError as exc:
+        print(f"backup: {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="switch_overview",
                                  description="Read-only VLAN/port overview for NETGEAR AV switches")
@@ -283,6 +359,13 @@ def main(argv: list[str] | None = None) -> int:
     o.add_argument("username")
     o.add_argument("--source", default="htpasswd", choices=["local", "htpasswd", "ldap"],
                    help="where the user comes from (default htpasswd; local = created in the web UI)")
+    b = sub.add_parser("backup", help="encrypted backup: run, verify FILE, extract FILE DIR, list")
+    b.add_argument("action", choices=["run", "verify", "extract", "list", "schedule", "check-password"])
+    b.add_argument("file", nargs="?")
+    b.add_argument("dir", nargs="?")
+    b.add_argument("--pre-upgrade-dir", help="run: only into this directory, named ...-pre-upgrade")
+    b.add_argument("--password-file", help="verify/extract: another password file")
+    b.add_argument("--ask", action="store_true", help="verify/extract: ask for the password")
     args = ap.parse_args(argv)
 
     _refuse_root()
@@ -293,7 +376,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "passwd" and args.file:
         return cmd_passwd(None, args)
     cmds = {"check-config": cmd_check_config, "poll": cmd_poll, "show": cmd_show, "diag": cmd_diag, "switches": cmd_switches,
-            "serve": cmd_serve, "passwd": cmd_passwd, "otp-reset": cmd_otp_reset}
+            "serve": cmd_serve, "passwd": cmd_passwd, "otp-reset": cmd_otp_reset,
+            "backup": cmd_backup}
     try:
         cfg = config.load(args.config)
         return cmds[args.cmd](cfg, args)

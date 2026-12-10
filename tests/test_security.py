@@ -1,0 +1,223 @@
+"""Security page and the login network gate (python -m unittest -v)."""
+import asyncio
+import os
+import sqlite3
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+
+from switch_overview import auth, config, demo, otp, sso
+from switch_overview.store import Store
+from switch_overview.web import create_app
+
+PW = "correct-horse-battery"
+HOME, AWAY = "192.0.2.50", "192.0.2.77"
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+class GateTest(unittest.TestCase):
+    """The Authenticator alone: where a user may log in from."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.htp = os.path.join(self.tmp.name, "htpasswd")
+        for name in ("alice", "boss", "dbadmin"):
+            auth.set_htpasswd_user(self.htp, name, PW, rounds=4)
+        self.store = Store(os.path.join(self.tmp.name, "t.db"))
+
+    def tearDown(self):
+        self.store.close()
+        self.tmp.cleanup()
+
+    def make(self, **extra):
+        cfg = auth.parse({"htpasswd": self.htp, "otp": "off", **extra})
+        return auth.Authenticator(cfg, self.store, admins=frozenset({"boss"}))
+
+    def journal(self, action):
+        return [r for r in self.store.journal_get(50) if r["action"] == action]
+
+    def test_user_rule(self):
+        a = self.make()
+        self.store.user_ips_set("htpasswd", "alice", ["192.0.2.50/32"])
+        self.assertIsInstance(run(a.login("alice", PW, HOME)), str)
+        self.assertIsNone(run(a.login("alice", PW, AWAY)))
+        self.assertEqual(a.limiter.count(f"ip:{AWAY}"), 1)              # counts as a failed login
+        self.assertIn("outside the user's allowed networks", self.journal("ip_refused")[0]["detail"])
+        self.assertIsInstance(run(a.login("boss", PW, AWAY)), str)     # other users: no rule
+
+    def test_same_name_other_source_has_its_own_rule(self):
+        self.store.user_ips_set("ldap", "alice", ["198.51.100.0/24"])
+        self.assertIsInstance(run(self.make().login("alice", PW, AWAY)), str)
+
+    def test_admin_networks_before_the_one_time_password(self):
+        """Regression: the admin check used to come after the OTP step, so a code bypassed it."""
+        a = self.make(otp="required", admin_allowed_ips=["192.0.2.50/32"])
+        secret = otp.new_secret()
+        self.store.otp_enable("htpasswd", "boss", a.vault.encrypt(secret), [], 0)
+        self.assertEqual(run(a.login("boss", PW, HOME))["otp"], "code")
+        self.assertIsNone(run(a.login("boss", PW, AWAY)))               # no ticket at all
+
+    def test_role_admins_are_covered_too(self):
+        a = self.make(admin_allowed_ips=["192.0.2.50/32"])
+        self.store.user_put("htpasswd", "dbadmin", "admin")
+        self.assertIsNone(run(a.login("dbadmin", PW, AWAY)))
+        self.assertIsInstance(run(a.login("alice", PW, AWAY)), str)     # a viewer is not
+
+    def test_rule_added_while_the_code_is_typed(self):
+        a = self.make(otp="required")
+        secret = otp.new_secret()
+        self.store.otp_enable("htpasswd", "alice", a.vault.encrypt(secret), [], 0)
+        ticket = run(a.login("alice", PW, AWAY))["ticket"]
+        self.store.user_ips_set("htpasswd", "alice", ["192.0.2.50/32"])
+        self.assertIsNone(run(a.login_code(ticket, otp.code_now(secret), AWAY)))
+
+    def test_sso_refused(self):
+        a = self.make()
+        self.store.user_ips_set("oidc", "carol@example.org", ["192.0.2.50/32"])
+        identity = {"username": "carol@example.org", "subject": "s1", "groups": [], "confirmed": False}
+        with self.assertRaises(sso.Denied):
+            run(a.sso_login(identity, AWAY))
+        self.assertIsInstance(run(a.sso_login(identity, HOME)), str)
+
+    def test_sessions_of_folds_like_the_rules(self):
+        self.store.session_create("h1", "ÄRZTE", "ldap", 0, 9e9, [], 0, "", HOME)
+        self.store.session_create("h2", "Bob", "htpasswd", 0, 9e9, [], 0, "", HOME)
+        self.assertEqual(self.store.sessions_of("ldap", auth.name_key("ldap", "Ärzte")), [("h1", HOME)])
+        self.assertEqual(self.store.sessions_of("htpasswd", "bob"), [])          # local names keep their case
+
+    def test_damaged_rule_refuses(self):
+        a = self.make()
+        self.store.user_ips_set("htpasswd", "alice", ["not-a-network"])
+        self.assertIsNone(run(a.login("alice", PW, HOME)))
+
+    def test_lockout_settings_survive_a_restart(self):
+        a = self.make()
+        a.set_lockout(3, 10)
+        self.store.settings_set({"lockout_failures": "3", "lockout_minutes": "10"})
+        b = self.make()
+        self.assertEqual((b.cfg.lockout_failures, b.limiter.max_failures, b.limiter.window_s), (3, 3, 600))
+        self.assertEqual(b.config_lockout, (5, 5))
+        for _ in range(3):
+            run(b.login("alice", "wrong", AWAY))
+        with self.assertRaises(PermissionError):
+            run(b.login("alice", PW, AWAY))
+
+
+class SecurityPageTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        htp = os.path.join(self.tmp.name, "htpasswd")
+        for name in ("alice", "viewer"):
+            auth.set_htpasswd_user(htp, name, PW, rounds=4)
+        self.cfg = config.parse({
+            "demo": True, "database": os.path.join(self.tmp.name, "t.db"), "admins": ["alice"],
+            "web": {"secure_cookies": False, "allowed_clients": ["192.0.2.0/24"]},
+            "auth": {"htpasswd": htp, "otp": "off"},
+            "sites": [{"name": "Site A", "switches": [{"name": "SW 1", "host": "192.0.2.1"}]}]})
+        self.app = create_app(self.cfg, poll_fn=demo.poll_switch)
+        self.base = TestClient(self.app, base_url="http://testserver", client=(HOME, 49999))
+        self.base.__enter__()                  # one lifespan; the other clients share its state
+
+    def tearDown(self):
+        self.base.__exit__(None, None, None)
+        self.tmp.cleanup()
+
+    def bare(self, ip):
+        return TestClient(self.app, base_url="http://testserver", client=(ip, 50000))
+
+    def client(self, ip=HOME, user="alice"):
+        c = self.bare(ip)
+        self.assertEqual(c.post("/api/login", json={"username": user, "password": PW}).status_code, 200)
+        return c
+
+    def post(self, c, path, **body):
+        return c.post(path, json={"own_password": PW, **body})
+
+    def test_admins_only(self):
+        self.assertEqual(self.client(user="viewer").get("/api/security").status_code, 403)
+        d = self.client().get("/api/security").json()
+        self.assertEqual(d["your_ip"], HOME)
+        self.assertEqual(d["allowed_clients"], ["192.0.2.0/24"])
+        self.assertEqual([s["me"] for s in d["sessions"] if s["username"] == "alice"], [True])
+        self.assertNotIn("_hash", d["sessions"][0])
+        self.assertTrue(all(s["ip"] for s in d["sessions"]))
+
+    def test_rule_ends_sessions_from_elsewhere_and_needs_the_password(self):
+        admin, away = self.client(), self.client(AWAY, "viewer")
+        self.assertEqual(self.post(admin, "/api/security/ip-rules/htpasswd/viewer", cidrs=["192.0.2.50"],
+                                   own_password="wrong").status_code, 403)
+        r = self.post(admin, "/api/security/ip-rules/htpasswd/viewer", cidrs=["192.0.2.50", "192.0.2.50/32"])
+        self.assertEqual(r.json(), {"ok": True, "cidrs": ["192.0.2.50/32"], "ended": 1})
+        self.assertEqual(away.get("/api/me").status_code, 401)
+        login = away.post("/api/login", json={"username": "viewer", "password": PW})
+        self.assertEqual(login.status_code, 401)                  # same answer as a wrong password
+        self.assertEqual(self.client(HOME, "viewer").get("/api/me").status_code, 200)
+        rows = sqlite3.connect(self.cfg.database).execute("SELECT action FROM admin_journal").fetchall()
+        self.assertIn(("ip_rule_set",), rows)
+        self.assertIn(("ip_refused",), rows)
+        self.assertEqual(self.post(admin, "/api/security/ip-rules/htpasswd/viewer", cidrs=[]).json()["cidrs"], [])
+        self.assertEqual(self.client(AWAY, "viewer").get("/api/me").status_code, 200)
+
+    def test_own_rule_asks_first(self):
+        admin = self.client()
+        r = self.post(admin, "/api/security/ip-rules/htpasswd/alice", cidrs=["198.51.100.0/24"])
+        self.assertEqual(r.status_code, 409)
+        self.assertTrue(r.json()["detail"].startswith("SELF: "))
+        self.assertEqual(admin.get("/api/me").status_code, 200)              # nothing changed
+        r = self.post(admin, "/api/security/ip-rules/htpasswd/alice", cidrs=["198.51.100.0/24"], confirm_self=True)
+        self.assertEqual(r.json()["ended"], 1)
+        self.assertEqual(admin.get("/api/me").status_code, 401)
+        ok = self.post(self.client(AWAY, "viewer"), "/api/security/ip-rules/htpasswd/alice", cidrs=["192.0.2.50/32"])
+        self.assertEqual(ok.status_code, 403)                                 # a viewer may not
+
+    def test_rule_input_checked(self):
+        admin = self.client()
+        for cidrs, code in ((["nonsense"], 422), ([f"192.0.2.{n}" for n in range(51)], 422)):
+            self.assertEqual(self.post(admin, "/api/security/ip-rules/htpasswd/viewer", cidrs=cidrs).status_code, code)
+        self.assertEqual(self.post(admin, "/api/security/ip-rules/htpasswd/nobody", cidrs=["192.0.2.1"]).status_code, 404)
+        self.assertEqual(self.post(admin, "/api/security/ip-rules/ldap/newcomer", cidrs=["192.0.2.1"]).status_code, 200)
+        self.assertEqual(self.post(admin, "/api/security/ip-rules/ldap/bad%20name", cidrs=["192.0.2.1"]).status_code, 404)
+        self.assertEqual(admin.post("/api/security/ip-rules/htpasswd/viewer", json={"own_password": PW, "cidrs": [],
+                                                                                    "extra": 1}).status_code, 422)
+        self.assertEqual(admin.post("/api/security/ip-rules/htpasswd/viewer", json={"own_password": PW, "cidrs": []},
+                                    headers={"Origin": "https://evil.example"}).status_code, 403)
+
+    def test_lockout(self):
+        admin = self.client()
+        r = self.post(admin, "/api/security/lockout", failures=3, minutes=20)
+        self.assertEqual(r.json(), {"ok": True, "failures": 3, "minutes": 20})
+        self.assertEqual(admin.get("/api/security").json()["lockout"]["changed"], True)
+        self.assertEqual(self.post(admin, "/api/security/lockout", failures=3).status_code, 422)
+        bad = self.bare(HOME)
+        for _ in range(2):
+            bad.post("/api/login", json={"username": "nobody", "password": "x" * 14})
+        r = self.post(admin, "/api/security/lockout", failures=2, minutes=20)      # 2 failures from my address
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("locked out", r.json()["detail"])
+        self.assertEqual(self.post(admin, "/api/security/lockout", failures=2, minutes=20, confirm_self=True).status_code, 200)
+        r = self.post(admin, "/api/security/lockout", failures=None, minutes=None)
+        self.assertEqual(r.json()["failures"], 5)
+        self.assertNotIn("lockout_failures", Store(self.cfg.database).settings_get())
+
+    def test_end_session(self):
+        admin, other = self.client(), self.client(AWAY, "viewer")
+        sessions = admin.get("/api/security").json()["sessions"]
+        mine = next(s for s in sessions if s["me"])
+        theirs = next(s for s in sessions if s["username"] == "viewer")
+        self.assertEqual(self.post(admin, f"/api/security/sessions/{mine['id']}/end").status_code, 422)
+        self.assertEqual(self.post(admin, f"/api/security/sessions/{theirs['id']}/end").status_code, 200)
+        self.assertEqual(other.get("/api/me").status_code, 401)
+        self.assertEqual(self.post(admin, f"/api/security/sessions/{theirs['id']}/end").status_code, 404)
+
+    def test_backup_state_shown_without_secrets(self):
+        d = self.client().get("/api/security").json()["backup"]
+        self.assertEqual(d["schedule"], "off")
+        self.assertIn("does not exist", d["password"])
+
+
+if __name__ == "__main__":
+    unittest.main()

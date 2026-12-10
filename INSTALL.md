@@ -132,8 +132,9 @@ sudo /opt/switch-overview/install.sh --setup proxy       # outbound HTTP proxy
 sudo /opt/switch-overview/install.sh --setup ldap        # LDAP / Active Directory
 ```
 
-Also `--setup sso` and `--setup logs`. Users, mail, VLAN colours, sites and switches are
-managed in the web page.
+Also `--setup sso`, `--setup logs` and `--setup backup`. Users, mail, VLAN colours, sites and
+switches are managed in the web page; login lockout, login networks per user and open
+sessions on the **Security** page (administrators).
 
 ### Service account
 
@@ -545,6 +546,28 @@ On each M4250/M4350 (or M4300) enable SNMP **read-only** access for the server's
 (web UI: *System > SNMP*): a v2c community, or better an SNMPv3 user with
 authentication and encryption (e.g. SHA + AES). Enter the same values in the config.
 
+## Backups
+
+**Every update makes a backup first** (`/opt/switch-overview/backups/backup-DATE-TIME-pre-upgrade.tar.gz.enc`,
+the last 10 are kept). If it fails, nothing is changed and the update stops.
+
+```bash
+sudo /opt/switch-overview/install.sh --setup backup            # password, schedule, destinations
+sudo /opt/switch-overview/install.sh --restore FILE            # asks before it replaces anything
+sudo -u switchoverview /opt/switch-overview/venv/bin/python -m switch_overview \
+  --config /etc/switch-overview/config.yaml backup verify FILE   # also: run, list
+```
+
+- The file holds database, config (SNMP secrets), OTP key and users, encrypted with **your
+  password** (at least 14 characters). **Without the password no backup can be opened**: keep
+  it in your password manager too. It is stored in `/etc/switch-overview/backup_password`.
+- Scheduled backups (systemd timer `switch-overview-backup.timer`) are opened and checked
+  before they are copied. Result: Security page, Status heartbeat, Journal.
+- Destinations, one or more: local folder; **NFS** (mount it in `/etc/fstab` first; a missing
+  mount is an error, never the local disk); **scp** (the installer makes an SSH key on request
+  and shows the host key to confirm); **SMB** (install `smbclient` yourself).
+- The restore keeps the replaced files as `*.pre-restore-DATE`.
+
 ## Uninstall
 
 ```bash
@@ -555,7 +578,7 @@ sudo /opt/switch-overview/install.sh --uninstall --purge   # deletes everything,
 The service is always removed. Config, users and database, the `switchoverview`
 account and the app folder are only deleted if you answer `y` (or use `--purge`).
 An account given with `--user` is never deleted; neither is an app folder with local
-changes. Packages (and pm2) and firewall rules stay. To keep your settings:
+changes or backups in `backups/`. Packages (and pm2) and firewall rules stay. To keep your settings:
 `sudo cp /etc/switch-overview/config.yaml ~/` first (it contains SNMP secrets).
 
 ## Remove a web user

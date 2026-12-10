@@ -1,0 +1,11 @@
+[Unit]
+Description=Switch Overview scheduled backup
+
+[Timer]
+# written by install.sh from backup.schedule in config.yaml
+OnCalendar=@SCHEDULE@
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

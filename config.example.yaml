@@ -63,6 +63,8 @@ auth:
   # lockout_failures: 5             # wrong passwords before account/IP lockout (default 5)
   # lockout_minutes: 5              # lockout duration in minutes (default 5); writes to system log
   # admin_allowed_ips: []           # if set, admin login only from these IPs/subnets, e.g. [192.0.2.0/24, 198.51.100.1]
+  #                                 # (config admins, admins by role and SSO admin groups). Lockout and per-user
+  #                                 # login networks can also be changed on the Security page.
   # Local users, bcrypt only; at least 14 characters. Create with:
   #   htpasswd -B -C 12 /etc/switch-overview/htpasswd USER   (apache2-utils; -C 12 = cost)
   #   python -m switch_overview passwd USER
@@ -113,6 +115,21 @@ auth:
 # discovery:
 #   users: [admin]
 #   networks: [192.0.2.0/24]          # only addresses in here are ever probed
+
+# Optional: encrypted backups (set up with: sudo install.sh --setup backup).
+# Database, config, OTP key and htpasswd in one file, AES-256-GCM, key from the
+# operator's password (scrypt). Without the password no backup can be opened.
+# Every backup is opened and checked before it is copied. Every update makes
+# one first in /opt/switch-overview/backups (no backup = no update).
+# backup:
+#   password_file: /etc/switch-overview/backup_password   # root:switchoverview 0640, at least 14 characters
+#   schedule: "*-*-* 02:30:00"         # systemd calendar time, or "off"
+#   keep: 14                          # per destination
+#   destinations:
+#     - { type: local, path: /opt/switch-overview/backups }
+#     - { type: nfs, path: /mnt/backup }           # must be an NFS mount (fstab); never written to the local disk
+#     - { type: scp, host: backup.example.com, user: switchbackup, path: switch-overview }
+#     - { type: smb, share: //files.example.com/backups, path: switch-overview }   # needs smbclient
 
 # Optional: colors per VLAN ID (e.g. copied from the NETGEAR AV UI).
 # VLANs without a color get a stable automatic color.

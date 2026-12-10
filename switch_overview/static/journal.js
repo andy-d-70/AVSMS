@@ -5,6 +5,10 @@ const ACTION_LABELS = {
   user_add: "Added user", user_change: "Changed user", user_delete: "Deleted user",
   otp_reset: "Reset OTP", otp_exempt: "Exempted from OTP", otp_unexempt: "Removed OTP exemption",
   switch_enable: "Enabled switch", switch_disable: "Disabled switch",
+  lockout: "Account locked out", lockout_set: "Changed login lockout", ip_refused: "Login refused (network)",
+  ip_rule_set: "Set login networks", ip_rule_removed: "Removed login networks", session_end: "Ended a session",
+  backup_ok: "Backup made", backup_failed: "Backup FAILED", pre_upgrade_backup_ok: "Backup before update",
+  pre_upgrade_backup_failed: "Backup before update FAILED",
 };
 
 function renderJournal(data) {

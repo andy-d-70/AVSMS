@@ -272,6 +272,8 @@ def change(path, out):
             if env.get(name):
                 ldap[key] = env[name]
         changes.append((("auth", "ldap"), ldap))
+    if env.get("SO_BACKUP"):                 # the whole backup section, as JSON (backup_section below)
+        changes.append((("backup",), json.loads(env["SO_BACKUP"])))
     try:
         for keys, value in changes:
             text = set_value(text, keys, value)
@@ -279,6 +281,42 @@ def change(path, out):
         sys.exit(str(exc))
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write(text)
+
+
+def backup_section(path):
+    """Print the backup section as JSON: schedule and keep from SO_BK_SCHEDULE / SO_BK_KEEP, the
+    destinations kept (SO_BK_KEEP_DESTS=1) plus the JSON objects in SO_BK_ADD, one per line."""
+    env = os.environ
+    with open(path, encoding="utf-8") as f:
+        old = (yaml.safe_load(f) or {}).get("backup") or {}
+    dests = list(old.get("destinations") or []) if env.get("SO_BK_KEEP_DESTS") == "1" else []
+    dests += [json.loads(line) for line in env.get("SO_BK_ADD", "").splitlines() if line.strip()]
+    out = {k: v for k, v in old.items() if k not in ("schedule", "keep", "destinations")}
+    out.update(schedule=env.get("SO_BK_SCHEDULE") or "off", keep=int(env.get("SO_BK_KEEP") or 7), destinations=dests)
+    print(json.dumps(out))
+
+
+def backup_dest():
+    """Print one destination as JSON from SO_D_* (values never pass through the shell's quoting)."""
+    env = os.environ
+    d = {"type": env["SO_D_TYPE"], "path": env["SO_D_PATH"]}
+    for name, key in (("SO_D_HOST", "host"), ("SO_D_USER", "user"), ("SO_D_KEY", "key"),
+                      ("SO_D_KNOWN_HOSTS", "known_hosts"), ("SO_D_SHARE", "share"), ("SO_D_CRED", "credentials_file")):
+        if env.get(name):
+            d[key] = env[name]
+    if env.get("SO_D_PORT") and env["SO_D_PORT"] != "22":
+        d["port"] = int(env["SO_D_PORT"])
+    print(json.dumps(d))
+
+
+def backup_list(path):
+    """Print the configured destinations, one per line, for the questions in install.sh."""
+    with open(path, encoding="utf-8") as f:
+        b = (yaml.safe_load(f) or {}).get("backup") or {}
+    for d in b.get("destinations") or []:
+        where = f"{d.get('user')}@{d.get('host')}:{d.get('path')}" if d.get("type") == "scp" else \
+            f"{d.get('share')}/{d.get('path')}" if d.get("type") == "smb" else d.get("path")
+        print(f"  {d.get('type')}: {where}")
 
 
 def web(path):
@@ -333,5 +371,6 @@ def network(cidr):
 
 if __name__ == "__main__":
     commands = {"write": write, "web": web, "portfree": portfree, "probe": probe, "network": network,
-                "brackets": brackets, "get": get, "change": change, "sso": sso, "has_sso": has_sso, "sso_check": sso_check}
+                "brackets": brackets, "get": get, "change": change, "sso": sso, "has_sso": has_sso, "sso_check": sso_check,
+                "backup_section": backup_section, "backup_dest": backup_dest, "backup_list": backup_list}
     commands[sys.argv[1]](*sys.argv[2:])

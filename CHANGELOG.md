@@ -2,6 +2,30 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## 0.1.9-beta (2026-12-10)
+
+```
++ Security page (administrators): network access, login lockout, login networks per user, open sessions, backup state
++ Login networks per user ("alice only from 192.0.2.0/24"): checked before the one-time password, at the code and at SSO login; saving ends the user's sessions from elsewhere
++ Login lockout (failures, minutes) changeable on the Security page; back to config.yaml with one click
++ Warning (y/n) before a lockout or network change would lock out the administrator making it
++ Open sessions with address, start and last activity; administrators can end any but their own
++ Encrypted backups: database, config, OTP key, htpasswd; AES-256-GCM in 1 MiB chunks, key from the operator's password (scrypt); a cut or changed file is refused
++ Every update makes a backup first (/opt/switch-overview/backups); no backup = no update
++ Scheduled backups (systemd timer, also for pm2 installs) to local folder, NFS mount, scp, SMB; each one opened and checked before it is copied; result on the Security page, heartbeat and Journal
++ install.sh --setup backup (password with policy, schedule, destinations, SSH key and host key check) and --restore FILE
++ CLI: backup run | verify | extract | list | schedule
++ MikroTik RouterOS routers as nodes (routers: per site): tiles, map nodes, interface table
++ VLAN group names in per-user VLAN limits stay live references (a VLAN added to the group applies at once)
++ Login lockout settings in config.yaml (auth.lockout_failures, lockout_minutes); first lockout goes to the Journal
++ auth.admin_allowed_ips: administrators may log in only from these networks
+- admin_allowed_ips was checked after the one-time password step and not at the code or SSO login; now checked first, everywhere, and also for admins by role or SSO group
+- M4250-8G2XF-PoE+ and M4250-10G2F-PoE+ front panels drawn in one row like the real switch
+~ Static files are stamped with the version: browsers load new JS/CSS after an update without a hard reload
+~ Network access card moved from the Users page to the Security page
+~ Sessions remember the client address
+```
+
 ## 0.1.8-beta (2026-12-10)
 
 ```

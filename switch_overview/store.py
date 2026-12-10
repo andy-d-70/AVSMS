@@ -269,7 +269,14 @@ CREATE TABLE IF NOT EXISTS sessions (
     last_seen  REAL NOT NULL DEFAULT 0,    -- last activity, for the idle logout
     groups     TEXT NOT NULL DEFAULT '[]', -- directory groups at login, for role assignments
     confirmed  REAL NOT NULL DEFAULT 0,    -- SSO: until when changes to users are confirmed
-    stamp      TEXT NOT NULL DEFAULT ''    -- of the password at login: a new one ends it
+    stamp      TEXT NOT NULL DEFAULT '',   -- of the password at login: a new one ends it
+    ip         TEXT NOT NULL DEFAULT ''    -- client address at login (Security page, IP rules)
+);
+CREATE TABLE IF NOT EXISTS user_ips (       -- a user may log in only from these networks; no row = no own limit
+    source     TEXT NOT NULL,
+    username   TEXT NOT NULL,       -- as name_key() gives it
+    cidrs      TEXT NOT NULL,       -- JSON list of networks
+    PRIMARY KEY (source, username)
 );
 """
 
@@ -326,6 +333,8 @@ class Store:
                 self._db.execute("ALTER TABLE sessions ADD COLUMN confirmed REAL NOT NULL DEFAULT 0")
             if "stamp" not in cols:             # password logins from before: log in again
                 self._db.execute("ALTER TABLE sessions ADD COLUMN stamp TEXT NOT NULL DEFAULT ''")
+            if "ip" not in cols:
+                self._db.execute("ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT ''")
             if "email" not in {r[1] for r in self._db.execute("PRAGMA table_info(users)")}:
                 self._db.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''")
             if "otp_exempt" not in {r[1] for r in self._db.execute("PRAGMA table_info(user_otp)")}:
@@ -905,6 +914,7 @@ class Store:
                 self._db.execute("DELETE FROM resets WHERE username=?", (username,))
             self._db.execute("DELETE FROM user_sites WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM user_otp WHERE source=? AND username=?", (source, username))
+            self._db.execute("DELETE FROM user_ips WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM grants WHERE kind='user' AND source=? AND name=?", (source, username))
             if source == "oidc":
                 self._db.execute("DELETE FROM sso_ids WHERE username=?", (username,))
@@ -1229,13 +1239,13 @@ class Store:
     # --- sessions -------------------------------------------------------------
     def session_create(self, token_hash: str, username: str, source: str,
                        now: float, expires: float, groups: list[str] | None = None,
-                       confirmed: float = 0, stamp: str = "") -> None:
+                       confirmed: float = 0, stamp: str = "", ip: str = "") -> None:
         with self._lock:
             self._db.execute("DELETE FROM sessions WHERE expires < ?", (now,))
             self._db.execute("INSERT INTO sessions (token_hash, username, source, created, expires, "
-                             "last_seen, groups, confirmed, stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             "last_seen, groups, confirmed, stamp, ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                              (token_hash, username, source, now, expires, now,
-                              json.dumps(groups or []), confirmed, stamp))
+                              json.dumps(groups or []), confirmed, stamp, ip[:64]))
 
     def session_get(self, token_hash: str, now: float) -> dict[str, Any] | None:
         with self._lock:
@@ -1259,6 +1269,50 @@ class Store:
         with self._lock:
             self._db.execute(f"DELETE FROM sessions WHERE source=? AND {name}=? AND token_hash != ?",
                              (source, username, keep))
+
+    def session_list(self, now: float) -> list[dict[str, Any]]:
+        """Open sessions for the Security page: never the token hash, an id instead."""
+        with self._lock:
+            rows = self._db.execute("SELECT rowid, username, source, created, last_seen, expires, ip, token_hash "
+                                    "FROM sessions WHERE expires > ? ORDER BY last_seen DESC LIMIT 1000", (now,)).fetchall()
+        return [{"id": r[0], "username": r[1], "source": r[2], "created": r[3], "last_seen": r[4],
+                 "expires": r[5], "ip": r[6], "_hash": r[7]} for r in rows]
+
+    def session_delete_id(self, session_id: int) -> tuple[str, str] | None:
+        """Ends one session by its id; (source, username) of it, or None if there was none."""
+        with self._lock:
+            row = self._db.execute("SELECT source, username FROM sessions WHERE rowid=?", (session_id,)).fetchone()
+            if row:
+                self._db.execute("DELETE FROM sessions WHERE rowid=?", (session_id,))
+        return (row[0], row[1]) if row else None
+
+    def sessions_of(self, source: str, username: str) -> list[tuple[str, str]]:
+        """(token hash, ip) of one user's sessions. Directory and SSO names compare casefolded,
+        like the rules (SQLite's lower() knows only ASCII)."""
+        fold = source in ("ldap", "oidc")
+        with self._lock:
+            rows = self._db.execute("SELECT token_hash, ip, username FROM sessions WHERE source=?", (source,)).fetchall()
+        return [(h, ip) for h, ip, name in rows if (name.casefold() if fold else name) == username]
+
+    # --- per-user IP rules ----------------------------------------------------
+    def user_ips_get(self, source: str, username: str) -> list[str] | None:
+        with self._lock:
+            row = self._db.execute("SELECT cidrs FROM user_ips WHERE source=? AND username=?",
+                                   (source, username)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def user_ips_all(self) -> dict[tuple[str, str], list[str]]:
+        with self._lock:
+            rows = self._db.execute("SELECT source, username, cidrs FROM user_ips").fetchall()
+        return {(r[0], r[1]): json.loads(r[2]) for r in rows}
+
+    def user_ips_set(self, source: str, username: str, cidrs: list[str] | None) -> None:
+        """None or an empty list removes the rule."""
+        with self._lock:
+            if cidrs:
+                self._db.execute("INSERT OR REPLACE INTO user_ips VALUES (?, ?, ?)", (source, username, json.dumps(cidrs)))
+            else:
+                self._db.execute("DELETE FROM user_ips WHERE source=? AND username=?", (source, username))
 
     def session_delete(self, token_hash: str | None = None, username: str | None = None) -> None:
         with self._lock:

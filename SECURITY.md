@@ -20,5 +20,7 @@ Only the latest release gets fixes.
 - It reads switches over SNMP and never writes to them.
 - A login is required; viewers see only the sites selected for them.
 - SNMP credentials stay in the server's config file and are not sent to browsers.
+- Logins are refused from outside the allowed networks: globally, for administrators, and per user.
+- Backups cannot be opened or changed unnoticed without the operator's backup password.
 
 Reports about any way around these are especially welcome.

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Install or update Switch Overview on Debian or Ubuntu. Ends with a running,
 # checked web server, or with an error. Safe to run again: an existing config,
-# user file and database are kept.
+# user file and database are kept. An update starts with an encrypted backup; no backup,
+# no update.
 #   sudo ./install.sh [options]
 #   --systemd | --pm2    how to run it (asked on a first install)
 #   --user NAME          run as an existing user instead of creating
 #                        the user and group "switchoverview"
 #   --non-interactive    ask nothing
-#   --setup WHAT         ask again: web, snmp, discovery, proxy (outbound), ldap, sso, logs
+#   --setup WHAT         ask again: web, snmp, discovery, proxy (outbound), ldap, sso, logs, backup
 #   --version TAG        switch to this newer release, then install it
+#   --restore FILE       put an encrypted backup back (the current state is backed up first)
 #   --uninstall          remove the service; asks before deleting anything else
 #   --uninstall --purge  remove service, config, users, data, account and app
 set -euo pipefail
@@ -25,6 +27,9 @@ LOGROTATE=/etc/logrotate.d/switch-overview
 DEFAULT_USER=switchoverview
 MIN_PASSWORD=14
 UNIT=switch-overview
+BACKUP_UNIT=switch-overview-backup
+BACKUP_DIR=$APP_DIR/backups
+BACKUP_PASSWORD=$ETC_DIR/backup_password
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
@@ -143,7 +148,7 @@ app() { (umask 077; as_user venv/bin/python -m switch_overview --config "$1" "${
 # pm2 always runs as the service user, with its own home directory
 as_pm2() { as_user env HOME="$STATE_DIR" PM2_HOME="$STATE_DIR/.pm2" pm2 "$@"; }
 
-usage="usage: sudo ./install.sh [--systemd|--pm2] [--user NAME] [--setup web|snmp|discovery|proxy|ldap|sso|logs] [--version TAG] [--non-interactive] | --uninstall [--purge]"
+usage="usage: sudo ./install.sh [--systemd|--pm2] [--user NAME] [--setup web|snmp|discovery|proxy|ldap|sso|logs|backup] [--version TAG] [--non-interactive] | --restore FILE | --uninstall [--purge]"
 uninstall=0
 purge=0
 mode=
@@ -151,6 +156,7 @@ want_user=
 interactive=1
 setup=
 want_version=
+restore=
 args=("$@")
 [[ -t 0 ]] || interactive=0
 while (($#)); do
@@ -159,7 +165,9 @@ while (($#)); do
         --pm2) mode=pm2 ;;
         --user) [[ -n ${2-} ]] || die "$usage"; want_user=$2; shift ;;
         --non-interactive) interactive=0 ;;
-        --setup) [[ ${2-} == @(web|snmp|discovery|proxy|ldap|sso|logs) ]] || die "$usage"; setup=$2; shift ;;
+        --setup) [[ ${2-} == @(web|snmp|discovery|proxy|ldap|sso|logs|backup) ]] || die "$usage"; setup=$2; shift ;;
+        --restore) [[ -n ${2-} ]] || die "$usage"
+                   restore=${SO_RESTORE:-$(realpath -e -- "$2")} || die "no such file: $2"; shift ;;
         --version) [[ ${2-} =~ ^v[0-9][A-Za-z0-9._-]*$ ]] || die "$usage"; want_version=$2; shift ;;
         --uninstall) uninstall=1 ;;
         --purge) purge=1 ;;
@@ -168,6 +176,8 @@ while (($#)); do
     shift
 done
 ((uninstall || !purge)) || die "$usage"
+[[ -z $restore ]] || ((!uninstall)) || die "$usage"
+export SO_RESTORE=$restore     # the script runs itself again from $APP_DIR: a relative path would break
 [[ $EUID -eq 0 ]] || die "run with sudo: sudo ./install.sh"
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 [[ $src == "$APP_DIR" ]] || die "the repo must be cloned to $APP_DIR (found: $src)"
@@ -286,6 +296,68 @@ if ((!uninstall)); then
     load_proxy
 fi
 
+# --- backup before anything changes ------------------------------------------
+# Every run on an existing install starts with an encrypted backup of the database, config,
+# OTP key and web users, into $BACKUP_DIR. No backup: nothing is changed.
+backup_py() { venv/bin/python -m switch_overview.backup "$@"; }
+
+# set_backup_password FILE GROUP - asks twice, checks the policy, writes FILE (root:GROUP 640)
+set_backup_password() {
+    local first again tmp
+    echo "Backups are encrypted with this password. Keep it somewhere safe, away from this"
+    echo "server: without it no backup can be opened, by anybody."
+    while true; do
+        ask_secret first "Backup password (at least 14 characters)"
+        printf '%s' "$first" | backup_py check-password || continue
+        ask_secret again "Backup password again"
+        [[ $first == "$again" ]] && break
+        echo "the two differ"
+    done
+    tmp=$(mktemp "$(dirname -- "$1")/.backup_password.XXXXXX")
+    printf '%s\n' "$first" >"$tmp"
+    first= again=
+    chown "root:$2" "$tmp"
+    chmod 640 "$tmp"
+    mv -f -- "$tmp" "$1"
+    echo "saved in $1"
+}
+
+backup_password_file() {
+    local file
+    file=$(helper get "$CONFIG" backup.password_file 2>/dev/null) || file=
+    echo "${file:-$BACKUP_PASSWORD}"
+}
+
+pre_backup() {
+    local owner group pwfile not_changed="NOT CHANGED"
+    [[ -f $CONFIG && -f $STATE_DIR/data.db && -x venv/bin/python ]] || return 0   # nothing to keep yet
+    if [[ ! -f switch_overview/backup.py ]]; then
+        echo "(the installed version cannot make backups; the new installer makes one before it changes anything)"
+        return 0
+    fi
+    step "Backup before changing anything"
+    if [[ -n ${SO_UPDATED-} ]]; then      # an older installer has fetched this version already
+        not_changed="NOT CHANGED (only the code in $APP_DIR is new; service, venv, config and data are as before)"
+    fi
+    owner=$(stat -c %U "$STATE_DIR")
+    group=$(stat -c %G "$STATE_DIR")
+    [[ $owner != root && $owner != UNKNOWN ]] || die "cannot tell the service user from $STATE_DIR"
+    pwfile=$(backup_password_file)
+    if [[ ! -s $pwfile ]]; then
+        ((interactive)) || die "$not_changed: no backup password in $pwfile. Run: sudo $APP_DIR/install.sh --setup backup"
+        echo "Every update now starts with an encrypted backup, which needs a password."
+        set_backup_password "$pwfile" "$group"
+    fi
+    install -d -m 700 -o "$owner" -g "$group" "$BACKUP_DIR"
+    if ! (umask 077; runuser -u "$owner" -- venv/bin/python -m switch_overview.backup run \
+            --config "$CONFIG" --pre-upgrade-dir "$BACKUP_DIR"); then
+        die "$not_changed: the backup failed (see above). Fix it and run install.sh again."
+    fi
+    export SO_BACKUP_DONE=1
+}
+
+((uninstall)) || [[ -n ${SO_BACKUP_DONE-} ]] || pre_backup
+
 # --- newer release -----------------------------------------------------------
 # Offers the releases (git tags) that are newer than the installed code, and restarts
 # this script from the chosen one. Only forward, never to unreleased commits.
@@ -400,6 +472,10 @@ remove_all() {
         systemctl disable --now "pm2-$SVC_USER" || true
         rm -f "$pm2_unit"
     fi
+    if [[ -e /etc/systemd/system/$BACKUP_UNIT.timer ]]; then
+        systemctl disable --now "$BACKUP_UNIT.timer" || true
+        rm -f "/etc/systemd/system/$BACKUP_UNIT.timer" "/etc/systemd/system/$BACKUP_UNIT.service"
+    fi
     if [[ -e /etc/systemd/system/$UNIT.service ]]; then
         systemctl disable --now "$UNIT" || die "could not stop $UNIT; nothing deleted"
         rm -f "/etc/systemd/system/$UNIT.service"
@@ -433,7 +509,7 @@ remove_all() {
             app_gone=1
             echo "deleted"
         else
-            echo "kept: $APP_DIR has local changes or files that are not on the git server"
+            echo "kept: $APP_DIR has local changes, backups (backups/) or files that are not on the git server"
         fi
     fi
 
@@ -473,6 +549,62 @@ fi
     || die "already running with $current; remove that first (INSTALL.md)"
 if [[ $mode == pm2 && -e $pm2_unit && $current != pm2 ]]; then
     die "user $SVC_USER already has its own pm2 startup; use another user"
+fi
+
+# --- restore ------------------------------------------------------------------
+# Puts an encrypted backup back. It is opened and fully checked first (password from the
+# password file, or asked); the current files are kept next to the new ones (*.pre-restore-TIME).
+restore_backup() {
+    local file=$1 work db ts htp
+    [[ -f $CONFIG && -x venv/bin/python ]] || die "install first (sudo ./install.sh), then restore"
+    ((interactive)) || die "--restore needs a terminal"
+    step "Restore $file"
+    work=$(mktemp -d "$STATE_DIR/.restore.XXXXXX")
+    chown "$SVC_USER:$SVC_GROUP" "$work"
+    chmod 700 "$work"
+    if ! (umask 077; as_user venv/bin/python -m switch_overview --config "$CONFIG" backup extract "$file" "$work/files"); then
+        rm -rf -- "$work"
+        die "NOT RESTORED: the backup cannot be opened (see above); nothing was changed"
+    fi
+    echo "This replaces the database, config, OTP key and htpasswd file with those of the backup."
+    echo "The current files stay next to them as *.pre-restore-<time>."
+    if ! no_yes "Restore now? The service is stopped meanwhile."; then
+        rm -rf -- "$work"
+        echo "not restored"
+        exit 0
+    fi
+    if [[ $mode == systemd ]]; then systemctl stop "$UNIT" || true; else as_pm2 stop "$UNIT" >/dev/null 2>&1 || true; fi
+    ts=$(date +%Y%m%d-%H%M%S)
+    db=$(helper get "$CONFIG" database); db=${db:-$STATE_DIR/data.db}
+    keep_old() { if [[ -e $1 ]]; then mv -f -- "$1" "$1.pre-restore-$ts"; fi; }
+    keep_old "$db"; keep_old "$db-wal"; keep_old "$db-shm"       # an old WAL would spoil the restored file
+    install -m 600 -o "$SVC_USER" -g "$SVC_GROUP" "$work/files/data.db" "$db"
+    if [[ -f $work/files/otp.key ]]; then
+        keep_old "$(dirname -- "$db")/otp.key"
+        install -m 600 -o "$SVC_USER" -g "$SVC_GROUP" "$work/files/otp.key" "$(dirname -- "$db")/otp.key"
+    fi
+    if [[ -f $work/files/config.yaml ]]; then
+        cp -p -- "$CONFIG" "$CONFIG.pre-restore-$ts"
+        install -m 640 -o root -g "$SVC_GROUP" "$work/files/config.yaml" "$CONFIG"
+    fi
+    if [[ -f $work/files/htpasswd ]]; then
+        htp=$(helper get "$CONFIG" auth.htpasswd); htp=${htp:-$USERS}
+        [[ ! -e $htp ]] || cp -p -- "$htp" "$htp.pre-restore-$ts"
+        install -m 640 -o root -g "$SVC_GROUP" "$work/files/htpasswd" "$htp"
+    fi
+    rm -rf -- "$work"
+    app "$CONFIG" check-config >/dev/null || echo "WARNING: the restored config does not pass the check (see above)"
+    if [[ $mode == systemd ]]; then
+        busy systemctl start "$UNIT" || die "RESTORED, but the service does not start: journalctl -u $UNIT"
+    else
+        busy as_pm2 restart "$UNIT" || die "RESTORED, but the app does not start: pm2 logs $UNIT"
+    fi
+    echo
+    echo "RESTORED from $(basename -- "$file"). Old files: *.pre-restore-$ts"
+    echo "Sessions in the restored database may still be valid; users log in again if not."
+}
+if [[ -n $restore ]]; then
+    restore_backup "$restore"; exit 0
 fi
 
 # --- software ----------------------------------------------------------------
@@ -858,6 +990,162 @@ setup_sso() {
     echo "Register exactly this redirect URI at the provider: ${base%/}/api/sso/callback"
 }
 
+# --- scheduled backups -------------------------------------------------------
+# Encrypted backups by a systemd timer, to one or more destinations. The password and the keys
+# for the destinations are files in $ETC_DIR; config.yaml holds no secret.
+backup_dest_local() {   # local or nfs: a folder on this server or a mounted NFS share
+    local kind=$1 path fstype
+    while true; do
+        if [[ $kind == local ]]; then
+            ask path "Folder for the backups" "$BACKUP_DIR"
+        else
+            ask path "Folder on the mounted NFS share (mount it first, e.g. in /etc/fstab)"
+        fi
+        [[ $path == /* && $path != *..* ]] && break
+        echo "an absolute path, please"
+    done
+    if [[ $kind == nfs ]]; then
+        fstype=$(findmnt -n -o FSTYPE -T "$path" 2>/dev/null) || fstype=
+        if [[ $fstype != nfs* ]]; then
+            echo "WARNING: $path is not on an NFS mount now (found: ${fstype:-nothing}); backups to it fail"
+            echo "         until it is mounted, so the local disk is never filled by mistake."
+        fi
+    fi
+    if [[ -d $path ]]; then
+        runuser -u "$SVC_USER" -- test -w "$path" || echo "WARNING: user $SVC_USER cannot write to $path"
+    elif [[ $kind == local ]]; then
+        install -d -m 700 -o "$SVC_USER" -g "$SVC_GROUP" "$path"
+    fi
+    dest_json=$(SO_D_TYPE=$kind SO_D_PATH=$path helper backup_dest)
+}
+
+backup_dest_scp() {
+    local host port user path key=$ETC_DIR/backup_ssh_key known=$ETC_DIR/backup_known_hosts scan
+    ask host "SSH server (name or IP)"
+    ask port "SSH port" 22
+    ask user "User on that server"
+    ask path "Folder there (relative to the user's home, or absolute)" switch-overview-backups
+    if [[ ! -s $key ]]; then
+        if yes_no "Create a new SSH key for the backups (ed25519, without passphrase, only for this)?"; then
+            ssh-keygen -q -t ed25519 -N "" -C "switch-overview-backup@$(hostname)" -f "$key" || die "ssh-keygen failed"
+            chown "$SVC_USER:$SVC_GROUP" "$key" "$key.pub"
+            chmod 600 "$key"
+            chmod 644 "$key.pub"
+        else
+            echo "Then put a private key for user $SVC_USER at $key (mode 600) before the first backup."
+        fi
+    fi
+    if [[ -s $key.pub ]]; then
+        echo "Add this line to ~/.ssh/authorized_keys of $user on $host:"
+        echo
+        cat -- "$key.pub"
+        echo
+    fi
+    scan=$(mktemp)
+    if ssh-keyscan -p "$port" -T 10 -- "$host" 2>/dev/null >"$scan" && [[ -s $scan ]]; then
+        echo "The server $host presents these host keys:"
+        ssh-keygen -l -f "$scan" || true
+        if no_yes "Are these the keys of $host (compare them on the server: ssh-keygen -lf /etc/ssh/ssh_host_*.pub)?"; then
+            touch "$known"
+            grep -vF -- "$(cut -d' ' -f1 "$scan" | head -n 1) " "$known" >"$known.new" || true
+            cat -- "$scan" >>"$known.new"
+            mv -f -- "$known.new" "$known"
+            chmod 644 "$known"
+        else
+            echo "not trusted: add the server's key to $known yourself before the first backup"
+        fi
+    else
+        echo "WARNING: $host:$port did not answer; add its host key to $known before the first backup"
+    fi
+    rm -f -- "$scan"
+    dest_json=$(SO_D_TYPE=scp SO_D_HOST=$host SO_D_PORT=$port SO_D_USER=$user SO_D_PATH=$path SO_D_KEY=$key \
+        SO_D_KNOWN_HOSTS=$known helper backup_dest)
+}
+
+backup_dest_smb() {
+    local share path user pass domain cred=$ETC_DIR/backup_smb_credentials tmp
+    command -v smbclient >/dev/null || echo "NOTE: smbclient is not installed; install it before the first backup: apt-get install smbclient"
+    while true; do
+        ask share "Share, as //server/share"
+        [[ $share =~ ^//[A-Za-z0-9.:-]+/[A-Za-z0-9._\$\ -]+$ ]] && break
+        echo "like //fileserver/backups"
+    done
+    ask path "Folder in the share" switch-overview
+    ask user "User for the share"
+    ask_optional domain "Domain or workgroup (empty = none)" ""
+    ask_secret pass "Password for the share"
+    tmp=$(mktemp "$ETC_DIR/.smbcred.XXXXXX")
+    { printf 'username=%s\npassword=%s\n' "$user" "$pass"; [[ -z $domain ]] || printf 'domain=%s\n' "$domain"; } >"$tmp"
+    pass=
+    chown "$SVC_USER:$SVC_GROUP" "$tmp"
+    chmod 600 "$tmp"
+    mv -f -- "$tmp" "$cred"
+    echo "credentials saved in $cred"
+    dest_json=$(SO_D_TYPE=smb SO_D_SHARE=$share SO_D_PATH=$path SO_D_CRED=$cred helper backup_dest)
+}
+
+setup_backup() {
+    local pwfile when keep schedule choice adds= keep_dests=0 current
+    if [[ $setup != backup ]]; then
+        step "Scheduled backups (optional)"
+        echo "Encrypted backups of the database, config and users, e.g. every night, to a folder,"
+        echo "an NFS share, an SSH server (scp) or an SMB share."
+        if ! yes_no "Set up scheduled backups now?"; then
+            echo "skipped; later: sudo $APP_DIR/install.sh --setup backup"
+            remember backup
+            return
+        fi
+    else
+        step "Scheduled backups"
+    fi
+    pwfile=$(backup_password_file)
+    if [[ ! -s $pwfile ]]; then
+        set_backup_password "$pwfile" "$SVC_GROUP"
+    elif no_yes "Change the backup password? (older backups keep the old one)"; then
+        set_backup_password "$pwfile" "$SVC_GROUP"
+    fi
+    while true; do
+        ask when "Time of the daily backup, HH:MM (off = none)" 02:00
+        [[ $when == off || $when =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] && break
+    done
+    schedule=off
+    [[ $when == off ]] || schedule="*-*-* $when:00"
+    while true; do
+        ask keep "Backups to keep per destination" 7
+        [[ $keep =~ ^[1-9][0-9]{0,2}$ ]] && ((keep <= 365)) && break
+    done
+    current=$(helper backup_list "$CONFIG")
+    if [[ -n $current ]]; then
+        echo "Destinations now:"
+        echo "$current"
+        yes_no "Keep them?" && keep_dests=1
+    fi
+    while true; do
+        echo "Add a destination:"
+        echo "  1) folder on this server   2) NFS share (mounted)   3) SSH server (scp)   4) SMB share"
+        echo "  0) no more"
+        ask choice "Choose" 0
+        dest_json=
+        case $choice in
+            1) backup_dest_local local ;;
+            2) backup_dest_local nfs ;;
+            3) backup_dest_scp ;;
+            4) backup_dest_smb ;;
+            0) break ;;
+            *) continue ;;
+        esac
+        [[ -z $dest_json ]] || adds+=$dest_json$'\n'
+    done
+    if [[ $schedule != off && -z $adds && $keep_dests == 0 ]]; then
+        echo "no destination: scheduled backups stay off"
+        schedule=off
+    fi
+    SO_BACKUP=$(SO_BK_SCHEDULE=$schedule SO_BK_KEEP=$keep SO_BK_KEEP_DESTS=$keep_dests SO_BK_ADD=$adds \
+        helper backup_section "$CONFIG") || die "cannot build the backup settings"
+    SO_BACKUP=$SO_BACKUP apply_change || echo "WARNING: backup settings not saved (see above)"
+    remember backup
+}
+
 # log rotation: written once (edits stay), again with --setup logs
 setup_logs() {
     local days
@@ -907,6 +1195,7 @@ if ((interactive)); then
         asked discovery || setup_discovery
         asked ldap || setup_ldap
         asked sso || setup_sso
+        asked backup || setup_backup
     elif [[ $setup != @(logs|proxy) ]]; then     # those two are handled where they are needed
         "setup_$setup"
     fi
@@ -966,6 +1255,43 @@ if [[ $mode == systemd ]]; then
 else
     [[ $(as_pm2 pid "$UNIT" | tail -n 1) =~ ^[1-9][0-9]*$ ]] || failed "the app stopped again"
 fi
+
+# --- backup timer ------------------------------------------------------------
+# A systemd timer, also for pm2 installs: the backup runs as its own sandboxed one-shot service.
+install_backup_timer() {
+    local schedule unit=/etc/systemd/system/$BACKUP_UNIT
+    schedule=$(app "$CONFIG" backup schedule) || { echo "WARNING: cannot read backup.schedule"; return 0; }
+    if [[ $schedule == off ]]; then
+        if [[ -e $unit.timer ]]; then
+            systemctl disable --now "$BACKUP_UNIT.timer" || true
+            rm -f -- "$unit.timer" "$unit.service"
+            systemctl daemon-reload
+            echo "scheduled backups: off"
+        fi
+        return 0
+    fi
+    if ! systemd-analyze calendar "$schedule" >/dev/null 2>&1; then
+        echo "WARNING: backup.schedule '$schedule' is not a systemd calendar time; scheduled backups not changed"
+        return 0
+    fi
+    step "Scheduled backups"
+    sed -e "s/^User=.*/User=$SVC_USER/" -e "s/^Group=.*/Group=$SVC_GROUP/" "deploy/$BACKUP_UNIT.service" >"$unit.service"
+    sed -e "s|@SCHEDULE@|$schedule|" "deploy/$BACKUP_UNIT.timer" >"$unit.timer"
+    chmod 644 "$unit.service" "$unit.timer"
+    systemctl daemon-reload
+    systemctl enable --quiet "$BACKUP_UNIT.timer"
+    systemctl restart "$BACKUP_UNIT.timer"
+    echo "backups: $schedule (next: $(systemctl show -P NextElapseUSecRealtime "$BACKUP_UNIT.timer" 2>/dev/null || echo '?'))"
+    if [[ $setup == backup ]] && ((interactive)) && yes_no "Make a backup now, as a test of every destination?"; then
+        if busy systemctl start "$BACKUP_UNIT.service"; then
+            echo "test backup: OK"
+        else
+            journalctl -u "$BACKUP_UNIT" -n 20 --no-pager || true
+            echo "WARNING: the test backup failed (see above); fix it and try: sudo systemctl start $BACKUP_UNIT"
+        fi
+    fi
+}
+install_backup_timer
 
 if ((!loopback)) && command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
     if ((interactive)) && yes_no "The firewall (ufw) is active. Allow TCP $port?"; then
