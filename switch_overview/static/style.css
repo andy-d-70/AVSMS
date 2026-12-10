@@ -621,6 +621,8 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
   .topbar { flex-wrap:wrap !important; gap:8px 10px; padding:calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left)); }
   .topbar > .find { order:10; flex:1 1 100%; }
   .topbar > .tracer, .topbar .tracer { flex:1 1 90px; width:auto; min-width:90px; }
+  .topbar > .tracer-wrap { flex:1 1 90px; min-width:90px; }
+  .topbar > .tracer-wrap .tracer { width:100%; }
   .topbar > .crumb, .topbar > .update, .topbar .version, .topbar .news, .topbar > .fresh, .topbar .pulse-button, .topbar .user { display:none; }
   .topbar > .spacer { display:none; }
   .find-results { position:fixed; left:8px; right:8px; top:auto; width:auto; max-height:60vh; }
@@ -678,6 +680,7 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
   .topbar .brand #title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .topbar > .find { order:1; flex:1 1 140px; }
   .topbar > .tracer { order:2; flex:0 0 120px; min-width:0; }
+  .topbar > .tracer-wrap { order:2; flex:0 0 120px; min-width:0; }
   .topbar > .btn { order:3; min-height:34px; padding:5px 10px; font-size:13px; }
   .topbar > #logout, .topbar > #users-link, .topbar > #my-password { order:3; }
   table.ports { display:block; max-width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }
@@ -736,6 +739,7 @@ table.ports th.sortable { cursor:pointer; user-select:none; } table.ports th.sor
 .vlan-picker-list li:hover { background:var(--accent); color:#fff; }
 .vlan-picker-list li small { margin-left:6px; opacity:.7; font-size:11px; }
 /* --- VLAN tracer find-as-you-type suggestion dropdown --------------------------- */
+.tracer-wrap { position:relative; display:inline-flex; }
 .vlan-suggest-wrap { position:absolute; top:100%; left:0; min-width:240px; max-width:380px; z-index:300; }
 .vlan-suggest { list-style:none; margin:2px 0 0; padding:4px 0; background:var(--surface); border:1px solid var(--line); border-radius:6px; box-shadow:0 4px 16px rgba(0,0,0,.14); }
 .vlan-suggest li { padding:5px 12px; cursor:pointer; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

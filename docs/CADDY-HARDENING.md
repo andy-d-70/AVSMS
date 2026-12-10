@@ -92,12 +92,79 @@ switches.example.org {
 
 ## 3. Two more doors
 
-- **Admin pages from the management network only** (optional): add a second matcher
-  `@admin path /api/users* /api/options* /api/status*` with `not remote_ip <admin network>`
-  and `respond @... 403`. The app still demands an admin login; this is a second lock.
-- **Brute force:** the app blocks repeated failed logins per client. Caddy has no rate limiter
-  in its core; if you want one, build Caddy with a rate-limit module or let `fail2ban` read the
-  JSON log of section 2 and ban repeated `401` answers at the firewall.
+**Admin pages from the management network only** (optional): add a second matcher inside the
+site block, before `reverse_proxy`:
+
+```
+@notadmin {
+    path /api/users* /api/options* /api/status* /api/journal*
+    not remote_ip 192.0.2.0/24   # management network
+}
+respond @notadmin 403
+```
+
+The app still demands an admin login; this is a second lock.
+
+**Rate limiting** (optional): Caddy's core has no rate limiter. Use
+`caddy-ratelimit` (a third-party module, must compile Caddy with it) or use fail2ban
+(section 3a below, no recompile needed).
+
+## 3a. fail2ban against login brute-force
+
+The JSON log from section 2 records every response status. fail2ban can read it and
+block IPs that produce many `401` answers.
+
+```bash
+sudo apt install fail2ban
+```
+
+Create `/etc/fail2ban/filter.d/switch-overview.conf`:
+
+```ini
+[Definition]
+# Caddy JSON log: {"level":"info","ts":...,"request":{"remote_ip":"1.2.3.4",...},"status":401,...}
+failregex = ^\{.*"request":\{.*"remote_ip":"<HOST>".*\}.*"status":401
+ignoreregex =
+journalmatch =
+```
+
+Create `/etc/fail2ban/jail.d/switch-overview.conf`:
+
+```ini
+[switch-overview]
+enabled  = true
+filter   = switch-overview
+backend  = auto
+logpath  = /var/log/caddy/switches.log
+
+# ban after 10 failed logins within 5 minutes
+maxretry = 10
+findtime = 300
+bantime  = 3600          # 1 hour; use -1 for permanent
+
+# never ban your own management network
+ignoreip = 127.0.0.1/8 192.0.2.0/24
+
+action = iptables-multiport[name=switch-overview, port="http,https", protocol=tcp]
+```
+
+```bash
+sudo systemctl enable --now fail2ban
+sudo fail2ban-client status switch-overview   # check it found the log
+```
+
+To test: send 10 `POST /api/login` with wrong passwords from an address that is not in
+`ignoreip`; `fail2ban-client status switch-overview` should show it banned.
+
+Notes:
+- The app already blocks the same client after a few failures (in memory, cleared on restart).
+  fail2ban adds a firewall-level block that survives a restart and covers the whole TCP
+  connection, not just the login endpoint.
+- If Caddy is behind a load balancer, `remote_ip` in the JSON log is the load balancer's IP.
+  Set `servers { trusted_proxies static <lb networks> }` in the Caddyfile so Caddy logs the
+  real client IP in `request.client_ip` instead, and adjust the failregex to match `client_ip`.
+- `bantime = -1` (permanent) is appropriate if the management network is tightly controlled
+  and no legitimate user ever connects from outside it.
 
 ## 4. The host
 

@@ -515,7 +515,6 @@ function wireTracer() {
       ul.append(li);
     });
     const wrap = el("div", { class: "vlan-suggest-wrap" }, ul);
-    box.parentElement.style.position = "relative";
     box.parentElement.append(wrap);
     pickerEl = wrap;
     ul.addEventListener("keydown", (e) => {
