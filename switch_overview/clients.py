@@ -153,6 +153,17 @@ def items_for(store, cfg: AppCfg, seen: AppCfg) -> list[dict[str, Any]]:
     return present(cfg, index(cfg, seen, rows, sightings, addresses))
 
 
+def items_for_all(store, cfg: AppCfg, seen: AppCfg) -> list[dict[str, Any]]:
+    """All client devices within client_search_days (not filtered to only currently-plugged-in).
+    Used to show bare MACs on ports where the device was recently seen but is no longer present."""
+    if not cfg.client_search_days:
+        return []
+    sightings, addresses, rows = _raw(store)
+    if not dns_enabled(store):
+        addresses = unnamed(addresses)
+    return index(cfg, seen, rows, sightings, addresses)
+
+
 def by_port(items: list[dict[str, Any]]) -> dict[tuple[str, int], list[dict[str, Any]]]:
     """Devices that are connected to a port (not merely learned over a link to another switch)."""
     found: dict[tuple[str, int], list[dict[str, Any]]] = {}

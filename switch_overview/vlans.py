@@ -39,12 +39,15 @@ def _device_label(item: dict[str, Any]) -> str:
     return item.get("name") or item.get("mac") or ""
 
 
-def _port(p: dict[str, Any], how: str, link: str, devs: list[dict[str, Any]]) -> dict[str, Any]:
+def _port(p: dict[str, Any], how: str, link: str, devs: list[dict[str, Any]],
+          all_devs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """One port of a VLAN trace, with what the filters and the handout need."""
     found = neighbors.of(p)
     up = p.get("oper") == "up"
     vlans = set(p.get("untagged") or []) | set(p.get("tagged") or [])
     first = _device_label(devs[0]) if devs else ""
+    present_macs = {d["mac"] for d in devs}
+    stale = [d["mac"] for d in (all_devs or []) if d["mac"] not in present_macs]
     return {
         "link_to": link, "trunk": bool(link) or len(p.get("tagged") or []) > 1,
         "port": p.get("port"), "how": how, "up": up, "speed": p.get("speed") or 0,
@@ -55,6 +58,7 @@ def _port(p: dict[str, Any], how: str, link: str, devs: list[dict[str, Any]]) ->
         "device": f"{first} +{len(devs) - 1}" if first and len(devs) > 1 else first,
         "device_words": " ".join(w for d in devs[:20] for w in (d.get("vendor"), d.get("mac"), *d.get("ips", [])) if w),
         "empty": not up and not found and not devs,
+        "bare_macs": stale[:4],
     }
 
 
@@ -97,9 +101,11 @@ def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 def trace(cfg: AppCfg, rows: dict[str, dict[str, Any]], vid: int,
-          devices: dict[tuple[str, int], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+          devices: dict[tuple[str, int], list[dict[str, Any]]] | None = None,
+          all_devices: dict[tuple[str, int], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
     """One VLAN: every switch, and on the switches that have it every port. devices: client devices by (switch, port)."""
     devices = devices or {}
+    all_devices = all_devices or {}
     sites, name = [], Counter()
     sys_names = access.sys_names(rows)
 
@@ -122,7 +128,9 @@ def trace(cfg: AppCfg, rows: dict[str, dict[str, Any]], vid: int,
                 entry["vlan_name"] = (snap.get("vlans") or {}).get(str(vid)) or ""
                 if entry["vlan_name"]:
                     name[entry["vlan_name"]] += 1
-                entry["ports"] = [_port(p, how, other_end(sw.id, p), devices.get((sw.id, p.get("port")), []))
+                entry["ports"] = [_port(p, how, other_end(sw.id, p),
+                                        devices.get((sw.id, p.get("port")), []),
+                                        all_devices.get((sw.id, p.get("port")), []))
                                   for p, how in _members(snap).get(vid, [])]
                 entry["ports"].sort(key=lambda p: p["port"])
                 known = str(vid) in (snap.get("vlans") or {})
@@ -151,8 +159,11 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
         if not access.vlan_ok(access.view(cfg, user), vid):
             raise HTTPException(404, f"VLAN {vid} is on no switch")
         seen = access.view(cfg, user)
-        items = await asyncio.to_thread(clients.items_for, state["store"], cfg, seen)
-        data = await answer(user, trace, vid, clients.by_port(items))
+        items, all_items = await asyncio.gather(
+            asyncio.to_thread(clients.items_for, state["store"], cfg, seen),
+            asyncio.to_thread(clients.items_for_all, state["store"], cfg, seen),
+        )
+        data = await answer(user, trace, vid, clients.by_port(items), clients.by_port(all_items))
         if not any(sw["state"] in ("ports", "defined") for s in data["sites"] for sw in s["switches"]):
             if not any(sw["state"] == "nodata" for s in data["sites"] for sw in s["switches"]):
                 raise HTTPException(404, f"VLAN {vid} is on no switch")

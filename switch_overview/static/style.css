@@ -735,3 +735,11 @@ table.ports th.sortable { cursor:pointer; user-select:none; } table.ports th.sor
 .vlan-picker-list li { padding:5px 12px; cursor:pointer; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .vlan-picker-list li:hover { background:var(--accent); color:#fff; }
 .vlan-picker-list li small { margin-left:6px; opacity:.7; font-size:11px; }
+/* --- VLAN tracer find-as-you-type suggestion dropdown --------------------------- */
+.vlan-suggest-wrap { position:absolute; top:100%; left:0; min-width:240px; max-width:380px; z-index:300; }
+.vlan-suggest { list-style:none; margin:2px 0 0; padding:4px 0; background:var(--surface); border:1px solid var(--line); border-radius:6px; box-shadow:0 4px 16px rgba(0,0,0,.14); }
+.vlan-suggest li { padding:5px 12px; cursor:pointer; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.vlan-suggest li:hover, .vlan-suggest li:focus { background:var(--accent); color:#fff; outline:none; }
+.vlan-suggest li small, .vlan-suggest li .muted { opacity:.75; font-size:11px; }
+/* --- bare MAC on deviceless ports (muted, shown when no resolved device) -------- */
+.bare-macs { color:var(--muted); font-size:11px; font-family:monospace; }

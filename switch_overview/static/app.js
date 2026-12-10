@@ -464,13 +464,84 @@ function renderSites(data, discovered = []) {
 function wireTracer() {
   const box = $("#tracer");
   if (!box) return;
-  box.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter") return;
-    const n = Number(box.value.trim());
-    if (!Number.isInteger(n) || n < 1 || n > 4094) { box.setCustomValidity("A VLAN is a number from 1 to 4094"); box.reportValidity(); return; }
-    box.setCustomValidity(""); box.value = ""; box.blur(); location.hash = `#/vlans/${n}`;
+
+  let vlanData = null;    // {vlans:[{id,name}], groups:[{name,vlan_ids,description}]}
+  let pickerEl = null;
+
+  const loadData = async () => {
+    if (vlanData) return;
+    try { vlanData = await api("/api/vlan-names"); } catch { vlanData = { vlans: [], groups: [] }; }
+  };
+
+  const closePicker = () => { pickerEl?.remove(); pickerEl = null; };
+
+  const navigate = (n) => { box.setCustomValidity(""); box.value = ""; box.blur(); closePicker(); location.hash = `#/vlans/${n}`; };
+
+  const showPicker = (q) => {
+    closePicker();
+    if (!q || !vlanData) return;
+    const low = q.toLowerCase();
+    const rows = [];
+    for (const g of vlanData.groups) {
+      if (g.name.toLowerCase().includes(low) || g.description.toLowerCase().includes(low)) {
+        for (const id of g.vlan_ids) {
+          const name = vlanData.vlans.find((v) => v.id === id)?.name || "";
+          rows.push({ id, label: `${id}${name ? " · " + name : ""}`, group: g.name });
+        }
+      }
+    }
+    for (const v of vlanData.vlans) {
+      if (!rows.some((r) => r.id === v.id) && (String(v.id).startsWith(low) || v.name.toLowerCase().includes(low)))
+        rows.push({ id: v.id, label: `${v.id} · ${v.name}` });
+    }
+    if (!rows.length) return;
+    const ul = el("ul", { class: "vlan-suggest" });
+    let cur = null;
+    rows.slice(0, 20).forEach((r) => {
+      const li = el("li", { tabindex: "-1" },
+        r.group ? el("small", { class: "muted" }, r.group + " → ") : null,
+        r.label);
+      li.addEventListener("mousedown", (e) => { e.preventDefault(); navigate(r.id); });
+      ul.append(li);
+    });
+    const wrap = el("div", { class: "vlan-suggest-wrap" }, ul);
+    box.parentElement.style.position = "relative";
+    box.parentElement.append(wrap);
+    pickerEl = wrap;
+    ul.addEventListener("keydown", (e) => {
+      const items = [...ul.querySelectorAll("li")];
+      const i = items.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") { e.preventDefault(); items[Math.min(i + 1, items.length - 1)]?.focus(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); if (i <= 0) box.focus(); else items[i - 1]?.focus(); }
+      else if (e.key === "Enter" && i >= 0) { e.preventDefault(); navigate(rows[i].id); }
+      else if (e.key === "Escape") { closePicker(); box.focus(); }
+    });
+  };
+
+  box.addEventListener("focus", loadData);
+  box.addEventListener("input", async () => {
+    box.setCustomValidity("");
+    await loadData();
+    showPicker(box.value.trim());
   });
-  box.addEventListener("input", () => box.setCustomValidity(""));
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" && pickerEl) { e.preventDefault(); pickerEl.querySelector("li")?.focus(); return; }
+    if (e.key === "Escape") { closePicker(); return; }
+    if (e.key !== "Enter") return;
+    const q = box.value.trim();
+    const n = Number(q);
+    if (Number.isInteger(n) && n >= 1 && n <= 4094) { navigate(n); return; }
+    if (vlanData) {
+      const low = q.toLowerCase();
+      const match = vlanData.vlans.find((v) => v.name.toLowerCase() === low)
+        || vlanData.vlans.find((v) => v.name.toLowerCase().includes(low));
+      if (match) { navigate(match.id); return; }
+      const grp = vlanData.groups.find((g) => g.name.toLowerCase() === low || g.name.toLowerCase().includes(low));
+      if (grp?.vlan_ids.length) { navigate(grp.vlan_ids[0]); return; }
+    }
+    box.setCustomValidity("Type a VLAN number, name or group"); box.reportValidity();
+  });
+  box.addEventListener("blur", () => setTimeout(closePicker, 150));
 }
 const showSite = (id) => $(`#sites section[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
 
@@ -1583,7 +1654,7 @@ function renderSwitch(sites, sw, peek = null) {
     const trunk = p.neighbors.some((x) => x.switch_id) || p.tagged.length > 1 ? `Trunk · ${vlans} VLAN${vlans === 1 ? "" : "s"}` : "";
     const cell = (k, v, title) => el("div", { class: "row", title: title || v || "" }, el("span", {}, k), el("span", {}, v || ""));
     return el("div", { class: "nbr fixed" }, cell("Neighbour", name, hover), cell("Its port", theirs, hover), cell("Address", address),
-      cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Maker"), el("span", {}, maker ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent(maker)}`, title: "All devices of this maker" }, maker) : "")),
+      cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Vendor"), el("span", {}, maker ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent(maker)}`, title: "All devices of this vendor" }, maker) : "")),
       cell("DNS name", c ? c.dns || "" : ""), cell("Its description", desc), cell("Connection", trunk));
   };
   // the devices of the address table arrive after the panel: draw the shown port again, without making it the chosen one
@@ -2259,7 +2330,7 @@ function tagsCard(users) {
     const list = model.tags.map((t) => {
       const color = el("input", { type: "color", value: t.color, "aria-label": `Colour of ${t.name}`, onchange: () => { t.color = color.value; draw(); } });
       const name = el("input", { maxlength: "24", value: t.name, "aria-label": "Tag name", onchange: () => { t.name = name.value.trim(); draw(); } });
-      const maker = el("input", { maxlength: "320", value: t.makers || "", placeholder: "Maker pattern, e.g. acme, axis*, -axis bar", "aria-label": `Makers that carry ${t.name}`,
+      const maker = el("input", { maxlength: "320", value: t.makers || "", placeholder: "Vendor pattern, e.g. acme, axis*, -axis bar", "aria-label": `Vendors that carry ${t.name}`,
         title: "Devices whose maker matches get this tag (colour only). Terms with , or |; * and ? are wildcards; a leading - leaves out.",
         onchange: () => { t.makers = maker.value.trim(); } });
       return el("div", { class: "tagrow" }, color, name, maker, el("button", { class: "btn light", type: "button", onclick: () => { model.tags.splice(model.tags.indexOf(t), 1); draw(); } }, "Remove"));

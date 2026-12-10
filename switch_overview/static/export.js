@@ -246,6 +246,17 @@ async function downloadList(spec, choice) {
   download(await toPdfPages(sheets, choice.paper, 1.7), `${fileName(spec.file || spec.title)}-${stampName(when)}.pdf`);
 }
 
+function downloadCSV(spec) {
+  const when = new Date();
+  const cols = spec.columns || [];
+  const esc = (v) => { const s = String(v ?? ""); return s.includes(",") || s.includes('"') || s.includes("\n") ? `"${s.replace(/"/g, '""')}"` : s; };
+  const header = cols.map((c) => esc(c.head)).join(",");
+  const rows = (spec.rows || []).map((r) => cols.map((c) => esc(c.get(r))).join(","));
+  const body = [header, ...rows].join("\r\n");
+  const blob = new Blob(["﻿" + body], { type: "text/csv;charset=utf-8" });  // BOM for Excel
+  download(blob, `${fileName(spec.file || spec.title)}-${stampName(when)}.csv`);
+}
+
 // --- map cut-out -------------------------------------------------------------------------
 const MAP_BACKGROUND = "#141b2f";      // the page uses a gradient: one colour from the middle of it
 const PAINT = ["fill", "stroke", "stroke-width", "stroke-dasharray", "stroke-linecap", "stroke-linejoin", "opacity",

@@ -259,7 +259,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
 
     roles.register(app, state, cfg, admin, confirm, same_origin)
     tags.register(app, state, cfg, admin, confirm, same_origin)
-    vlanrules.register(app, state, admin, confirm, same_origin)
+    vlanrules.register(app, state, admin, confirm, same_origin, require_user)
     reset.register(app, state, admin, confirm, same_origin)
 
     @app.post("/api/order", dependencies=[Depends(same_origin)])

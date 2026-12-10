@@ -83,7 +83,7 @@ function renderVlans(data) {
     onkeydown: (e) => { if (e.key === "Enter" && /^\d+$/.test(vlanFilter.trim())) location.hash = `#/vlans/${Number(vlanFilter)}`; } });
   draw();
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "VLANs"), el("a", { class: "nlink", href: "#/" }, "← Sites"), search,
-    el("a", { class: "nlink", href: "#/devices" }, "Devices by maker →")), body);
+    el("a", { class: "nlink", href: "#/devices" }, "Devices by vendor →")), body);
 }
 
 // filters of the VLAN page; they stay while moving from VLAN to VLAN
@@ -138,7 +138,10 @@ function renderTrace(data) {
   const portCells = (p) => [el("td", { class: "num" }, String(p.port)), el("td", {}, el("span", { class: p.how === "untagged" ? "how u" : "how" }, p.how)),
     el("td", {}, trunkText(p)), linkCell(p), el("td", {}, poeText(p)), el("td", {}, p.alias),
     el("td", { title: readable(p.neighbor) ? "" : rawText(p.neighbor) }, deviceName(p.neighbor)),
-    el("td", { title: p.device_words }, p.device ? deviceName(p.device) : "")];
+    el("td", { title: p.device_words || (p.bare_macs?.join(" ") ?? "") },
+      p.device ? deviceName(p.device)
+        : p.bare_macs?.length ? el("span", { class: "bare-macs", title: "MAC seen recently, no current device" }, p.bare_macs.map((m) => m.replace(/(..)(?=.)/g, "$1:")).join(", "))
+        : "")];
   const HEAD = ["Port", "VLAN is", "Trunk", "Link", "PoE", "Description", "Neighbor (LLDP)", "Device"];
   const head = (...first) => el("thead", {}, el("tr", {}, ...[...first, ...HEAD].map((t) => el("th", {}, t))));
   const portTable = (sw) => el("table", { class: "ports" }, head(), el("tbody", {}, ...sortTrace(sw.ports.filter((p) => wanted(sw, p)).map((p) => ({ p })))
@@ -217,20 +220,21 @@ function renderTrace(data) {
     for (const [key] of FILTER_CHOICES) traceFilter[key] = "";
     traceFilter.text = ""; search.value = ""; draw();
   } }, "Clear filters");
-  const printList = el("button", { type: "button", class: "btn light", title: "A sorted list as a PDF, with the filters printed on it", onclick: async () => {
-    try {
-      const sites = chosenSites(data.sites), rows = allRows(sites), usedFilters = traceFilterText(sites);
-      await downloadList({ title: `VLAN ${data.id}${data.name ? ` · ${data.name}` : ""}`, file: `vlan-${data.id}`,
-        subtitle: [(data.notes || {})[data.id], `${rows.length} port${rows.length === 1 ? "" : "s"}, sorted by ${TRACE_SORTS.find(([k]) => k === traceFilter.sort)[1].toLowerCase()} ${traceFilter.dir > 0 ? "ascending" : "descending"}`].filter(Boolean).join(" · "),
-        filters: usedFilters.join(" · "), rows,
-        columns: [{ head: "Site", width: 9, get: (r) => r.site.name }, { head: "Switch", width: 12, bold: true, get: (r) => r.sw.name },
-          { head: "Port", width: 4, bold: true, get: (r) => String(r.p.port) }, { head: "VLAN is", width: 6, get: (r) => r.p.how },
-          { head: "Trunk", width: 13, get: (r) => trunkText(r.p) }, { head: "Link", width: 5, get: (r) => linkText(r.p) + (r.p.blocked ? " (STP)" : "") },
-          { head: "PoE", width: 6, get: (r) => poeText(r.p) }, { head: "Description", width: 14, get: (r) => r.p.alias },
-          { head: "Neighbour (LLDP)", width: 12, get: (r) => deviceName(r.p.neighbor) }, { head: "Device", width: 14, get: (r) => (r.p.device ? deviceName(r.p.device) : "") }] },
-        await handoutChoice());
-    } catch (e) { window.alert(e.message); }
-  } }, "Handout (PDF)");
+  const traceSpec = () => {
+    const sites = chosenSites(data.sites), rows = allRows(sites), usedFilters = traceFilterText(sites);
+    return { title: `VLAN ${data.id}${data.name ? ` · ${data.name}` : ""}`, file: `vlan-${data.id}`,
+      subtitle: [(data.notes || {})[data.id], `${rows.length} port${rows.length === 1 ? "" : "s"}, sorted by ${TRACE_SORTS.find(([k]) => k === traceFilter.sort)[1].toLowerCase()} ${traceFilter.dir > 0 ? "ascending" : "descending"}`].filter(Boolean).join(" · "),
+      filters: usedFilters.join(" · "), rows,
+      columns: [{ head: "Site", width: 9, get: (r) => r.site.name }, { head: "Switch", width: 12, bold: true, get: (r) => r.sw.name },
+        { head: "Port", width: 4, bold: true, get: (r) => String(r.p.port) }, { head: "VLAN is", width: 6, get: (r) => r.p.how },
+        { head: "Trunk", width: 13, get: (r) => trunkText(r.p) }, { head: "Link", width: 5, get: (r) => linkText(r.p) + (r.p.blocked ? " (STP)" : "") },
+        { head: "PoE", width: 6, get: (r) => poeText(r.p) }, { head: "Description", width: 14, get: (r) => r.p.alias },
+        { head: "Neighbour (LLDP)", width: 12, get: (r) => deviceName(r.p.neighbor) }, { head: "Device", width: 14, get: (r) => r.p.device ? deviceName(r.p.device) : (r.p.bare_macs?.map((m) => m.replace(/(..)(?=.)/g, "$1:")).join(", ") ?? "") }] };
+  };
+  const printList = el("button", { type: "button", class: "btn light", title: "A sorted list as a PDF, with the filters printed on it",
+    onclick: async () => { try { await downloadList(traceSpec(), await handoutChoice()); } catch (e) { window.alert(e.message); } } }, "Handout (PDF)");
+  const csvTrace = el("button", { type: "button", class: "btn light", title: "Export the port list as a CSV file",
+    onclick: () => { try { downloadCSV(traceSpec()); } catch (e) { window.alert(e.message); } } }, "Export CSV");
   const draw = () => {
     const sites = chosenSites(data.sites);
     reset.hidden = !(traceFilterText(sites).length);
@@ -238,7 +242,7 @@ function renderTrace(data) {
       el("div", { class: "filter-row" }, ...FILTER_CHOICES.slice(0, 3).map(([key, label, names]) => choice(label, key, [["", `${label}: any`], ...Object.entries(names)]))),
       el("div", { class: "filter-row" }, ...FILTER_CHOICES.slice(3).map(([key, label, names]) => choice(label, key, [["", `${label}: any`], ...Object.entries(names)]))),
       el("div", { class: "filter-row" }, search, el("label", { class: "check" }, "Sort ", sortBox), dirButton, reset, el("span", { class: "spacer" }),
-        choice("View", "view", [["ports", "Port list"], ["switches", "By switch"], ["map", "Map"]]), printList));
+        choice("View", "view", [["ports", "Port list"], ["switches", "By switch"], ["map", "Map"]]), printList, csvTrace));
     drawList();
   };
   draw();
@@ -293,7 +297,7 @@ function noteBox(data) {
 // --- devices by maker ---------------------------------------------------------------------
 // Every client device whose MAC address belongs to a maker (the vendor icon), in one VLAN or in all: a list like
 // the VLAN trace, on the map and as a handout.
-const vendorView = { vlan: "", text: "", sort: "site", dir: 1, view: "list" };
+const vendorView = { vlan: "", text: "", sort: "site", dir: 1, view: "list", _q: null };
 const VENDOR_SORTS = [["site", "Site and switch"], ["name", "Device"], ["ip", "IP address"], ["mac", "MAC address"], ["vlan", "VLAN"], ["seen", "Last seen"]];
 const ipKey = (ips) => (ips[0] || "").split(".").map((n) => n.padStart(3, "0")).join(".");
 
@@ -303,6 +307,8 @@ function renderVendors(data) {
   const here = (word, by = mode) => `#/devices/${encodeURIComponent(by === "neighbour" ? `neighbour:${word}` : word)}`;
   const hash = here(q);
   const what = mode === "neighbour" ? "behind" : "of";
+  // reset client-side filters when the maker query changes (prevents stale text filter from hiding devices)
+  if (vendorView._q !== q) { vendorView.text = ""; vendorView.vlan = ""; vendorView._q = q; }
   const vlanIds = [...new Set(data.items.map((i) => i.vlan).filter((v) => v !== null))].sort((a, b) => a - b);
   if (vendorView.vlan && !vlanIds.includes(Number(vendorView.vlan))) vendorView.vlan = "";
   const shown = () => {
@@ -362,30 +368,32 @@ function renderVendors(data) {
   sortBox.value = vendorView.sort;
   const dirButton = el("button", { type: "button", class: "btn light", "aria-label": "Sort order", title: "Ascending or descending",
     onclick: () => { vendorView.dir = -vendorView.dir; dirButton.textContent = vendorView.dir > 0 ? "↑" : "↓"; draw(); } }, vendorView.dir > 0 ? "↑" : "↓");
+  const listSpec = () => ({
+    title: `Devices ${what}: ${q}`, file: `devices-${q}`, filters: filterWords().join(" · "), rows: shown(),
+    subtitle: `${shown().length} device${shown().length === 1 ? "" : "s"}, sorted by ${VENDOR_SORTS.find(([k]) => k === vendorView.sort)[1].toLowerCase()} ${vendorView.dir > 0 ? "ascending" : "descending"}`,
+    columns: [{ head: "Site", width: 10, get: (i) => i.site }, { head: "Switch", width: 12, bold: true, get: (i) => i.switch_name },
+      { head: "Port", width: 4, bold: true, get: (i) => String(i.port) + (i.uplink ? " (via link)" : "") }, { head: "VLAN", width: 4, get: (i) => (i.vlan === null ? "" : String(i.vlan)) },
+      { head: "Device", width: 16, get: (i) => clientName(i) }, { head: "Neighbour", width: 12, get: (i) => i.lldp || "" }, { head: "IP address", width: 10, get: (i) => i.ips.join(", ") },
+      { head: "MAC address", width: 10, get: (i) => macText(i.mac) }, { head: "Vendor", width: 14, get: (i) => i.vendor }, { head: "DNS name", width: 14, get: (i) => i.dns }] });
   const printList = el("button", { type: "button", class: "btn light", title: "A sorted list as a PDF", onclick: async () => {
-    try {
-      const rows = shown();
-      await downloadList({ title: `Devices ${what}: ${q}`, file: `devices-${q}`, filters: filterWords().join(" · "), rows,
-        subtitle: `${rows.length} device${rows.length === 1 ? "" : "s"}, sorted by ${VENDOR_SORTS.find(([k]) => k === vendorView.sort)[1].toLowerCase()} ${vendorView.dir > 0 ? "ascending" : "descending"}`,
-        columns: [{ head: "Site", width: 10, get: (i) => i.site }, { head: "Switch", width: 12, bold: true, get: (i) => i.switch_name },
-          { head: "Port", width: 4, bold: true, get: (i) => String(i.port) + (i.uplink ? " (via link)" : "") }, { head: "VLAN", width: 4, get: (i) => (i.vlan === null ? "" : String(i.vlan)) },
-          { head: "Device", width: 16, get: (i) => clientName(i) }, { head: "Neighbour", width: 12, get: (i) => i.lldp || "" }, { head: "IP address", width: 10, get: (i) => i.ips.join(", ") },
-          { head: "MAC address", width: 10, get: (i) => macText(i.mac) }, { head: "Maker", width: 14, get: (i) => i.vendor }, { head: "DNS name", width: 14, get: (i) => i.dns }] },
-        await handoutChoice());
-    } catch (e) { window.alert(e.message); }
+    try { await downloadList(listSpec(), await handoutChoice()); } catch (e) { window.alert(e.message); }
   } }, "Handout (PDF)");
+  const csvList = el("button", { type: "button", class: "btn light", title: "Export the list as a CSV file", onclick: () => {
+    try { downloadCSV(listSpec()); } catch (e) { window.alert(e.message); }
+  } }, "Export CSV");
   const bar = el("div", { class: "filters" });
   const filters = () => { bar.replaceChildren(el("div", { class: "filter-row" }, el("label", { class: "check" }, "Show ", vlanBox), search,
-    el("label", { class: "check" }, "Sort ", sortBox), dirButton, el("span", { class: "spacer" }), choose("View", "view", [["list", "List"], ["map", "Map"]]), printList)); draw(); };
+    el("label", { class: "check" }, "Sort ", sortBox), dirButton, el("span", { class: "spacer" }), choose("View", "view", [["list", "List"], ["map", "Map"]]), printList, csvList)); draw(); };
   // pick a maker or a neighbour: a pattern (see the hint), or one of the names seen with how many devices each
   const modeBox = el("select", { "aria-label": "Search by", onchange: () => { makerBox.placeholder = hint(); } },
-    el("option", { value: "maker" }, "Maker"), el("option", { value: "neighbour" }, "Neighbour"));
+    el("option", { value: "maker" }, "Vendor"), el("option", { value: "neighbour" }, "Neighbour"));
   modeBox.value = mode;
-  const hint = () => (modeBox.value === "neighbour" ? "Neighbour name, for example core*" : "Maker, for example Acme, Axis*, -Axis bar");
+  const hint = () => (modeBox.value === "neighbour" ? "Neighbour name, for example core*" : "Vendor, for example Acme, Axis*, -Axis bar");
   const go = () => { if (makerBox.value.trim()) location.hash = here(makerBox.value.trim(), modeBox.value); };
   const makerBox = el("input", { class: "search", type: "search", list: "makers", placeholder: hint(), value: q, "aria-label": "Pattern",
     title: "Several terms with , or |. * and ? are wildcards (then the whole name must match). A leading - leaves out. Without a wildcard a term is found anywhere in the name.",
-    onkeydown: (e) => { if (e.key === "Enter") go(); } });
+    onkeydown: (e) => { if (e.key === "Enter") go(); },
+    oninput: (e) => { const v = e.target.value.trim(); if (v && names.some((n) => n.name === v)) location.hash = here("=" + v, modeBox.value); } });
   const names = mode === "neighbour" ? data.neighbours : data.vendors;
   const list = el("datalist", { id: "makers" }, ...names.map((v) => el("option", { value: v.name }, `${v.count} device${v.count === 1 ? "" : "s"}`)));
   // saved lists: the search is kept (with the VLAN), the result is read again when it is recalled
@@ -406,19 +414,19 @@ function renderVendors(data) {
     const drop = async (l) => { try { data.saved = (await api(`/api/lists/${l.id}`, { method: "DELETE" })).lists; drawSaved(); } catch (e) { msg.textContent = e.message; } };
     saved.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Saved lists"), el("span", { class: "muted" }, "Recall runs the search again.")),
       mine.length ? el("div", { class: "saved" }, ...mine.map((l) => el("div", { class: "saved-row" },
-        el("button", { type: "button", class: "btn light", title: `${l.mode === "neighbour" ? "Neighbour" : "Maker"}: ${l.query}${l.vlan ? ` · VLAN ${l.vlan}` : ""}`, onclick: () => recall(l) }, l.name),
-        el("small", { class: "muted" }, `${l.mode === "neighbour" ? "neighbour" : "maker"} ${l.query}${l.vlan ? ` · VLAN ${l.vlan}` : ""}${l.shared ? " · everybody" : ""}`),
+        el("button", { type: "button", class: "btn light", title: `${l.mode === "neighbour" ? "Neighbour" : "Vendor"}: ${l.query}${l.vlan ? ` · VLAN ${l.vlan}` : ""}`, onclick: () => recall(l) }, l.name),
+        el("small", { class: "muted" }, `${l.mode === "neighbour" ? "neighbour" : "vendor"} ${l.query}${l.vlan ? ` · VLAN ${l.vlan}` : ""}${l.shared ? " · everybody" : ""}`),
         l.mine || me.admin ? el("button", { type: "button", class: "btn light", "aria-label": `Delete ${l.name}`, onclick: () => drop(l) }, "Delete") : null)))
         : el("p", { class: "muted" }, "None yet."),
       q ? el("div", { class: "saved-new" }, name, share, el("button", { type: "button", class: "btn light", onclick: keep }, "Save this search"), msg) : null);
   };
   drawSaved();
-  const makers = el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, mode === "neighbour" ? "Neighbours" : "Makers"),
+  const makers = el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, mode === "neighbour" ? "Neighbours" : "Vendors"),
     el("span", { class: "muted" }, "Click one to list its devices.")),
     el("div", { class: "makers" }, ...names.map((v) => el("a", { class: "maker", href: here("=" + v.name) },
       mode === "neighbour" ? null : vendorIcon(v.name), el("span", {}, v.name), el("small", { class: "muted" }, String(v.count))))),
-    !names.length ? el("p", { class: "trace-note" }, data.days ? "No device with a known maker or neighbour has been seen yet." : "Client devices are not collected (client_search_days: 0).") : null);
-  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, ...(q ? [mode === "neighbour" ? "" : vendorIcon(q), `Devices ${what}: ${q}`] : ["Devices by maker or neighbour"])),
+    !names.length ? el("p", { class: "trace-note" }, data.days ? "No device with a known vendor or neighbour has been seen yet." : "Client devices are not collected (client_search_days: 0).") : null);
+  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, ...(q ? [mode === "neighbour" ? "" : vendorIcon(q), `Devices ${what}: ${q}`] : ["Devices by vendor or neighbour"])),
     el("a", { class: "nlink", href: "#/" }, "← Sites"), modeBox, makerBox, list), ...(q ? [bar, body] : [makers]), saved);
   if (q) filters();
 }

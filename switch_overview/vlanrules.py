@@ -127,7 +127,7 @@ class VlanGroupBody(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin) -> None:
+def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin, require_user=None) -> None:
     async def listing() -> dict[str, Any]:
         found = await asyncio.to_thread(state["store"].vlan_limits_all)
         return {"users": [{"source": s, "username": u, "spec": spec} for (s, u), spec in sorted(found.items())]}
@@ -189,3 +189,16 @@ def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin) -
     async def delete_vlan_group(gid: int, user=Depends(admin)):
         await asyncio.to_thread(state["store"].vlan_group_delete, gid)
         return {"ok": True}
+
+    if require_user:
+        @app.get("/api/vlan-names")
+        async def get_vlan_names(user=Depends(require_user)):
+            """VLAN IDs+names and VLAN group names for the find-as-you-type search box. All logged-in users."""
+            vlan_names, groups = await asyncio.gather(
+                asyncio.to_thread(state["store"].vlan_names_known),
+                asyncio.to_thread(state["store"].vlan_groups_all),
+            )
+            return {
+                "vlans": [{"id": k, "name": v} for k, v in sorted(vlan_names.items()) if v],
+                "groups": [{"name": g["name"], "vlan_ids": g["vlan_ids"], "description": g["description"]} for g in groups],
+            }
