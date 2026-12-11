@@ -20,8 +20,17 @@ const INV_COLUMNS = [
   ["poe_free", "PoE free (W)", 7, (s) => (s.poe_budget ? String(s.poe_budget - (s.poe_used || 0)) : ""), (s) => (s.poe_budget ? s.poe_budget - (s.poe_used || 0) : -1)],
   ["state", "Status", 6, (s) => s.state],
   ["seen", "Last seen", 11, (s) => invSeen(s.last_ok), (s) => s.last_ok || 0],
+  ["comment", "Comment", 18, (s) => s.comment || ""],
 ];
-const invView = { sort: "site", dir: 1, sites: new Set(), hidden: new Set(), showHidden: false };
+const invView = { sort: "site", dir: 1, sites: new Set(), hidden: new Set(), showHidden: false, picked: new Set() };
+
+// rows a user takes out of their own list: kept on the server, so they stay out
+async function keepHidden(kind, items, hidden) {
+  for (let at = 0; at < items.length; at += 5000) await api("/api/inventory/hidden", { method: "POST", body: JSON.stringify({ kind, items: items.slice(at, at + 5000), hidden }) });
+}
+async function saveSwitchComment(ids, text) {
+  await api("/api/switch-comments", { method: "POST", body: JSON.stringify({ ids, text }) });
+}
 
 function invColumnsOff() {
   try { return new Set(JSON.parse(localStorage.getItem("inventoryOff") || "[]")); } catch { return new Set(); }
@@ -29,6 +38,8 @@ function invColumnsOff() {
 
 function renderInventory(data, devices = []) {
   const off = invColumnsOff(), body = el("div"), bar = el("div", { class: "filters" });
+  invView.hidden = new Set(data.hidden?.switch || []);
+  invView.picked.clear();
   for (const id of invView.sites) if (!data.sites.some((s) => s.id === id)) invView.sites.delete(id);
   const columns = () => INV_COLUMNS.filter(([k]) => !off.has(k));
   const chosen = () => data.switches.filter((s) => !invView.sites.size || s.site_ids.some((i) => invView.sites.has(i)));
@@ -49,12 +60,47 @@ function renderInventory(data, devices = []) {
     "aria-sort": invView.sort === k ? (invView.dir > 0 ? "ascending" : "descending") : "none", onclick: () => sortBy(k),
     onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sortBy(k); } } },
     title, invView.sort === k ? (invView.dir > 0 ? " ↑" : " ↓") : "");
+  const setHidden = async (ids, hidden) => {
+    try {
+      await keepHidden("switch", ids, hidden);
+      for (const id of ids) { if (hidden) invView.hidden.add(id); else invView.hidden.delete(id); invView.picked.delete(id); }
+      draw();
+    } catch (e) { window.alert(e.message); }
+  };
+  const commentOf = (s) => {
+    if (!me.admin) return el("td", { class: "wraps", translate: "no" }, s.comment || "");
+    const input = el("input", { class: "comment", maxlength: "300", value: s.comment || "", "aria-label": `Comment for ${s.name}`,
+      onchange: async () => { try { await saveSwitchComment([s.id], input.value); s.comment = input.value.trim(); } catch (e) { window.alert(e.message); } } });
+    return el("td", {}, input);
+  };
+  const tick = (label, on, change) => {
+    const box = el("input", { type: "checkbox", "aria-label": label, onchange: () => { change(box.checked); draw(); } });
+    box.checked = on;
+    return box;
+  };
+  // for everything ticked (only what is listed counts)
+  const bulk = (listed) => {
+    const chosenRows = listed.filter((s) => invView.picked.has(s.id)), ids = chosenRows.map((s) => s.id);
+    if (!ids.length) return "";
+    const input = me.admin ? el("input", { class: "comment", maxlength: "300", placeholder: "Comment for all selected", "aria-label": "Comment for all selected" }) : null;
+    const apply = async () => {
+      if (!input.value.trim() && !window.confirm(`Remove the comment of ${ids.length} switches?`)) return;
+      try { await saveSwitchComment(ids.slice(0, 500), input.value); for (const s of chosenRows.slice(0, 500)) s.comment = input.value.trim(); draw(); }
+      catch (e) { window.alert(e.message); }
+    };
+    return el("div", { class: "filter-row bulk" }, el("b", {}, `${ids.length} selected`), input,
+      me.admin ? el("button", { type: "button", class: "btn light", onclick: apply }, "Set comment") : null,
+      el("button", { type: "button", class: "btn light", onclick: () => setHidden(ids, true) }, "Hide"),
+      ids.some((i) => invView.hidden.has(i)) ? el("button", { type: "button", class: "btn light", onclick: () => setHidden(ids, false) }, "Show") : null);
+  };
   const line = (s) => {
     const hidden = invView.hidden.has(s.id);
-    return el("tr", { class: hidden ? "down" : "" }, ...columns().map(([k, , , get]) => el("td", { class: k === "mac" || k === "serial" ? "mono" : "" },
-      k === "name" ? el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(s.id)}` }, s.name) : get(s))),
+    return el("tr", { class: hidden ? "down" : "" },
+      el("td", {}, tick(`Select ${s.name}`, invView.picked.has(s.id), (on) => { if (on) invView.picked.add(s.id); else invView.picked.delete(s.id); })),
+      ...columns().map(([k, , , get]) => (k === "comment" ? commentOf(s) : el("td", { class: k === "mac" || k === "serial" ? "mono" : "" },
+        k === "name" ? el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(s.id)}` }, s.name) : get(s)))),
     el("td", {}, el("button", { type: "button", class: "btn light", "aria-label": `${hidden ? "Show" : "Hide"} ${s.name}`,
-      onclick: () => { if (hidden) invView.hidden.delete(s.id); else invView.hidden.add(s.id); draw(); } }, hidden ? "Show" : "Hide")));
+      onclick: () => setHidden([s.id], !hidden) }, hidden ? "Show" : "Hide")));
   };
   const draw = () => {
     const rows = shown(), away = chosen().filter((s) => invView.hidden.has(s.id)).length;
@@ -64,10 +110,11 @@ function renderInventory(data, devices = []) {
       away ? el("span", { class: "muted" }, ` · ${away} hidden `) : "",
       away ? el("button", { type: "button", class: "btn light", onclick: () => { invView.showHidden = !invView.showHidden; draw(); } },
         invView.showHidden ? "Leave out hidden" : "List hidden too") : "",
-      away ? el("button", { type: "button", class: "btn light", onclick: () => { invView.hidden.clear(); draw(); } }, "Show all") : "",
-      poe ? el("span", { class: "muted" }, ` · ${poe}`) : ""),
+      away ? el("button", { type: "button", class: "btn light", onclick: () => setHidden([...invView.hidden], false) }, "Show all") : "",
+      poe ? el("span", { class: "muted" }, ` · ${poe}`) : ""), bulk(listed),
     listed.length ? el("div", { class: "card scroll" }, el("table", { class: "ports" },
-      el("thead", {}, el("tr", {}, ...columns().map(head), el("th", {}, ""))),
+      el("thead", {}, el("tr", {}, el("th", {}, tick("Select all listed", listed.every((s) => invView.picked.has(s.id)),
+        (on) => { for (const s of listed) if (on) invView.picked.add(s.id); else invView.picked.delete(s.id); })), ...columns().map(head), el("th", {}, ""))),
       el("tbody", {}, ...listed.map(line)))) : el("p", { class: "muted" }, "No switch to list."));
   };
   const spec = () => {
@@ -107,7 +154,7 @@ function renderInventory(data, devices = []) {
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Inventory"), el("a", { class: "nlink", href: "#/" }, "← Sites")), bar, body);
   filters();
   draw();
-  $("#sites").append(deviceInventory(devices));
+  $("#sites").append(deviceInventory(devices, data.hidden?.device || []));
 }
 
 // The same facts on the page of one switch, for everybody who may see it.

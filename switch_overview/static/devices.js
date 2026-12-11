@@ -37,17 +37,21 @@ function commentCell(i) {
 }
 
 // the same comment for everything ticked (only what is listed counts)
-function bulkBar(rows) {
+function bulkBar(rows, hidden = null, setHidden = null) {
   const chosen = rows.filter((r) => picked.has(r.mac));
-  if (!chosen.length || !canComment()) return null;
+  if (!chosen.length || !(canComment() || setHidden)) return null;
   const input = el("input", { class: "comment", maxlength: "300", placeholder: "Comment for all selected", "aria-label": "Comment for all selected" });
   const apply = async () => {
     if (chosen.length > 500) { window.alert("Select at most 500 at once."); return; }
     if (!input.value.trim() && !window.confirm(`Remove the comment of ${chosen.length} devices?`)) return;
     try { await saveComment(chosen.map((r) => r.mac), input.value); await render(); } catch (e) { window.alert(e.message); }
   };
-  return el("div", { class: "filter-row bulk" }, el("b", {}, `${chosen.length} selected`), input,
-    el("button", { type: "button", class: "btn light", onclick: apply }, "Set comment"), me.admin ? radiusControls(chosen) : null);
+  const macs = chosen.map((r) => r.mac);
+  return el("div", { class: "filter-row bulk" }, el("b", {}, `${chosen.length} selected`), canComment() ? input : null,
+    canComment() ? el("button", { type: "button", class: "btn light", onclick: apply }, "Set comment") : null,
+    setHidden ? el("button", { type: "button", class: "btn light", onclick: () => setHidden(macs, true) }, "Hide") : null,
+    setHidden && macs.some((m) => hidden.has(m)) ? el("button", { type: "button", class: "btn light", onclick: () => setHidden(macs, false) }, "Show") : null,
+    me.admin ? radiusControls(chosen) : null);
 }
 
 // FreeRADIUS "users" file for MAC authentication
@@ -84,12 +88,20 @@ const DEV_COLUMNS = [
 ];
 const devView = { sort: "vendor", dir: 1, text: "" };
 const DEV_SHOWN = 500;
-function deviceInventory(devices) {
+function deviceInventory(devices, hiddenMacs = []) {
   picked.clear();
-  const body = el("div");
+  const body = el("div"), hidden = new Set(hiddenMacs);
+  let showHidden = false;
+  const setHidden = async (macs, hide) => {
+    try {
+      await keepHidden("device", macs, hide);
+      for (const m of macs) { if (hide) hidden.add(m); else hidden.delete(m); picked.delete(m); }
+      draw();
+    } catch (e) { window.alert(e.message); }
+  };
   const shown = () => {
     const words = devView.text.toLowerCase().split(/\s+/).filter(Boolean), col = DEV_COLUMNS.find(([k]) => k === devView.sort), value = col[4] || col[3];
-    return devices.filter((i) => { const text = DEV_COLUMNS.map((c) => c[3](i)).join(" ").toLowerCase(); return words.every((w) => text.includes(w)); })
+    return devices.filter((i) => showHidden || !hidden.has(i.mac)).filter((i) => { const text = DEV_COLUMNS.map((c) => c[3](i)).join(" ").toLowerCase(); return words.every((w) => text.includes(w)); })
       .sort((a, b) => { const x = value(a), y = value(b); return (typeof x === "string" ? x.localeCompare(y, undefined, { numeric: true }) : x - y) * devView.dir || a.mac.localeCompare(b.mac); });
   };
   const draw = () => {
@@ -98,10 +110,13 @@ function deviceInventory(devices) {
       onclick: () => { if (devView.sort === k) devView.dir = -devView.dir; else { devView.sort = k; devView.dir = 1; } draw(); } },
       title, devView.sort === k ? (devView.dir > 0 ? " ↑" : " ↓") : "");
     body.replaceChildren(el("p", { class: "trace-summary" }, `${rows.length} device${rows.length === 1 ? "" : "s"}`,
-      rows.length > DEV_SHOWN ? el("span", { class: "muted" }, ` · the first ${DEV_SHOWN} are listed`) : ""), bulkBar(listed) || "",
+      rows.length > DEV_SHOWN ? el("span", { class: "muted" }, ` · the first ${DEV_SHOWN} are listed`) : "",
+      ...(devices.some((i) => hidden.has(i.mac)) ? [el("span", { class: "muted" }, ` · ${devices.filter((i) => hidden.has(i.mac)).length} hidden `),
+        el("button", { type: "button", class: "btn light", onclick: () => { showHidden = !showHidden; draw(); } }, showHidden ? "Leave out hidden" : "List hidden too"),
+        el("button", { type: "button", class: "btn light", onclick: () => setHidden([...hidden], false) }, "Show all")] : [])), bulkBar(listed, hidden, setHidden) || "",
     listed.length ? el("div", { class: "card scroll" }, el("table", { class: "ports" },
       el("thead", {}, el("tr", {}, el("th", {}, pickAll(listed, draw)), ...DEV_COLUMNS.map(head))),
-      el("tbody", {}, ...listed.map((i) => el("tr", {}, el("td", {}, pickBox(i.mac, draw)),
+      el("tbody", {}, ...listed.map((i) => el("tr", { class: hidden.has(i.mac) ? "down" : "" }, el("td", {}, pickBox(i.mac, draw)),
         ...DEV_COLUMNS.map(([k, , , get]) => (k === "comment" ? commentCell(i)
           : el("td", { class: k === "mac" ? "mono" : "", title: k === "mac" && randomMac(i.mac) ? "Private address: it may change" : "" },
             get(i), k === "mac" && randomMac(i.mac) ? el("small", { class: "muted" }, " private") : null)))))))) : el("p", { class: "muted" }, "No device to list."));

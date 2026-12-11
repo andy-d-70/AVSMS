@@ -553,7 +553,8 @@ authentication and encryption (e.g. SHA + AES). Enter the same values in the con
 ## Routers and firewalls (MikroTik, pfSense)
 
 On the map they stand in a row above the cores (tick box **Routers**). A cable is drawn when a switch
-hears the device by LLDP; give the switches its name or address so it is recognised. Add the device
+hears the device by LLDP and recognises it: by its address or MAC address on any interface, or by a
+name no other device has. With VRRP or CARP, add each real address, not the shared one. Add the device
 like a switch (*Add switch*), or under `routers:` in `config.yaml`. SNMP is read only; use your own community.
 
 **MikroTik:** *IP > SNMP* enabled, community limited to this server; *IP > Neighbors > Discovery

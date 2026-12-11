@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Any
 
-from . import history
+from . import history, neighbors
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS clients (         -- device search: kept client_search_days
@@ -119,6 +119,19 @@ CREATE TABLE IF NOT EXISTS samples (         -- Status page: a week of figures
 CREATE TABLE IF NOT EXISTS settings (        -- set by administrators in the web UI
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS switch_comments (   -- written by administrators, shown in the inventory
+    switch_id TEXT PRIMARY KEY,
+    text      TEXT NOT NULL,
+    username  TEXT NOT NULL,
+    at        REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inventory_hidden (  -- rows a user has taken out of their own inventory lists
+    source   TEXT NOT NULL,
+    username TEXT NOT NULL,
+    kind     TEXT NOT NULL,          -- switch | device
+    item     TEXT NOT NULL,
+    PRIMARY KEY (source, username, kind, item)
 );
 CREATE TABLE IF NOT EXISTS device_comments (   -- a device (MAC address) as an asset: kept until the comment is removed
     mac      TEXT PRIMARY KEY,
@@ -610,6 +623,12 @@ class Store:
             if summary and summary.get("problems"):
                 summary["problems"] = [p for p in summary["problems"] if p not in acked]
         return found
+
+    def router_addresses(self) -> dict[str, list[str]]:
+        """{router id: its interface addresses}, to recognise it as a neighbour. Never sent to a browser."""
+        with self._lock:
+            rows = self._db.execute("SELECT switch_id, snapshot FROM switch_state WHERE json_extract(snapshot, '$.kind') = 'router'").fetchall()
+        return {sid: neighbors.router_addresses(json.loads(snap)) for sid, snap in rows}
 
     def inventory_rows(self) -> dict[str, dict[str, Any]]:
         """What the inventory list needs of every switch, without loading the whole snapshots."""
@@ -1192,6 +1211,34 @@ class Store:
                 self._db.execute("INSERT OR REPLACE INTO vlan_notes VALUES (?, ?)", (vlan, text))
             else:
                 self._db.execute("DELETE FROM vlan_notes WHERE vlan=?", (vlan,))
+
+    def switch_comments(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._db.execute("SELECT switch_id, text FROM switch_comments").fetchall())
+
+    def switch_comment_save(self, switch_ids: list[str], text: str, username: str, when: float) -> None:
+        """An empty text removes."""
+        with self._transaction():
+            for switch_id in switch_ids:
+                if text:
+                    self._db.execute("INSERT OR REPLACE INTO switch_comments VALUES (?,?,?,?)", (switch_id, text, username, when))
+                else:
+                    self._db.execute("DELETE FROM switch_comments WHERE switch_id=?", (switch_id,))
+
+    def inventory_hidden(self, source: str, username: str) -> dict[str, list[str]]:
+        with self._lock:
+            rows = self._db.execute("SELECT kind, item FROM inventory_hidden WHERE source=? AND username=?", (source, username)).fetchall()
+        return {kind: sorted(i for k, i in rows if k == kind) for kind in ("switch", "device")}
+
+    def inventory_hide(self, source: str, username: str, kind: str, items: list[str], hidden: bool, limit: int = 10_000) -> None:
+        with self._transaction():
+            if not hidden:
+                self._db.executemany("DELETE FROM inventory_hidden WHERE source=? AND username=? AND kind=? AND item=?",
+                                     [(source, username, kind, i) for i in items])
+                return
+            have = self._db.execute("SELECT COUNT(*) FROM inventory_hidden WHERE source=? AND username=?", (source, username)).fetchone()[0]
+            self._db.executemany("INSERT OR IGNORE INTO inventory_hidden VALUES (?,?,?,?)",
+                                 [(source, username, kind, i) for i in items[:max(0, limit - have)]])
 
     def device_comments(self) -> dict[str, dict]:
         keys = ("mac", "text", "source", "username", "by_admin", "at", "admin_at", "last")

@@ -53,7 +53,7 @@ def _ports(numbers: list[int]) -> str:
 def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, str]) -> tuple[list[dict[str, Any]], int]:
     """Advice on the ports that devices are plugged into (not a link to another switch, not part of an aggregation).
     Uses the per port values of the NETGEAR table (snmp.stp_port); a switch that gave none is left out."""
-    sys_names = {sid: (((r.get("snapshot") or {}).get("sys") or {}).get("name") or "") for sid, r in rows.items()}
+    sys_names = neighbors.names_of(rows)
     found: dict[str, dict[str, list[tuple[str, list[int]]]]] = {k: {} for k in ("edge", "bpdu", "bpdu_now", "root", "tcn", "unused", "guard", "autoedge", "filter")}
     read, now = 0, time.time()
     for sw in cfg.all_switches():

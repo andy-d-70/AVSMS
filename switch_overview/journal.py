@@ -53,6 +53,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/order"): "order",
     ("DELETE", "/api/order"): "order_reset",
     ("POST", "/api/order/tags"): "tag_order",
+    ("POST", "/api/switch-comments"): "switch_comment",
     ("POST", "/api/scan"): "scan",
     ("POST", "/api/scan/forget"): "network_forget",
     ("DELETE", "/api/scan"): "scan_clear",
@@ -89,7 +90,7 @@ NOT_A_CHANGE = {
     ("POST", "/api/me/otp/setup"), ("POST", "/api/reset/request"), ("POST", "/api/update-check"),
     ("POST", "/api/layout"), ("DELETE", "/api/layout"), ("POST", "/api/discovered/{host}/dns"),
     ("POST", "/api/discovered/{host}/look"), ("POST", "/api/explore/targets"), ("POST", "/api/explore/probe"),
-    ("POST", "/api/client-size"), ("POST", "/api/me/language"),
+    ("POST", "/api/client-size"), ("POST", "/api/me/language"), ("POST", "/api/inventory/hidden"),
 }
 # fields of a request that may be written down; nothing else of a body ever is
 SHOWN = ("enabled", "ack", "problem", "name", "site", "site_id", "switch_id", "parent", "role", "vlan",

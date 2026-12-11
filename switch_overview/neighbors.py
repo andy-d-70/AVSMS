@@ -20,13 +20,56 @@ def of(port: dict) -> list[dict]:
     return [port["lldp"]] if port.get("lldp") else []
 
 
+class Names(dict):
+    """{id: system name}, and which router owns which of its interface addresses (IP and MAC)."""
+    owners: dict[str, set[str]]
+
+
+def router_addresses(snapshot: dict) -> list[str]:
+    """Every IP and MAC address of a router's interfaces. A router announces itself on each link with the
+    address of that link, which need not be the one it is polled at."""
+    if (snapshot or {}).get("kind") != "router":
+        return []
+    found: set[str] = set()
+    for item in snapshot.get("interfaces") or []:
+        found.update(str(ip).split("/")[0] for ip in item.get("ips") or [])
+        if item.get("mac"):
+            found.add(str(item["mac"]).lower())
+    return sorted(found)
+
+
+def names(entries) -> Names:
+    """entries: (id, system name, router addresses)."""
+    out, owners = Names(), {}
+    for sid, name, addresses in entries:
+        out[sid] = name or ""
+        for address in addresses:
+            owners.setdefault(address, set()).add(sid)
+    out.owners = owners
+    return out
+
+
+def names_of(rows: dict) -> Names:
+    """From stored poll data: {id: {"snapshot": ...}}."""
+    return names((sid, (((r.get("snapshot") or {}).get("sys")) or {}).get("name"), router_addresses(r.get("snapshot")))
+                 for sid, r in rows.items())
+
+
 def known_switch(cfg: AppCfg, own_id: str, lldp: dict[str, str],
                  sys_names: dict[str, str]) -> str | None:
-    """Id of the configured switch this neighbour is: by address, else by a unique name."""
+    """Id of the configured device this neighbour is: by its polled address, by an address only one router
+    has (shared ones, as with VRRP, say nothing), else by a unique name."""
     address, name = lldp.get("address"), (lldp.get("sys_name") or "").casefold()
     for sw in cfg.all_switches():
         if sw.id != own_id and address and sw.host == address:
             return sw.id
+    owners = getattr(sys_names, "owners", {})
+    for key in ((lldp.get("chassis") or "").lower(), address):
+        mine = owners.get(key) if key else None
+        if mine and len(mine) == 1:
+            found = next(iter(mine))
+            if found != own_id and cfg.switch(found):
+                return found
     if not name:
         return None
     hits = [sid for sid, n in sys_names.items()

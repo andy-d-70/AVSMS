@@ -55,7 +55,7 @@ def vlans_of(seen: AppCfg) -> frozenset[int] | None:
 
 
 def sys_names(rows: dict[str, dict[str, Any]]) -> dict[str, str]:
-    return {sid: (((r.get("snapshot") or {}).get("sys") or {}).get("name") or "") for sid, r in rows.items()}
+    return neighbors.names_of(rows)
 
 
 def hides(cfg: AppCfg, seen: AppCfg, own_id: str, lldp: dict[str, str], names: dict[str, str]) -> bool:

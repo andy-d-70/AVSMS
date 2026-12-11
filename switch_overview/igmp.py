@@ -21,7 +21,7 @@ BEHIND_SHARE = 0.5                # a port that carries half of the switch's gro
 
 def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
     names = {sw.id: sw.name for sw in cfg.all_switches()}
-    sys_names = {sid: (((r.get("snapshot") or {}).get("sys") or {}).get("name") or "") for sid, r in rows.items()}
+    sys_names = neighbors.names_of(rows)
     switches: list[dict[str, Any]] = []
     for sw in cfg.all_switches():
         snap = (rows.get(sw.id) or {}).get("snapshot")

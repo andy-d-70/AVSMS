@@ -5,6 +5,12 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ Inventory: comments on switches (administrators), tick boxes with "Set comment", "Hide" and "Show"; hidden rows are kept per user
++ Map: switches of one site stand together, sites sharing a switch side by side; edges on both cores a bit lower
+- A router was linked to one core only when it announced another address there (VRRP, several networks)
+- Removing a switch or router from its own page showed "unknown switch": back to its site now
+- Routers had no menu on the map
+~ Server status: the "Server" section is open when the page is entered
 + PoE budget, use and free power per site and in total (Sites page); Inventory: PoE columns, also in CSV and PDF
 + Port details: PoE class 0-4 of a powered device
 + Open pages redraw themselves within 30 s after somebody changed tags, sites, rights or features

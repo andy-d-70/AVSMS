@@ -84,7 +84,7 @@ def is_neighbour(mac: str, own: list[int]) -> bool:
 def index(cfg: AppCfg, seen: AppCfg, rows: dict[str, dict[str, Any]], sightings: dict[str, list[tuple]],
           addresses: dict[str, list[tuple[str, str]]]) -> list[dict[str, Any]]:
     """Search entries for the devices that are on a switch this user sees."""
-    sys_names = {sid: (((r.get("snapshot") or {}).get("sys") or {}).get("name") or "") for sid, r in rows.items()}
+    sys_names = neighbors.names_of(rows)
     uplinks, named, theirs = set(), {}, {}
     for sw in cfg.all_switches():
         for port in ((rows.get(sw.id) or {}).get("snapshot") or {}).get("ports") or []:

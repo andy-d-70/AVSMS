@@ -5,14 +5,35 @@ feature, limited to what they see. Sorting, choosing and printing happen in the 
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
+import time
+from typing import Literal
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
+from pydantic import BaseModel, Field
 
 from . import access, comments, features
 from .config import AppCfg
 
 
-def listing(cfg: AppCfg, rows: dict) -> dict:
+log = logging.getLogger(__name__)
+
+
+class SwitchComments(BaseModel):
+    model_config = {"extra": "forbid"}
+    ids: list[str] = Field(min_length=1, max_length=comments.MAX_BULK)
+    text: str = Field(max_length=comments.MAX_TEXT)
+
+
+class Hidden(BaseModel):
+    model_config = {"extra": "forbid"}
+    kind: Literal["switch", "device"]
+    items: list[str] = Field(min_length=1, max_length=5000)
+    hidden: bool
+
+
+def listing(cfg: AppCfg, rows: dict, notes: dict | None = None) -> dict:
     def with_parents(site_id: str) -> list[str]:         # choosing a site includes its subsites
         site = cfg.site(site_id)
         return [site_id, *([site.parent] if site and site.parent else [])]
@@ -29,7 +50,7 @@ def listing(cfg: AppCfg, rows: dict) -> dict:
                 "model": row.get("model") or sw.model or "", "serial": row.get("serial") or "",
                 "firmware": row.get("firmware") or "", "mac": row.get("mac") or "",
                 "uptime_s": row.get("uptime_s"), "poe_budget": row.get("poe_budget"), "poe_used": row.get("poe_used"),
-                "last_ok": row.get("last_ok"), "state": state})
+                "last_ok": row.get("last_ok"), "state": state, "comment": (notes or {}).get(sw.id, "")})
     return {"sites": [{"id": s.id, "name": cfg.label(s)} for s in cfg.sites], "switches": switches}
 
 
@@ -41,12 +62,31 @@ def device_listing(store, cfg: AppCfg, seen: AppCfg, user: dict) -> dict:
                         for mac, item in found.items()]}
 
 
-def register(app: FastAPI, state: dict, cfg: AppCfg, require_user) -> None:
+def register(app: FastAPI, state: dict, cfg: AppCfg, require_user, same_origin) -> None:
     @app.get("/api/inventory")
     async def inventory(user=Depends(require_user)):
         features.need(user, "inventory")
-        seen = access.view(cfg, user)
-        return listing(seen, await asyncio.to_thread(state["store"].inventory_rows))
+        seen, store = access.view(cfg, user), state["store"]
+        found = await asyncio.to_thread(lambda: listing(seen, store.inventory_rows(), store.switch_comments()))
+        return {**found, "hidden": await asyncio.to_thread(store.inventory_hidden, user["source"], user["username"])}
+
+    @app.post("/api/switch-comments", dependencies=[Depends(same_origin)])
+    async def comment_switches(body: SwitchComments, user=Depends(require_user)):
+        if not user["admin"]:
+            raise HTTPException(403, "administrators only")
+        ids = [i for i in dict.fromkeys(body.ids) if cfg.switch(i)]
+        text = " ".join("".join(c if c.isprintable() else " " for c in body.text).split())
+        await asyncio.to_thread(state["store"].switch_comment_save, ids, text, user["username"], time.time())
+        log.info("user %s %s the comment of %d switch(es)", user["username"], "set" if text else "removed", len(ids))
+        return {"saved": len(ids)}
+
+    @app.post("/api/inventory/hidden", dependencies=[Depends(same_origin)])
+    async def hide(body: Hidden, user=Depends(require_user)):      # the user's own view: changes nothing for others
+        features.need(user, "inventory")
+        fits = re.compile(r"[0-9a-f]{12}" if body.kind == "device" else r"[A-Za-z0-9_.:\-]{1,255}")
+        items = [i for i in dict.fromkeys(body.items) if fits.fullmatch(i)]
+        await asyncio.to_thread(state["store"].inventory_hide, user["source"], user["username"], body.kind, items, body.hidden)
+        return {"ok": True}
 
     @app.get("/api/inventory/devices")
     async def devices(user=Depends(require_user)):

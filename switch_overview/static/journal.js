@@ -13,7 +13,7 @@ const ACTION_LABELS = {
   switch_enable: "Enabled switch", switch_disable: "Disabled switch", switch_add: "Added switch", switch_unadd: "Took switch out of a site",
   switch_move: "Moved switch", switch_sites: "Changed sites of switch", switch_remove: "Removed switch", discover: "Discovered", discovered_forget: "Forgot discovered device",
   restore: "Restored removed item", site_add: "Added site", site_change: "Changed site", site_delete: "Deleted site", site_parent: "Moved site",
-  order: "Changed order", order_reset: "Reset order", tag_order: "Changed the order of tags", scan: "Scanned a network", scan_clear: "Cleared scan results", network_forget: "Forgot network",
+  order: "Changed order", order_reset: "Reset order", tag_order: "Changed the order of tags", switch_comment: "Commented switches", scan: "Scanned a network", scan_clear: "Cleared scan results", network_forget: "Forgot network",
   arp_add: "Added address source", arp_remove: "Removed address source",
   ack_offline: "Acknowledged (no answer)", ack_problem: "Acknowledged (hardware)", ack_server: "Acknowledged (server)", ack_all: "Acknowledged all",
   colors_set: "Set VLAN colours", colors_reset: "Reset VLAN colours", vlan_note: "VLAN note", vlan_limit: "VLAN limit of a user",

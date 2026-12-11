@@ -72,7 +72,7 @@ function loginForm(id) {
 function showLogin() {
   watchIdle(0);
   navigation++;                       // drop answers that are still on their way
-  forgetUnsaved(); shownHash = null; mapMoved = false;
+  forgetUnsaved(); shownHash = null; mapMoved = false; pageDevice = null;
   viewed = newView(null);
   findItems = []; findLoaded = 0; wantPort = null; wantSite = null; discFilter = ""; discChosen.clear(); vlanSites.clear();
   mapCentre = null; mapKept = null;
@@ -632,7 +632,7 @@ async function removeFromSite(host, site) {
   if (!window.confirm(`Remove this switch from ${site}? It stays in the list of discovered switches.`)) return;
   try {
     await api(`/api/discovered/${encodeURIComponent(host)}/unadd`, { method: "POST" });
-    if (location.hash.startsWith("#/switch/") && viewed.host === host) location.hash = "#/";   // its page is gone
+    if (location.hash.startsWith("#/switch/") && pageDevice?.host === host) backToSite();
     else await render();
   } catch (err) { window.alert(err.message); }
 }
@@ -827,7 +827,7 @@ async function removeSwitch(sw) {
   if (!window.confirm(`Remove ${sw.name} from the overview? It is not polled any more and its port data is deleted. config.yaml stays as it is; you can restore it at the bottom of the Sites page.`)) return;
   try {
     await api(`/api/switches/${encodeURIComponent(sw.id)}/remove`, { method: "POST" });
-    if (location.hash.startsWith("#/switch/")) location.hash = "#/";          // its page is gone
+    if (location.hash.startsWith("#/switch/")) backToSite();
     else await render();
   } catch (err) { window.alert(err.message); }
 }
@@ -1009,7 +1009,7 @@ async function removeSite(site) {
   catch (err) { window.alert(err.message); }
 }
 async function deleteSite(site, below) {
-  const n = site.switches.length;
+  const n = site.switches.length + (site.routers || []).length;
   if (!window.confirm(`Delete the site ${site.name}? ${n === 1 ? "Its switch stays" : `Its ${n} switches stay`} in the discovered list, as "not added". Switches from config.yaml go back to their own site.${below ? " Its subsites stay, as top-level sites." : ""}`)) return;
   try { await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "DELETE" }); await render(); }
   catch (err) { window.alert(err.message); }
@@ -1591,6 +1591,13 @@ function speed(p) {
 // Sites and switches on the left. Switches are listed for unfolded sites only; the
 // folding is the same as on the Sites page.
 let wantSite = null;                  // site to scroll to once the Sites page is drawn
+let pageDevice = null;                // the switch or router whose page was drawn last
+// the page of a device that is gone: back to its site in the list
+function backToSite() {
+  if (pageDevice) { openSites.add(pageDevice.site); wantSite = pageDevice.site; }
+  sitesInitialised = true; filterText = ""; pageDevice = null;
+  location.hash = "#/";
+}
 // the top bar wraps on narrower windows: what sticks below it needs its real height
 new ResizeObserver(() => {
   const height = $(".topbar").offsetHeight;
@@ -1682,6 +1689,7 @@ function renderSwitch(sites, sw, peek = null) {
     sw.preview ? (sw.error ? "no answer" : `read ${age(sw.last_ok)}`) : sw.disabled ? "disabled" : sw.error ? (sw.last_ok ? `last poll failed ${age(sw.last_poll || sw.last_ok)} · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
     sw.refreshing ? " · updating …" : "");
   if (viewed.id !== sw.id && !sw.preview) openSites.add(sw.site.id);             // the shown switch is visible in the list
+  if (!sw.preview && sites.sites?.length) pageDevice = { id: sw.id, host: sw.host, site: sw.site.id };      // not the look from the map
   const side = sidebar(sites, sw.preview ? null : sw.id, {
     toggled: () => side.draw(),
     site: (id) => { openSites.add(id); wantSite = id; sitesInitialised = true; filterText = ""; location.hash = "#/"; },
@@ -3046,6 +3054,7 @@ async function render() {
     if (nav === navigation && liveSeconds) live(sites, second);
   } catch (e) {
     if (e instanceof LoginRequired || nav !== navigation) return;
+    if (match && e.message === "unknown switch" && pageDevice && encodeURIComponent(pageDevice.id) === match[1]) { backToSite(); return; }    // removed meanwhile
     const target = page ? $("#switch") : $("#sites");
     target.replaceChildren(el("p", { class: "alert content" }, `Could not load: ${e.message}`));
   }

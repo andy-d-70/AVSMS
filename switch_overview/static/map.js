@@ -369,9 +369,9 @@ function renderMap(full, chosen, extra) {
   };
   const switchItems = (n) => (menu, item) => {
     item(mapCentre && mapCentre.id === n.id ? "Show the whole map again" : "Centre here", () => centreOn(mapCentre && mapCentre.id === n.id ? null : n.id));
-    const siteData = extra.sites.find((s) => s.id === n.site_id), sw = siteData?.switches.find((s) => s.id === n.id);
+    const siteData = extra.sites.find((s) => s.id === n.site_id), sw = siteData && [...siteData.switches, ...(siteData.routers || [])].find((s) => s.id === n.id);
     if (canDiscover(n.site_id) && n.state !== "disabled") item("Discover from here …", () => explore(`Discover from ${n.name}`, { nodes: [n.id] }));
-    item("Look at this switch", () => peek(n.id));
+    if (n.kind === "router") item("Open this router", () => { location.hash = `#/switch/${encodeURIComponent(n.id)}`; }); else item("Look at this switch", () => peek(n.id));
     if (sw && (canOn(siteData, "switches") || canDiscover(n.site_id) || me.admin)) {
       menu.append(el("hr"));
       switchMenu(sw, siteData, extra.sites, { onPage: true, into: menu });
@@ -572,7 +572,7 @@ function renderMap(full, chosen, extra) {
   // sites without any switch, in a row below the rest (all sites only)
   const empty = () => {
     if (site || mapCentre) return [];
-    const bare = extra.sites.filter((s) => !s.switches.length && !extra.sites.some((c) => c.parent === s.id));
+    const bare = extra.sites.filter((s) => !s.switches.length && !(s.routers || []).length && !extra.sites.some((c) => c.parent === s.id));
     const all = front().map((n) => st.pos[n.id]);
     const left = all.length ? Math.min(...all.map((p) => p[0])) : 0, below = all.length ? Math.max(...all.map((p) => p[1])) + 150 : 0;
     return bare.map((s, i) => ({ id: s.id, name: data.sites.find((x) => x.id === s.id)?.name || s.name,
@@ -728,7 +728,8 @@ function renderMap(full, chosen, extra) {
         g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`,
           n.state === "disabled" ? "disabled: not polled" : n.model || "no data yet"));
         g.addEventListener("pointerleave", hide);
-        movable(g, () => [n.id], null);
+        movable(g, () => [n.id], () => { location.hash = `#/switch/${encodeURIComponent(n.id)}`; });
+        if (!n.bare) burgerAt(g, x + rw - 26, y - rh + 14, n.name, n.found ? foundItems(n) : switchItems(n));
         continue;
       }
       const outer = svg("g", { class: `switch-node ${n.state}${n.bare ? " bare" : ""}${away ? " away" : ""}${tier === 0 ? " core" : tier === 1 ? " agg" : ""}`, "data-node": n.id }, root);

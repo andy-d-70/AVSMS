@@ -61,7 +61,7 @@ def vlan_diff(pa: dict[str, Any] | None, pb: dict[str, Any] | None) -> list[dict
 def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_ids: str | list[str] = "") -> dict[str, Any]:
     """rows: switch id -> {"snapshot", "error"}. With one or several sites: the switches of others
     are marked external; the map draws them in the background."""
-    sys_names = {sid: ((r.get("snapshot") or {}).get("sys") or {}).get("name") for sid, r in rows.items()}
+    sys_names = neighbors.names_of(rows)
     seen: dict[tuple[str, str], dict[str, list]] = {}
     devices, names, carried = [], {}, {}
     for sw in cfg.all_switches():

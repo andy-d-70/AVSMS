@@ -4,7 +4,7 @@
 
 // a column leaves room on its left for the line that runs down it
 // wall: switches linked to both cores, side by side; their rows are shifted by half a box, so the lines pass between
-const TIER = { gap: 40, level: 150, row: 74, lane: 76, dualLevel: 190, wallGap: 70, wallRow: 120, wallPer: 8 };
+const TIER = { gap: 40, level: 150, row: 74, lane: 76, dualLevel: 250, near: 24, siteGap: 90, wallRow: 120, wallPer: 8 };
 
 function neighbourSets(ids, links) {
   const near = new Map(ids.map((id) => [id, new Set()]));
@@ -58,8 +58,17 @@ function treeOf(group, near) {
 }
 
 // A box of one group: positions of the centres, relative to its top left corner.
-function boxOf(tree, perSwitch, sortKey, columns) {
+function boxOf(tree, perSwitch, sortKey, columns, siteOf) {
   const W = MAP.w, H = MAP.h;
+  const bySite = (a, b) => sortKey(a).localeCompare(sortKey(b), undefined, { numeric: true });
+  const between = (a, b) => (a === b ? TIER.near : TIER.siteGap);        // one site stands together, sites apart
+  // sorted ids cut where the site changes
+  const sites = (ids) => ids.reduce((groups, id) => {
+    const last = groups[groups.length - 1];
+    if (last && siteOf(last[0]) === siteOf(id)) last.push(id); else groups.push([id]);
+    return groups;
+  }, []);
+  const ofSite = (box, first, last = first) => ({ ...box, first: siteOf(first), last: siteOf(last), key: sortKey(first) });
   const devicesOf = (id) => (perSwitch.get(id) || []);
   const isLeaf = (id) => !tree.kids.get(id).length && !devicesOf(id).length;
   const rail = new Map();                      // switch in a column -> the switch above it
@@ -76,22 +85,40 @@ function boxOf(tree, perSwitch, sortKey, columns) {
       pos[id] = [Math.floor(i / rows) * (W + TIER.lane) + TIER.lane + W / 2, (i % rows) * TIER.row + H / 2];
       rail.set(id, above);
     });
-    return { w: cols * (W + TIER.lane), h: rows * TIER.row, pos };
+    return ofSite({ w: cols * (W + TIER.lane), h: rows * TIER.row, pos }, ids[0], ids[ids.length - 1]);
   };
   // switches linked to both cores never go into a column: each of their two links is to be seen
   const wall = (ids) => {
-    const step = W + TIER.wallGap, per = Math.min(TIER.wallPer, ids.length), rows = Math.ceil(ids.length / per), pos = {};
-    ids.forEach((id, i) => { pos[id] = [(i % per) * step + (Math.floor(i / per) % 2) * step / 2 + W / 2, Math.floor(i / per) * TIER.wallRow + H / 2]; });
-    return { w: per * step - TIER.wallGap + (rows > 1 ? step / 2 : 0), h: (rows - 1) * TIER.wallRow + H, pos };
+    const per = TIER.wallPer, lines = [[]];
+    for (const group of sites(ids)) {                 // a site is not cut in two where a line can hold it
+      if (lines[lines.length - 1].length && group.length <= per && lines[lines.length - 1].length + group.length > per) lines.push([]);
+      for (const id of group) {
+        if (lines[lines.length - 1].length === per) lines.push([]);
+        lines[lines.length - 1].push(id);
+      }
+    }
+    const pos = {};
+    let wide = 0;
+    lines.forEach((line, row) => {
+      let x = (row % 2) * (W + TIER.near) / 2;        // shifted, so the lines to it pass between the ones above
+      line.forEach((id, i) => {
+        if (i) x += between(siteOf(line[i - 1]), siteOf(id));
+        pos[id] = [x + W / 2, row * TIER.wallRow + H / 2];
+        x += W;
+      });
+      wide = Math.max(wide, x);
+    });
+    return ofSite({ w: wide, h: (lines.length - 1) * TIER.wallRow + H, pos }, ids[0], ids[ids.length - 1]);
   };
   const row = (boxes) => {
     const pos = {};
     let x = 0;
-    for (const b of boxes) {
+    boxes.forEach((b, i) => {
+      if (i) x += b.first === undefined || boxes[i - 1].last === undefined ? TIER.gap : between(boxes[i - 1].last, b.first);
       for (const [id, p] of Object.entries(b.pos)) pos[id] = [p[0] + x, p[1]];
-      x += b.w + TIER.gap;
-    }
-    return { w: Math.max(0, x - TIER.gap), h: Math.max(0, ...boxes.map((b) => b.h)), pos };
+      x += b.w;
+    });
+    return { w: x, h: Math.max(0, ...boxes.map((b) => b.h)), pos };
   };
   // heads side by side, centred above everything that hangs off them
   const under = (heads, below, level = TIER.level) => {
@@ -101,22 +128,22 @@ function boxOf(tree, perSwitch, sortKey, columns) {
     return { w, h: below.h ? level + below.h : H, pos };
   };
   const childrenOf = (list, above) => {
-    const sorted = [...list].sort((a, b) => sortKey(a).localeCompare(sortKey(b), undefined, { numeric: true }));
-    const leaves = sorted.filter((id) => isLeaf(id) && !tree.dual.has(id)), both = sorted.filter((id) => isLeaf(id) && tree.dual.has(id)), boxes = sorted.filter((id) => !isLeaf(id)).map(branch);
-    // a few leaves beside branches sit in their row; otherwise they are stacked in columns
-    if (leaves.length) boxes.splice(Math.ceil(boxes.length / 2), 0, stack(leaves, above));
-    if (both.length) boxes.splice(Math.ceil(boxes.length / 2), 0, wall(both));
-    return boxes;
+    const sorted = [...list].sort(bySite);
+    const leaves = sorted.filter((id) => isLeaf(id) && !tree.dual.has(id)), both = sorted.filter((id) => isLeaf(id) && tree.dual.has(id));
+    const boxes = sorted.filter((id) => !isLeaf(id)).map(branch);
+    // few enough: a block per site, so that it stands beside the rest of its site; otherwise one block of all
+    const blocks = (ids, make) => (ids.length > TIER.wallPer ? [make(ids)] : sites(ids).map(make));
+    const own = [...(leaves.length ? blocks(leaves, (ids) => stack(ids, above)) : []), ...(both.length ? blocks(both, wall) : [])];
+    return [...boxes, ...own].sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
   };
   function branch(id) {
     const boxes = childrenOf(tree.kids.get(id), id);
     if (devicesOf(id).length) boxes.push(deviceBox(devicesOf(id)));
-    return under([id], row(boxes));
+    return ofSite(under([id], row(boxes)), id);
   }
   // a handful directly below the core stays in one row, also if nothing hangs off them
   const boxes = tree.top.length <= 8 && tree.top.every(isLeaf)
-    ? [...tree.top].sort((a, b) => sortKey(a).localeCompare(sortKey(b), undefined, { numeric: true }))
-      .map((id) => ({ w: W, h: H, pos: { [id]: [W / 2, H / 2] } }))
+    ? [...tree.top].sort(bySite).map((id) => ofSite({ w: W, h: H, pos: { [id]: [W / 2, H / 2] } }, id))
     : childrenOf(tree.top, tree.cores[0]);
   for (const core of tree.cores) if (devicesOf(core).length) boxes.push(deviceBox(devicesOf(core)));
   return { ...under(tree.cores, row(boxes), tree.dual.size ? TIER.dualLevel : TIER.level), rail };
@@ -132,6 +159,31 @@ function shelve(boxes, width, air = 0) {
     x += b.w; wide = Math.max(wide, x); x += 120 + air; tall = Math.max(tall, b.h);
   }
   return { w: wide, h: y + tall, pos };
+}
+
+// {switch: sort key}: by site; sites that share a switch follow each other, with that switch at the side
+// where its other site is.
+function siteOrder(nodes) {
+  const idOf = new Map(nodes.map((n) => [n.site_name, n.site_id]));
+  const share = new Map(nodes.map((n) => [n.site_id, new Set()]));
+  for (const n of nodes) {
+    for (const other of (n.also || []).map((label) => idOf.get(label)).filter((s) => s && s !== n.site_id)) {
+      share.get(n.site_id).add(other);
+      share.get(other).add(n.site_id);
+    }
+  }
+  const rank = new Map();
+  const visit = (site) => {
+    if (rank.has(site)) return;
+    rank.set(site, rank.size);
+    [...share.get(site)].sort().forEach(visit);
+  };
+  [...share.keys()].sort().forEach(visit);
+  return new Map(nodes.map((n) => {
+    const others = (n.also || []).map((label) => rank.get(idOf.get(label))).filter((r) => r !== undefined && r !== rank.get(n.site_id));
+    const side = !others.length ? 1 : Math.min(...others) < rank.get(n.site_id) ? 0 : 2;
+    return [n.id, `${String(rank.get(n.site_id)).padStart(5, "0")} ${side} ${n.name}`];
+  }));
 }
 
 // One row above everything for routers and firewalls, each as near as possible to what it is linked to
@@ -162,8 +214,8 @@ function tierLayout(nodes, links, devices, aspect) {
   const near = neighbourSets(nodes.map((n) => n.id), links);
   const perSwitch = new Map();
   for (const d of devices) perSwitch.set(d.switch, [...(perSwitch.get(d.switch) || []), d]);
-  const about = new Map(nodes.map((n) => [n.id, `${n.site_id} ${n.name}`]));
   const siteOf = new Map(nodes.map((n) => [n.id, n.site_id]));
+  const about = siteOrder(nodes);
   const seen = new Set(), trees = [], alone = [], tier = new Map();
   for (const n of nodes) {
     if (seen.has(n.id)) continue;
@@ -196,7 +248,7 @@ function tierLayout(nodes, links, devices, aspect) {
   islands.sort((a, b) => b.size - a.size);
   const area = (boxes) => boxes.reduce((sum, b) => sum + b.w * b.h, 0);
   const islandBox = (island, columns, rail) => {
-    const boxes = island.trees.map((t) => boxOf(t, perSwitch, (id) => about.get(id), columns));
+    const boxes = island.trees.map((t) => boxOf(t, perSwitch, (id) => about.get(id), columns, (id) => siteOf.get(id)));
     boxes.forEach((b) => b.rail.forEach((above, child) => rail.set(child, above)));
     if (island.alone.length) {                   // without any link: a grid below the rest
       const wide = Math.max(...boxes.map((b) => b.w), 0);

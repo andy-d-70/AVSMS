@@ -123,7 +123,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
         rows = await asyncio.to_thread(store.discovered_all)
         listed = {r["host"]: r for r in rows}
         status = await store.astatus_all()
-        sys_names = {sid: (st.get("summary") or {}).get("sys_name") for sid, st in status.items()}
+        own = await asyncio.to_thread(state["store"].router_addresses)
+        sys_names = neighbors.names((sid, (st.get("summary") or {}).get("sys_name"), own.get(sid, ())) for sid, st in status.items())
         hosts = {s.host for s in cfg.all_switches()}
         found, seen, known, outside, failed = [], set(), set(), set(), []
         own_switches, silent = set(), set()               # neighbours skipped, for the explanation

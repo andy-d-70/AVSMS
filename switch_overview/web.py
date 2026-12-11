@@ -795,7 +795,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     async def decorate(own_id: str, snapshot: dict[str, Any], seen: config.AppCfg) -> None:
         """Neighbours of a snapshot, as this user may see them, with links to known switches."""
         status = await state["store"].astatus_all()
-        sys_names = {sid: (st.get("summary") or {}).get("sys_name") for sid, st in status.items()}
+        own = await asyncio.to_thread(state["store"].router_addresses)
+        sys_names = neighbors.names((sid, (st.get("summary") or {}).get("sys_name"), own.get(sid, ())) for sid, st in status.items())
         access.scrub(cfg, seen, own_id, snapshot, sys_names)
         for port in snapshot.get("ports") or []:
             port["neighbors"] = neighbors.of(port)
@@ -1297,7 +1298,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     freeze.register(app, state, require_user, same_origin)
     stpadvice.register(app, state, cfg, require_user)
     igmp.register(app, state, cfg, require_user)
-    assets.register(app, state, cfg, require_user)
+    assets.register(app, state, cfg, require_user, same_origin)
     comments.register(app, state, cfg, require_user, same_origin)
     features.register(app, state, require_user, same_origin)
     netbox.register(app, state, cfg, require_user)
