@@ -35,7 +35,27 @@ function morph(was) {
     g.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${scale})` }, { transform: "none" }], { duration: 700, easing: "cubic-bezier(.2,.7,.2,1)" });
   }
 }
-const drift = (id) => `drift d${[...id].reduce((n, c) => n + c.charCodeAt(0), 0) % 4}`;
+
+// A switch linked to both cores: the two lines enter it apart, each on the side of its core, and the lines of one core
+// leave it side by side. -> [shift at l.a, shift at l.b]
+function dualShifts(pos, dual) {
+  const sides = new Map();                       // core and side (above it or below) -> what is there, left to right
+  const side = (core, child) => `${core} ${(pos[child]?.[1] ?? 0) < (pos[core]?.[1] ?? 0)}`;
+  for (const [child, cores] of dual) for (const core of cores) sides.set(side(core, child), [...(sides.get(side(core, child)) || []), child]);
+  for (const list of sides.values()) list.sort((a, b) => (pos[a]?.[0] || 0) - (pos[b]?.[0] || 0));
+  return (l) => {
+    for (const [child, core] of [[l.a, l.b], [l.b, l.a]]) {
+      const cores = dual.get(child);
+      if (!cores || !cores.includes(core)) continue;
+      const other = cores.find((c) => c !== core), list = sides.get(side(core, child));
+      // a router above the cores has pointed ends: its two lines meet at the tip
+      const entry = pos[child][1] < pos[core][1] ? 0 : Math.sign(pos[core][0] - (pos[other]?.[0] ?? 0)) * 36;
+      const exit = (list.indexOf(child) - (list.length - 1) / 2) * Math.min(24, 144 / Math.max(1, list.length - 1));
+      return l.a === child ? [entry, exit] : [exit, entry];
+    }
+    return [0, 0];
+  };
+}
 
 // a curve from a to b: leaving the upper box at the bottom, entering the lower one at the top
 function curve(a, b) {
@@ -114,7 +134,7 @@ function renderMap(full, chosen, extra) {
   colors = data.vlan_colors || {};
   rstpPriority = new Map(full.nodes.filter((n) => Number.isInteger(n.priority)).map((n) => [n.id, n.priority]));
   const saved = data.layout || {};
-  const st = { core: saved.core !== false, devices: !!saved.devices, speed: !!saved.speed, warn: !!saved.warn, vlan: mapVlan || (mapPick !== undefined ? mapPick : saved.vlan) || null, pos: {}, view: saved.view || null };
+  const st = { core: saved.core !== false, routers: saved.routers !== false, devices: !!saved.devices, speed: !!saved.speed, warn: !!saved.warn, vlan: mapVlan || (mapPick !== undefined ? mapPick : saved.vlan) || null, pos: {}, view: saved.view || null };
   const wantVlan = mapVlan;                  // asked for by the VLAN page: wins over what was kept
   mapVlan = null;
   if (wantVlan) mapPick = wantVlan;
@@ -152,12 +172,13 @@ function renderMap(full, chosen, extra) {
   }
   for (const n of data.nodes) if (n.spine) spine.add(n.id);     // the server names the ones that join the shown switches
   const shown = (n) => !n.external || (st.core && spine.has(n.id));
-  const front = () => data.nodes.filter(shown);
-  const behind = () => data.nodes.filter((n) => !shown(n));
+  const hiddenRouter = (n) => n.kind === "router" && !st.routers;
+  const front = () => data.nodes.filter((n) => shown(n) && !hiddenRouter(n));
+  const behind = () => data.nodes.filter((n) => !shown(n) && !hiddenRouter(n));
   const screen = () => Math.max(1, Math.min(3, window.innerWidth / Math.max(400, window.innerHeight - 220)));
   let auto = null, back = {};                 // the default arrangement, and the places behind
   const place = () => {                       // saved positions first, the rest automatically
-    if (mapCentre) auto = { pos: ringLayout(data, mapCentre.id, st.devices), rail: new Map(), tier: new Map() };
+    if (mapCentre) auto = { pos: ringLayout(data, mapCentre.id, st.devices), rail: new Map(), tier: new Map(), dual: new Map() };
     else auto = tierLayout(front(), data.links, devices(), screen());
     const spots = auto.pos;
     for (const n of front()) st.pos[n.id] = st.pos[n.id] || (saved.positions || {})[n.id];
@@ -203,7 +224,7 @@ function renderMap(full, chosen, extra) {
   const applyView = () => {
     root.setAttribute("viewBox", st.view.join(" "));
     mapKept = { key, nodes: shownIds, pos: st.pos, view: st.view,
-      get toggles() { return { core: st.core, devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }; } };
+      get toggles() { return { core: st.core, routers: st.routers, devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }; } };
   };
   const fit = () => {
     const all = [...front(), ...devices()].map((n) => st.pos[n.id]).concat(Object.values(back), empty().map((e) => [e.x, e.y]));
@@ -291,6 +312,7 @@ function renderMap(full, chosen, extra) {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
+      if (moved && !mapCentre && !document.body.classList.contains("welcome")) mapMoved = true;     // not saved yet
       if (!moved && onClick) onClick();
     };
     window.addEventListener("pointermove", move);
@@ -386,17 +408,16 @@ function renderMap(full, chosen, extra) {
     for (const n of behind()) {
       const [x, y] = back[n.id];
       const g = svg("g", { class: `far ${n.state}`, "data-node": n.id }, layer);
-      const float = svg("g", { class: drift(n.id) }, g);
-      svg("rect", { x: x - 66, y: y - 20, width: 132, height: 40, rx: 8, class: "body" }, float);
-      svg("circle", { cx: x - 52, cy: y, r: 4, class: "led" }, float);
-      svg("text", { x: x - 42, y: y + 4 }, float).textContent = n.name.length > 12 ? `${n.name.slice(0, 11)}…` : n.name;
+            svg("rect", { x: x - 66, y: y - 20, width: 132, height: 40, rx: 8, class: "body" }, g);
+      svg("circle", { cx: x - 52, cy: y, r: 4, class: "led" }, g);
+      svg("text", { x: x - 42, y: y + 4 }, g).textContent = n.name.length > 12 ? `${n.name.slice(0, 11)}…` : n.name;
       if (n.bare) {                                  // a core or aggregate of sites this user does not see: name and links only
         g.addEventListener("pointerenter", () => show(n.name, BARE_NOTE));
         g.addEventListener("pointerleave", hide);
         g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); });
         continue;
       }
-      burgerAt(float, x + 52, y, n.name, switchItems(n));
+      burgerAt(g, x + 52, y, n.name, switchItems(n));
       g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, "Click to look at it."));
       g.addEventListener("pointerleave", hide);
       g.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); ev.preventDefault(); peek(n.id); });
@@ -422,8 +443,9 @@ function renderMap(full, chosen, extra) {
   const depthOf = (id) => {
     if (!depth) {
       depth = new Map();
-      const near = neighbourSets(data.nodes.map((n) => n.id), data.links);
-      for (const n of data.nodes) {
+      const plain = data.nodes.filter((n) => n.kind !== "router"), near = neighbourSets(plain.map((n) => n.id), data.links);
+      for (const n of data.nodes) if (n.kind === "router") depth.set(n.id, -1);      // above the core, as on the map
+      for (const n of plain) {
         if (depth.has(n.id)) continue;
         const group = [...stepsFrom(near, [n.id]).keys()];
         for (const [other, d] of stepsFrom(near, coreOf(group, near))) depth.set(other, d);
@@ -608,7 +630,7 @@ function renderMap(full, chosen, extra) {
       svg("text", { x: e.x - 100, y: e.y + 16, class: "frame-note" }, root).textContent = "no switches";
     }
     // links between switches; several between the same two are drawn side by side
-    const count = new Map();
+    const count = new Map(), shifts = dualShifts(st.pos, auto.dual);
     for (const l of data.links) {
       const a = st.pos[l.a], b = st.pos[l.b];
       if (!a || !b || back[l.a] || back[l.b]) continue;
@@ -628,13 +650,20 @@ function renderMap(full, chosen, extra) {
         ends = [[l.a_port, l.a === child ? own : theirs], [l.b_port, l.b === child ? own : theirs]];
         middle = [lane, c[1] - 30];
       } else {
-        const points = curve(a, b).map(([x, y]) => (Math.abs(b[1] - a[1]) > MAP.h + 20 ? [x + off, y] : [x, y + off]));
+        const upright = Math.abs(b[1] - a[1]) > MAP.h + 20, [atA, atB] = upright ? shifts(l) : [0, 0];
+        const points = curve(a, b).map(([x, y], i) => (upright ? [x + off + (i < 2 ? atA : atB), y] : [x, y + off]));
         path = `M ${points[0]} C ${points[1]} ${points[2]} ${points[3]}`;
         ends = [[l.a_port, along(points, 0.14)], [l.b_port, along(points, 0.86)]];
         middle = along(points, 0.5 + Math.sign(off) * 0.1);
       }
+      if (tint && lit) {
+        for (const [more, strength] of [[16, 0.14], [7, 0.32]]) {
+          const halo = svg("path", { d: path, class: "glow", "stroke-width": width + more, "stroke-opacity": strength }, g);
+          halo.style.stroke = tint;
+        }
+      }
       const line = svg("path", { d: path, class: st.vlan && lit ? "wire flow" : "wire", "stroke-width": width }, g);
-      if (tint && lit) { line.style.stroke = tint; line.style.filter = glowing; }
+      if (tint && lit) line.style.stroke = tint;
       svg("path", { d: path, class: "grip" }, g);
       for (const [port, [px, py]] of ends) {
         if (port === null) continue;
@@ -687,7 +716,7 @@ function renderMap(full, chosen, extra) {
       if (n.kind === "router") {
         const rw = MAP.w / 2, rh = 32;
         const outer = svg("g", { class: `switch-node router-node ${n.state}${away ? " away" : ""}`, "data-node": n.id }, root);
-        const g = svg("g", { class: away ? drift(n.id) : "" }, svg("g", { class: "recede" }, outer));
+        const g = svg("g", {}, svg("g", { class: "recede" }, outer));
         const box = svg("polygon", { points: `${x},${y - rh} ${x + rw},${y} ${x},${y + rh} ${x - rw},${y}`, class: "body" }, g);
         if (tint && lit) { box.style.stroke = tint; box.style.strokeWidth = "4"; box.style.filter = glowing; }
         else if (markTint && lit) { box.style.stroke = markTint; box.style.strokeWidth = "4"; box.style.filter = `drop-shadow(0 0 5px ${markTint}) drop-shadow(0 0 13px ${markTint})`; }
@@ -703,7 +732,7 @@ function renderMap(full, chosen, extra) {
         continue;
       }
       const outer = svg("g", { class: `switch-node ${n.state}${n.bare ? " bare" : ""}${away ? " away" : ""}${tier === 0 ? " core" : tier === 1 ? " agg" : ""}`, "data-node": n.id }, root);
-      const g = svg("g", { class: away ? drift(n.id) : "" }, svg("g", { class: "recede" }, outer));
+      const g = svg("g", {}, svg("g", { class: "recede" }, outer));
       const box = svg("rect", { x: x - MAP.w / 2, y: y - MAP.h / 2, width: MAP.w, height: MAP.h, rx: 9, class: "body" }, g);
       if (tint && lit) { box.style.stroke = tint; box.style.strokeWidth = "4"; box.style.filter = glowing; }       // the VLAN glows
       else if (markTint && lit) { box.style.stroke = markTint; box.style.strokeWidth = "4"; box.style.filter = `drop-shadow(0 0 5px ${markTint}) drop-shadow(0 0 13px ${markTint})`; }
@@ -820,6 +849,12 @@ function renderMap(full, chosen, extra) {
   check.checked = st.devices;
   const coreCheck = el("input", { type: "checkbox", onchange: (e) => { redraw(() => { mapWalk = null; st.core = e.target.checked; st.pos = {}; saved.positions = {}; place(); fit(); }); } });
   coreCheck.checked = st.core;
+  const routerCheck = el("input", { type: "checkbox", onchange: (e) => redraw(() => {
+    mapWalk = null; st.routers = e.target.checked;
+    for (const n of data.nodes) if (hiddenRouter(n)) delete st.pos[n.id];      // their cables go with them; saved places stay
+    place(); fit();
+  }) });
+  routerCheck.checked = st.routers;
   const speedCheck = el("input", { type: "checkbox", onchange: (e) => { st.speed = e.target.checked; draw(); } });
   speedCheck.checked = st.speed;
   const mismatches = data.links.filter((l) => l.mismatch).length;
@@ -829,13 +864,13 @@ function renderMap(full, chosen, extra) {
     const keep = new Set([...data.nodes, ...data.devices].map((n) => n.id));
     const positions = Object.fromEntries(Object.entries({ ...(saved.positions || {}), ...st.pos }).filter(([id]) => keep.has(id)));
     try {
-      await api("/api/layout", { method: "POST", body: JSON.stringify({ site: chosen[0] || "", more: chosen.slice(1), positions, view: st.view.map(Math.round), core: st.core, devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }) });
-      saved.positions = positions; full.layout_own = true; msg.textContent = "Saved for you.";
+      await api("/api/layout", { method: "POST", body: JSON.stringify({ site: chosen[0] || "", more: chosen.slice(1), positions, view: st.view.map(Math.round), core: st.core, routers: st.routers, devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }) });
+      saved.positions = positions; full.layout_own = true; mapMoved = false; msg.textContent = "Saved for you.";
     } catch (e) { msg.textContent = e.message; }
   };
   // back to the default: fresh arrangement, everything shown, nothing selected or highlighted
   const tidy = () => {
-    mapWalk = null; unpin();
+    mapWalk = null; unpin(); mapMoved = false;
     if (mapCentre) {
       mapCentre = null; mapKept = null;
       renderMap({ ...full, layout: null }, chosen, extra);
@@ -850,7 +885,10 @@ function renderMap(full, chosen, extra) {
   const fill_window = () => {                    // the map takes the rest of the window
     if (!wrap.isConnected) { window.removeEventListener("resize", fill_window); return; }
     const top = wrap.getBoundingClientRect().top + window.scrollY;
-    root.style.height = document.fullscreenElement === wrap ? "100vh" : `${Math.max(460, window.innerHeight - top - 26)}px`;
+    const inWindow = document.body.classList.contains("welcome");        // the window after signing in
+    const rest = inWindow ? Math.max(260, $("#sites").getBoundingClientRect().bottom - wrap.getBoundingClientRect().top - 16)
+      : Math.max(460, window.innerHeight - top - 26);
+    root.style.height = document.fullscreenElement === wrap ? "100vh" : `${rest}px`;
   };
   const fullScreen = () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen());
   wrap.addEventListener("fullscreenchange", () => { fill_window(); fit(); draw(); });
@@ -870,7 +908,7 @@ function renderMap(full, chosen, extra) {
   const reset = async () => {
     if (!full.layout_own && !(me.admin && full.layout)) { msg.textContent = "You have no saved view of this map."; return; }
     if (!window.confirm(full.layout_own ? "Remove your saved view of this map?" : "Remove the view of this map that was saved for everyone?")) return;
-    try { await api(`/api/layout?${siteQuery(chosen)}`, { method: "DELETE" }); mapKept = null; await render(); }
+    try { await api(`/api/layout?${siteQuery(chosen)}`, { method: "DELETE" }); mapKept = null; mapMoved = false; await render(); }
     catch (e) { msg.textContent = e.message; }
   };
 
@@ -920,6 +958,7 @@ function renderMap(full, chosen, extra) {
       mapMark ? el("span", { class: "mark-note", title: "Switches with devices of this maker glow; the others step back" }, `Highlighted: ${mapMark.name}`,
         el("button", { type: "button", class: "btn light", "aria-label": "Remove the highlight", onclick: () => { mapMark = null; renderMap(full, chosen, extra); } }, "✕")) : null, scopeButton, centreSelect, vlanSelect,
       el("label", { class: coreCheck.disabled ? "check off" : "check", title: "In the map of a site: show the core switches and the way to them" }, coreCheck, " Show core"),
+      data.nodes.some((n) => n.kind === "router") ? el("label", { class: "check", title: "Routers and firewalls, in a row above the cores" }, routerCheck, " Routers") : null,
       el("label", { class: "check" }, check, " End devices"), me.admin ? fadeOthersCheck() : null, el("label", { class: "check" }, speedCheck, " Link speed"),
       el("label", { class: "check", title: "Mark links whose two ends have different VLAN settings" }, warnCheck, " ⚠ VLAN mismatches")),
     el("div", { class: "toolbar map-bar" }, me.can_discover ? button("Discover neighbours", discoverShown) : null,

@@ -288,9 +288,10 @@ function noteBox(data) {
   const input = el("input", { type: "text", maxlength: "200", value: text, class: "vlan-note-input", "aria-label": `Note on VLAN ${data.id}`,
     placeholder: "Note: what is this VLAN for?" });
   const save = async () => {
-    try { await api("/api/vlan-notes", { method: "POST", body: JSON.stringify({ vlan: data.id, text: input.value }) }); msg.textContent = "Saved."; }
+    try { await api("/api/vlan-notes", { method: "POST", body: JSON.stringify({ vlan: data.id, text: input.value }) }); markSaved(input); msg.textContent = "Saved."; }
     catch (e) { msg.textContent = e instanceof LoginRequired ? "" : e.message; }
   };
+  input.addEventListener("input", () => markUnsaved(input));
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
   return el("div", { class: "vlan-note-edit" }, input, el("button", { class: "btn light", type: "button", onclick: save }, "Save note"), msg);
 }

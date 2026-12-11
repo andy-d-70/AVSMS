@@ -254,8 +254,9 @@ class SecurityPageTest(unittest.TestCase):
         admin = self.client()
         self.assertFalse([w for w in admin.get("/api/status").json()["warnings"] if "community" in w])   # demo: no SNMP
         self.cfg.demo = False
-        warnings = admin.get("/api/status").json()["warnings"]
-        self.assertIn("1 switch uses the factory SNMP community (public/private): SW 1", warnings)
+        data = admin.get("/api/status").json()       # about switches: on the Network page, not under the server
+        self.assertIn("1 switch uses the factory SNMP community (public/private): SW 1", data["switch_warnings"])
+        self.assertFalse([w for w in data["warnings"] if "community" in w])
 
     def test_backup_state_shown_without_secrets(self):
         d = self.client().get("/api/security").json()["backup"]

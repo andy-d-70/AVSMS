@@ -63,6 +63,10 @@ class Order(_Body):
     switches: list[str] = Field(max_length=5000)
 
 
+class TagOrder(_Body):
+    tags: list[str] = Field(max_length=200)
+
+
 class Retention(BaseModel):
     model_config = {"extra": "forbid"}
     days: int = Field(..., ge=1, le=3650)
@@ -274,6 +278,13 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         rows += [("switch", i, n) for n, i in enumerate(body.switches) if i in switches]
         await run(state["store"].order_set, rows)
         log.info("user %s changed the order of sites and switches", user["username"])
+        return {"ok": True}
+
+    @app.post("/api/order/tags", dependencies=[Depends(same_origin)])
+    async def tag_order(body: TagOrder, user=Depends(admin)):
+        known, _, _ = await run(state["store"].tags_all)
+        await run(state["store"].tag_order_set, [n for n in dict.fromkeys(body.tags) if n in known])
+        log.info("user %s changed the order of the colour tags", user["username"])
         return {"ok": True}
 
     @app.delete("/api/order", dependencies=[Depends(same_origin)])

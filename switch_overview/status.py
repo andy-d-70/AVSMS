@@ -52,6 +52,8 @@ class Recent(logging.Handler):
 
 
 # --- the machine ------------------------------------------------------------
+OF_SWITCHES = "community:"        # warnings with such a key are about switches, not about this server
+
 def _proc(path: str, *keys: str) -> dict[str, int]:
     """Numbers of "Key:  123 kB" lines."""
     found: dict[str, int] = {}
@@ -225,7 +227,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
         default = [s.name for s in factory]
         if default:
             which = hashlib.sha256("\n".join(sorted(s.id for s in factory)).encode()).hexdigest()[:16]
-            out.append((f"community:{which}", f"{len(default)} switch{'es' if len(default) > 1 else ''} use{'' if len(default) > 1 else 's'} "
+            out.append((f"{OF_SWITCHES}{which}", f"{len(default)} switch{'es' if len(default) > 1 else ''} use{'' if len(default) > 1 else 's'} "
                        f"the factory SNMP community (public/private): {', '.join(default[:5])}"
                        + (" …" if len(default) > 5 else "")))
         out += backup_warnings()
@@ -284,8 +286,10 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
                      "error": (status.get(s.id) or {}).get("error")} for s in found["switches"]]
         switches.sort(key=lambda s: (s["error"] is None, -(s["seconds"] or 0), s["name"].casefold()))
         history = demo_history(now) if cfg.demo else store.samples(now - KEEP_S)
+        warned = warnings_of(found)
         return {
-            "warnings": [text for _key, text in warnings_of(found)],
+            "warnings": [text for key, text in warned if not key.startswith(OF_SWITCHES)],
+            "switch_warnings": [text for key, text in warned if key.startswith(OF_SWITCHES)],
             "polling": {"interval": cfg.poll_interval_s, "parallel": cfg.max_parallel_polls,
                         "round": found["round"], "busy": found["busy"], "switches": switches,
                         "disabled": len(cfg.disabled)},

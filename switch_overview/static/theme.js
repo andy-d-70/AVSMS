@@ -4,6 +4,7 @@
 (() => {
   const system = window.matchMedia("(prefers-color-scheme: dark)");
   const MODES = ["auto", "light", "dark"], ICONS = { auto: "◐", light: "☀", dark: "☾" };
+  const LABELS = { auto: "Colours: automatic", light: "Colours: light", dark: "Colours: dark" };
   let mode = "auto";
   try { const saved = localStorage.getItem("theme"); if (MODES.includes(saved)) mode = saved; } catch { /* storage is blocked */ }
   const dark = () => (mode === "auto" ? system.matches : mode === "dark");
@@ -11,7 +12,7 @@
     document.documentElement.dataset.theme = dark() ? "dark" : "light";
     const next = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
     for (const button of document.querySelectorAll("button.theme")) {
-      button.textContent = ICONS[mode];
+      button.textContent = button.classList.contains("labelled") ? LABELS[mode] : ICONS[mode];
       button.title = `Colours: ${mode === "auto" ? "automatic (follows this device)" : mode}. Click for ${next}.`;
       button.setAttribute("aria-label", button.title);
     }

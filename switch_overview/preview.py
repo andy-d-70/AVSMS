@@ -103,6 +103,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
         data = copy.deepcopy(data)          # decorating changes it, differently per user
         if data:
             await decorate("", data, access.view(cfg, user))
+            if not user["admin"] and data.get("kind") == "router":
+                data["interfaces"] = []
         return {"id": f"look:{host}", "preview": True, "name": row["found_name"] or host, "host": host,
                 "entry": await described(host, user), "vlan_colors": await vlan_colors("", user),
                 "vlan_types": await vlan_types("", user), "last_ok": when if data else None,

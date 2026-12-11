@@ -264,6 +264,7 @@ class Layout(BaseModel):
     view: tuple[float, float, float, float]
     devices: bool = False
     core: bool = True                    # a site's map shows the core and the way to it
+    routers: bool = True                 # routers and firewalls shown
     speed: bool = False                  # link speed labels
     warn: bool = False                   # mark links with differing VLAN settings
     vlan: int | None = Field(None, ge=1, le=4094)

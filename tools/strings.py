@@ -98,14 +98,16 @@ def unescape(pair: str) -> str:
 
 
 # code that looks like words: class lists, SVG and PDF commands, font lists, header names
-CODE = {"check off", "chip t", "Content-Type", "currentColor", "drift d{}", "es are", "fact bad", "hint bad", "hint warn", "hit on",
+CODE = {"check off", "chip t", "Content-Type", "currentColor", "es are", "fact bad", "hint bad", "hint warn", "hit on",
         "how u", "near chosen", "problem acked", "pulse {}", "row bad", "sside sub", "sv-SE", "swname off", "tables split", "tagchip on",
         "tile disabled", "tile offline{}", "use strict", "userSpaceOnUse", "u{1F512}", "u{1F513}", "viewBox", "wire flow",
-        "port {} {} {} {} {} {} {} {}", "site|{}", "switch|{}"}
+        "port {} {} {} {} {} {} {} {}", "#logout, #refresh, #language, .topbar .brand", "site|{}", "switch|{}"}
 
 
 def is_text(s: str) -> bool:
     s = s.strip()
+    if s == "we":                     # a label of its own on the status page
+        return True
     if s in CODE or s.startswith(("data:", "M{}", "q {}", "system-ui", "trailer ", "xref ", "{} 0 obj")):
         return False
     words = s.replace("{}", " ")

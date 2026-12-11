@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
+from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, preview, removal, roles, scan, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -407,7 +407,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 pass
         response = await call_next(request)
         route = request.scope.get("route")
-        action = journal.ACTIONS.get((request.method, getattr(route, "path", "")))
+        key = (request.method, getattr(route, "path", ""))
+        if response.status_code < 400 and key != ("POST", "/api/logout") and (key in journal.ACTIONS or key in journal.OWN):
+            state["changes"] += 1               # open pages draw themselves again (/api/health)
+        action = journal.ACTIONS.get(key)
         if action and response.status_code < 400:
             if action == "switch_enabled" and isinstance(body, dict):
                 action = "switch_enable" if body.get("enabled") else "switch_disable"
@@ -422,7 +425,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return request.state.client_ip      # set by the middleware (proxy-aware)
 
     async def require_user(request: Request) -> dict[str, Any]:
-        return await user_of(request, active=True)          # counts as activity
+        # a page that draws itself again after somebody else's change says so: that is not activity
+        return await user_of(request, active=request.headers.get("x-background") != "1")
 
     async def user_of(request: Request, active: bool) -> dict[str, Any]:
         s = await state["auth"].session(request.cookies.get(cookie), active=active)
@@ -473,6 +477,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     async def is_admin(who: dict[str, Any]) -> bool:
         return listed(who, cfg.admins) or await state["auth"].has_admin_role(who)
 
+    state["changes"] = int(time.time())          # also differs after a restart (config.yaml read again)
     state["simulate"] = {}
     simulate.register(app, state, cookie, require_user, same_origin, is_admin)
 
@@ -512,7 +517,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     flow_cookie = "__Host-sso" if web.secure else "sso"
 
     def back(result: str = "") -> RedirectResponse:
-        response = RedirectResponse(f"/?sso={result}" if result else "/", status_code=303)
+        response = RedirectResponse(f"/?sso={result}" if result else "/#/welcome", status_code=303)
         response.delete_cookie(flow_cookie, path="/", secure=web.secure, httponly=True, samesite="lax")
         return response
 
@@ -596,7 +601,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                   if (found := ((status.get(i) or {}).get("summary") or {}).get("problems"))]
         polled = await asyncio.to_thread(state["store"].polled)
         server = await asyncio.to_thread(server_warnings, acks.get(SERVER_ACKS) or {}) if user["admin"] else []
-        return {"switches": len(shown), "offline": sum(1 for i in shown if i in failing and not quiet(i)), "hardware": len(broken),
+        return {"changes": state["changes"], "switches": len(shown), "offline": sum(1 for i in shown if i in failing and not quiet(i)), "hardware": len(broken),
                 "silent": [named(i, acked=(quiet(i) or {}).get("by")) for i in shown if i in failing][:200], "attention": broken[:200],
                 "waiting": sum(1 for i in shown if i not in polled),            # server below: admins only
                 "warnings": [w["text"] for w in server if not w["by"]], "server": server}
@@ -806,7 +811,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                     lldp["added"] = {"host": other.host, "site": seen.site(other.site_id).name}
 
     async def watcher(request: Request, live: bool = False) -> dict[str, Any]:
-        return await user_of(request, active=not live)      # auto-refresh alone must not keep a login alive
+        return await user_of(request, active=not live and request.headers.get("x-background") != "1")      # auto-refresh alone must not keep a login alive
 
     @app.get("/api/switches/{switch_id}")
     async def switch(switch_id: str, live: bool = False, user=Depends(watcher)):
@@ -820,6 +825,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         snapshot = row.get("snapshot")
         if snapshot:
             await decorate(sw.id, snapshot, seen)
+            if not user["admin"] and snapshot.get("kind") == "router":
+                snapshot["interfaces"] = []
         changes = await asyncio.to_thread(state["store"].changes_of, sw.id)
         if user.get("vlans") is not None:
             changes = vlanrules.limit_changes(changes, user["vlans"])
@@ -1293,6 +1300,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     assets.register(app, state, cfg, require_user)
     comments.register(app, state, cfg, require_user, same_origin)
     features.register(app, state, require_user, same_origin)
+    netbox.register(app, state, cfg, require_user)
     otpweb.register(app, state, require_user, same_origin, client_ip)
     clients.register(app, state, cfg, require_user, same_origin, dns.reverse)
     scan.register(app, state, cfg, require_user, same_origin, reverse_checked)

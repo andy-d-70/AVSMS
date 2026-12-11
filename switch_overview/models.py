@@ -35,8 +35,8 @@ def is_switch(model: str | None, descr: str | None) -> bool:
 
 
 def is_router(model: str | None, descr: str | None) -> bool:
-    """A MikroTik device running RouterOS: polled through its interface table."""
-    return bool(re.search(r"\b(RouterOS|MikroTik)\b", f"{model or ''} {descr or ''}", re.I))
+    """A MikroTik device running RouterOS, or a pfSense firewall: polled through its interface table."""
+    return bool(re.search(r"\b(RouterOS|MikroTik|pfSense)\b", f"{model or ''} {descr or ''}", re.I))
 
 
 def detect_model(*texts: str | None) -> str | None:

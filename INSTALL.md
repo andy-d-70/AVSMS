@@ -258,11 +258,12 @@ message; it stays quiet until it changes or comes back.
 **Subsites** (administrators): "New site" on the Sites page, then "New subsite" or "Move under"
 in a site's ☰. One level. Access given for a site includes its subsites.
 
-**Status page** (administrators): click the heartbeat line, then *Server status*. Polling time per
-switch, host, database and log size, logins, certificate date, and a week of CPU, memory and
+**Server status** (administrators): *Admin* in the top bar, or click the heartbeat line. Polling,
+host, database and log size, logins, certificate date, and a week of CPU, memory and
 polling history (one figure every 5 minutes). Nothing is sent anywhere. The line turns **amber**
 below 10 % free disk or memory, when a polling round needs over 80 % of the interval, or when the
 certificate has under 30 days left. Failed logins and errors are counted since the last start.
+*Admin > Network* has what concerns the switches: warnings, spanning tree, IGMP, polling per switch.
 
 ## 5. Access and HTTPS
 
@@ -380,7 +381,7 @@ brings it back. Its SNMP settings stay in use for switches added with them.
 `install.sh` asks which web user is administrator and writes `admins: ["name"]` to
 `config.yaml`. An administrator can:
 
-- **Users** (button in the top bar): add and delete users, reset passwords, set the role
+- **Users** (*Admin* in the top bar): add and delete users, reset passwords, set the role
   *admin* or *viewer*. These users are stored in the database. Users in the `htpasswd`
   file stay there (your way in if the database is lost); LDAP users only get a role.
 - **Arrange** (Sites page): drag sites and switches into order, for all users.
@@ -517,7 +518,7 @@ discovery:
     `discovery.networks`).
   - Devices that answered but are not switches (routers, servers) are greyed and listed last.
     A switch of another make counts only if its SNMP description says "switch".
-  - MikroTik RouterOS devices count as routers: administrators add them like switches.
+  - MikroTik RouterOS and pfSense devices count as routers: administrators add them like switches.
   - A scan may name a **new private subnet** (10.x, 172.16-31.x, 192.168.x, at most a /22): it is
     remembered, discovery may then ask devices in it, and it can be removed in the same window.
     So web administrators can widen where the SNMP credentials go. Without
@@ -548,6 +549,27 @@ discovery:
 On each M4250/M4350 (or M4300) enable SNMP **read-only** access for the server's IP
 (web UI: *System > SNMP*): a v2c community, or better an SNMPv3 user with
 authentication and encryption (e.g. SHA + AES). Enter the same values in the config.
+
+## Routers and firewalls (MikroTik, pfSense)
+
+On the map they stand in a row above the cores (tick box **Routers**). A cable is drawn when a switch
+hears the device by LLDP; give the switches its name or address so it is recognised. Add the device
+like a switch (*Add switch*), or under `routers:` in `config.yaml`. SNMP is read only; use your own community.
+
+**MikroTik:** *IP > SNMP* enabled, community limited to this server; *IP > Neighbors > Discovery
+Settings* with LLDP on the ports to the switches.
+
+**pfSense** (menu names may differ by version; not yet tested with this app):
+
+1. *Services > SNMP*: enable, set **Read Community String** (not `public`), port 161, module **MibII**
+   on, *Bind Interfaces* = the management side only.
+2. *Firewall > Rules* on that interface: allow UDP 161 from this server to *This Firewall*.
+3. *System > Package Manager*: install **lldpd**; then enable it (*Services > LLDP*) on the interfaces
+   to the switches.
+4. Check from this server: `snmpwalk -v2c -c COMMUNITY FIREWALL-IP 1.3.6.1.2.1.1.1.0` must answer
+   with a text containing `pfSense`.
+
+pfSense speaks SNMP v1/v2c only (built-in service), so keep it on the management network.
 
 ## Backups
 

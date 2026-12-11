@@ -35,11 +35,13 @@ Small footprint: it runs fine and smoothly on a VM with 1 CPU and 1 GB of memory
 - Notes on VLANs, and a list of VLANs per user (e.g. `1, 10-20, 100`): a viewer sees only those, enforced on the server
 - Link aggregation, port error counters and the PoE budget; history of VLAN and port changes
 - Live view of a switch (read again every 10 to 60 seconds)
+- PoE budget, use and free power per site and in total; PoE class (0-4) of a powered device in the port details
+- NetBox export (administrators, Inventory page): CSV files for NetBox's bulk import with sites, devices, VLANs, interfaces and the cables between known switches; no IP addresses, nothing is sent to NetBox
 - Inventory list (administrators, Sites page): switches of all or chosen sites with IP, model, serial number, firmware, MAC, uptime, status; sortable, rows and columns can be left out; PDF handout and CSV. The same details are on every switch page for everybody who may see the switch
 - Handout of a switch as a one-page PDF (A4/A3/Letter/Legal, landscape) or PNG: front panel, VLANs, port lines; cut-out of the map to
   copy or download
 - Disable a switch that is offline on purpose: it is not polled and shown greyed
-- Routers (RouterOS 7.x) alongside switches in a site: shown on the Sites page and as diamond nodes on the topology map; polled via SNMP with the same credentials as switches
+- Routers and firewalls (MikroTik RouterOS 7.x; pfSense prepared, untested) alongside switches in a site: shown on the Sites page and as diamond nodes in a row above the cores on the topology map (can be hidden); polled via SNMP with the same credentials as switches; their interfaces (type, link, IP and MAC address, comment; the VLAN number is guessed from the name) are shown to administrators only
 - Discover all neighbours of a site, or step by step from the map: found devices are drawn
   around the switch that sees them, hop by hop
 - Autodiscover on click: follow neighbours hop by hop, or scan a network range
@@ -47,13 +49,13 @@ Small footprint: it runs fine and smoothly on a VM with 1 CPU and 1 GB of memory
   from the overview (and restore them) without editing the file
 - Heartbeat line next to the version: green, red when a switch does not answer, amber for
   hardware or server problems; click it for the list, and acknowledge single items or all
-  of them. Administrators get from there to the Status page: polling time per switch,
-  CPU, memory, disk, certificate and login figures with a week of history, kept locally,
-  plus spanning tree and IGMP snooping advice (read only)
+  of them. Administrators (also **Admin** in the top bar) have the Server status page (CPU,
+  memory, disk, certificate and login figures with a week of history, kept locally) and the Network
+  page: switch warnings, spanning tree and IGMP snooping advice, polling per switch (read only)
 - Light, dark or automatic colour mode (follows the device); log file with rotation set up by the installer
 - Optional password reset by mail (SMTP or Microsoft 365) for users created in the app:
   [docs/MAIL.md](docs/MAIL.md)
-- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on; one-time passwords (TOTP, any authenticator app) for password users, required by default after 5 logins, with backup codes and reset by an administrator or on the server; login lockout (N failures → X minutes, changeable on the Security page); optional admin-login IP restriction; login networks per user (e.g. "alice only from 192.0.2.0/24"); open sessions listed and ended by administrators; failed logins and current lockouts with Unlock; warning for the factory SNMP community; administrators can simulate a local user (Users page: see what that user sees, look only); comments on devices (the MAC address is the asset) with bulk edit, device list on the Inventory page and export of selected devices as a FreeRADIUS users file for MAC authentication; Vendors and Inventory switched on per user on the Security page (off by default)
+- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on; one-time passwords (TOTP, any authenticator app) for password users, required by default after 5 logins, with backup codes and reset by an administrator or on the server; login lockout (N failures → X minutes, changeable on the Security page); optional admin-login IP restriction; login networks per user (e.g. "alice only from 192.0.2.0/24"); open sessions listed and ended by administrators; failed logins and current lockouts with Unlock; warning for the factory SNMP community; administrators can simulate a local user (Users page: see what that user sees, look only); comments on devices (the MAC address is the asset) with bulk edit, device list on the Inventory page and export of selected devices as a FreeRADIUS users file for MAC authentication; Vendors and Inventory switched on per user on the Security or Users page (off by default); a warning before unsaved changes on a page are lost
   (OpenID Connect, e.g. Microsoft Entra ID)
 - Encrypted backups (AES-256-GCM, operator's password), scheduled to local, NFS, scp or SMB, each one checked
   by opening it; every update backs up first and stops if that fails; restore with `install.sh --restore`
@@ -73,7 +75,9 @@ Small footprint: it runs fine and smoothly on a VM with 1 CPU and 1 GB of memory
 > RouterOS router nodes and VLAN-group names in per-user VLAN limits: not yet tested on hardware.
 > Link aggregation, error counters, PoE budget, change history, live view and the acknowledging of
 > hardware messages are tested with demo and made-up data only. Seen on an M4250-8G2XF-PoE+: a
-> healthy fan reporting a code NETGEAR's definition does not list (shown as normal).
+> healthy fan reporting a code NETGEAR's definition does not list (shown as normal); that model also
+> lists more fans than it has. PoE class, router interface details and the NetBox export are tested
+> with made-up data only (no import into a real NetBox yet).
 
 ## Install and update
 
@@ -184,7 +188,8 @@ communities.
 | System | `sysName`, `sysDescr`, `sysUpTime`, `sysLocation`, `entPhysicalModelName`; serial number, firmware and MAC address: `entPhysicalSerialNum`, `entPhysicalSoftwareRev` (else the version in `sysDescr`), `entPhysicalClass`, `dot1dBaseBridgeAddress` (not yet checked on real switches) |
 | Ports | `ifName`, `ifAlias`, `ifType`, `ifAdminStatus`, `ifOperStatus`, `ifHighSpeed` |
 | VLANs | `dot1qPvid`, `dot1qVlanStaticName`, `dot1qVlanCurrentEgressPorts`, `dot1qVlanCurrentUntaggedPorts` (static tables as fallback), `dot1dBasePortIfIndex` |
-| PoE | `pethPsePortDetectionStatus`, `pethMainPsePower`, `pethMainPseConsumptionPower` |
+| PoE | `pethPsePortDetectionStatus`, `pethPsePortPowerClassifications`, `pethMainPsePower`, `pethMainPseConsumptionPower` |
+| Routers and firewalls | MikroTik interface list (`1.3.6.1.4.1.14988.1.1.24.1.1`: name, comment, type); `IF-MIB` names, type, state, speed, alias; `ifMtu`, `ifPhysAddress`; `ipAdEntIfIndex`, `ipAdEntNetMask` |
 | Errors, aggregation | `ifInErrors`, `ifOutErrors`, `dot3adAggPortAttachedAggID` |
 | Device search | `dot1qTpFdbPort`, `dot1qVlanFdbId`, `ipNetToMediaPhysAddress`, `ipNetToPhysicalPhysAddress` (untested on gateways) |
 | Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemChassisId`, `lldpRemManAddrTable` |

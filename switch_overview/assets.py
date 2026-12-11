@@ -28,7 +28,8 @@ def listing(cfg: AppCfg, rows: dict) -> dict:
                 "site_ids": sorted({i for s in (sw.site_id, *sw.also) for i in with_parents(s)}),
                 "model": row.get("model") or sw.model or "", "serial": row.get("serial") or "",
                 "firmware": row.get("firmware") or "", "mac": row.get("mac") or "",
-                "uptime_s": row.get("uptime_s"), "last_ok": row.get("last_ok"), "state": state})
+                "uptime_s": row.get("uptime_s"), "poe_budget": row.get("poe_budget"), "poe_used": row.get("poe_used"),
+                "last_ok": row.get("last_ok"), "state": state})
     return {"sites": [{"id": s.id, "name": cfg.label(s)} for s in cfg.sites], "switches": switches}
 
 

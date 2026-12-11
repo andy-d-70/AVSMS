@@ -52,6 +52,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/sites/{site_id}/parent"): "site_parent",
     ("POST", "/api/order"): "order",
     ("DELETE", "/api/order"): "order_reset",
+    ("POST", "/api/order/tags"): "tag_order",
     ("POST", "/api/scan"): "scan",
     ("POST", "/api/scan/forget"): "network_forget",
     ("DELETE", "/api/scan"): "scan_clear",

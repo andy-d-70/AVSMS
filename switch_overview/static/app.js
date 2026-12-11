@@ -22,9 +22,14 @@ function svg(tag, attrs, parent) {
 }
 
 class LoginRequired extends Error {}
+let seenChanges = null, background = false;     // see heartbeat()
+for (const kind of ["pointerdown", "keydown"]) document.addEventListener(kind, () => { background = false; }, { capture: true });
+let pointerHeld = false;                         // never redraw under a drag
+for (const kind of ["pointerdown", "pointerup", "pointercancel"]) document.addEventListener(kind, () => { pointerHeld = kind === "pointerdown"; }, { capture: true });
 async function api(path, opts = {}) {
+  if (opts.method && opts.method !== "GET" && path !== "/api/session") seenChanges = null;     // what I change myself is drawn already
   const r = await fetch(path, { credentials: "same-origin", ...opts,
-    headers: { "Content-Type": "application/json", ...(opts.headers || {}) } });
+    headers: { "Content-Type": "application/json", ...(background ? { "x-background": "1" } : {}), ...(opts.headers || {}) } });
   if (r.status === 401 && path !== "/api/login") { showLogin(); throw new LoginRequired("login required"); }
   if (!r.ok) {
     const detail = (await r.json().catch(() => ({}))).detail;
@@ -67,6 +72,7 @@ function loginForm(id) {
 function showLogin() {
   watchIdle(0);
   navigation++;                       // drop answers that are still on their way
+  forgetUnsaved(); shownHash = null; mapMoved = false;
   viewed = newView(null);
   findItems = []; findLoaded = 0; wantPort = null; wantSite = null; discFilter = ""; discChosen.clear(); vlanSites.clear();
   mapCentre = null; mapKept = null;
@@ -292,16 +298,24 @@ function routerTile(rw) {
     el("div", { class: "t3" }, el("span", {}, note)));
 }
 
-// a router has no front panel here: what its interface table says
+// a router has no front panel here: what its interface tables say, for administrators
 function routerCard(d) {
-  const rows = (d.interfaces || []).map((i) => el("tr", {}, el("td", {}, i.name), el("td", {}, i.type), el("td", { class: "num" }, i.vlan ? String(i.vlan) : "–"), el("td", { class: "muted" }, i.comment)));
-  return el("div", { class: "card discovered" }, el("div", { class: "card-head" }, el("h2", {}, "Interfaces"), el("span", { class: "muted" }, d.sys?.descr || "")),
-    rows.length ? el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...["Name", "Type", "VLAN", "Comment"].map((h) => el("th", {}, h)))), el("tbody", {}, ...rows))
+  const head = el("div", { class: "card-head" }, el("h2", {}, "Interfaces"), me.admin ? el("span", { class: "muted" }, d.sys?.descr || "") : null);
+  if (!me.admin) return el("div", { class: "card discovered" }, head, el("p", { class: "muted empty" }, "Intentionally left blank."));
+  const row = (i) => el("tr", { class: i.oper && i.oper !== "up" ? "down" : "" },
+    el("td", { class: "num" }, i.name), el("td", {}, i.type), el("td", {}, i.vlan ? String(i.vlan) : "–"),
+    el("td", {}, ...(i.oper ? [dot(i.oper === "up" ? "ok" : "none"), ` ${i.oper === "up" && i.speed ? speed(i) : i.oper}`] : ["–"])),
+    el("td", { class: "mono" }, (i.ips || []).join(", ")), el("td", { class: "mono" }, i.mac || ""), el("td", {}, i.mtu ? String(i.mtu) : ""),
+    el("td", { class: "muted" }, i.comment));
+  const rows = (d.interfaces || []).map(row);
+  return el("div", { class: "card discovered" }, head,
+    rows.length ? el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...["Name", "Type", "VLAN", "Link", "IP address", "MAC address", "MTU", "Comment"].map((h) => el("th", {}, h)))), el("tbody", {}, ...rows))
       : el("p", { class: "muted empty" }, "No interfaces to show."));
 }
 
 // --- arranging (admins): drag with mouse or finger ---------------------------------
 let arranging = false;
+let sortingTags = false;
 let dragSw = null;             // {sw, fromSite} during a cross-site tile drag
 
 // makes 'handle' drag 'node' among the children of its parent that match 'selector'
@@ -337,13 +351,26 @@ async function saveOrder(sites) {
   try {
     await api("/api/order", { method: "POST", body: JSON.stringify({ sites: sites.map((s) => s.id),
       switches: [...new Set(sites.flatMap((s) => s.switches.map((w) => w.id)))] }) });
-    arranging = false; await render();
+    forgetUnsaved(); arranging = false; await render();
   } catch (e) { window.alert(e.message); }
 }
 async function resetOrder() {
   if (!window.confirm("Go back to the order of the configuration, for all users?")) return;
-  try { await api("/api/order", { method: "DELETE" }); arranging = false; await render(); }
+  try { await api("/api/order", { method: "DELETE" }); forgetUnsaved(); arranging = false; await render(); }
   catch (e) { window.alert(e.message); }
+}
+
+function tagMenu(data, discovered) {
+  const menu = el("div", { class: "menu", popover: "auto" });
+  menu.append(el("button", { type: "button", onclick: () => { menu.hidePopover(); sortingTags = true; renderSites(data, discovered); } }, "Change the order …"));
+  return burger(menu, "Tags");
+}
+async function saveTagOrder(bar, data, discovered) {
+  const order = [...bar.querySelectorAll(".tagchip")].map((c) => c.dataset.id);
+  try {
+    await api("/api/order/tags", { method: "POST", body: JSON.stringify({ tags: order }) });
+    forgetUnsaved(); sortingTags = false; await render();
+  } catch (e) { window.alert(e.message); }
 }
 
 function renderSites(data, discovered = []) {
@@ -379,7 +406,7 @@ function renderSites(data, discovered = []) {
         if (arranging) {
           node.setAttribute("draggable", "false");        // no native link drag
           node.addEventListener("click", (e) => e.preventDefault());
-          draggable(node, node, ".tile", (ids) => sortLike(site.switches, ids));
+          draggable(node, node, ".tile", (ids) => { markUnsaved(list); sortLike(site.switches, ids); });
         }
         if (arranging || (sw.guest && !me.admin) || !(canOn(site, "switches") || (me.can_discover && canOn(site, "discover")))) return node;
         // a button cannot sit inside the tile's link, so it lies on top of it
@@ -398,16 +425,17 @@ function renderSites(data, discovered = []) {
       const section = el("section", { class: `site-row${open ? " open" : ""}${site.parent ? " sub" : ""}`, "data-id": site.id },
         handle, el("div", { class: "headline" },
           head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name", translate: "no" }, site.name), tagDots(site)),
-          ...((me.admin || (me.can_discover && canOn(site, "discover"))) && !arranging ? siteMenu(site, data.sites, discovered) : []),
+          ...(arranging ? [] : siteMenu(site, data.sites, discovered)),
           head("rest", el("span", { class: "muted" }, site.description || ""),
             el("span", { class: "stats" }, below ? el("span", {}, `${below} subsite${below === 1 ? "" : "s"}`) : null,
               `${inside.length} switch${inside.length === 1 ? "" : "es"}`,
               allRouters.length ? el("span", {}, `${allRouters.length} router${allRouters.length === 1 ? "" : "s"}`) : null,
               off ? el("span", {}, `${off} disabled`) : null,
+              poeOf(inside) ? el("span", {}, poeOf(inside)) : null,
               el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
         tiles && !shown.length ? (below ? null : el("p", { class: "muted empty" }, "No switches yet. Move some here with the ☰ on a switch.")) : tiles,
         routerTiles);
-      if (handle) draggable(section, handle, ".site-row", (ids) => sortLike(data.sites, ids));
+      if (handle) draggable(section, handle, ".site-row", (ids) => { markUnsaved(list); sortLike(data.sites, ids); });
       if (!arranging) {
         section.addEventListener("dragover", (e) => {
           if (!dragSw || dragSw.fromSite.id === site.id || !canOn(site, "discover")) return;
@@ -425,7 +453,7 @@ function renderSites(data, discovered = []) {
         if ((me.admin || (me.can_discover && canOn(site, "discover")))) {
           section.addEventListener("contextmenu", (e) => {
             e.preventDefault();
-            const items = [];
+            const items = [{ label: "View on map", action: () => siteOnMap(site) }, "hr"];
             if (me.admin) items.push({ label: "New site …", action: () => newSite() });
             if (me.admin && !site.parent) items.push({ label: `New subsite of “${site.name}” …`, action: () => newSite(site) });
             if (me.admin && site.parent) items.push({ label: "Make top-level site", action: () => putUnder(site, null) });
@@ -457,27 +485,37 @@ function renderSites(data, discovered = []) {
   const search = el("input", { class: "search", type: "search", placeholder: "Search site, switch, IP, model", value: filterText,
     oninput: (e) => { filterText = e.target.value; draw(); } });
   const names = new Map(data.sites.flatMap((s) => [...(s.tags || []), ...s.switches.flatMap((w) => w.tags || [])]).map((t) => [t.name, t]));
+  const tags = [...names.values()].sort((a, b) => (a.pos ?? 1e6) - (b.pos ?? 1e6) || a.name.localeCompare(b.name));
   for (const n of [...tagFilter]) if (!names.has(n)) tagFilter.delete(n);                      // a tag that is gone
   let clear = null;
   const tagBar = names.size && !arranging ? el("div", { class: "tagfilter", role: "group", "aria-label": "Show only what carries a tag" },
-    el("span", { class: "muted" }, "Tags"), ...[...names.values()].sort((a, b) => a.name.localeCompare(b.name)).map((t) => {
+    el("span", { class: "muted" }, "Tags"), ...(me.admin && !sortingTags && tags.length > 1 ? tagMenu(data, discovered) : []), ...tags.map((t) => {
+      if (sortingTags) {
+        const chip = el("span", { class: "tagchip sorting", "data-id": t.name }, tagDots({ tags: [t] }), ` ${t.name}`);
+        draggable(chip, chip, ".tagchip", () => markUnsaved(chip.parentNode));
+        return chip;
+      }
       const b = el("button", { type: "button", class: tagFilter.has(t.name) ? "tagchip on" : "tagchip", "aria-pressed": String(tagFilter.has(t.name)),
         onclick: () => { if (tagFilter.has(t.name)) tagFilter.delete(t.name); else tagFilter.add(t.name); b.classList.toggle("on", tagFilter.has(t.name));
           b.setAttribute("aria-pressed", String(tagFilter.has(t.name))); clear.hidden = !tagFilter.size; draw(); } },
         tagDots({ tags: [t] }), ` ${t.name}`);
       return b;
-    }), (clear = el("button", { type: "button", class: "btn light", hidden: !tagFilter.size, onclick: () => { tagFilter.clear(); renderSites(data, discovered); } }, "Show all"))) : null;
+    }), (clear = el("button", { type: "button", class: "btn light", hidden: sortingTags || !tagFilter.size, onclick: () => { tagFilter.clear(); renderSites(data, discovered); } }, "Show all")),
+    ...(sortingTags ? [el("button", { type: "button", class: "btn primary", onclick: (e) => saveTagOrder(e.target.parentNode, data, discovered) }, "Save order"),
+      el("button", { type: "button", class: "btn light", onclick: () => { forgetUnsaved(); sortingTags = false; renderSites(data, discovered); } }, "Cancel"),
+      el("span", { class: "muted" }, "Drag a tag to its place. Applies to all users.")] : [])) : null;
   draw();
   const button = (label, onclick, primary) => el("button", { class: primary ? "btn primary" : "btn light", type: "button", onclick }, label);
   if (arranging) {
     $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Arrange"),
       el("span", { class: "muted" }, "Drag ⠿ to move a site, drag a tile to move a switch inside its site. Applies to all users."),
-      el("span", { class: "spacer" }), button("Reset order", resetOrder), button("Cancel", () => { arranging = false; render(); }),
+      el("span", { class: "spacer" }), button("Reset order", resetOrder), button("Cancel", () => { forgetUnsaved(); arranging = false; render(); }),
       button("Save order", () => saveOrder(data.sites), true)), list);
     return;
   }
   const main = el("div", { class: "dash-main" }, el("div", { class: "toolbar" }, el("h1", {}, "Sites"),
     el("span", { class: "muted" }, `${data.sites.length} sites · ${all.length} switches · ${unreachable(all)} unreachable`),
+    poeOf(all) ? el("span", { class: "muted" }, poeOf(all)) : null,
     search, me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => openManual(managed(data.sites)) }, "Add switch") : null,
     me.admin && me.can_discover ? button("Autodiscover", openAuto) : null,
     me.admin ? button("New site", () => newSite()) : null,
@@ -843,6 +881,11 @@ function entryItems(menu, e, sites) {
 function burger(menu, what, look = "btn light burger") {
   const button = el("button", { class: look, type: "button", "aria-label": `Actions for ${what}` }, "☰");
   button.popoverTargetElement = menu;
+  placeUnder(menu, button);
+  return [button, menu];
+}
+// a popover menu opens next to its button
+function placeUnder(menu, button) {
   menu.addEventListener("toggle", (ev) => {
     if (ev.newState !== "open") return;
     const b = button.getBoundingClientRect(), h = menu.offsetHeight;
@@ -850,8 +893,31 @@ function burger(menu, what, look = "btn light burger") {
     menu.style.left = `${b.left + w + 8 <= window.innerWidth ? b.left : Math.max(8, b.right - w)}px`;
     menu.style.top = `${b.bottom + h + 8 > window.innerHeight ? Math.max(8, b.top - h - 4) : b.bottom + 4}px`;
   });
-  return [button, menu];
 }
+
+// a group of pages in the top bar: [[label, address] or "hr"]; one page alone is a plain button
+function navGroup(host, label, items) {
+  const wanted = JSON.stringify(items);
+  host.hidden = !items.length;
+  if (host.dataset.items === wanted) return;
+  host.dataset.items = wanted;
+  const pages = items.filter((i) => i !== "hr");
+  if (pages.length < 2) { host.replaceChildren(...pages.map(([text, href]) => el("a", { class: "btn", href }, text))); return; }
+  const menu = el("div", { class: "menu", popover: "auto" }, ...items.map((i) => (i === "hr" ? el("hr")
+    : el("a", { href: i[1], onclick: () => menu.hidePopover() }, i[0]))));
+  const button = el("button", { class: "btn", type: "button" }, label, " ▾");
+  button.popoverTargetElement = menu;
+  placeUnder(menu, button);
+  host.replaceChildren(button, menu);
+}
+function topNav() {
+  navGroup($("#assets-nav"), "Inventory", [["inventory", "Inventory", "#/inventory"], ["vendors", "Vendors", "#/devices"]]
+    .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
+  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], "hr", ["Users", "#/users"],
+    ["Security", "#/security"], ["Journal", "#/journal"], ["Settings", "#/settings"]] : []);
+}
+placeUnder($("#account-menu"), $("#account"));
+$("#account-menu").addEventListener("click", (e) => { if (e.target.closest("button:not(.theme)")) $("#account-menu").hidePopover(); });
 
 // --- context menu (right-click) ---------------------------------------------------
 let ctxMenuEl = null;
@@ -874,10 +940,13 @@ function showCtxMenu(x, y, items) {
 }
 
 // --- site menu --------------------------------------------------------------------
-function siteMenu(site, sites, discovered) {   // only for who may discover there
+const siteOnMap = (site) => { location.hash = `#/map/${encodeURIComponent(site.id)}`; };
+function siteMenu(site, sites, discovered) {
   const menu = el("div", { class: "menu", popover: "auto" });
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
-  menu.append(item("Rename site …", () => openRename(site)));
+  menu.append(item("View on map", () => siteOnMap(site)));
+  if (!(me.admin || (me.can_discover && canOn(site, "discover")))) return burger(menu, site.name);
+  menu.append(el("hr"), item("Rename site …", () => openRename(site)));
   if (me.can_discover) menu.append(item("Add switches from the discovered list …", () => openPick(site, discovered)));
   if (me.can_discover && canOn(site, "discover")) menu.append(item("Discover all neighbours of this site …", () => explore(`Discover neighbours: ${site.name}`, { site: site.id })));
   const below = family(sites, site).length - 1;
@@ -1563,6 +1632,16 @@ function sidebar(data, activeId, on) {
   return { node: el("aside", { class: "sidebar" }, list), draw };
 }
 
+// PoE of several switches, [{total, used, away}]; offline and disabled ones are counted apart
+function poeSum(list) {
+  const sum = (items, key) => Math.round(items.reduce((n, p) => n + (p[key] || 0), 0));
+  const here = list.filter((p) => !p.away), away = sum(list.filter((p) => p.away), "total");
+  const total = sum(here, "total"), used = sum(here, "used");
+  return [total ? `PoE ${used} of ${total} W · ${total - used} W free` : "", away ? `${away} W on offline or disabled switches` : ""].filter(Boolean).join(" · ");
+}
+const poeOf = (switches) => poeSum(switches.filter((s) => s.summary?.poe).map((s) => ({ ...s.summary.poe, away: !!(s.disabled || s.error) })));
+const POE_CLASS = ["up to 15.4 W", "up to 4 W", "up to 7 W", "up to 15.4 W", "up to 30 W"];     // IEEE 802.3af/at, power at the switch
+
 // temperature, fans and power supplies, as the switch reports them
 function healthCard(h, poe, acks = {}, onAck = null) {
   const count = (list) => [...list.reduce((m, s) => m.set(s, (m.get(s) || 0) + 1), new Map())].map(([s, n]) => `${n} ${s}`).join(", ");
@@ -1685,7 +1764,7 @@ function renderSwitch(sites, sw, peek = null) {
         line("Link aggregation", p.lag),
         line("Errors", p.errors ? `${p.errors[0]} in · ${p.errors[1]} out` : "", "Counted by the switch since it started"),
         line("Description", p.alias),
-        line("PoE", p.poe), line("ifName", p.name), ...(hasSfp ? opticLines(p.optic) : [])), vlanList(p),
+        line("PoE", p.poe_class === undefined ? p.poe : `${p.poe} · class ${p.poe_class} (${POE_CLASS[p.poe_class]})`), line("ifName", p.name), ...(hasSfp ? opticLines(p.optic) : [])), vlanList(p),
       several ? neighborList(p) : (only && actions(sw, p, only, found, discover)) || "");
   };
   const line = (k, v, hover) => el("div", { class: "row", title: hover || v || "" }, el("span", {}, k), el("span", {}, v || "–"));
@@ -2290,8 +2369,9 @@ function mailCard() {
     const values = Object.fromEntries(Object.entries(f).map(([key, field]) => [key, field.value]));
     values.smtp_port = Number(values.smtp_port) || 587;
     const saved = await send("/api/mail", values, "Saved.");
-    if (saved) show(saved);
+    if (saved) { show(saved); markSaved(form); }
   });
+  watchEdits(form);
   const to = input("email", { placeholder: "you@example.org" });
   const test = el("div", { class: "admin-form" }, label("Test: send to", to),
     el("button", { class: "btn light", type: "button", onclick: () => send("/api/mail/test", { to: to.value.trim() }, "Test mail sent.") }, "Send test mail"));
@@ -2314,11 +2394,12 @@ function sourcesCard() {
   };
   const send = async (path, body) => {
     msg.textContent = "…";
-    try { show(await api(path, { method: "POST", body: JSON.stringify(body) })); msg.textContent = ""; }
+    try { show(await api(path, { method: "POST", body: JSON.stringify(body) })); msg.textContent = ""; if (path === "/api/arp-sources") markSaved(form); }
     catch (e) { msg.textContent = e.message; }
   };
   const form = el("form", { class: "admin-form" }, el("label", {}, "Gateway address", host), el("label", {}, "SNMP settings", snmp),
     el("button", { class: "btn primary", type: "submit" }, "Add address source"));
+  watchEdits(form);
   form.addEventListener("submit", async (ev) => { ev.preventDefault(); await send("/api/arp-sources", { host: host.value.trim(), snmp_from: snmp.value }); });
   api("/api/arp-sources").then(show).catch((e) => { msg.textContent = e.message; });
   api("/api/discovered").then((d) => snmp.replaceChildren(...d.snmp_sources.map((s) => el("option", { value: s.id }, s.name)))).catch(() => {});
@@ -2336,11 +2417,11 @@ function loginTextCard() {
     ev.preventDefault();
     try {
       show(await api("/api/login-page", { method: "POST", body: JSON.stringify({ heading: heading.value, subtitle: subtitle.value }) }));
-      msg.textContent = "Saved.";
+      markSaved(form); msg.textContent = "Saved.";
     } catch (e) { msg.textContent = e.message; }
   });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Login page"),
-    el("span", { class: "muted" }, "Visible before logging in. Empty = default text.")), form);
+    el("span", { class: "muted" }, "Visible before logging in. Empty = default text.")), watchEdits(form));
 }
 
 function optionsCard() {
@@ -2358,11 +2439,11 @@ function optionsCard() {
     ev.preventDefault();
     try {
       show(await api("/api/options", { method: "POST", body: JSON.stringify({ handout_format: format.value, handout_paper: paper.value, handout_colors: ink.value, client_dns: dns.value }) }));
-      msg.textContent = "Saved.";
+      markSaved(form); msg.textContent = "Saved.";
     } catch (e) { msg.textContent = e.message; }
   });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "General options"),
-    el("span", { class: "muted" }, "Defaults for everybody. Everyone can choose differently next to the Handout button.")), form);
+    el("span", { class: "muted" }, "Defaults for everybody. Everyone can choose differently next to the Handout button.")), watchEdits(form));
 }
 
 // a SSO admin without a recent sign-in gets a link to confirm
@@ -2411,13 +2492,13 @@ function tagsCard(users) {
       const maker = el("input", { maxlength: "320", value: t.makers || "", placeholder: "Vendor pattern, e.g. acme, axis*, -axis bar", "aria-label": `Vendors that carry ${t.name}`,
         title: "Devices whose maker matches get this tag (colour only). Terms with , or |; * and ? are wildcards; a leading - leaves out.",
         onchange: () => { t.makers = maker.value.trim(); } });
-      return el("div", { class: "tagrow" }, color, name, maker, el("button", { class: "btn light", type: "button", onclick: () => { model.tags.splice(model.tags.indexOf(t), 1); draw(); } }, "Remove"));
+      return el("div", { class: "tagrow" }, color, name, maker, el("button", { class: "btn light", type: "button", onclick: () => { model.tags.splice(model.tags.indexOf(t), 1); markUnsaved(body); draw(); } }, "Remove"));
     });
     const add = el("button", { class: "btn light", type: "button", onclick: () => {
       const used = new Set(model.tags.map((t) => t.name.toLowerCase()));
       let n = 1; while (used.has(`tag ${n}`)) n++;
       model.tags.push({ name: `Tag ${n}`, color: ["#e5484d", "#f5a524", "#30a46c", "#3e63dd", "#8e4ec6", "#12a594"][model.tags.length % 6], items: new Set(), users: new Set(), groups: new Set(), makers: "" });
-      draw();
+      markUnsaved(body); draw();
     } }, "Add tag");
     const siteRows = model.sites.flatMap((s) => [
       el("tr", { class: "tagsite" }, el("td", {}, s.name), ...model.tags.map((t) => tick(t, "items", `site|${s.id}`, `${t.name} on site ${s.name}`))),
@@ -2431,7 +2512,7 @@ function tagsCard(users) {
     const gName = el("input", { maxlength: "512", placeholder: "Group name or DN", "aria-label": "Group name or DN", autocomplete: "off" });
     const gAdd = el("button", { class: "btn light", type: "button", onclick: () => {
       const n = gName.value.trim().toLowerCase();
-      if (n && !model.groupKeys.includes(`${gSource.value}|${n}`)) model.groupKeys.push(`${gSource.value}|${n}`);
+      if (n && !model.groupKeys.includes(`${gSource.value}|${n}`)) { model.groupKeys.push(`${gSource.value}|${n}`); markUnsaved(body); }
       draw();
     } }, "Add group");
     const groupForm = model.sources.length ? el("div", { class: "tagrow" }, gSource, gName, gAdd) : null;
@@ -2453,9 +2534,10 @@ function tagsCard(users) {
         users: model.tags.flatMap((t) => flat(t, "users", (tag, [source, ...name]) => ({ tag, source, username: name.join("|") }))),
         groups: model.tags.flatMap((t) => flat(t, "groups", (tag, [source, ...name]) => ({ tag, source, group: name.join("|") }))),
         makers: model.tags.filter((t) => (t.makers || "").trim()).map((t) => ({ tag: t.name, pattern: t.makers.trim() })) }) }));
-      msg.textContent = "Saved.";
+      markSaved(body); msg.textContent = "Saved.";
     } catch (e) { adminError(msg, e); }
   } }, "Save tags");
+  watchEdits(body);
   api("/api/tags").then(load).catch((e) => { msg.textContent = e.message; });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Colour tags"),
     el("span", { class: "muted" }, "Coloured dots for sites and switches; a user or directory group with a tag sees what carries it.")),
@@ -2491,7 +2573,8 @@ function vlanGroupsCard(vg) {
       try {
         const ids = parseVlanIds(idsIn.value);
         await api(`/api/vlan-groups/${g.id}`, { method: "PUT", body: JSON.stringify({ name: nameIn.value.trim(), vlan_ids: ids, description: descIn.value.trim() }) });
-        msg.textContent = "Saved."; reload();
+        markSaved(row); msg.textContent = "Saved.";
+        if (!hasUnsaved(tbody)) reload();           // a redraw would drop what is typed in other rows
       } catch (e) { adminError(msg, e); }
     } }, "Save");
     const del = el("button", { type: "button", class: "btn light", onclick: async () => {
@@ -2499,7 +2582,8 @@ function vlanGroupsCard(vg) {
       try { await api(`/api/vlan-groups/${g.id}`, { method: "DELETE" }); reload(); }
       catch (e) { adminError(msg, e); }
     } }, "Delete");
-    return el("tr", {}, el("td", {}, nameIn), el("td", {}, idsIn), el("td", {}, descIn), el("td", { style: "white-space:nowrap" }, save, " ", del));
+    const row = watchEdits(el("tr", {}, el("td", {}, nameIn), el("td", {}, idsIn), el("td", {}, descIn), el("td", { style: "white-space:nowrap" }, save, " ", del)));
+    return row;
   }));
   // add-new row
   const newName = el("input", { type: "text", maxlength: "100", class: "vlan-limit", placeholder: "Group name" });
@@ -2510,18 +2594,20 @@ function vlanGroupsCard(vg) {
     const ids = parseVlanIds(newIds.value);
     try {
       await api("/api/vlan-groups", { method: "POST", body: JSON.stringify({ name, vlan_ids: ids, description: newDesc.value.trim() }) });
-      newName.value = ""; newIds.value = ""; newDesc.value = ""; msg.textContent = ""; reload();
+      newName.value = ""; newIds.value = ""; newDesc.value = ""; msg.textContent = ""; markSaved(newRow);
+      if (!hasUnsaved(tbody)) reload();
     } catch (e) { adminError(msg, e); }
   } }, "Add group");
   const reload = () => api("/api/vlan-groups").then((d) => { vg.groups = d.groups; vg.vlan_names = d.vlan_names; draw(d.groups); }).catch((e) => { msg.textContent = e.message; });
   draw(groups);
+  const newRow = watchEdits(el("tr", {}, el("td", {}, newName), el("td", {}, newIds), el("td", {}, newDesc), el("td", {}, add)));
   return el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "VLAN groups"), el("span", { class: "muted" }, "Named sets of VLANs — use a group name in the VLAN limits on the Users page instead of typing individual IDs.")),
     el("div", { class: "tags-form" },
       el("div", { class: "scroll" }, el("table", { class: "ports" },
         el("thead", {}, el("tr", {}, el("th", {}, "Name"), el("th", {}, "VLANs", el("br"), el("small", { class: "muted", style: "font-weight:normal" }, "single or range: 1, 10-20")), el("th", {}, "Description"), el("th", {}))),
         tbody,
-        el("tfoot", {}, el("tr", {}, el("td", {}, newName), el("td", {}, newIds), el("td", {}, newDesc), el("td", {}, add))))),
+        el("tfoot", {}, newRow))),
       msg));
 }
 
@@ -2538,6 +2624,7 @@ function vlanLimitsCard(users, vg = { groups: [], vlan_names: {} }) {
       const cur = target.value.trim();
       target.value = cur ? cur + ", " + spec : spec;
       inp.value = ""; list.hidden = true;
+      markUnsaved(table);
     };
     inp.addEventListener("input", () => {
       const q = inp.value.trim().toLowerCase(); if (!q) { list.hidden = true; return; }
@@ -2577,9 +2664,10 @@ function vlanLimitsCard(users, vg = { groups: [], vlan_names: {} }) {
     try {
       load(await api("/api/vlan-limits", { method: "POST", body: JSON.stringify({
         users: [...inputs].filter(([, i]) => i.value.trim()).map(([k, i]) => { const [source, ...name] = k.split("|"); return { source, username: name.join("|"), spec: i.value }; }) }) }));
-      msg.textContent = "Saved.";
+      markSaved(table); msg.textContent = "Saved.";
     } catch (e) { adminError(msg, e); }
   } }, "Save VLAN lists");
+  watchEdits(table);
   api("/api/vlan-limits").then(load).catch((e) => { msg.textContent = e.message; });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "VLANs per user"),
     el("span", { class: "muted" }, "Limit a viewer to specific VLANs. Type IDs (1, 10-20), ranges, or group names; or use the picker. Group names stay live — adding a VLAN to the group extends the limit automatically. Empty: all. Administrators always see all.")),
@@ -2590,9 +2678,10 @@ function vlanLimitsCard(users, vg = { groups: [], vlan_names: {} }) {
 
 function rolesCard(roles, users) {
   const msg = el("p", { class: "muted", role: "status" });
-  const send = async (path, body) => {
+  const send = async (path, body, from) => {
     try {
       await api(path, { method: "POST", body: JSON.stringify(body) });
+      if (from) markSaved(from);
       await render();
     } catch (e) { adminError(msg, e); }
   };
@@ -2609,7 +2698,8 @@ function rolesCard(roles, users) {
   const rights = el("div", { class: "checks" }, ...roles.rights.map((r) => check(r, RIGHT[r])));
   const roleForm = el("form", { class: "admin-form" }, el("label", {}, "Role name", name), rights,
     el("button", { class: "btn primary", type: "submit" }, "Save role"));
-  roleForm.addEventListener("submit", (ev) => { ev.preventDefault(); send("/api/roles", { name: name.value, rights: ticked(rights) }); });
+  roleForm.addEventListener("submit", (ev) => { ev.preventDefault(); send("/api/roles", { name: name.value, rights: ticked(rights) }, roleForm); });
+  watchEdits(roleForm);
 
   const kinds = [...Object.keys(SOURCE).filter((s) => users.users.some((u) => u.source === s)).map((s) => [`user ${s}`, `User, ${SOURCE[s]}`]),
     ...roles.group_sources.map((s) => [`group ${s}`, `Group, ${SOURCE[s]}`])];
@@ -2631,8 +2721,9 @@ function rolesCard(roles, users) {
     ev.preventDefault();
     const [what, source] = kind.value.split(" "), chosen = ticked(sites);
     if (!chosen.length) { msg.textContent = "Tick at least one site."; return; }
-    send("/api/grants", { kind: what, source, name: who.value, role: role.value, sites: chosen });
+    send("/api/grants", { kind: what, source, name: who.value, role: role.value, sites: chosen }, grantForm);
   });
+  watchEdits(grantForm);
 
   const siteName = (id) => roles.sites.find((s) => s.id === id)?.name || id;
   return el("div", { class: "card roles" },
@@ -2672,7 +2763,31 @@ $("#sim-stop").addEventListener("click", async () => {
   location.reload();
 });
 
-function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }) {
+function userMenu(u, data, features) {
+  const menu = el("div", { class: "menu", popover: "auto" });
+  const item = (label, action) => menu.append(el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label));
+  const limited = u.role !== "admin" && !u.from_config;
+  if (!u.me && !(u.from_config && u.source !== "local")) item("Edit", () => openUser("edit", u, {}, data.sites));
+  if (u.me && u.source === "local") item("Mail address", () => openUser("email", u));
+  if (!u.me && limited && ["local", "htpasswd"].includes(u.source)) item("Simulate", () => simulate(u));
+  if (!u.me && u.otp && u.otp !== "off") {
+    item("Reset OTP", () => openUser("otp-reset", u));
+    if (u.source !== "oidc") item(u.otp_exempt ? "Un-exempt OTP" : "Exempt OTP", () => openUser("otp-exempt", u));
+  }
+  if (limited && features.names.length) {
+    const key = `${u.source}:${u.username}`, mine = features.users[key] || features.users[key.toLowerCase()] || [];
+    menu.append(el("hr"), el("h4", {}, "Features"));
+    for (const name of features.names) item(`${mine.includes(name) ? "✓ " : ""}${name === "vendors" ? "Vendors" : "Inventory"}`, async () => {
+      const next = features.names.filter((n) => (n === name ? !mine.includes(n) : mine.includes(n)));
+      try { await api(`/api/security/features/${u.source}/${encodeURIComponent(u.username)}`, { method: "POST", body: JSON.stringify({ features: next }) }); await render(); }
+      catch (e) { window.alert(e.message); }
+    });
+  }
+  if (!u.me && u.source !== "htpasswd") { menu.append(el("hr")); item("Delete", () => openUser("delete", u)); }
+  return menu.childElementCount ? burger(menu, u.username) : [];
+}
+
+function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }, features = { names: [], users: {} }) {
   const may = (u) => {
     if (u.role === "admin" || u.from_config) return "all";
     const names = data.sites.filter((s) => u.sites.includes(s.id)).map((s) => s.name);
@@ -2680,17 +2795,8 @@ function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }) {
   };
   const row = (u) => el("tr", {}, el("td", { class: "num" }, u.username, u.me ? " (you)" : "",
     u.email ? el("div", { class: "muted mail" }, u.email) : null), el("td", {}, SOURCE[u.source]),
-    el("td", {}, u.from_config ? "admin (config.yaml)" : u.role), el("td", {}, may(u)), el("td", {}, u.otp ? u.otp + (u.otp_exempt ? " (exempt)" : "") : u.source === "oidc" ? "provider" : "–"),
-    el("td", { class: "choices" },
-      u.me || !u.otp || u.otp === "off" ? null : el("button", { class: "btn light", type: "button", title: "The user sets it up again at the next login (lost phone)", onclick: () => openUser("otp-reset", u) }, "Reset OTP"),
-      u.me ? null : (u.source === "oidc"
-        ? el("button", { class: "btn light", type: "button", disabled: true, title: "SSO users use their provider's MFA — exemption not applicable." }, "Exempt OTP")
-        : (!u.otp || u.otp === "off" ? null : el("button", { class: "btn light", type: "button", title: u.otp_exempt ? "Remove OTP exemption — the user will need a one-time password again." : "Exempt this user from one-time passwords even when OTP is required.", onclick: () => openUser("otp-exempt", u) }, u.otp_exempt ? "Un-exempt OTP" : "Exempt OTP"))),
-      u.me || u.role === "admin" || u.from_config || !["local", "htpasswd"].includes(u.source) ? null
-        : el("button", { class: "btn light", type: "button", title: "See the overview as this user does", onclick: () => simulate(u) }, "Simulate"),
-      u.me && u.source === "local" ? el("button", { class: "btn light", type: "button", onclick: () => openUser("email", u) }, "Mail address") : null,
-      u.me || (u.from_config && u.source !== "local") ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("edit", u, {}, data.sites) }, "Edit"),
-      u.me || u.source === "htpasswd" ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("delete", u) }, "Delete")));
+    el("td", {}, u.from_config ? "admin (config.yaml)" : u.role), el("td", { class: "wraps" }, may(u)), el("td", {}, u.otp ? u.otp + (u.otp_exempt ? " (exempt)" : "") : u.source === "oidc" ? "provider" : "–"),
+    el("td", { class: "choices" }, ...userMenu(u, data, features)));
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Users"),
     el("a", { class: "nlink", href: "#/" }, "← Sites"), el("span", { class: "spacer" }),
     el("button", { class: "btn primary", type: "button", onclick: () => openUser("add", null, data, data.sites) }, "Add user")),
@@ -2742,7 +2848,7 @@ $("#freeze").addEventListener("click", () => {
 function keepLanguage(lang) {
   try { localStorage.setItem("lang", lang); return localStorage.getItem("lang") === lang; } catch { return false; }
 }
-$("#language").textContent = LANG.toUpperCase();
+$("#language").textContent = LANG === "de" ? "Sprache: DE" : "Language: EN";
 $("#language").addEventListener("click", async () => {
   const next = LANGUAGES[(LANGUAGES.indexOf(LANG) + 1) % LANGUAGES.length];
   try { await api("/api/me/language", { method: "POST", body: JSON.stringify({ language: next }) }); } catch { return; }
@@ -2809,6 +2915,7 @@ function renderSettings(users, vgroups) {
 // --- navigation ------------------------------------------------------------------
 const siteQuery = (ids) => (ids.length ? ids : [""]).map((id) => `site=${encodeURIComponent(id)}`).join("&");
 let navigation = 0, lookAgain = "";
+let shownHash = null;
 async function render() {
   const reset = /^#\/reset\/([A-Za-z0-9_-]+)$/.exec(location.hash);
   if (reset) {                   // out of the address bar and history at once
@@ -2816,11 +2923,17 @@ async function render() {
     history.replaceState(null, "", "#/");
   }
   if (resetToken) { showLogin(); return; }
+  if (location.hash === shownHash && !mayLeave()) return;     // the shown page drawn again would drop what is typed
+  shownHash = location.hash;
   const nav = ++navigation;
   const match = /^#\/switch\/(.+)$/.exec(location.hash);
   const look = /^#\/look\/([^/?]+)$/.exec(location.hash);
   const page = match || look;                     // both use the switch page
-  const map = /^#\/map(?:\/(.+))?$/.exec(location.hash);
+  if (location.hash === "#/welcome" && !roomForWelcome()) history.replaceState(null, "", "#/");
+  const welcome = location.hash === "#/welcome";           // the map in a window, after signing in
+  const map = welcome ? [location.hash] : /^#\/map(?:\/(.+))?$/.exec(location.hash);
+  document.body.classList.toggle("welcome", welcome);
+  $("#welcome-shade").hidden = $("#welcome-close").hidden = !welcome;
   const vlan = /^#\/vlans(?:\/(\d+))?$/.exec(location.hash);
   const makers = /^#\/devices(?:\/(.*))?$/.exec(location.hash);
   if (!map) { mapWalk = null; mapFrom = null; mapMark = null; mapPick = undefined; $("#peek").close(); }
@@ -2837,13 +2950,14 @@ async function render() {
     $("#login-page").hidden = true; $("#app").hidden = false;
     simulationBar();
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
-    $("#inventory-link").hidden = !me.features.includes("inventory"); $("#settings-link").hidden = !me.admin; $("#users-link").hidden = !me.admin; $("#security-link").hidden = !me.admin; $("#journal-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner(); showFreeze();
+    topNav(); $("#my-password").hidden = !me.can_change_password; otpBanner(); showFreeze();
     if (me.language && me.language !== LANG && keepLanguage(me.language)) { location.reload(); return; }
     if (map) {
       const chosen = map[1] ? [...new Set(map[1].split(",").map(decodeURIComponent).filter(Boolean))] : [];
       if (chosen.length) mapCentre = null;            // hops are counted across all sites
       const [data, sites, found] = await Promise.all([api(`/api/topology?${siteQuery(chosen)}`),
         api("/api/sites"), me.can_discover ? api("/api/discovered") : null]);
+      if (welcome && !data.nodes.length) { closeWelcome(); return; }          // nothing to show yet
       if (nav === navigation) {
         $("#crumb").replaceChildren(); $("#fresh").replaceChildren();
         renderMap(data, chosen, { sites: sites.sites, entries: found ? found.entries : [] });
@@ -2879,9 +2993,9 @@ async function render() {
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderJournal(data); }
       return;
     }
-    if (location.hash === "#/status" && me.admin) {
+    if ((location.hash === "#/status" || location.hash === "#/network") && me.admin) {
       const data = await api("/api/status");
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderStatus(data); }
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); (location.hash === "#/network" ? renderNetwork : renderStatus)(data); }
       return;
     }
     if (location.hash === "#/settings" && me.admin) {
@@ -2890,11 +3004,12 @@ async function render() {
       return;
     }
     if (location.hash === "#/users" && me.admin) {
-      const [users, roles, vgroups] = await Promise.all([
+      const [users, roles, vgroups, features] = await Promise.all([
         api("/api/users"), api("/api/roles"),
         api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })),
+        api("/api/security/features").catch(() => ({ names: [], users: {} })),
       ]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles, vgroups); }
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles, vgroups, features); }
       return;
     }
     if (location.hash === "#/security" && me.admin) {
@@ -2947,6 +3062,19 @@ async function follow(nav, id, sites, before) {
   }
 }
 
+const roomForWelcome = () => window.matchMedia("(min-width:900px) and (min-height:500px)").matches && !window.matchMedia("(pointer:coarse)").matches;
+async function signedIn() {
+  seenChanges = null;
+  if (/^(#\/?)?$/.test(location.hash) && roomForWelcome()) history.replaceState(null, "", "#/welcome");
+  await render();
+}
+const closeWelcome = () => { location.hash = "#/"; };
+$("#welcome-shade").addEventListener("click", closeWelcome);
+$("#welcome-close").addEventListener("click", closeWelcome);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && location.hash === "#/welcome" && !document.querySelector("dialog[open], :popover-open")) closeWelcome();
+});
+
 $("#login").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const form = ev.target, f = new FormData(form);
@@ -2962,7 +3090,7 @@ $("#login").addEventListener("submit", async (ev) => {
       loginForm(next); $(`#${next} input[name=code]`).focus();
       return;
     }
-    await render();
+    await signedIn();
   } catch (e) { $("#login-error").textContent = e.message; }
 });
 // second step of the login: the code; when set up just now, the backup codes are shown once
@@ -2974,7 +3102,7 @@ async function sendCode(ev, out) {
     const r = await api("/api/login/otp", { method: "POST", body: JSON.stringify({ ticket: otpTicket, code: new FormData(ev.target).get("code") }) });
     otpTicket = null; ev.target.reset(); $("#otp-enroll-qr").removeAttribute("src"); $("#otp-enroll-key").textContent = "";
     if (r.backup) { $("#otp-backup-list").replaceChildren(...r.backup.map((c) => el("li", {}, c))); loginForm("otp-backup"); return; }
-    await render();
+    await signedIn();
   } catch (e) {
     out.textContent = e.message;
     if (/expired|start again/.test(e.message)) { otpTicket = null; loginForm("login"); $("#login-error").textContent = e.message; }
@@ -2982,7 +3110,7 @@ async function sendCode(ev, out) {
 }
 $("#otp-code").addEventListener("submit", (ev) => sendCode(ev, $("#otp-code-error")));
 $("#otp-enroll").addEventListener("submit", (ev) => sendCode(ev, $("#otp-enroll-error")));
-$("#otp-backup").addEventListener("submit", async (ev) => { ev.preventDefault(); $("#otp-backup-list").replaceChildren(); await render(); });
+$("#otp-backup").addEventListener("submit", async (ev) => { ev.preventDefault(); $("#otp-backup-list").replaceChildren(); await signedIn(); });
 for (const b of document.querySelectorAll(".otp-back")) b.addEventListener("click", () => { otpTicket = null; $("#otp-enroll-qr").removeAttribute("src"); loginForm("login"); });
 
 // the own one-time password: set up (from the banner or the top bar), new backup codes, turn off where optional
@@ -3129,6 +3257,11 @@ async function showTroubles() {
   const mayAck = (id) => sites?.sites.some((site) => canOn(site, "switches") && [...site.switches, ...(site.routers || [])].some((sw) => sw.id === id && (me.admin || !sw.guest)));
   const row = (s, ...rest) => el("div", { class: "trouble" }, link(s), el("small", {}, s.site), ...rest);
   const server = h.server || [];
+  const ofSwitches = (w) => w.key.startsWith("community:");       // about the switches: shown on the Network page
+  const warning = (w) => el("div", { class: "trouble" }, el("div", { class: "what" }, el("span", { class: w.by ? "muted" : "" }, w.text),
+    el("button", { type: "button", class: "ack", title: w.by ? `Acknowledged by ${w.by}` : "Known: no amber light for this one",
+      onclick: async () => { await acknowledgeServer(w.key, !w.by); await showTroubles(); } }, w.by ? "✓ undo" : "Acknowledge")));
+  const page = (text, href) => (me.admin ? el("a", { class: "nlink status-link", href, onclick: () => box.hidePopover() }, text) : null);
   const open = h.silent.some((s) => !s.acked && mayAck(s.id)) || h.attention.some((s) => mayAck(s.id)) || server.some((w) => !w.by);
   box.append(...[
     open ? el("div", { class: "trouble" }, el("button", { type: "button", class: "ack", title: "Everything listed here: it stays quiet until something new turns up",
@@ -3139,17 +3272,22 @@ async function showTroubles() {
     h.attention.length ? el("h4", {}, `Hardware problems (${h.hardware})`) : null,
     ...h.attention.map((s) => row(s, ...s.problems.map((p) => el("div", { class: "what" }, el("span", {}, `⚠ ${p}`),
       mayAck(s.id) ? el("button", { type: "button", class: "ack", onclick: async () => { await acknowledge(s.id, p); await showTroubles(); } }, "Acknowledge") : null)))),
-    server.length ? el("h4", {}, "Server") : null, ...server.map((w) => el("div", { class: "trouble" }, el("div", { class: "what" },
-      el("span", { class: w.by ? "muted" : "" }, w.text),
-      el("button", { type: "button", class: "ack", title: w.by ? `Acknowledged by ${w.by}` : "Known: no amber light for this one",
-        onclick: async () => { await acknowledgeServer(w.key, !w.by); await showTroubles(); } }, w.by ? "✓ undo" : "Acknowledge")))),
+    server.some(ofSwitches) ? el("h4", {}, "Network") : null, ...server.filter(ofSwitches).map(warning),
+    server.some((w) => !ofSwitches(w)) ? el("h4", {}, "Server") : null, ...server.filter((w) => !ofSwitches(w)).map(warning),
     !h.silent.length && !h.attention.length && !server.length ? el("p", {}, "Nothing needs a look.") : null,
-    me.admin ? el("a", { class: "nlink status-link", href: "#/status", onclick: () => box.hidePopover() }, "Server status →") : null].filter(Boolean));
+    page("Network →", "#/network"), page("Server status →", "#/status")].filter(Boolean));
   document.body.append(box);
   box.showPopover();
   const at = $("#pulse-button").getBoundingClientRect();
   box.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - box.offsetWidth - 8))}px`;
   box.style.top = `${at.bottom + 8}px`;
+}
+// not on pages where settings are edited, and never under the hands of the user
+function mayRedraw() {
+  if (/^#\/(users|settings|security|journal|status|network|reset|welcome|look)/.test(location.hash)) return false;
+  if (pointerHeld || arranging || sortingTags || hasUnsaved() || dragSw || discChosen.size || (liveSeconds && location.hash.startsWith("#/switch/"))) return false;
+  if (document.querySelector("dialog[open], :popover-open, body > .menu, .snap")) return false;
+  return !document.activeElement?.matches("input, select, textarea");
 }
 async function heartbeat() {
   if (document.hidden || $("#app").hidden) return;
@@ -3157,6 +3295,12 @@ async function heartbeat() {
   let state = "", text = "";
   try {
     const h = pulseState = await api("/api/health");
+    if (seenChanges === null) seenChanges = h.changes;
+    else if (h.changes !== seenChanges && mayRedraw()) {
+      seenChanges = h.changes;
+      background = true;
+      render().finally(() => { background = false; });
+    }
     state = h.offline ? "warn" : h.warnings.length || h.hardware ? "amber" : "";
     const switches = !h.switches ? "Running: no switches to poll yet"
       : h.offline ? `${h.offline} of ${h.switches} switches do not answer: ${someNames(h.silent)}`
@@ -3209,5 +3353,5 @@ $(".brand").addEventListener("dblclick", () => {     // back to the default view
   openSites.clear(); sitesInitialised = true; filterText = ""; tagFilter.clear(); discFilter = ""; discChosen.clear(); arranging = false;
   if (location.hash === "#/" || !location.hash) render(); else location.hash = "#/";
 });
-window.addEventListener("hashchange", () => { arranging = false; window.scrollTo(0, 0); render(); });
+window.addEventListener("hashchange", () => { arranging = sortingTags = false; window.scrollTo(0, 0); render(); });
 render();

@@ -39,12 +39,16 @@ def visible(cfg: AppCfg, store: Store, user: dict[str, Any]) -> tuple[set[str], 
 
 
 def labels(store: Store) -> dict[tuple[str, str], list[dict[str, str]]]:
-    """{(kind, id): [{name, color}]}, by name. Blocking."""
+    """{(kind, id): [{name, color, pos}]}, in the order set for the tags, else by name. Blocking."""
     colors, items, _ = store.tags_all()
-    found: dict[tuple[str, str], list[dict[str, str]]] = {}
-    for tag, kind, item in sorted(items):
+    order = {name: pos for (kind, name), pos in store.order_get().items() if kind == "tag"}
+    found: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for tag, kind, item in sorted(items, key=lambda x: (order.get(x[0], len(order)), x)):
         if tag in colors:
-            found.setdefault((kind, item), []).append({"name": tag, "color": colors[tag]})
+            mark = {"name": tag, "color": colors[tag]}
+            if tag in order:
+                mark["pos"] = order[tag]
+            found.setdefault((kind, item), []).append(mark)
     return found
 
 
@@ -100,9 +104,10 @@ class Tags(BaseModel):
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, confirm, same_origin) -> None:
     async def listing() -> dict[str, Any]:
         colors, items, users = await asyncio.to_thread(state["store"].tags_all)
+        order = {n: p for (k, n), p in (await asyncio.to_thread(state["store"].order_get)).items() if k == "tag"}
         groups = await asyncio.to_thread(state["store"].tag_groups_all)
         auth = state["auth"]
-        return {"tags": [{"name": n, "color": c} for n, c in sorted(colors.items(), key=lambda x: x[0].casefold())],
+        return {"tags": [{"name": n, "color": c} for n, c in sorted(colors.items(), key=lambda x: (order.get(x[0], len(order)), x[0].casefold()))],
                 "items": [{"tag": t, "kind": k, "item": i} for t, k, i in sorted(items)
                           if (cfg.site(i) if k == "site" else cfg.switch(i))],
                 "users": [{"source": s, "username": u, "tag": t} for s, u, t in sorted(users)],

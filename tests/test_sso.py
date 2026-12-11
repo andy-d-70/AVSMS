@@ -131,7 +131,7 @@ class SsoTest(unittest.TestCase):
         asked = self.start(self.client)
         self.assertEqual((asked["client_id"], asked["code_challenge_method"], "prompt" in asked), ("app-1", "S256", False))
         reply = self.client.get(f"/api/sso/callback?code=abc&state={asked['state']}")
-        self.assertEqual((reply.status_code, reply.headers["location"]), (303, "/"))
+        self.assertEqual((reply.status_code, reply.headers["location"]), (303, "/#/welcome"))
         self.assertIn("samesite=strict", reply.headers["set-cookie"].lower())
         self.assertEqual((self.provider.sent[0]["client_secret"], "code_verifier" in self.provider.sent[0]), ("s3cret", True))
         me = self.client.get("/api/me").json()
@@ -161,7 +161,7 @@ class SsoTest(unittest.TestCase):
         self.assertEqual(self.client.get(url).headers["location"], "/?sso=failed")      # used up
         asked = self.start(self.client)
         url = f"/api/sso/callback?code=abc&state={asked['state']}"
-        self.assertEqual(self.client.get(url).headers["location"], "/")
+        self.assertEqual(self.client.get(url).headers["location"], "/#/welcome")
         self.assertEqual(self.client.get(url).headers["location"], "/?sso=failed")
         self.assertEqual(self.client.get("/api/sso/callback?error=access_denied").headers["location"], "/?sso=failed")
 
@@ -175,7 +175,7 @@ class SsoTest(unittest.TestCase):
         self.assertTrue(self.client.get("/api/me").json()["admin"])
 
     def test_name_does_not_pass_to_another_account(self):
-        self.assertEqual(self.sign_in().headers["location"], "/")
+        self.assertEqual(self.sign_in().headers["location"], "/#/welcome")
         self.assertEqual(self.sign_in(self.browser(), sub="newcomer").headers["location"], "/?sso=denied")
 
     def test_role_for_a_group_and_for_a_user(self):

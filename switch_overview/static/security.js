@@ -39,13 +39,14 @@ function lockoutCard(d) {
   const minutes = el("input", { type: "number", min: "1", max: "1440", value: l.minutes, "aria-label": "Lockout in minutes" });
   const save = async (body) => {
     const r = await securitySend("/api/security/lockout", body, msg);
-    if (r) { msg.textContent = `Saved: ${r.failures} failures, ${r.minutes} min.`; failures.value = r.failures; minutes.value = r.minutes; }
+    if (r) { markSaved(form); msg.textContent = `Saved: ${r.failures} failures, ${r.minutes} min.`; failures.value = r.failures; minutes.value = r.minutes; }
   };
+  const form = watchEdits(el("div", { class: "admin-form" }, el("label", {}, "Failed logins", failures), el("label", {}, "Minutes locked", minutes),
+    el("button", { class: "btn primary", type: "button", onclick: () => save({ failures: Number(failures.value), minutes: Number(minutes.value) }) }, "Save"),
+    l.changed ? el("button", { class: "btn light", type: "button", onclick: () => save({ failures: null, minutes: null }) }, "Back to config.yaml") : null));
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Login lockout"),
     el("span", { class: "muted" }, `After this many wrong passwords from one address or for one user, logins are refused for a while. config.yaml says ${l.config_failures} / ${l.config_minutes} min${l.changed ? "; changed here" : ""}.`)),
-  el("div", { class: "admin-form" }, el("label", {}, "Failed logins", failures), el("label", {}, "Minutes locked", minutes),
-    el("button", { class: "btn primary", type: "button", onclick: () => save({ failures: Number(failures.value), minutes: Number(minutes.value) }) }, "Save"),
-    l.changed ? el("button", { class: "btn light", type: "button", onclick: () => save({ failures: null, minutes: null }) }, "Back to config.yaml") : null),
+  form,
   msg);
 }
 
@@ -78,7 +79,7 @@ function ipRulesCard(d, users) {
   fill();
   const set = async (src, user, list) => {
     const r = await securitySend(`/api/security/ip-rules/${encodeURIComponent(src)}/${encodeURIComponent(user)}`, { cidrs: list }, msg);
-    if (r) await render();        // own session may be gone: render() then shows the login
+    if (r) { markSaved(form); await render(); }        // own session may be gone: render() then shows the login
   };
   const edit = (r) => { source.value = r.source; fill(); name.value = r.username; cidrs.value = r.cidrs.join(", "); cidrs.focus(); };
   const rows = d.rules.map((r) => el("tr", {},
@@ -86,14 +87,15 @@ function ipRulesCard(d, users) {
     el("td", {}, SEC_SOURCE[r.source] || r.source), el("td", {}, ...secList(r.cidrs, "")),
     el("td", { class: "choices" }, el("button", { class: "btn light", type: "button", onclick: () => edit(r) }, "Edit"),
       el("button", { class: "btn light", type: "button", onclick: () => window.confirm(`${r.username} may then log in from every allowed client again. Remove the limit?`) && set(r.source, r.username, []) }, "Remove"))));
-  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Login networks per user"),
-    el("span", { class: "muted" }, "A user with a list here may log in only from those addresses or networks; logins from anywhere else are refused (and count as failed). Saving ends their sessions from other addresses. No list: only the allowed clients above apply.")),
-  secTable(["User", "Type", "May log in from", ""], rows, "No user is limited to networks yet."),
-  el("div", { class: "admin-form" }, el("label", {}, "Type", source), el("label", {}, "User", name, names), el("label", {}, "Networks", cidrs),
+  const form = watchEdits(el("div", { class: "admin-form" }, el("label", {}, "Type", source), el("label", {}, "User", name, names), el("label", {}, "Networks", cidrs),
     el("button", { class: "btn primary", type: "button", onclick: () => {
       if (!name.value.trim()) { msg.textContent = "Which user?"; return; }
       set(source.value, name.value.trim(), cidrs.value.split(/[\s,]+/).filter(Boolean));
-    } }, "Save")),
+    } }, "Save")));
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Login networks per user"),
+    el("span", { class: "muted" }, "A user with a list here may log in only from those addresses or networks; logins from anywhere else are refused (and count as failed). Saving ends their sessions from other addresses. No list: only the allowed clients above apply.")),
+  secTable(["User", "Type", "May log in from", ""], rows, "No user is limited to networks yet."),
+  form,
   el("p", { class: "muted" }, "Your current address: ", el("code", {}, d.your_ip || "unknown")), msg);
 }
 
@@ -122,18 +124,19 @@ function syslogCard(d) {
   proto.value = s.proto || "udp";
   proto.addEventListener("change", () => { if (["514", "6514"].includes(port.value)) port.value = proto.value === "tls" ? "6514" : "514"; });
   const body = () => ({ host: host.value.trim(), port: Number(port.value), proto: proto.value });
-  const save = async () => { if (await securitySend("/api/security/syslog", body(), msg)) msg.textContent = host.value.trim() ? "Saved." : "Saved: export is off."; };
+  const save = async () => { if (await securitySend("/api/security/syslog", body(), msg)) { markSaved(form); msg.textContent = host.value.trim() ? "Saved." : "Saved: export is off."; } };
   const test = async () => {
     msg.textContent = "Sending …";
     const r = await securitySend("/api/security/syslog/test", body(), msg);
     if (r) msg.textContent = r.confirmed ? "Test message delivered." : "Test message sent. UDP cannot tell whether it arrived: look at the server.";
   };
+  const form = watchEdits(el("div", { class: "admin-form" }, el("label", {}, "Server", host), el("label", {}, "Port", port), el("label", {}, "Transport", proto),
+    el("button", { class: "btn primary", type: "button", onclick: save }, "Save"),
+    el("button", { class: "btn light", type: "button", onclick: test }, "Send test message")));
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Syslog export"),
     el("span", { class: "muted" }, "Sends the journal (sign-ins, failed sign-ins, changes) and the app's warnings and errors. UDP and TCP are not encrypted.")),
   s.error ? el("p", { class: "failed" }, `⚠ ${s.error}`) : s.sent_at ? el("p", { class: "muted" }, `Last sent ${secWhen(s.sent_at)}.`) : null,
-  el("div", { class: "admin-form" }, el("label", {}, "Server", host), el("label", {}, "Port", port), el("label", {}, "Transport", proto),
-    el("button", { class: "btn primary", type: "button", onclick: save }, "Save"),
-    el("button", { class: "btn light", type: "button", onclick: test }, "Send test message")),
+  form,
   msg);
 }
 

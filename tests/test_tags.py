@@ -62,6 +62,18 @@ class TagTest(unittest.TestCase):
                                      {"tag": "Rooms", "kind": "switch", "item": "front"}], [self.vera_gets("Nope")])
         self.assertEqual((r.json()["items"], r.json()["users"]), ([{"tag": "Rooms", "kind": "switch", "item": "front"}], []))
 
+    def test_order_of_the_tags(self):
+        both = [self.ROOMS, {"name": "Audio", "color": "#3e63dd"}]
+        self.save(both, [{"tag": t["name"], "kind": "site", "item": "open"} for t in both], [self.vera_gets("Rooms")])
+        names = lambda: [t["name"] for t in self.vera.get("/api/sites").json()["sites"][0]["tags"]]
+        self.assertEqual(names(), ["Audio", "Rooms"])
+        self.assertEqual(self.vera.post("/api/order/tags", json={"tags": ["Rooms"]}).status_code, 403)
+        r = self.boss.post("/api/order/tags", json={"tags": ["Rooms", "Gone", "Audio", "Rooms"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(names(), ["Rooms", "Audio"])
+        self.boss.delete("/api/order")                       # the order of sites is reset on its own
+        self.assertEqual(names(), ["Rooms", "Audio"])
+
     def test_removing_a_tag_removes_the_access(self):
         self.save([self.ROOMS], [{"tag": "Rooms", "kind": "site", "item": "open"}], [self.vera_gets("Rooms")])
         self.assertEqual(len(self.vera.get("/api/sites").json()["sites"]), 1)

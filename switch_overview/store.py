@@ -261,7 +261,7 @@ CREATE TABLE IF NOT EXISTS users (
     PRIMARY KEY (source, username)
 );
 CREATE TABLE IF NOT EXISTS ordering (
-    kind       TEXT NOT NULL,       -- site | switch
+    kind       TEXT NOT NULL,       -- site | switch | tag
     id         TEXT NOT NULL,
     pos        INTEGER NOT NULL,
     PRIMARY KEY (kind, id)
@@ -316,6 +316,7 @@ def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
     return {"model": snapshot.get("model"),
             "problems": ((snapshot.get("health") or {}).get("problems") or [])[:20],
             "sys_name": (snapshot.get("sys") or {}).get("name"),
+            **({"poe": snapshot["poe_budget"]} if snapshot.get("poe_budget") else {}),
             "ports_total": len(ports),
             "ports_up": sum(1 for p in ports if p.get("oper") == "up"),
             # compact per-port data for the small front panel in the site list:
@@ -616,8 +617,9 @@ class Store:
             rows = self._db.execute(
                 "SELECT switch_id, last_ok, error, json_extract(snapshot, '$.model'), json_extract(snapshot, '$.hw.serial'), "
                 "json_extract(snapshot, '$.hw.firmware'), json_extract(snapshot, '$.hw.mac'), "
-                "json_extract(snapshot, '$.sys.uptime_s') FROM switch_state").fetchall()
-        keys = ("last_ok", "error", "model", "serial", "firmware", "mac", "uptime_s")
+                "json_extract(snapshot, '$.sys.uptime_s'), json_extract(snapshot, '$.poe_budget.total'), "
+                "json_extract(snapshot, '$.poe_budget.used') FROM switch_state").fetchall()
+        keys = ("last_ok", "error", "model", "serial", "firmware", "mac", "uptime_s", "poe_budget", "poe_used")
         return {r[0]: dict(zip(keys, r[1:])) for r in rows}
 
     def get(self, switch_id: str) -> dict[str, Any] | None:
@@ -1270,10 +1272,16 @@ class Store:
         with self._lock:
             return {(k, i): p for k, i, p in self._db.execute("SELECT kind, id, pos FROM ordering")}
 
-    def order_set(self, rows: list[tuple[str, str, int]]) -> None:
-        """Replaces the whole order; [] = order of the configuration again."""
+    def tag_order_set(self, names: list[str]) -> None:
+        """The order of the colour tags as shown above the sites; [] = by name."""
         with self._transaction():
-            self._db.execute("DELETE FROM ordering")
+            self._db.execute("DELETE FROM ordering WHERE kind = 'tag'")
+            self._db.executemany("INSERT OR REPLACE INTO ordering VALUES ('tag', ?, ?)", [(n, i) for i, n in enumerate(names)])
+
+    def order_set(self, rows: list[tuple[str, str, int]]) -> None:
+        """Replaces the order of sites and switches; [] = order of the configuration again."""
+        with self._transaction():
+            self._db.execute("DELETE FROM ordering WHERE kind IN ('site', 'switch')")
             self._db.executemany("INSERT OR REPLACE INTO ordering VALUES (?, ?, ?)", rows)
 
     # --- topology map -------------------------------------------------------------

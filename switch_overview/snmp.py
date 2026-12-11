@@ -54,6 +54,7 @@ Q_STATIC_UNTAGGED = "1.3.6.1.2.1.17.7.1.4.3.1.4"  # dot1qVlanStaticUntaggedPorts
 # --- POWER-ETHERNET-MIB (RFC 3621) -------------------------------------------
 # pethPsePortDetectionStatus.{group}.{port}  UNVERIFIED: group = unit, port = front port
 PETH_DETECT = "1.3.6.1.2.1.105.1.1.1.6"
+PETH_CLASS = "1.3.6.1.2.1.105.1.1.1.10"      # pethPsePortPowerClassifications: 1 = class 0 ... 5 = class 4
 # --- LLDP-MIB ----------------------------------------------------------------
 # lldpRemXxx.{timeMark}.{lldpRemLocalPortNum}.{index}  localPortNum = ifIndex (seen on M4350)
 LLDP_REM_CHASSIS_ID = "1.0.8802.1.1.2.1.4.1.1.5"          # which device it is
@@ -136,7 +137,7 @@ PETH_MAIN_USED = "1.3.6.1.2.1.105.1.3.1.1.4"
 
 COLUMNS = [IF_IN_ERRORS, IF_OUT_ERRORS, LAG_ATTACHED, PETH_MAIN_POWER, PETH_MAIN_USED, IF_TYPE, IF_ADMIN, IF_OPER, IF_NAME, IF_HIGH_SPEED, IF_ALIAS, ENT_MODEL, ENT_CLASS, ENT_FIRMWARE, ENT_SERIAL,
            BASEPORT_IFINDEX, Q_PVID, Q_VLAN_NAME, Q_CUR_EGRESS, Q_CUR_UNTAGGED,
-           Q_STATIC_EGRESS, Q_STATIC_UNTAGGED, PETH_DETECT,
+           Q_STATIC_EGRESS, Q_STATIC_UNTAGGED, PETH_DETECT, PETH_CLASS,
            LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID, LLDP_REM_PORT_ID_SUBTYPE,
            LLDP_REM_MAN_ADDR, LLDP_REM_CHASSIS_ID, NETGEAR_STP_STATE, *STP_COLUMNS, *HEALTH_COLUMNS,
            SNOOP_ON, SNOOP_ROUTER, SNOOP_VLAN, SNOOP_QUERIER_ON, SNOOP_QUERIER_VLAN]
@@ -415,12 +416,68 @@ _MTX_IF_COMMENT = f"{_MIKROTIK_IF}.3"
 _MTX_IF_TYPE    = f"{_MIKROTIK_IF}.4"
 
 
+IF_MTU = "1.3.6.1.2.1.2.2.1.4"
+IF_MAC = "1.3.6.1.2.1.2.2.1.6"
+IP_IF = "1.3.6.1.2.1.4.20.1.2"               # ipAdEntIfIndex.{address}
+IP_MASK = "1.3.6.1.2.1.4.20.1.3"
+IF_KINDS = {6: "ether", 24: "loopback", 53: "virtual", 135: "vlan", 209: "bridge"}
+MAX_ROUTER_INTERFACES = 500
+
+
 def _vlan_id_from_name(name: str) -> int | None:
     m = re.search(r"\.(\d+)$", name) or re.search(r"vlan(\d+)$", name, re.IGNORECASE)
     if m:
         v = int(m.group(1))
         return v if 1 <= v <= 4094 else None
     return None
+
+
+def router_interfaces(w: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """RouterOS's own list (name, comment, type), completed with the standard tables by name: state,
+    speed, MTU, MAC and IPv4 addresses. Without the own list, the standard names are listed.
+    The VLAN number is only a guess from the name: neither table has it."""
+    standard = {i: text(v) or "" for i, v in _num(w.get(IF_NAME, {})).items()}
+    by_name = {n: i for i, n in standard.items() if n}
+    own = w.get(_MTX_IF_NAME) or {}
+    order = sorted(own, key=lambda k: [int(x) for x in k.split(".") if x.isdigit()])
+    listed = [(text(own[k]) or "", text(w.get(_MTX_IF_COMMENT, {}).get(k)) or "", text(w.get(_MTX_IF_TYPE, {}).get(k)) or "")
+              for k in order]
+    if not listed:
+        alias, kinds = _num(w.get(IF_ALIAS, {})), _num(w.get(IF_TYPE, {}))
+        listed = [(n, text(alias.get(i)) or "", IF_KINDS.get(kinds.get(i), "")) for i, n in sorted(standard.items()) if n]
+    oper, speed, mtu = _num(w.get(IF_OPER, {})), _num(w.get(IF_HIGH_SPEED, {})), _num(w.get(IF_MTU, {}))
+    mac = _num(w.get(IF_MAC, {}))
+    addresses: dict[int, list[str]] = {}
+    for ip, ifindex in w.get(IP_IF, {}).items():
+        mask = w.get(IP_MASK, {}).get(ip)
+        bits = _prefix(mask)
+        addresses.setdefault(ifindex, []).append(f"{ip}/{bits}" if bits is not None else ip)
+    out = []
+    for name, comment, kind in listed[:MAX_ROUTER_INTERFACES]:
+        entry: dict[str, Any] = {"name": name, "type": kind, "comment": comment}
+        if kind == "vlan" and (vid := _vlan_id_from_name(name)):
+            entry["vlan"] = vid
+        if (i := by_name.get(name)) is not None:
+            entry["oper"] = OPER_STATES.get(oper.get(i), "unknown")
+            entry.update({k: v for k, v in (("speed", speed.get(i)), ("mtu", mtu.get(i))) if v})
+            if isinstance(mac.get(i), bytes) and len(mac[i]) == 6 and any(mac[i]):
+                entry["mac"] = mac[i].hex(":")
+            if i in addresses:
+                entry["ips"] = sorted(addresses[i])[:16]
+        out.append(entry)
+    return out
+
+
+def _prefix(mask: Any) -> int | None:
+    """A netmask as the table gives it (four bytes or dotted text) as a prefix length."""
+    if isinstance(mask, bytes) and len(mask) == 4:
+        number = int.from_bytes(mask, "big")
+    else:
+        parts = str(text(mask) or "").split(".")
+        if len(parts) != 4 or not all(p.isdigit() and int(p) < 256 for p in parts):
+            return None
+        number = int.from_bytes(bytes(map(int, parts)), "big")
+    return bin(number).count("1")
 
 
 async def _poll_router(sw: SwitchCfg) -> dict[str, Any]:
@@ -431,27 +488,16 @@ async def _poll_router(sw: SwitchCfg) -> dict[str, Any]:
     descr = text(sysv.get(SYS_DESCR)) or ""
     sys_name = text(sysv.get(SYS_NAME)) or sw.name
 
-    names, comments, types = await asyncio.gather(
-        s.walk(_MTX_IF_NAME), s.walk(_MTX_IF_COMMENT), s.walk(_MTX_IF_TYPE),
-    )
-
-    interfaces = []
-    for idx in sorted(names, key=lambda k: [int(x) for x in k.split(".") if x.isdigit()]):
-        iface_name = text(names.get(idx)) or ""
-        iface_type = text(types.get(idx)) or ""
-        iface_comment = text(comments.get(idx)) or ""
-        entry: dict[str, Any] = {
-            "name": iface_name, "type": iface_type, "comment": iface_comment,
-        }
-        if iface_type == "vlan":
-            vid = _vlan_id_from_name(iface_name)
-            if vid:
-                entry["vlan"] = vid
-        interfaces.append(entry)
+    columns = (_MTX_IF_NAME, _MTX_IF_COMMENT, _MTX_IF_TYPE, IF_NAME, IF_TYPE, IF_OPER, IF_HIGH_SPEED, IF_MTU, IF_MAC,
+               IF_ALIAS, IP_IF, IP_MASK)
+    found = await asyncio.gather(*[s.walk(c) for c in columns], return_exceptions=True)
+    if isinstance(found[0], BaseException) and isinstance(found[3], BaseException):
+        raise found[3]                                   # neither interface table answers
+    interfaces = router_interfaces({c: {} if isinstance(t, BaseException) else t for c, t in zip(columns, found)})
 
     return {
         "sys": {"name": sys_name, "descr": descr},
-        "model": sw.model or ("RouterOS" if "RouterOS" in descr else detect_model(descr) or "RouterOS"),
+        "model": sw.model or ("RouterOS" if "RouterOS" in descr else "pfSense" if "pfsense" in descr.lower() else detect_model(descr) or "Router"),
         "kind": "router",
         "interfaces": interfaces,
         "took": round(time.monotonic() - t0, 2),
@@ -713,6 +759,11 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
         parts = k.split(".")
         if len(parts) == 2 and parts[0] == "1":
             poe[int(parts[1])] = POE_STATES.get(v, str(v))
+    poe_class: dict[int, int] = {}                # only meaningful while power is delivered
+    for k, v in w.get(PETH_CLASS, {}).items():
+        parts = k.split(".")
+        if len(parts) == 2 and parts[0] == "1" and isinstance(v, int) and 1 <= v <= 5 and poe.get(int(parts[1])) == "delivering":
+            poe_class[int(parts[1])] = v - 1
 
     lldp = lldp_neighbors(w)
     fwd_all = {to_if(bp) for bitmap in w.get(Q_FORWARD_ALL_PORTS, {}).values() if isinstance(bitmap, bytes) for bp in portlist(bitmap)}
@@ -755,6 +806,7 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             "untagged": untagged,
             "tagged": sorted(member_tagged.get(ifindex, set()) - set(untagged)),
             "poe": poe.get(portno),
+            **({"poe_class": poe_class[portno]} if portno in poe_class else {}),
             "neighbors": lldp.get(ifindex, []),
             # a port without link blocks nothing worth showing
             "stp": STP_STATES.get(stp.get(ifindex)) if oper.get(ifindex) == 1 else None,

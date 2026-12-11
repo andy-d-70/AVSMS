@@ -115,11 +115,9 @@ function timeChart(title, note, rows, column, history) {
   return card;
 }
 
-function renderStatus(data) {
-  const { polling, host, app, access, history, warnings } = data;
-  const cert = access.certificate;
-  const certText = cert.expires ? `${new Date(cert.expires * 1000).toLocaleDateString()} (${cert.mode})`
-    : cert.mode === "off" ? "none here: the reverse proxy has it" : "cannot be read";
+// what concerns the switches: their warnings, spanning tree, IGMP and how each answers
+function renderNetwork(data) {
+  const { polling, switch_warnings: warnings = [] } = data;
   const failed = polling.switches.filter((s) => s.error).length;
 
   const switches = el("table", { class: "ports" },
@@ -165,6 +163,24 @@ function renderStatus(data) {
       el("p", { class: "muted pad" }, d.note));
   }).catch((e) => { igmp.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "IGMP snooping")), el("p", { class: "muted pad" }, e instanceof LoginRequired ? "" : e.message)); });
 
+  const perSwitch = folder("switches", "Per switch", el("section", { class: "card per-switch" }, el("div", { class: "card-head" }, el("h2", {}, "Per switch"),
+    el("span", { class: "muted" }, "not answering first, then the slowest")), switches));
+  if (failed) perSwitch.hint("bad", `${failed} not answering`);
+
+  const switchWarnings = warnings.length ? folder("warnings", "Switch warnings", el("div", { class: "card warnings", role: "alert" }, ...warnings.map((w) => el("p", {}, `⚠ ${w}`)))) : null;
+  if (switchWarnings) switchWarnings.hint("warn", `${warnings.length} warning${warnings.length === 1 ? "" : "s"}`);
+
+  $("#sites").replaceChildren(el("div", { class: "status" },
+    el("div", { class: "toolbar" }, el("h1", {}, "Network"), el("span", { class: "muted" }, "what the switches report; read only")),
+    ...[switchWarnings, stpFolder, igmpFolder, perSwitch].filter(Boolean)));
+}
+
+function renderStatus(data) {
+  const { polling, host, app, access, history, warnings } = data;
+  const cert = access.certificate;
+  const certText = cert.expires ? `${new Date(cert.expires * 1000).toLocaleDateString()} (${cert.mode})`
+    : cert.mode === "off" ? "none here: the reverse proxy has it" : "cannot be read";
+  const failed = polling.switches.filter((s) => s.error).length;
   const serverWarnings = warnings.length ? el("div", { class: "card warnings", role: "alert" }, ...warnings.map((w) => el("p", {}, `⚠ ${w}`))) : null;
   const server = folder("server", "Server", ...[serverWarnings,
     el("div", { class: "grid-cards" },
@@ -177,9 +193,9 @@ function renderStatus(data) {
         ["System", `${host.system}, Python ${host.python}`],
         ["CPU", `${host.cpus} core${host.cpus === 1 ? "" : "s"}, load ${host.load.join(" / ")}`],
         ["Memory", `${percent(host.memory)} used of ${bytes(host.memory_total)}`],
-        ["of that, this app", bytes(host.app_memory)],
+        ["we", bytes(host.app_memory)],
         ["Disk (data)", `${bytes(host.disk_free)} free of ${bytes(host.disk_total)}`],
-        ["Used by this software", bytes(host.app_disk)],
+        ["we", bytes(host.app_disk)],
         ["Up for", forHow(host.uptime)]]),
       facts("App", [
         ["Version", app.version], ["Running for", forHow(history.now - app.started)],
@@ -192,19 +208,11 @@ function renderStatus(data) {
       timeChart("CPU load", "of all cores, 5-minute average", history.rows, 1, history),
       timeChart("Memory used", "of the whole host", history.rows, 2, history),
       timeChart("Polling", "one round, of the interval", history.rows, 3, history))].filter(Boolean));
-  api("/api/health").then((d) => { const n = (d.warnings || []).length; server.hint(n ? "warn" : null, `${n} new warning${n === 1 ? "" : "s"}`); }).catch(() => {});
+  api("/api/health").then((d) => { const n = (d.server || []).filter((w) => !w.by && !w.key.startsWith("community:")).length; server.hint(n ? "warn" : null, `${n} new warning${n === 1 ? "" : "s"}`); }).catch(() => {});
   const errors = app.errors.length ? folder("errors", `Errors of the last 24 hours (${app.errors.length})`, el("div", { class: "card errors" },
     ...app.errors.slice().reverse().map((e) => el("p", {}, el("span", { class: "muted" }, `${stamp(e.when)} · ${e.source} · `), e.text)))) : null;
   if (errors) errors.hint("bad", "errors since the start of the last 24 hours");
-  const perSwitch = folder("switches", "Per switch", el("section", { class: "card per-switch" }, el("div", { class: "card-head" }, el("h2", {}, "Per switch"),
-    el("span", { class: "muted" }, "not answering first, then the slowest")), switches));
-  if (failed) perSwitch.hint("bad", `${failed} not answering`);
-
   $("#sites").replaceChildren(el("div", { class: "status" },
-    el("div", { class: "toolbar" }, el("h1", {}, "Status"), el("span", { class: "muted" }, "of this server and its polling; the figures stay here")),
-    stpFolder,
-    igmpFolder,
-    server,
-    errors,
-    perSwitch));
+    el("div", { class: "toolbar" }, el("h1", {}, "Server status"), el("span", { class: "muted" }, "of this server and its polling; the figures stay here")),
+    ...[server, errors].filter(Boolean)));
 }

@@ -15,6 +15,9 @@ const INV_COLUMNS = [
   ["firmware", "Firmware", 8, (s) => s.firmware],
   ["mac", "MAC address", 12, (s) => s.mac],
   ["uptime", "Uptime", 7, (s) => invUptime(s.uptime_s), (s) => s.uptime_s ?? -1],
+  ["poe_budget", "PoE budget (W)", 7, (s) => (s.poe_budget ? String(s.poe_budget) : ""), (s) => s.poe_budget || 0],
+  ["poe_used", "PoE used (W)", 7, (s) => (s.poe_budget ? String(s.poe_used || 0) : ""), (s) => (s.poe_budget ? s.poe_used || 0 : -1)],
+  ["poe_free", "PoE free (W)", 7, (s) => (s.poe_budget ? String(s.poe_budget - (s.poe_used || 0)) : ""), (s) => (s.poe_budget ? s.poe_budget - (s.poe_used || 0) : -1)],
   ["state", "Status", 6, (s) => s.state],
   ["seen", "Last seen", 11, (s) => invSeen(s.last_ok), (s) => s.last_ok || 0],
 ];
@@ -56,11 +59,13 @@ function renderInventory(data, devices = []) {
   const draw = () => {
     const rows = shown(), away = chosen().filter((s) => invView.hidden.has(s.id)).length;
     const listed = invView.showHidden ? sorted(chosen()) : rows;
+    const poe = poeSum(rows.filter((s) => s.poe_budget).map((s) => ({ total: s.poe_budget, used: s.poe_used, away: s.state !== "online" })));
     body.replaceChildren(el("p", { class: "trace-summary" }, `${rows.length} switch${rows.length === 1 ? "" : "es"}`,
       away ? el("span", { class: "muted" }, ` · ${away} hidden `) : "",
       away ? el("button", { type: "button", class: "btn light", onclick: () => { invView.showHidden = !invView.showHidden; draw(); } },
         invView.showHidden ? "Leave out hidden" : "List hidden too") : "",
-      away ? el("button", { type: "button", class: "btn light", onclick: () => { invView.hidden.clear(); draw(); } }, "Show all") : ""),
+      away ? el("button", { type: "button", class: "btn light", onclick: () => { invView.hidden.clear(); draw(); } }, "Show all") : "",
+      poe ? el("span", { class: "muted" }, ` · ${poe}`) : ""),
     listed.length ? el("div", { class: "card scroll" }, el("table", { class: "ports" },
       el("thead", {}, el("tr", {}, ...columns().map(head), el("th", {}, ""))),
       el("tbody", {}, ...listed.map(line)))) : el("p", { class: "muted" }, "No switch to list."));
@@ -96,7 +101,9 @@ function renderInventory(data, devices = []) {
       } }, "Handout (PDF)"),
       el("button", { type: "button", class: "btn light", title: "The list as shown, as a CSV file", onclick: () => {
         try { downloadCSV(spec()); } catch (e) { window.alert(e.message); }
-      } }, "Export CSV")));
+      } }, "Export CSV"),
+      me.admin ? el("a", { class: "btn light", href: "/api/export/netbox", download: "netbox-import.zip",
+        title: "All sites, switches, VLANs, ports and cables as CSV files for the bulk import of NetBox" }, "NetBox export (ZIP)") : null));
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Inventory"), el("a", { class: "nlink", href: "#/" }, "← Sites")), bar, body);
   filters();
   draw();

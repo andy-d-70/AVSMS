@@ -2,6 +2,29 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
++ PoE budget, use and free power per site and in total (Sites page); Inventory: PoE columns, also in CSV and PDF
++ Port details: PoE class 0-4 of a powered device
++ Open pages redraw themselves within 30 s after somebody changed tags, sites, rights or features
++ After signing in on a computer: the map in a window over the page
++ Site menu: "View on map", also for viewers
++ Users page: one menu per user (edit, simulate, one-time password, features, delete)
++ MikroTik routers: link, speed, IP and MAC addresses and MTU per interface
++ NetBox export: CSV files for its bulk import (Inventory page, administrators)
+- Users page: a long list of sites pushed the buttons out of view
+~ Top bar: menus "Inventory" (with Vendors), "Admin" and your name; buttons stay in place on every page and on phones
+~ "Server status" shows the server only; switch warnings, spanning tree, IGMP and per switch are on the new "Network" page
+~ Server status: the app's own memory and disk use are labelled "we"
+~ Map: switches linked to both cores stand side by side and show both links apart; the cores sit a bit higher
++ A warning before typed changes (settings, users, security, tags, VLAN note, arranging) are lost without Save
++ Sites page: administrators change the order of the tags by drag and drop (☰ next to "Tags")
++ Map: routers and firewalls in a row above the cores, with a "Routers" tick box; pfSense recognised (untested)
+~ Map and heartbeat use much less CPU (cable glow without blur, movement in steps, no floating); still on phones
+~ MikroTik interfaces are shown to administrators only
+```
+
 ## 0.1.11-beta (2026-12-11)
 
 ```

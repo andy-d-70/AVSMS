@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/theme.js"></script>
 <script src="/static/i18n.js" defer></script>
+<script src="/static/unsaved.js" defer></script>
 <script src="/static/names.js" defer></script>
 <script src="/static/layout.js" defer></script>
 <script src="/static/export.js" defer></script>
@@ -35,31 +36,35 @@
       <path class="flat" d="M1 8H52"/>
       <circle class="halo" cx="55" cy="8" r="3.200"/><circle class="dot" cx="55" cy="8" r="3.200"/>
     </svg></button><span id="update" class="update" role="status"></span>
-    <nav id="crumb" class="crumb"></nav>
+    <nav class="mainnav">
+      <a class="btn" href="#/vlans">VLANs</a>
+      <a class="btn" href="#/map">Map</a>
+      <span id="assets-nav" class="navgroup" hidden></span>
+      <span id="admin-nav" class="navgroup" hidden></span>
+      <button id="refresh" class="btn" type="button" title="Refresh">&#8635;<span class="wide"> Refresh</span></button>
+    </nav>
     <span class="spacer"></span>
-    <span id="fresh" class="fresh"></span>
     <div class="find">
       <input id="find" type="search" placeholder="Find a device  ( / )" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Find a device">
       <div id="find-results" class="find-results" hidden></div>
     </div>
     <span class="tracer-wrap"><input id="tracer" class="tracer" type="text" maxlength="64" placeholder="Trace VLAN" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Trace a VLAN: type its number or name, then Enter" title="Trace a VLAN to its ports: type the number or name, then Enter"></span>
-    <a class="btn" href="#/vlans">VLANs</a>
-    <a class="btn" href="#/map">Map</a>
-    <a id="inventory-link" class="btn" href="#/inventory" hidden>Inventory</a>
-    <button id="refresh" class="btn" type="button">&#8635; Refresh</button>
-    <a id="settings-link" class="btn" href="#/settings" hidden>Settings</a>
-    <a id="users-link" class="btn" href="#/users" hidden>Users</a>
-    <a id="security-link" class="btn" href="#/security" hidden>Security</a>
-    <a id="journal-link" class="btn" href="#/journal" hidden>Journal</a>
-    <span id="who" class="user"></span>
-    <button id="my-password" class="btn" type="button" hidden>Password</button>
-    <button id="my-otp" class="btn" type="button" hidden>One-time password</button>
-    <button id="freeze" class="btn" type="button" hidden></button>
-    <button class="btn theme" type="button"></button>
-    <button id="language" class="btn" type="button" translate="no" title="Language"></button>
-    <button id="logout" class="btn" type="button">Log out</button>
+    <span class="tools">
+      <button id="freeze" class="btn" type="button" hidden></button>
+      <button id="account" class="btn" type="button" popovertarget="account-menu"><span id="who" translate="no"></span> ▾</button>
+    </span>
+    <div class="subbar"><nav id="crumb" class="crumb"></nav><span class="spacer"></span><span id="fresh" class="fresh"></span></div>
+    <div id="account-menu" class="menu" popover="auto">
+      <button id="my-password" type="button" hidden>Password</button>
+      <button id="my-otp" type="button" hidden>One-time password</button>
+      <button class="theme labelled" type="button"></button>
+      <button id="language" type="button" translate="no"></button>
+      <button id="logout" type="button">Log out</button>
+    </div>
   </header>
   <div id="otp-banner" class="otp-banner" role="status" hidden><span id="otp-banner-text"></span> <button id="otp-banner-go" class="btn light" type="button">Set up now</button></div>
+  <div id="welcome-shade" class="welcome-shade" hidden></div>
+  <button id="welcome-close" class="btn light welcome-close" type="button" hidden>Close ✕</button>
   <main id="sites" class="page" hidden></main>
   <div id="switch" class="layout" hidden></div>
 </div>
