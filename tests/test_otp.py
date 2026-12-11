@@ -107,8 +107,7 @@ class WebOtpTest(unittest.TestCase):
             self.login(c)
         r = self.login(c).json()
         other = TestClient(self.app, base_url="http://testserver", client=("192.0.2.51", 1))
-        with other:
-            self.assertEqual(other.post("/api/login/otp", json={"ticket": r["ticket"], "code": otp.code_now(r["secret"])}).status_code, 410)
+        self.assertEqual(other.post("/api/login/otp", json={"ticket": r["ticket"], "code": otp.code_now(r["secret"])}).status_code, 410)
 
     def test_set_up_from_a_session_and_admin_reset(self):
         bob = self.client()
