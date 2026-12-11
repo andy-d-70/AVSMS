@@ -24,6 +24,7 @@ ALLOWED = journal.NOT_A_CHANGE | {
     ("POST", "/api/switches/{switch_id}/offline"), ("POST", "/api/switches/{switch_id}/problems"),
     ("POST", "/api/health/server"), ("POST", "/api/health/ack-all"),
     ("POST", "/api/security/unlock"), ("POST", "/api/security/sessions/{session_id}/end"),
+    ("POST", "/api/simulate"), ("DELETE", "/api/simulate"),
 }
 
 

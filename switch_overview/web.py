@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, assets, clients, config, demo, dns as dnslib, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
+from . import access, admin, assets, clients, config, demo, dns as dnslib, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -432,6 +432,14 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         oidc = state["auth"].cfg.oidc
         s["admin"] = (listed(s, cfg.admins) or await state["auth"].has_admin_role(s)
                       or bool(s["source"] == "oidc" and oidc and set(s["groups"]) & set(oidc.admin_groups)))
+        token = simulate.key(request.cookies.get(cookie))
+        target = state["simulate"].get(token)
+        if target:                                # from here on: the other user's view
+            if not s["admin"]:                    # no longer an administrator: back to their own view
+                del state["simulate"][token]
+            else:
+                s = {**s, "source": target[0], "username": target[1], "groups": [], "admin": False,
+                     "simulated_by": s["username"]}
         s["sites"], s["rights"] = (None, None) if s["admin"] else await asyncio.to_thread(
             roles.permissions, s, cfg, state["store"], listed)
         s["tag_switches"], s["vlans"] = set(), None
@@ -458,6 +466,13 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                                                          request.state.forwarded_host):
             raise HTTPException(403, "cross-origin request refused")
         freeze.refuse(state, request)           # every writing route has this dependency
+        simulate.refuse(state, request, cookie)
+
+    async def is_admin(who: dict[str, Any]) -> bool:
+        return listed(who, cfg.admins) or await state["auth"].has_admin_role(who)
+
+    state["simulate"] = {}
+    simulate.register(app, state, cookie, require_user, same_origin, is_admin)
 
     # --- auth --------------------------------------------------------------
     @app.post("/api/login", dependencies=[Depends(same_origin)])
@@ -663,11 +678,11 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "idle_minutes": state["auth"].idle_limit(user) / 60,
                 "admin": user["admin"], "can_change_password": user["source"] == "local",
                 "sso": user["source"] == "oidc",
-                "otp": await state["auth"].otp_status(user["source"], user["username"]),
+                "otp": None if user.get("simulated_by") else await state["auth"].otp_status(user["source"], user["username"]),
                 "can_edit_colors": roles.may(user, "colors") or listed(user, cfg.color_editors),
                 "can_discover": (roles.may(user, "discover") or listed(user, cfg.discovery_users))
                                 and bool(cfg.discovery_networks),
-                "client_ip": client_ip(request), "frozen": state.get("frozen"),
+                "client_ip": client_ip(request), "frozen": state.get("frozen"), "simulated_by": user.get("simulated_by"),
                 "language": (await asyncio.to_thread(state["store"].settings_get)).get(language_key(user)),
                 "freeze_with": await freeze.method(state["auth"], user) if user["admin"] else None}
 
@@ -781,6 +796,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             for lldp in port["neighbors"]:
                 other_id = neighbors.known_switch(cfg, own_id, lldp, sys_names)
                 lldp["switch_id"] = other_id
+                chassis = (lldp.get("chassis") or "").replace(":", "")
+                if len(chassis) == 12:                  # a MAC address: say it and who made it
+                    lldp["vendor"] = clients.vendor(chassis)
                 other = seen.switch(other_id) if other_id else None
                 if other and other.snmp_from:           # added in the UI: can be taken out again
                     lldp["added"] = {"host": other.host, "site": seen.site(other.site_id).name}

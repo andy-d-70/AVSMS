@@ -1274,5 +1274,18 @@
  "✓ Acknowledged · undo": "✓ Bestätigt · rückgängig",
  "✓ undo": "✓ rückgängig",
  "✓ {} · acknowledged by {}": "✓ {} · bestätigt von {}",
- "⤓ Handout": "⤓ Ausdruck"
+ "⤓ Handout": "⤓ Ausdruck",
+ "All vendors": "Alle Hersteller",
+ "an administrator sees everything: nothing to simulate": "Ein Administrator sieht alles: nichts zu simulieren",
+ "Look only.": "Nur ansehen.",
+ "no such local user": "Diesen lokalen Benutzer gibt es nicht",
+ "only administrators simulate users": "Nur Administratoren simulieren Benutzer",
+ "See the overview as this user does": "Die Übersicht so sehen wie dieser Benutzer",
+ "Simulate": "Simulieren",
+ "Simulating user": "Simulierter Benutzer",
+ "Started simulating a user": "Benutzersimulation begonnen",
+ "Stopped simulating a user": "Benutzersimulation beendet",
+ "trunk ({} VLANs)": "Trunk ({} VLANs)",
+ "You are administrator": "Du bist Administrator",
+ "you are simulating a user: stop the simulation to change something": "Du simulierst einen Benutzer: beende die Simulation, um etwas zu ändern"
 }

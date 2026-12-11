@@ -782,3 +782,9 @@ table.ports th.sortable { cursor:pointer; user-select:none; } table.ports th.sor
 .card.journal td { overflow-wrap:anywhere; } .card.journal { overflow:auto; margin-top:16px; }
 /* the product name is long: laptop-sized windows show the short form (an own title stays as it is) */
 @media (min-width:1001px) and (max-width:1700px) { .topbar #title.product { font-size:0; } .topbar #title.product::after { content:"AVSMS"; font-size:16px; } }
+
+/* user simulation: cannot be overlooked */
+.simbar { position:fixed; left:0; right:0; bottom:0; z-index:1000; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:center; padding:8px 12px calc(8px + env(safe-area-inset-bottom)); background:#b45309; color:#fff; }
+.simbar[hidden] { display:none; }
+body.simulating { padding-bottom:64px; }
+body.simulating::after { content:""; position:fixed; inset:0; border:4px solid #b45309; pointer-events:none; z-index:999; }

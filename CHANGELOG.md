@@ -2,6 +2,21 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
++ Users page: "Simulate" shows the overview as a local user sees it (administrators only, look only, bar at the bottom)
++ Connected devices: a neighbouring switch shows its MAC address and vendor, and "trunk (N VLANs)"
++ Vendors page: "All vendors" link
+- A vendor link on the switch page also listed other vendors (names with a comma)
+- Vendors page: the Vendor / Neighbour choice did nothing; neighbours picked from the list found nothing
+- A discovered device that is not added (for example a MikroTik) could not be opened
+- Double-click on the logo did not reset the tag filter
+- "null" shown under Saved lists
+~ Port details box is as high as the fullest port needs (no scrolling inside)
+~ Vendors page: the search box stays empty after a name was picked
+```
+
 ## 0.1.10-beta (2026-12-11)
 
 ```

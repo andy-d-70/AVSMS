@@ -206,8 +206,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
         names = Counter(i["vendor"] for i in items if i["vendor"])
         near = Counter(i["lldp"] for i in items if i["lldp"])
         exact_name = q.strip().casefold()
-        if exact and by == "maker" and exact_name:
-            found = [i for i in items if (i.get("vendor") or "").casefold() == exact_name]
+        if exact and exact_name:
+            field = "lldp" if by == "neighbour" else "vendor"
+            found = [i for i in items if (i.get(field) or "").casefold() == exact_name]
         else:
             fits = makers.matcher(q)
             found = [i for i in items if fits(name := i["lldp"] if by == "neighbour" else i["vendor"]) or (name and name.casefold() == exact_name)] if exact_name else []

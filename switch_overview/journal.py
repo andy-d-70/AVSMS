@@ -19,6 +19,8 @@ FAILED = "login_failed"
 
 ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/login-page"): "login_page",
+    ("POST", "/api/simulate"): "simulate_start",
+    ("DELETE", "/api/simulate"): "simulate_stop",
     ("POST", "/api/options"): "options",
     ("POST", "/api/vlan-colors"): "colors_set",
     ("DELETE", "/api/vlan-colors"): "colors_reset",

@@ -306,7 +306,8 @@ function renderVendors(data) {
   colors = data.vlan_colors || {};
   const q = data.q, body = el("div"), mode = data.by === "neighbour" ? "neighbour" : "maker";
   const here = (word, by = mode) => `#/devices/${encodeURIComponent(by === "neighbour" ? `neighbour:${word}` : word)}`;
-  const hash = here(q);
+  const asked = (data.exact ? "=" : "") + q;
+  const hash = here(asked);
   const what = mode === "neighbour" ? "behind" : "of";
   // reset client-side filters when the maker query changes (prevents stale text filter from hiding devices)
   if (vendorView._q !== q) { vendorView.text = ""; vendorView.vlan = ""; vendorView._q = q; }
@@ -386,17 +387,17 @@ function renderVendors(data) {
   const filters = () => { bar.replaceChildren(el("div", { class: "filter-row" }, el("label", { class: "check" }, "Show ", vlanBox), search,
     el("label", { class: "check" }, "Sort ", sortBox), dirButton, el("span", { class: "spacer" }), choose("View", "view", [["list", "List"], ["map", "Map"]]), printList, csvList)); draw(); };
   // pick a maker or a neighbour: a pattern (see the hint), or one of the names seen with how many devices each
-  const modeBox = el("select", { "aria-label": "Search by", onchange: () => { makerBox.placeholder = hint(); } },
+  const modeBox = el("select", { "aria-label": "Search by", onchange: () => { makerBox.value = ""; makerBox.placeholder = hint(); offer(); } },
     el("option", { value: "maker" }, "Vendor"), el("option", { value: "neighbour" }, "Neighbour"));
   modeBox.value = mode;
   const hint = () => (modeBox.value === "neighbour" ? "Neighbour name, for example core*" : "Vendor, for example Acme, Axis*, -Axis bar");
   const go = () => { if (makerBox.value.trim()) location.hash = here(makerBox.value.trim(), modeBox.value); };
-  const makerBox = el("input", { class: "search", type: "search", list: "makers", placeholder: hint(), value: q, "aria-label": "Pattern",
+  const makerBox = el("input", { class: "search", type: "search", list: "makers", placeholder: hint(), value: data.exact ? "" : q, "aria-label": "Pattern",
     title: "Several terms with , or |. * and ? are wildcards (then the whole name must match). A leading - leaves out. Without a wildcard a term is found anywhere in the name.",
     onkeydown: (e) => { if (e.key === "Enter") go(); },
-    oninput: (e) => { const v = e.target.value.trim(); if (v && names.some((n) => n.name === v)) location.hash = here("=" + v, modeBox.value); } });
-  const names = mode === "neighbour" ? data.neighbours : data.vendors;
-  const list = el("datalist", { id: "makers" }, ...names.map((v) => el("option", { value: v.name }, `${v.count} device${v.count === 1 ? "" : "s"}`)));
+    oninput: (e) => { const v = e.target.value.trim(); if (v && namesOf(modeBox.value).some((n) => n.name === v)) location.hash = here("=" + v, modeBox.value); } });
+  const namesOf = (by) => (by === "neighbour" ? data.neighbours : data.vendors);
+  const list = el("datalist", { id: "makers" });
   // saved lists: the search is kept (with the VLAN), the result is read again when it is recalled
   const saved = el("div", { class: "card" });
   const drawSaved = () => {
@@ -406,7 +407,7 @@ function renderVendors(data) {
     const share = me.admin ? el("label", { class: "check" }, el("input", { type: "checkbox" }), " for everybody") : null;
     const keep = async () => {
       try {
-        const r = await api("/api/lists", { method: "POST", body: JSON.stringify({ name: name.value.trim(), mode, query: q,
+        const r = await api("/api/lists", { method: "POST", body: JSON.stringify({ name: name.value.trim(), mode, query: asked,
           vlan: vendorView.vlan ? Number(vendorView.vlan) : null, shared: !!share?.querySelector("input").checked }) });
         data.saved = r.lists; drawSaved();
       } catch (e) { msg.textContent = e instanceof LoginRequired ? "" : e.message; }
@@ -415,19 +416,26 @@ function renderVendors(data) {
     const drop = async (l) => { try { data.saved = (await api(`/api/lists/${l.id}`, { method: "DELETE" })).lists; drawSaved(); } catch (e) { msg.textContent = e.message; } };
     saved.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Saved lists"), el("span", { class: "muted" }, "Recall runs the search again.")),
       mine.length ? el("div", { class: "saved" }, ...mine.map((l) => el("div", { class: "saved-row" },
-        el("button", { type: "button", class: "btn light", title: `${l.mode === "neighbour" ? "Neighbour" : "Vendor"}: ${l.query}${l.vlan ? ` · VLAN ${l.vlan}` : ""}`, onclick: () => recall(l) }, l.name),
-        el("small", { class: "muted" }, `${l.mode === "neighbour" ? "neighbour" : "vendor"} ${l.query}${l.vlan ? ` · VLAN ${l.vlan}` : ""}${l.shared ? " · everybody" : ""}`),
+        el("button", { type: "button", class: "btn light", title: `${l.mode === "neighbour" ? "Neighbour" : "Vendor"}: ${l.query.replace(/^=/, "")}${l.vlan ? ` · VLAN ${l.vlan}` : ""}`, onclick: () => recall(l) }, l.name),
+        el("small", { class: "muted" }, `${l.mode === "neighbour" ? "neighbour" : "vendor"} ${l.query.replace(/^=/, "")}${l.vlan ? ` · VLAN ${l.vlan}` : ""}${l.shared ? " · everybody" : ""}`),
         l.mine || me.admin ? el("button", { type: "button", class: "btn light", "aria-label": `Delete ${l.name}`, onclick: () => drop(l) }, "Delete") : null)))
         : el("p", { class: "muted" }, "None yet."),
-      q ? el("div", { class: "saved-new" }, name, share, el("button", { type: "button", class: "btn light", onclick: keep }, "Save this search"), msg) : null);
+      q ? el("div", { class: "saved-new" }, name, share, el("button", { type: "button", class: "btn light", onclick: keep }, "Save this search"), msg) : "");
   };
   drawSaved();
-  const makers = el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, mode === "neighbour" ? "Neighbours" : "Vendors"),
-    el("span", { class: "muted" }, "Click one to list its devices.")),
-    el("div", { class: "makers" }, ...names.map((v) => el("a", { class: "maker", href: here("=" + v.name) },
-      mode === "neighbour" ? null : vendorIcon(v.name), el("span", {}, v.name), el("small", { class: "muted" }, String(v.count))))),
-    !names.length ? el("p", { class: "trace-note" }, data.days ? "No device with a known vendor or neighbour has been seen yet." : "Client devices are not collected (client_search_days: 0).") : null);
+  const makers = el("div", { class: "card" });
+  // suggestions and overview follow the Vendor / Neighbour choice
+  const offer = () => {
+    const by = modeBox.value, names = namesOf(by);
+    list.replaceChildren(...names.map((v) => el("option", { value: v.name }, `${v.count} device${v.count === 1 ? "" : "s"}`)));
+    makers.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, by === "neighbour" ? "Neighbours" : "Vendors"),
+      el("span", { class: "muted" }, "Click one to list its devices.")),
+      el("div", { class: "makers" }, ...names.map((v) => el("a", { class: "maker", href: here("=" + v.name, by) },
+        by === "neighbour" ? null : vendorIcon(v.name), el("span", {}, v.name), el("small", { class: "muted" }, String(v.count))))),
+      ...(!names.length ? [el("p", { class: "trace-note" }, data.days ? "No device with a known vendor or neighbour has been seen yet." : "Client devices are not collected (client_search_days: 0).")] : []));
+  };
+  offer();
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, ...(q ? [mode === "neighbour" ? "" : vendorIcon(q), `Devices ${what}: ${q}`] : ["Devices by vendor or neighbour"])),
-    el("a", { class: "nlink", href: "#/" }, "← Sites"), modeBox, makerBox, list), ...(q ? [bar, body] : [makers]), saved);
+    el("a", { class: "nlink", href: "#/" }, "← Sites"), q ? el("a", { class: "nlink", href: "#/devices" }, "All vendors") : "", modeBox, makerBox, list), ...(q ? [bar, body] : [makers]), saved);
   if (q) filters();
 }

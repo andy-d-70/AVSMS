@@ -70,7 +70,7 @@ function showLogin() {
   viewed = newView(null);
   findItems = []; findLoaded = 0; wantPort = null; wantSite = null; discFilter = ""; discChosen.clear(); vlanSites.clear();
   mapCentre = null; mapKept = null;
-  openSites.clear(); sitesInitialised = false; filterText = "";
+  openSites.clear(); sitesInitialised = false; filterText = ""; tagFilter.clear();
   $("#find").value = ""; $("#find-results").replaceChildren(); $("#pick-list").replaceChildren(); $("#several-list").replaceChildren();
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
   for (const m of document.querySelectorAll(".menu:popover-open")) m.hidePopover();
@@ -1629,7 +1629,7 @@ function renderSwitch(sites, sw, peek = null) {
     }
   }
   }
-  if (!peek && otherSites(sw, sw.site.id).length) $("#crumb").append(alsoMark(sw, sw.site.id));
+  if (!peek && !sw.preview && otherSites(sw, sw.site.id).length) $("#crumb").append(alsoMark(sw, sw.site.id));
   const site = peek || sw.preview ? null : sites.sites.find((s) => s.id === sw.site.id);
   const discover = !peek && me.can_discover && canOn(site, "discover") && !sw.disabled;
   if (sw.preview && !peek) {
@@ -1649,7 +1649,7 @@ function renderSwitch(sites, sw, peek = null) {
         : quiet ? ` ✓ acknowledged by ${quiet.by}` : ""));
   }
   if (!d) { content.append(el("p", {}, "No data from this switch yet.")); return; }
-  if (peek && otherSites(sw, sw.site.id).length) content.append(el("p", {}, alsoMark(sw, sw.site.id)));
+  if (peek && !sw.preview && otherSites(sw, sw.site.id).length) content.append(el("p", {}, alsoMark(sw, sw.site.id)));
   if (d.kind === "router") { content.append(routerCard(d)); return; }
   const mayAck = !peek && !sw.preview && canOn(sites.sites.find((s) => s.id === sw.site.id), "switches");
   if (d.health || d.poe_budget) content.append(healthCard(d.health || { temp: null, fans: [], psus: [], problems: [] }, d.poe_budget, sw.acked || {},
@@ -1674,6 +1674,9 @@ function renderSwitch(sites, sw, peek = null) {
     front.point(viewed.arrow);
     rows.forEach((tr, port) => tr.classList.toggle("selected", port === n));
     viewed.shown = n;
+    paint(p);
+  };
+  const paint = (p) => {
     const several = p.neighbors.length > 1, only = several ? null : p.neighbors[0];
     detail.replaceChildren(el("h4", {}, `Port ${p.port}`), neighborBlock(p, several, only),
       el("div", { class: "facts" },
@@ -1708,7 +1711,7 @@ function renderSwitch(sites, sw, peek = null) {
     const trunk = p.neighbors.some((x) => x.switch_id) || p.tagged.length > 1 ? `Trunk · ${vlans} VLAN${vlans === 1 ? "" : "s"}` : "";
     const cell = (k, v, title) => el("div", { class: "row", title: title || v || "" }, el("span", {}, k), el("span", {}, v || ""));
     return el("div", { class: "nbr fixed" }, cell("Neighbour", name, hover), cell("Its port", theirs, hover), cell("Address", address),
-      cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Vendor"), el("span", {}, maker ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent(maker)}`, title: "All devices of this vendor" }, maker) : "")),
+      cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Vendor"), el("span", {}, maker ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent("=" + maker)}`, title: "All devices of this vendor" }, maker) : "")),
       cell("DNS name", c ? c.dns || "" : ""), cell("Its description", desc), cell("Connection", trunk));
   };
   // the devices of the address table arrive after the panel: draw the shown port again, without making it the chosen one
@@ -1810,6 +1813,14 @@ function renderSwitch(sites, sw, peek = null) {
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN"),
       el("span", { class: "spacer" }), liveChoice, handoutPick, inkPick, handout),
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
+  // as high as the fullest port needs: no scrolling inside, and nothing below jumps from port to port
+  const fit = () => {
+    detail.style.height = "auto";
+    const most = Math.max(0, ...d.ports.map((p) => { paint(p); return detail.offsetHeight; }));
+    detail.style.height = most ? `${Math.min(most, 900)}px` : "";
+    detail.replaceChildren();
+  };
+  fit();
 
   const firstPort = () => {
     const p = d.ports.find((q) => q.port === viewed.pinned) || d.ports.find((q) => q.oper === "up") || d.ports[0];
@@ -1923,10 +1934,10 @@ function devicesCard(sw, showPort) {
   const here = viewed;
   const rows = () => {
     const list = d.ports.flatMap((p) => p.neighbors.map((n) => ({ port: p.port, name: neighbor(n) || n.address || "unknown", ips: n.address ? [n.address] : [],
-      mac: "", vendor: "", dns: "", vlan: null, seen: null, switch_id: n.switch_id, lldp: n.sys_name || "", raw: neighborRaw(n), theirs: neighborPort(n) || "" })));
+      mac: n.vendor === undefined ? "" : n.chassis, vendor: n.vendor || "", dns: "", vlan: null, seen: null, switch_id: n.switch_id, trunk: p.tagged?.length ? p.tagged.length + (p.untagged ? 1 : 0) : 0, lldp: n.sys_name || "", raw: neighborRaw(n), theirs: neighborPort(n) || "" })));
     for (const c of here.devices?.items || []) {
       // the same device as an LLDP neighbour of that port: one line
-      const same = list.find((r) => r.port === c.port && !r.mac && ((c.lldp && r.lldp === c.lldp) || r.ips.some((ip) => c.ips.includes(ip))));
+      const same = list.find((r) => r.port === c.port && !r.seen && ((c.lldp && r.lldp === c.lldp) || r.ips.some((ip) => c.ips.includes(ip))));
       const extra = { mac: c.mac.replace(/(..)(?=.)/g, "$1:"), vendor: c.vendor, dns: c.dns || "", vlan: c.vlan, seen: c.seen, tags: c.tags };
       if (same) Object.assign(same, extra, { ips: [...new Set([...same.ips, ...c.ips])] });
       else list.push({ port: c.port, name: c.dns || c.lldp || c.ips[0] || (c.vendor ? `${c.vendor.split(",")[0].slice(0, 28)} device` : deviceName(extra.mac)),
@@ -1962,8 +1973,8 @@ function devicesCard(sw, showPort) {
         el("td", { class: "num" }, String(r.port)),
         el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name,
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
-        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent(r.vendor)}`, title: "All devices of this maker" }, r.vendor) : ""),
-        el("td", {}, r.vlan === null ? "" : String(r.vlan)), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
+        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent("=" + r.vendor)}`, title: "All devices of this maker" }, r.vendor) : ""),
+        el("td", {}, r.vlan !== null ? String(r.vlan) : r.trunk ? `trunk (${r.trunk} VLANs)` : ""), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
     count.textContent = !here.devices ? "looking …" : `${all.filter((r) => !r.fold).length} seen${words.length ? ` · ${found.length} match` : ""}`
       + (here.devices.days ? "" : " · client devices are not collected (client_search_days: 0)");
     more.hidden = here.allDevices || found.length <= DEVICES_SHOWN;
@@ -2639,6 +2650,26 @@ function rolesCard(roles, users) {
     roles.roles.length ? grantForm : el("p", { class: "trace-note" }, "Create a role first, then assign it."));
 }
 
+// look only, as another user; the bar at the bottom says so until it is stopped
+async function simulate(u) {
+  try { await api("/api/simulate", { method: "POST", body: JSON.stringify({ source: u.source, username: u.username }) }); }
+  catch (e) { window.alert(e.message); return; }
+  location.hash = "#/";
+  location.reload();
+}
+function simulationBar() {
+  $("#simbar").hidden = !me.simulated_by;
+  document.body.classList.toggle("simulating", !!me.simulated_by);
+  if (!me.simulated_by) return;
+  $("#sim-user").textContent = me.user;
+  $("#sim-admin").textContent = me.simulated_by;
+}
+$("#sim-stop").addEventListener("click", async () => {
+  try { await api("/api/simulate", { method: "DELETE" }); } catch (e) { window.alert(e.message); return; }
+  location.hash = "#/users";
+  location.reload();
+});
+
 function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }) {
   const may = (u) => {
     if (u.role === "admin" || u.from_config) return "all";
@@ -2653,6 +2684,8 @@ function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }) {
       u.me ? null : (u.source === "oidc"
         ? el("button", { class: "btn light", type: "button", disabled: true, title: "SSO users use their provider's MFA — exemption not applicable." }, "Exempt OTP")
         : (!u.otp || u.otp === "off" ? null : el("button", { class: "btn light", type: "button", title: u.otp_exempt ? "Remove OTP exemption — the user will need a one-time password again." : "Exempt this user from one-time passwords even when OTP is required.", onclick: () => openUser("otp-exempt", u) }, u.otp_exempt ? "Un-exempt OTP" : "Exempt OTP"))),
+      u.me || u.role === "admin" || u.from_config || !["local", "htpasswd"].includes(u.source) ? null
+        : el("button", { class: "btn light", type: "button", title: "See the overview as this user does", onclick: () => simulate(u) }, "Simulate"),
       u.me && u.source === "local" ? el("button", { class: "btn light", type: "button", onclick: () => openUser("email", u) }, "Mail address") : null,
       u.me || (u.from_config && u.source !== "local") ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("edit", u, {}, data.sites) }, "Edit"),
       u.me || u.source === "htpasswd" ? null : el("button", { class: "btn light", type: "button", onclick: () => openUser("delete", u) }, "Delete")));
@@ -2787,6 +2820,7 @@ async function render() {
     $("#pulse-button").disabled = false;
     version.title = me.admin ? "Check for updates (asks github.com)" : ""; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
+    simulationBar();
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
     $("#inventory-link").hidden = !me.admin; $("#settings-link").hidden = !me.admin; $("#users-link").hidden = !me.admin; $("#security-link").hidden = !me.admin; $("#journal-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner(); showFreeze();
     if (me.language && me.language !== LANG && keepLanguage(me.language)) { location.reload(); return; }
@@ -2810,12 +2844,13 @@ async function render() {
       let q = "";
       try { q = decodeURIComponent(makers[1] || ""); } catch { /* a broken address: the list of makers */ }
       const near = /^neighbou?r:(.*)$/i.exec(q);                 // "neighbour:name": the devices behind a neighbour
-      const isExact = !near && q.startsWith("=");
-      const cleanQ = isExact ? q.slice(1) : q;
-      const [by, word] = near ? ["neighbour", near[1].trim()] : ["maker", cleanQ];
+      const asked = near ? near[1].trim() : q;
+      const isExact = asked.startsWith("=");                     // "=name": this name, not a pattern
+      const [by, word] = [near ? "neighbour" : "maker", isExact ? asked.slice(1) : asked];
       const data = await api(`/api/vendors?by=${by}&q=${encodeURIComponent(word)}${isExact ? "&exact=1" : ""}`);
       const [lists] = await Promise.all([api("/api/lists").catch(() => ({ lists: [] }))]);
       data.saved = lists.lists;
+      data.exact = isExact;
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderVendors(data); }
       return;
     }
@@ -3156,7 +3191,7 @@ $("#news").addEventListener("click", async () => {
 });
 for (const id of ["#news-close", "#news-close-top"]) $(id).addEventListener("click", () => $("#news-box").close());
 $(".brand").addEventListener("dblclick", () => {     // back to the default view: all sites folded
-  openSites.clear(); sitesInitialised = true; filterText = ""; discFilter = ""; discChosen.clear(); arranging = false;
+  openSites.clear(); sitesInitialised = true; filterText = ""; tagFilter.clear(); discFilter = ""; discChosen.clear(); arranging = false;
   if (location.hash === "#/" || !location.hash) render(); else location.hash = "#/";
 });
 window.addEventListener("hashchange", () => { arranging = false; window.scrollTo(0, 0); render(); });
