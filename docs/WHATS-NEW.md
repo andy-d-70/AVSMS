@@ -6,6 +6,33 @@ explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading o
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
+## 0.1.12-beta
+Released: 2026-12-11
+
+### New top bar
+**Inventory** (with Vendors), **Admin** and your name are menus now. The buttons stay in the same place on every page and on phones.
+
+### Network page
+**Server status** shows the server only. Switch warnings, spanning tree, IGMP and the figures per switch are on **Network**.
+
+### Map
+Switches of one site stand together; sites that share a switch sit side by side. A switch linked to two cores shows both cables. Routers and firewalls are in a row above the cores (**Routers** tick box). A saved arrangement keeps your positions until you press **Tidy up**.
+
+### Routers (MikroTik, pfSense)
+Add them like a switch. With VRRP or CARP, add each router's own address, not the shared one. pfSense is not tested yet.
+
+### Inventory
+Comments on switches (written by administrators). Tick rows to comment, **Hide** or **Show** several; what you hide stays hidden for you only. New: PoE columns, and **NetBox export** for its bulk import (administrators).
+
+### PoE
+The Sites page shows PoE budget, use and free power per site and in total.
+
+### Tag order
+Administrators: **☰** next to **Tags** on the Sites page, then drag.
+
+### Unsaved changes
+Leaving a page with typed but unsaved changes asks first.
+
 ## 0.1.11-beta
 Released: 2026-12-11
 

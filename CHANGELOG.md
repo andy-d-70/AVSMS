@@ -2,7 +2,7 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.1.12-beta (2026-12-11)
 
 ```
 + Inventory: comments on switches (administrators), tick boxes with "Set comment", "Hide" and "Show"; hidden rows are kept per user

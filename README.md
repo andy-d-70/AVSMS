@@ -62,7 +62,7 @@ Small footprint: it runs fine and smoothly on a VM with 1 CPU and 1 GB of memory
 - Users only look, and only at their sites. Admins can define roles and assign them per site
   to users or directory groups
 
-> **Status: BETA 0.1.11. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> **Status: BETA 0.1.12. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
 > port, VLAN and neighbor data, SNMP v2c) and an M4350. M4300-48X: model and ports checked from
 > its SNMP answers; VLANs, neighbours and spanning tree not yet. Not yet
 > verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,
@@ -98,6 +98,10 @@ The map, with made-up data:
 | One site, the rest behind it | Walking the links with the arrow keys |
 |---|---|
 | ![Map of one site](docs/screenshots/map-site.png) | ![Arrow-key view](docs/screenshots/map-walk.png) |
+
+| A switch with a trunk port selected | Inventory with comments and PoE |
+|---|---|
+| ![Switch page](docs/screenshots/switch-live.png) | ![Inventory page](docs/screenshots/inventory.png) |
 
 ### Design mockups
 
