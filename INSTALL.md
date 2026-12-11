@@ -365,7 +365,7 @@ only direct memberships count and `auth.ldap.user_base` is needed. `color_editor
 `discovery.users` in the config still work, on the sites the user sees. Discovery needs
 `discovery.networks` in any case.
 
-**Colour tags** (Users page, administrators): coloured dots on sites and switches, for example *Core* red.
+**Colour tags** (Settings page, administrators): coloured dots on sites and switches, for example *Core* red.
 A user or an LDAP/SSO group given a tag sees what carries it, in addition to their sites, to look only.
 Everybody can filter the Sites page by tag.
 
@@ -385,15 +385,15 @@ brings it back. Its SNMP settings stay in use for switches added with them.
   file stay there (your way in if the database is lost); LDAP users only get a role.
 - **Arrange** (Sites page): drag sites and switches into order, for all users.
 - Import VLAN colours and use discovery (see below; discovery still needs `networks`).
-- **Mail** (Users page): lets users created here reset a forgotten password by mail, via
+- **Mail** (Settings page): lets users created here reset a forgotten password by mail, via
   SMTP or Microsoft 365: [docs/MAIL.md](docs/MAIL.md).
-- **Login page** (bottom of the Users page): own heading and subtitle. Everybody who may
+- **Login page** (bottom of the Settings page): own heading and subtitle. Everybody who may
   connect sees them before logging in; the heading also replaces the title in the top bar.
 
 **Map** (top bar): switches and their links, from LLDP, for all sites or any selection. *Snapshot* copies
 or downloads a part of it (copying needs HTTPS). Highlight a
 VLAN, show end devices, link speeds or ⚠ VLAN mismatches (off by default), drag switches or whole sites (by the frame) to arrange;
-drag outside the sites, or with Shift, to move the map. Administrators can *Save view* for everyone.
+drag outside the sites, or with Shift, to move the map. *Save view* keeps your own view of a map.
 Dashed links are blocked by spanning tree; they are left out of the VLAN highlight.
 
 With discovery rights, discovered switches that are not added appear on the map as dashed
@@ -407,6 +407,8 @@ Map, VLANs and search show a viewer only their sites; neighbors pointing to othe
 removed. VLAN colours and types set for all sites are seen by everybody (numbers and types,
 no names); those of a site only by users who see it.
 Users created in the UI can change their own password there.
+Changes by administrators are not confirmed with a password: close the **lock** in the top bar
+(one-time password or password) to stop all configuration changes, and log out when leaving.
 
 ## Single sign-on (optional)
 
@@ -515,6 +517,7 @@ discovery:
     `discovery.networks`).
   - Devices that answered but are not switches (routers, servers) are greyed and listed last.
     A switch of another make counts only if its SNMP description says "switch".
+  - MikroTik RouterOS devices count as routers: administrators add them like switches.
   - A scan may name a **new private subnet** (10.x, 172.16-31.x, 192.168.x, at most a /22): it is
     remembered, discovery may then ask devices in it, and it can be removed in the same window.
     So web administrators can widen where the SNMP credentials go. Without

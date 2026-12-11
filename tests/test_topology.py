@@ -1,15 +1,17 @@
 """Topology map data and saved layouts (no network)."""
 import copy
 import json
+import os
 import tempfile
 import unittest
 
 from fastapi.testclient import TestClient
 
-from switch_overview import config, topology
+from switch_overview import auth, config, topology
+from switch_overview.store import Store
 from switch_overview.web import create_app
 
-from .test_web import PW, make_cfg
+from .test_web import PW, grant, make_cfg
 
 
 def port(n, tagged=(), neighbor=None, port_id=None, untagged=(1,)):
@@ -175,14 +177,15 @@ class LayoutTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         cfg, _ = make_cfg(tmp.name)
+        auth.set_htpasswd_user(os.path.join(tmp.name, "htpasswd"), "bob", PW, rounds=4)
         client = TestClient(create_app(cfg), base_url="http://testserver", client=("192.0.2.50", 1))
         client.__enter__()
         self.addCleanup(client.__exit__, None, None, None)
         self.assertEqual(client.get("/api/topology").status_code, 401)
+        grant(cfg, "alice")                          # a viewer who sees Site A
+        grant(cfg, "bob")
         client.post("/api/login", json={"username": "alice", "password": PW})
         body = {"site": "", "positions": {"sw-1": [10, 20]}, "view": [0, 0, 900, 500], "devices": True, "speed": True, "vlan": 10}
-        self.assertEqual(client.post("/api/layout", json=body).status_code, 403)       # viewer
-        cfg.admins = ("alice",)
         for bad in ({**body, "view": [0, 0, 1]}, {**body, "positions": {"x": [1e9, 0]}}, {**body, "vlan": 5000}):
             self.assertEqual(client.post("/api/layout", json=bad).status_code, 422, bad)
         self.assertEqual(client.post("/api/layout", json={**body, "site": "nope"}).status_code, 404)
@@ -192,6 +195,20 @@ class LayoutTest(unittest.TestCase):
         self.assertIsNone(client.get("/api/topology?site=site-a").json()["layout"])
         self.assertTrue(data["layout"]["speed"])
         self.assertNotIn("community", str(data))
+        self.assertTrue(data["layout_own"])
+        other = TestClient(client.app, base_url="http://testserver", client=("192.0.2.50", 1))
+        other.post("/api/login", json={"username": "bob", "password": PW})
+        self.assertIsNone(other.get("/api/topology").json()["layout"])                # alice's view only
+        client.delete("/api/layout")
+        self.assertIsNone(client.get("/api/topology").json()["layout"])
+        # a view saved for everyone by an older version: the default, removed by administrators only
+        store = Store(cfg.database)
+        self.addCleanup(store.close)
+        store.layout_set("", {k: v for k, v in body.items() if k != "site"})
+        client.delete("/api/layout")                                                  # viewer: stays
+        self.assertFalse(client.get("/api/topology").json()["layout_own"])
+        self.assertIsNotNone(client.get("/api/topology").json()["layout"])
+        cfg.admins = ("alice",)
         client.delete("/api/layout")
         self.assertIsNone(client.get("/api/topology").json()["layout"])
 

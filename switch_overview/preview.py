@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from . import access, inventory, neighbors
 from .config import AppCfg, slug
+from .models import is_router
 from .models import is_switch
 from .poller import POLL_TIMEOUT_S
 
@@ -76,7 +77,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
         async with readers:
             log.warning("user %s reads %s (not added)", user["username"], host)
             sw = replace(parent, id=f"look-{slug(host)}", name=row["found_name"] or host, host=host,
-                         model=None, fiber_ports=None)
+                         model=None, fiber_ports=None,
+                         kind="router" if is_router(row.get("model"), row.get("descr")) else "switch")
             data = error = None
             try:
                 data = await asyncio.wait_for(state["poller"].poll_fn(sw), POLL_TIMEOUT_S)

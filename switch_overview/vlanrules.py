@@ -165,7 +165,6 @@ def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin, r
 
     @app.post("/api/vlan-limits", dependencies=[Depends(same_origin)])
     async def set_limits(body: Limits, user=Depends(admin)):
-        await confirm(user, body.own_password)
         groups_raw = await asyncio.to_thread(state["store"].vlan_groups_all)
         groups_by_name = {g["name"].lower(): frozenset(g["vlan_ids"]) for g in groups_raw}
         found: dict[tuple[str, str], str] = {}

@@ -69,7 +69,7 @@ ACTIONS: dict[tuple[str, str], str] = {
 }
 # these write their own, more exact entry
 OWN = {
-    ("POST", "/api/logout"),
+    ("POST", "/api/logout"), ("POST", "/api/freeze"),
     ("POST", "/api/users"), ("POST", "/api/users/{source}/{username}"),
     ("POST", "/api/users/{source}/{username}/delete"), ("POST", "/api/users/{source}/{username}/otp-reset"),
     ("POST", "/api/users/{source}/{username}/otp-exempt"),
@@ -84,6 +84,7 @@ NOT_A_CHANGE = {
     ("POST", "/api/me/otp/setup"), ("POST", "/api/reset/request"), ("POST", "/api/update-check"),
     ("POST", "/api/layout"), ("DELETE", "/api/layout"), ("POST", "/api/discovered/{host}/dns"),
     ("POST", "/api/discovered/{host}/look"), ("POST", "/api/explore/targets"), ("POST", "/api/explore/probe"),
+    ("POST", "/api/client-size"), ("POST", "/api/me/language"),
 }
 # fields of a request that may be written down; nothing else of a body ever is
 SHOWN = ("enabled", "ack", "problem", "name", "site", "site_id", "switch_id", "parent", "role", "vlan",

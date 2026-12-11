@@ -195,17 +195,17 @@ class SsoTest(unittest.TestCase):
         post("/api/grants", kind="user", source="oidc", name="Alex@example.org", role="Operator", sites=["site-a"])
         self.assertEqual(len(self.client.get("/api/sites").json()["sites"]), 1)
 
-    def test_changes_need_a_fresh_sign_in(self):
-        role = {"name": "R", "rights": []}
+    def test_freezing_needs_a_fresh_sign_in(self):
+        freeze = {"frozen": True}
         self.sign_in(groups=["g-admins"], auth_time=int(time.time()))     # not asked to confirm
-        self.assertEqual(self.client.post("/api/roles", json=role).status_code, 403)
+        self.assertEqual(self.client.post("/api/freeze", json=freeze).status_code, 403)
         self.assertEqual(self.start(self.client, "?confirm=1")["prompt"], "login")
         self.sign_in(None, "?confirm=1", groups=["g-admins"], auth_time=int(time.time()) - 3600)
-        self.assertEqual(self.client.post("/api/roles", json=role).status_code, 403)    # old sign-in
+        self.assertEqual(self.client.post("/api/freeze", json=freeze).status_code, 403)    # old sign-in
         self.sign_in(None, "?confirm=1", groups=["g-admins"])                           # no auth_time
-        self.assertEqual(self.client.post("/api/roles", json=role).status_code, 403)
+        self.assertEqual(self.client.post("/api/freeze", json=freeze).status_code, 403)
         self.sign_in(None, "?confirm=1", groups=["g-admins"], auth_time=int(time.time()))
-        self.assertEqual(self.client.post("/api/roles", json=role).status_code, 200)
+        self.assertEqual(self.client.post("/api/freeze", json=freeze).status_code, 200)
 
     def test_allowed_groups(self):
         provider = sso.Oidc(sso.parse({**OIDC, "allowed_groups": ["g-net"]}), self.provider.fetch)

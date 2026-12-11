@@ -66,6 +66,31 @@ def _proc(path: str, *keys: str) -> dict[str, int]:
     return found
 
 
+_own: dict[str, Any] = {"at": 0.0, "bytes": None}
+
+
+def own_disk(database: str, now: float | None = None) -> int:
+    """Bytes on disk of this software: the program folder (virtual environment included) and the data
+    folder. Counted at most once an hour; links are not followed."""
+    now = time.monotonic() if now is None else now
+    if _own["bytes"] is not None and now - _own["at"] < 3600:
+        return _own["bytes"]
+    program = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    data = os.path.dirname(os.path.abspath(database))
+    roots = [program] + ([] if data == program or data.startswith(program + os.sep) else [data])
+    total = 0
+    for root in roots:
+        for folder, _dirs, files in os.walk(root):
+            for name in files:
+                try:
+                    info = os.lstat(os.path.join(folder, name))
+                except OSError:
+                    continue
+                total += getattr(info, "st_blocks", 0) * 512
+    _own.update(at=now, bytes=total)
+    return total
+
+
 def host(database: str) -> dict[str, Any]:
     cpus = os.cpu_count() or 1
     memory = _proc("/proc/meminfo", "MemTotal", "MemAvailable")
@@ -85,7 +110,7 @@ def host(database: str) -> dict[str, Any]:
     except OSError:
         system = platform.system()
     load = os.getloadavg()
-    return {"system": system, "python": platform.python_version(), "cpus": cpus,
+    return {"app_disk": own_disk(database), "system": system, "python": platform.python_version(), "cpus": cpus,
             "load": [round(v, 2) for v in load], "cpu": round(100 * load[1] / cpus, 1),
             "memory_total": total * 1024 if total else None,
             "memory_free": free * 1024 if free is not None else None,
@@ -98,7 +123,7 @@ def host(database: str) -> dict[str, Any]:
 
 def demo_host() -> dict[str, Any]:
     gib = 1 << 30
-    return {"system": "Debian GNU/Linux 13 (demo)", "python": "3.13", "cpus": 1, "load": [0.2, 0.16, 0.14],
+    return {"app_disk": 310_000_000, "system": "Debian GNU/Linux 13 (demo)", "python": "3.13", "cpus": 1, "load": [0.2, 0.16, 0.14],
             "cpu": 16.0, "memory_total": gib, "memory_free": int(0.58 * gib), "memory": 42.0,
             "app_memory": 90 << 20, "disk_total": 20 * gib, "disk_free": 15 * gib, "disk": 75.0,
             "uptime": 12 * DAY_S}

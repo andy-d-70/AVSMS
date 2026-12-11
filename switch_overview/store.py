@@ -260,6 +260,26 @@ CREATE TABLE IF NOT EXISTS layouts (
     site       TEXT PRIMARY KEY,    -- '' = all sites
     data       TEXT NOT NULL        -- JSON: positions, view, filters of the topology map
 );
+CREATE TABLE IF NOT EXISTS user_layouts (   -- a user's own saved map views; layouts above: the old shared ones
+    source     TEXT NOT NULL,
+    username   TEXT NOT NULL,       -- as name_key() gives it
+    site       TEXT NOT NULL,
+    data       TEXT NOT NULL,
+    PRIMARY KEY (source, username, site)
+);
+CREATE TABLE IF NOT EXISTS client_sizes (   -- screen and window sizes of the browsers, without user names
+    device     TEXT NOT NULL,
+    browser    TEXT NOT NULL,
+    screen     TEXT NOT NULL,       -- "390x844"
+    view       TEXT NOT NULL,
+    dpr        REAL NOT NULL,
+    standalone INTEGER NOT NULL,
+    page       TEXT NOT NULL,
+    height     INTEGER NOT NULL,    -- tallest page seen at this size: how much scrolling
+    count      INTEGER NOT NULL,
+    last       REAL NOT NULL,
+    PRIMARY KEY (device, browser, screen, view, dpr, standalone, page)
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,    -- sha256 of the cookie value, never the token itself
     username   TEXT NOT NULL,
@@ -854,6 +874,7 @@ class Store:
             self._db.execute("DELETE FROM switch_sites WHERE site_id=?", (site_id,))   # config ones go home
             self._db.execute("DELETE FROM switch_also WHERE site_id=?", (site_id,))
             self._db.execute("DELETE FROM layouts WHERE site=?", (site_id,))
+            self._db.execute("DELETE FROM user_layouts WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM site_vlan_colors WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM user_sites WHERE site=?", (site_id,))
             self._db.execute("DELETE FROM grants WHERE site=?", (site_id,))
@@ -916,6 +937,8 @@ class Store:
             self._db.execute("DELETE FROM user_sites WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM user_otp WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM user_ips WHERE source=? AND username=?", (source, username))
+            self._db.execute("DELETE FROM user_layouts WHERE source=? AND username=?", (source, username))
+            self._db.execute("DELETE FROM settings WHERE key=?", (f"language:{source}:{username}",))
             self._db.execute("DELETE FROM grants WHERE kind='user' AND source=? AND name=?", (source, username))
             if source == "oidc":
                 self._db.execute("DELETE FROM sso_ids WHERE username=?", (username,))
@@ -1294,6 +1317,46 @@ class Store:
         with self._lock:
             rows = self._db.execute("SELECT token_hash, ip, username FROM sessions WHERE source=?", (source,)).fetchall()
         return [(h, ip) for h, ip, name in rows if (name.casefold() if fold else name) == username]
+
+    # --- own map views ---------------------------------------------------------
+    MAX_OWN_VIEWS = 50
+
+    def own_layout_get(self, source: str, username: str, site: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._db.execute("SELECT data FROM user_layouts WHERE source=? AND username=? AND site=?",
+                                   (source, username, site)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def own_layout_set(self, source: str, username: str, site: str, data: dict[str, Any] | None) -> bool:
+        """None removes. False: this user has too many saved views."""
+        with self._lock:
+            if data is None:
+                self._db.execute("DELETE FROM user_layouts WHERE source=? AND username=? AND site=?", (source, username, site))
+                return True
+            others = self._db.execute("SELECT count(*) FROM user_layouts WHERE source=? AND username=? AND site<>?",
+                                      (source, username, site)).fetchone()[0]
+            if others >= self.MAX_OWN_VIEWS:
+                return False
+            self._db.execute("INSERT OR REPLACE INTO user_layouts VALUES (?, ?, ?, ?)", (source, username, site, json.dumps(data)))
+        return True
+
+    # --- browser sizes ---------------------------------------------------------
+    MAX_SIZE_ROWS = 2000
+
+    def size_add(self, key: tuple, height: int, when: float) -> None:
+        """key = (device, browser, screen, view, dpr, standalone, page)"""
+        with self._lock:
+            self._db.execute("INSERT INTO client_sizes VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?) "
+                             "ON CONFLICT DO UPDATE SET height=max(height, excluded.height), count=count+1, last=excluded.last",
+                             (*key, height, when))
+            self._db.execute("DELETE FROM client_sizes WHERE rowid IN (SELECT rowid FROM client_sizes "
+                             "ORDER BY last DESC LIMIT -1 OFFSET ?)", (self.MAX_SIZE_ROWS,))
+
+    def sizes_all(self) -> list[dict[str, Any]]:
+        names = ("device", "browser", "screen", "view", "dpr", "standalone", "page", "height", "count", "last")
+        with self._lock:
+            rows = self._db.execute(f"SELECT {', '.join(names)} FROM client_sizes ORDER BY count DESC, last DESC").fetchall()
+        return [dict(zip(names, r)) for r in rows]
 
     # --- per-user IP rules ----------------------------------------------------
     def user_ips_get(self, source: str, username: str) -> list[str] | None:

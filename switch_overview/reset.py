@@ -96,7 +96,6 @@ def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin) -
 
     @app.post("/api/mail", dependencies=[Depends(same_origin)])
     async def set_mail(body: MailSettings, user=Depends(admin)):
-        await confirm(user, body.own_password)
         try:
             values = mail.check(body.model_dump(exclude={"own_password"}), await settings())
         except ValueError as exc:
@@ -111,7 +110,6 @@ def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin) -
 
     @app.post("/api/mail/test", dependencies=[Depends(same_origin)])
     async def test_mail(body: TestMail, user=Depends(admin)):
-        await confirm(user, body.own_password)
         if not mail.valid_address(body.to):
             raise HTTPException(422, "this is not a mail address")
         values = await settings()

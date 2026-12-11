@@ -2,6 +2,7 @@
 // Journal page (administrators). Uses el(), $, api(), me, adminError() of app.js and downloadCSV() of export.js. No innerHTML.
 
 const ACTION_LABELS = {
+  freeze: "Configuration frozen", unfreeze: "Configuration unfrozen",
   login: "Signed in", logout: "Signed out", login_failed: "Sign-in FAILED", ip_refused: "Sign-in refused (network)", lockout: "Account locked out",
   user_add: "Added user", user_change: "Changed user", user_delete: "Deleted user",
   otp_reset: "Reset OTP", otp_exempt: "Exempted from OTP", otp_unexempt: "Removed OTP exemption",
@@ -49,11 +50,10 @@ function renderJournal(data) {
   };
 
   const days = el("input", { type: "number", min: "1", max: "3650", value: data.days, "aria-label": "Days to keep" });
-  const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password", "aria-label": "Your own password" });
   const keep = async () => {
     if (Number(days.value) < data.days && !window.confirm(`Entries older than ${days.value} days are deleted now. Go on?`)) return;
     try {
-      await api("/api/journal/retention", { method: "POST", body: JSON.stringify({ days: Number(days.value), own_password: own.value }) });
+      await api("/api/journal/retention", { method: "POST", body: JSON.stringify({ days: Number(days.value) }) });
       await render();
     } catch (e) { adminError(msg, e); }
   };
@@ -75,7 +75,7 @@ function renderJournal(data) {
     el("div", { class: "card" }, el("div", { class: "admin-form" }, el("label", {}, "Search", who), el("label", {}, "Action", action),
       el("button", { class: "btn light", type: "button", onclick: apply }, "Show"),
       el("button", { class: "btn light", type: "button", onclick: csv }, "CSV")),
-    el("div", { class: "admin-form" }, el("label", {}, "Keep for days", days), me.sso ? null : el("label", {}, "Your own password", own),
+    el("div", { class: "admin-form" }, el("label", {}, "Keep for days", days),
       el("button", { class: "btn light", type: "button", onclick: keep }, "Save")), msg),
     el("div", { class: "card discovered journal" }, body),
     data.rows.length === 500 ? el("p", { class: "muted" }, "The newest 500 are shown; the CSV has all of them.") : "");

@@ -100,21 +100,18 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, confirm, s
 
     @app.post("/api/roles", dependencies=[Depends(same_origin)])
     async def save(body: Role, user=Depends(admin)):
-        await confirm(user, body.own_password)
         await run(state["store"].role_put, body.name, sorted(set(body.rights)))
         log.warning("user %s set role %r: %s", user["username"], body.name, ",".join(body.rights) or "view")
         return {"ok": True}
 
     @app.post("/api/roles/delete", dependencies=[Depends(same_origin)])
     async def delete(body: RoleName, user=Depends(admin)):
-        await confirm(user, body.own_password)
         await run(state["store"].role_delete, body.name)
         log.warning("user %s deleted role %r and its assignments", user["username"], body.name)
         return {"ok": True}
 
     @app.post("/api/grants", dependencies=[Depends(same_origin)])
     async def assign(body: Grant, user=Depends(admin)):
-        await confirm(user, body.own_password)
         if body.role not in [r["name"] for r in await run(state["store"].roles_all)]:
             raise HTTPException(422, "unknown role")
         if body.kind == "group" and body.source not in ("ldap", "oidc"):

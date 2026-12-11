@@ -118,7 +118,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, confirm, s
 
     @app.post("/api/tags", dependencies=[Depends(same_origin)])
     async def set_tags(body: Tags, user=Depends(admin)):
-        await confirm(user, body.own_password)
         colors: dict[str, str] = {}
         for t in body.tags:
             name = t.name.strip()

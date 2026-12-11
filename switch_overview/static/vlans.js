@@ -96,12 +96,12 @@ const wanted = (sw, p) => (!traceFilter.how || p.how === traceFilter.how)
   && (!traceFilter.poe || (p.poe === "delivering") === (traceFilter.poe === "yes"))
   && (!traceFilter.desc || !!p.alias === (traceFilter.desc === "has"))
   && (!traceFilter.nbr || p.has_neighbor === (traceFilter.nbr === "has"))
-  && traceFilter.text.toLowerCase().split(/\s+/).every((w) => `${sw.name} ${p.alias} ${deviceName(p.neighbor)} ${p.link_to} ${p.device} ${p.device_words}`.toLowerCase().includes(w));
+  && traceFilter.text.toLowerCase().split(/\s+/).every((w) => `${sw.name} ${p.alias} ${shownName(p.neighbor)} ${p.link_to} ${p.device} ${p.device_words} ${p.vendor}`.toLowerCase().includes(w));
 const linkText = (p) => (p.up ? (p.speed >= 1000 ? `${p.speed / 1000}G` : p.speed ? `${p.speed}M` : "up") : "down");
 // a link to another switch, or any port with several VLANs: "trunk" with how many VLANs it carries
 const trunkText = (p) => (p.trunk ? `${p.link_to ? `trunk to ${p.link_to}` : "trunk"} · ${p.vlans} VLAN${p.vlans === 1 ? "" : "s"}` : "");
 const poeText = (p) => (p.poe === "delivering" ? "delivers PoE" : p.poe && p.poe !== "disabled" ? p.poe : "");
-const TRACE_SORTS = [["port", "Switch and port"], ["alias", "Description"], ["device", "Device"], ["neighbor", "Neighbour"], ["speed", "Link speed"], ["vlans", "VLANs on the port"]];
+const TRACE_SORTS = [["port", "Switch and port"], ["alias", "Description"], ["device", "Device"], ["neighbor", "Neighbour"], ["vendor", "Vendor"], ["speed", "Link speed"], ["vlans", "VLANs on the port"]];
 const FILTER_CHOICES = [
   ["how", "Tagging", { untagged: "untagged", tagged: "tagged" }], ["kind", "Port kind", { trunk: "trunk", access: "not a trunk" }],
   ["link", "Link", { up: "up", down: "down" }], ["usage", "Ports", { has: "with a client", none: "without a client", empty: "empty (no link, no client)" }],
@@ -137,12 +137,12 @@ function renderTrace(data) {
   const linkCell = (p) => el("td", {}, dot(p.up ? "ok" : "none"), linkText(p), p.blocked ? el("span", { class: "stp" }, "blocked (STP)") : null);
   const portCells = (p) => [el("td", { class: "num" }, String(p.port)), el("td", {}, el("span", { class: p.how === "untagged" ? "how u" : "how" }, p.how)),
     el("td", {}, trunkText(p)), linkCell(p), el("td", {}, poeText(p)), el("td", {}, p.alias),
-    el("td", { title: readable(p.neighbor) ? "" : rawText(p.neighbor) }, deviceName(p.neighbor)),
+    el("td", { title: readable(p.neighbor) ? "" : rawText(p.neighbor) }, shownName(p.neighbor)),
     el("td", { title: p.device_words || (p.bare_macs?.join(" ") ?? "") },
-      p.device ? deviceName(p.device)
+      p.device ? shownName(p.device)
         : p.bare_macs?.length ? el("span", { class: "bare-macs", title: "MAC seen recently, no current device" }, p.bare_macs.map((m) => m.replace(/(..)(?=.)/g, "$1:")).join(", "))
-        : "")];
-  const HEAD = ["Port", "VLAN is", "Trunk", "Link", "PoE", "Description", "Neighbor (LLDP)", "Device"];
+        : ""), el("td", { class: "muted", title: p.vendor || "" }, (p.vendor || "").split(",")[0].slice(0, 28))];
+  const HEAD = ["Port", "VLAN is", "Trunk", "Link", "PoE", "Description", "Neighbor (LLDP)", "Device", "Vendor"];
   const head = (...first) => el("thead", {}, el("tr", {}, ...[...first, ...HEAD].map((t) => el("th", {}, t))));
   const portTable = (sw) => el("table", { class: "ports" }, head(), el("tbody", {}, ...sortTrace(sw.ports.filter((p) => wanted(sw, p)).map((p) => ({ p })))
     .map(({ p }) => el("tr", { class: p.up ? "" : "down" }, ...portCells(p)))));
@@ -229,7 +229,8 @@ function renderTrace(data) {
         { head: "Port", width: 4, bold: true, get: (r) => String(r.p.port) }, { head: "VLAN is", width: 6, get: (r) => r.p.how },
         { head: "Trunk", width: 13, get: (r) => trunkText(r.p) }, { head: "Link", width: 5, get: (r) => linkText(r.p) + (r.p.blocked ? " (STP)" : "") },
         { head: "PoE", width: 6, get: (r) => poeText(r.p) }, { head: "Description", width: 14, get: (r) => r.p.alias },
-        { head: "Neighbour (LLDP)", width: 12, get: (r) => deviceName(r.p.neighbor) }, { head: "Device", width: 14, get: (r) => r.p.device ? deviceName(r.p.device) : (r.p.bare_macs?.map((m) => m.replace(/(..)(?=.)/g, "$1:")).join(", ") ?? "") }] };
+        { head: "Neighbour (LLDP)", width: 12, get: (r) => shownName(r.p.neighbor) }, { head: "Device", width: 14, get: (r) => r.p.device ? shownName(r.p.device) : (r.p.bare_macs?.map((m) => m.replace(/(..)(?=.)/g, "$1:")).join(", ") ?? "") },
+        { head: "Vendor", width: 10, get: (r) => (r.p.vendor || "").split(",")[0] }] };
   };
   const printList = el("button", { type: "button", class: "btn light", title: "A sorted list as a PDF, with the filters printed on it",
     onclick: async () => { try { await downloadList(traceSpec(), await handoutChoice()); } catch (e) { window.alert(e.message); } } }, "Handout (PDF)");

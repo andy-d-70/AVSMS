@@ -1,9 +1,12 @@
 # AV Switch Management System (AVSMS)
 
 Formerly *Switch Overview*; folders, the service and the commands keep the name `switch-overview` for now.
+The interface is available in English and German.
 
-Read-only web overview of NETGEAR AV line switches (M4250, M4350; M4300 partly):
-which port is patched to which VLAN (untagged and tagged), grouped into sites.
+The control desk for NETGEAR AV Line switches (M4250, M4350; M4300 partly): every site,
+switch and port at hand, and which VLAN is patched where.
+
+Small footprint: it runs fine and smoothly on a VM with 1 CPU and 1 GB of memory.
 
 - Basic configuration in one YAML text file; in the UI admins manage users and sites,
   arrange them by drag and drop, import VLAN colours (per site or for all) and set the login

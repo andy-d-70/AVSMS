@@ -7,6 +7,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 from switch_overview import auth, config, demo
+from switch_overview.store import Store
 from switch_overview.web import create_app
 
 from .test_web import PW
@@ -60,8 +61,9 @@ class AccessTest(unittest.TestCase):
             self.assertEqual(client.post("/api/login", json={"username": name, "password": PW}).status_code, 200)
         for sid in ("front", "vault-core"):
             self.boss.get(f"/api/switches/{sid}")                       # poll both
-        self.boss.post("/api/layout", json={"site": "", "positions": {"front": [1, 2], "vault-core": [3, 4]},
-                                            "view": [0, 0, 9, 9]})
+        store = Store(self.cfg.database)               # a view saved for everyone by an older version
+        self.addCleanup(store.close)
+        store.layout_set("", {"positions": {"front": [1, 2], "vault-core": [3, 4]}, "view": [0, 0, 9, 9]})
 
     def grant(self, sites):
         r = self.boss.post("/api/users/htpasswd/vera", json={"role": "viewer", "own_password": PW, "sites": sites})

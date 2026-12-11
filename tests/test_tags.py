@@ -52,7 +52,6 @@ class TagTest(unittest.TestCase):
     def test_only_administrators_and_only_valid_input(self):
         self.assertEqual(self.vera.get("/api/tags").status_code, 403)
         self.assertEqual(self.save([self.ROOMS], [], [], client=self.vera).status_code, 403)
-        self.assertEqual(self.save([self.ROOMS], [], [], password="wrong").status_code, 403)
         for bad in ([{"name": "A", "color": "red"}], [{"name": "", "color": "#112233"}],
                     [{"name": "x" * 25, "color": "#112233"}],
                     [{"name": "A", "color": "#112233"}, {"name": "a", "color": "#445566"}]):

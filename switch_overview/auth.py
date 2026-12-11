@@ -803,6 +803,19 @@ class Authenticator:
             self.limiter.fail(key)
         return ok
 
+    async def check_code(self, user: dict[str, Any], code: str) -> bool:
+        """A one-time password of the logged-in user, asked again. PermissionError if rate limited."""
+        name = name_key(user["source"], user["username"])
+        key = f"otp:{user['source']}:{name}"
+        if self.limiter.blocked(key):
+            raise PermissionError("too many wrong codes, try again later")
+        ok = 0 < len(code) <= 64 and await asyncio.to_thread(self._check, user["source"], name, code)
+        if ok:
+            self.limiter.reset(key)
+        else:
+            self.limiter.fail(key)
+        return ok
+
     async def has_admin_role(self, user: dict[str, Any]) -> bool:
         row = await asyncio.to_thread(self.store.user_get, user["source"],
                                       name_key(user["source"], user["username"]))

@@ -107,7 +107,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
 
     @app.post("/api/security/syslog", dependencies=[Depends(same_origin)])
     async def set_syslog(body: Syslog, request: Request, user=Depends(admin)):
-        await confirm(user, body.own_password)
         target = syslog_target(body)
         detail = f"{target['host']}:{target['port']} {target['proto']}" if target else "off"
         # before the switch: the old server learns that it is being replaced
@@ -118,7 +117,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
 
     @app.post("/api/security/syslog/test", dependencies=[Depends(same_origin)])
     async def test_syslog(body: Syslog, user=Depends(admin)):
-        await confirm(user, body.own_password)
         target = syslog_target(body)
         if not target:
             raise HTTPException(422, "give a host first")
@@ -131,7 +129,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
 
     @app.post("/api/security/lockout", dependencies=[Depends(same_origin)])
     async def lockout(body: Lockout, request: Request, user=Depends(admin)):
-        await confirm(user, body.own_password)
         auth = state["auth"]
         if (body.failures is None) != (body.minutes is None):
             raise HTTPException(422, "give both numbers, or neither (back to config.yaml)")
@@ -149,7 +146,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
 
     @app.post("/api/security/ip-rules/{source}/{username}", dependencies=[Depends(same_origin)])
     async def ip_rule(source: Source, username: str, body: IpRule, request: Request, user=Depends(admin)):
-        await confirm(user, body.own_password)
         name = authmod.name_key(source, username)
         if not any(u["source"] == source and u["username"] == name for u in await everyone()):
             # directory and SSO users may log in without an entry here: a rule for them is allowed
@@ -181,7 +177,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
 
     @app.post("/api/security/unlock", dependencies=[Depends(same_origin)])
     async def unlock(body: Unlock, user=Depends(admin)):
-        await confirm(user, body.own_password)
         if not state["auth"].unlock(body.key):
             raise HTTPException(404, "not locked (any more)")
         log.warning("user %s ended the lockout %r", user["username"], body.key[:100])
@@ -190,7 +185,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
 
     @app.post("/api/security/sessions/{session_id}/end", dependencies=[Depends(same_origin)])
     async def end_session(session_id: int, body: _Body, request: Request, user=Depends(admin)):
-        await confirm(user, body.own_password)
         own = authmod.token_hash(request.cookies.get(cookie) or "")
         mine = next((s for s in await run(state["store"].session_list, time.time()) if s["id"] == session_id), None)
         if mine and mine["_hash"] == own:

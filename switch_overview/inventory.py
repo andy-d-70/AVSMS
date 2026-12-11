@@ -14,6 +14,7 @@ from typing import Any, Iterable
 
 from . import neighbors
 from .config import AppCfg, SiteCfg, SwitchCfg, slug
+from .models import is_router
 
 DEFAULTS = "@defaults"      # use snmp_defaults; "@" never occurs in a switch id
 
@@ -86,7 +87,8 @@ def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str,
             cfg.sites.append(site)
         sid = unique(row["switch_id"], set(cfg._by_id) | reserved)
         sw = replace(parent, id=sid, name=row["switch_name"], host=row["host"], site_id=site.id,
-                     model=None, fiber_ports=None, snmp_from=parent.id)
+                     model=None, fiber_ports=None, snmp_from=parent.id,
+                     kind="router" if is_router(row.get("model"), row.get("descr")) else "switch")
         site.switches.append(sw)
         cfg._by_id[sid] = sw
         hosts.add(sw.host)

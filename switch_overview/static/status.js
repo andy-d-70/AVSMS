@@ -9,6 +9,21 @@ const percent = (v) => (v === null || v === undefined ? "–" : `${Math.round(v 
 const stamp = (t) => new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 const dayName = (t) => new Date(t * 1000).toLocaleDateString([], { weekday: "short", day: "numeric", month: "numeric" });
 
+// The page is a row of folders, closed until asked for. A dot on a closed one says that something
+// in it needs a look: red = a failure, yellow = a warning.
+const statusOpen = new Set();
+const hintDot = (level, what) => el("span", { class: `hint ${level}`, title: what, role: "img", "aria-label": what });
+const warnFirst = (list) => [...list].sort((a, b) => (b.level === "warn") - (a.level === "warn"));
+
+function folder(key, title, ...content) {
+  const mark = el("span", { class: "marks" });
+  const node = el("details", { class: "folder" }, el("summary", {}, el("h2", {}, title), mark), ...content);
+  node.open = statusOpen.has(key);
+  node.addEventListener("toggle", () => { if (node.open) statusOpen.add(key); else statusOpen.delete(key); });
+  node.hint = (level, what) => mark.replaceChildren(...(level ? [hintDot(level, what)] : []));
+  return node;
+}
+
 function facts(title, rows) {
   return el("section", { class: "card facts" }, el("div", { class: "card-head" }, el("h2", {}, title)),
     el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
@@ -116,10 +131,13 @@ function renderStatus(data) {
 
   // spanning tree advice: read only, administrators only (this page is theirs)
   const advice = el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice")), el("p", { class: "muted pad" }, "Reading …"));
+  const stpFolder = folder("stp", "Spanning tree advice", advice), igmpFolder = folder("igmp", "IGMP snooping");
+  const flag = (node, list) => { const n = list.filter((a) => a.level === "warn").length; node.hint(n ? "warn" : null, `${n} warning${n === 1 ? "" : "s"}`); };
   api("/api/stp").then((d) => {
+    flag(stpFolder, d.advice);
     advice.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice"),
       el("span", { class: "muted" }, `${d.checked} switches read, ${d.networks} linked network${d.networks === 1 ? "" : "s"}`)),
-      el("div", { class: "stp-list" }, ...(d.advice.length ? d.advice.map((a) => el("div", { class: `stp-item ${a.level}` },
+      el("div", { class: "stp-list" }, ...(d.advice.length ? warnFirst(d.advice).map((a) => el("div", { class: `stp-item ${a.level}` },
         el("b", {}, `${a.level === "warn" ? "⚠ " : "ℹ "}${a.title}`), el("p", {}, a.text),
         a.switches.length ? el("p", { class: "stp-switches" }, ...a.switches.flatMap((w, i) => [i ? " · " : "",
           el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(w.id)}` }, w.name)])) : null))
@@ -129,11 +147,13 @@ function renderStatus(data) {
 
   // IGMP snooping: overview per switch + advice, read only, administrators only
   const igmp = el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "IGMP snooping")), el("p", { class: "muted pad" }, "Reading …"));
+  igmpFolder.append(igmp);
   api("/api/igmp").then((d) => {
+    flag(igmpFolder, d.advice);
     const yes = (v) => (v ? "on" : "off");
     const ports = (n) => (n.length ? n.slice(0, 8).join(", ") + (n.length > 8 ? ` +${n.length - 8}` : "") : "–");
     igmp.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "IGMP snooping"), el("span", { class: "muted" }, `${d.switches.length} switches read`)),
-      el("div", { class: "stp-list" }, ...d.advice.map((a) => el("div", { class: `stp-item ${a.level}` },
+      el("div", { class: "stp-list" }, ...warnFirst(d.advice).map((a) => el("div", { class: `stp-item ${a.level}` },
         el("b", {}, `${a.level === "warn" ? "⚠ " : "ℹ "}${a.title}`), el("p", {}, a.text),
         a.switches.length ? el("p", { class: "stp-switches" }, ...a.switches.flatMap((w, i) => [i ? " · " : "",
           el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(w.id)}` }, w.name)])) : null))),
@@ -145,11 +165,8 @@ function renderStatus(data) {
       el("p", { class: "muted pad" }, d.note));
   }).catch((e) => { igmp.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "IGMP snooping")), el("p", { class: "muted pad" }, e instanceof LoginRequired ? "" : e.message)); });
 
-  $("#sites").replaceChildren(el("div", { class: "status" },
-    el("div", { class: "toolbar" }, el("h1", {}, "Status"), el("span", { class: "muted" }, "of this server and its polling; the figures stay here")),
-    warnings.length ? el("div", { class: "card warnings", role: "alert" }, ...warnings.map((w) => el("p", {}, `⚠ ${w}`))) : null,
-    advice,
-    igmp,
+  const serverWarnings = warnings.length ? el("div", { class: "card warnings", role: "alert" }, ...warnings.map((w) => el("p", {}, `⚠ ${w}`))) : null;
+  const server = folder("server", "Server", ...[serverWarnings,
     el("div", { class: "grid-cards" },
       facts("Polling", [
         ["Interval", forHow(polling.interval)],
@@ -162,6 +179,7 @@ function renderStatus(data) {
         ["Memory", `${percent(host.memory)} used of ${bytes(host.memory_total)}`],
         ["of that, this app", bytes(host.app_memory)],
         ["Disk (data)", `${bytes(host.disk_free)} free of ${bytes(host.disk_total)}`],
+        ["Used by this software", bytes(host.app_disk)],
         ["Up for", forHow(host.uptime)]]),
       facts("App", [
         ["Version", app.version], ["Running for", forHow(history.now - app.started)],
@@ -173,9 +191,20 @@ function renderStatus(data) {
     el("div", { class: "grid-charts" },
       timeChart("CPU load", "of all cores, 5-minute average", history.rows, 1, history),
       timeChart("Memory used", "of the whole host", history.rows, 2, history),
-      timeChart("Polling", "one round, of the interval", history.rows, 3, history)),
-    app.errors.length ? el("details", { class: "card errors" }, el("summary", {}, `Errors of the last 24 hours (${app.errors.length}, since the start)`),
-      ...app.errors.slice().reverse().map((e) => el("p", {}, el("span", { class: "muted" }, `${stamp(e.when)} · ${e.source} · `), e.text))) : null,
-    el("section", { class: "card per-switch" }, el("div", { class: "card-head" }, el("h2", {}, "Per switch"),
-      el("span", { class: "muted" }, "not answering first, then the slowest")), switches)));
+      timeChart("Polling", "one round, of the interval", history.rows, 3, history))].filter(Boolean));
+  api("/api/health").then((d) => { const n = (d.warnings || []).length; server.hint(n ? "warn" : null, `${n} new warning${n === 1 ? "" : "s"}`); }).catch(() => {});
+  const errors = app.errors.length ? folder("errors", `Errors of the last 24 hours (${app.errors.length})`, el("div", { class: "card errors" },
+    ...app.errors.slice().reverse().map((e) => el("p", {}, el("span", { class: "muted" }, `${stamp(e.when)} · ${e.source} · `), e.text)))) : null;
+  if (errors) errors.hint("bad", "errors since the start of the last 24 hours");
+  const perSwitch = folder("switches", "Per switch", el("section", { class: "card per-switch" }, el("div", { class: "card-head" }, el("h2", {}, "Per switch"),
+    el("span", { class: "muted" }, "not answering first, then the slowest")), switches));
+  if (failed) perSwitch.hint("bad", `${failed} not answering`);
+
+  $("#sites").replaceChildren(el("div", { class: "status" },
+    el("div", { class: "toolbar" }, el("h1", {}, "Status"), el("span", { class: "muted" }, "of this server and its polling; the figures stay here")),
+    stpFolder,
+    igmpFolder,
+    server,
+    errors,
+    perSwitch));
 }

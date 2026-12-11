@@ -56,6 +56,10 @@ async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     await asyncio.sleep(0.05)
     if sw.host.endswith(".99"):  # demo: one unreachable switch
         raise ConnectionError("No SNMP response received before timeout (demo)")
+    if sw.kind == "router":
+        return {"model": "RouterOS", "kind": "router", "sys": {"name": sw.name, "descr": "RouterOS (demo)"},
+                "interfaces": [{"name": "ether1", "type": "ether", "comment": "uplink"}] + [
+                    {"name": f"vlan{v}", "type": "vlan", "comment": str(n), "vlan": v} for v, n in list(_VLANS.items())[:4]]}
     rnd = random.Random(sw.id)
     model = sw.model or rnd.choice(_MODELS)
     broken = sw.name == "Floor 2"            # demo: one switch with a failed fan

@@ -270,7 +270,7 @@ function tile(sw, here, mayAck = false) {
     : sw.last_ok ? `updated ${age(sw.last_ok)}` : "no data yet";
   return el("a", { class: sw.disabled ? "tile disabled" : sw.error ? `tile offline${sw.offline_ack ? " acked" : " alarm"}` : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
     picture,
-    el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname" }, sw.name), tagDots(sw)),
+    el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname", translate: "no" }, sw.name), tagDots(sw)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
     otherSites(sw, here).length || sum.problems?.length ? el("div", { class: "t4" }, hardware(sum.problems), alsoMark(sw, here)) : null,
     sw.error && !sw.disabled ? (sw.offline_ack ? el("div", { class: "t4 ackline" }, `✓ acknowledged by ${sw.offline_ack.by}`)
@@ -285,11 +285,19 @@ function routerTile(rw) {
   const note = rw.disabled ? `disabled ${age(rw.disabled)}`
     : rw.error ? (rw.last_ok ? `unreachable · data from ${age(rw.last_ok)}` : `unreachable: ${rw.error}`) + (rw.last_poll ? ` · checked ${age(rw.last_poll)}` : "")
     : rw.last_ok ? `updated ${age(rw.last_ok)}` : "no data yet";
-  return el("div", { class: rw.disabled ? "tile router-tile disabled" : rw.error ? "tile router-tile offline alarm" : "tile router-tile" },
+  return el("a", { class: rw.disabled ? "tile router-tile disabled" : rw.error ? `tile router-tile offline${rw.offline_ack ? " acked" : " alarm"}` : "tile router-tile", href: `#/switch/${encodeURIComponent(rw.id)}` },
     el("div", { class: "router-icon" }, "⬡"),
-    el("div", { class: "t1", title: rw.name }, dot(state(rw)), el("span", { class: "tname" }, rw.name)),
+    el("div", { class: "t1", title: rw.name }, dot(state(rw)), el("span", { class: "tname", translate: "no" }, rw.name)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, rw.host), el("span", {}, sum.model || "")),
     el("div", { class: "t3" }, el("span", {}, note)));
+}
+
+// a router has no front panel here: what its interface table says
+function routerCard(d) {
+  const rows = (d.interfaces || []).map((i) => el("tr", {}, el("td", {}, i.name), el("td", {}, i.type), el("td", { class: "num" }, i.vlan ? String(i.vlan) : "–"), el("td", { class: "muted" }, i.comment)));
+  return el("div", { class: "card discovered" }, el("div", { class: "card-head" }, el("h2", {}, "Interfaces"), el("span", { class: "muted" }, d.sys?.descr || "")),
+    rows.length ? el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...["Name", "Type", "VLAN", "Comment"].map((h) => el("th", {}, h)))), el("tbody", {}, ...rows))
+      : el("p", { class: "muted empty" }, "No interfaces to show."));
 }
 
 // --- arranging (admins): drag with mouse or finger ---------------------------------
@@ -357,10 +365,14 @@ function renderSites(data, discovered = []) {
       const open = q || tagFilter.size ? true : openSites.has(site.id);
       const inside = distinct(members.flatMap((s) => s.switches));        // a parent sums up its subsites
       const allRouters = members.flatMap((s) => s.routers || []);
-      const bad = unreachable(inside), off = inside.filter((s) => s.disabled).length;
+      const bad = unreachable([...inside, ...allRouters]), off = inside.filter((s) => s.disabled).length;
       colors = site.vlan_colors || data.vlan_colors || {};     // the panels of this site
       const routerTiles = open && (site.routers || []).length
-        ? el("div", { class: "tiles router-tiles" }, ...(site.routers || []).map((rw) => routerTile(rw))) : null;
+        ? el("div", { class: "tiles router-tiles" }, ...(site.routers || []).map((rw) => {
+          const node = routerTile(rw);
+          if (arranging || !(canOn(site, "switches") || (me.can_discover && canOn(site, "discover")))) return node;
+          return el("div", { class: "tile-wrap" }, node, ...burger(switchMenu(rw, site, data.sites), rw.name, "btn light burger tile-menu"));
+        })) : null;
       const tiles = open ? el("div", { class: "tiles" }, ...shown.map((sw) => {
         const node = tile(sw, site.id, canOn(site, "switches") && (me.admin || !sw.guest));
         node.dataset.id = sw.id;
@@ -385,7 +397,7 @@ function renderSites(data, discovered = []) {
       const head = (cls, ...content) => el("button", { class: `head ${cls}`, type: "button", "aria-expanded": String(open), onclick: toggle }, ...content);
       const section = el("section", { class: `site-row${open ? " open" : ""}${site.parent ? " sub" : ""}`, "data-id": site.id },
         handle, el("div", { class: "headline" },
-          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name" }, site.name), tagDots(site)),
+          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name", translate: "no" }, site.name), tagDots(site)),
           ...((me.admin || (me.can_discover && canOn(site, "discover"))) && !arranging ? siteMenu(site, data.sites, discovered) : []),
           head("rest", el("span", { class: "muted" }, site.description || ""),
             el("span", { class: "stats" }, below ? el("span", {}, `${below} subsite${below === 1 ? "" : "s"}`) : null,
@@ -1514,6 +1526,16 @@ new ResizeObserver(() => {
   const height = $(".topbar").offsetHeight;
   if (height) document.documentElement.style.setProperty("--top", `${height}px`);
 }).observe($(".topbar"));
+// a dot on a site in the left list: red = something does not answer, yellow = a switch reports a problem
+function siteHint(sites, site) {
+  const inside = family(sites, site).flatMap((s) => [...s.switches, ...(s.routers || [])]).filter((s) => !s.disabled);
+  const down = new Set(inside.filter((s) => s.error && !s.offline_ack).map((s) => s.id)).size;
+  const ill = new Set(inside.filter((s) => s.summary?.problems?.length).map((s) => s.id)).size;
+  if (!down && !ill) return null;
+  const what = [down ? `${down} not answering` : "", ill ? `${ill} with problems` : ""].filter(Boolean).join(", ");
+  return el("span", { class: down ? "hint bad" : "hint warn", title: what, role: "img", "aria-label": what });
+}
+
 function sidebar(data, activeId, on) {
   const list = el("div", { class: "side-list" });
   reveal(data.sites);
@@ -1529,10 +1551,10 @@ function sidebar(data, activeId, on) {
     const toggle = () => { toggleSite(data.sites, site); on.toggled(); };
     return [el("div", { class: site.parent ? "sside sub" : "sside" },
       el("button", { type: "button", class: "fold", "aria-expanded": String(open), "aria-label": `${open ? "Fold" : "Unfold"} ${site.name}`, onclick: toggle }, open ? "▼" : "▶"),
-      el("button", { type: "button", class: "goto", title: site.name, onclick: () => on.site(site.id) }, site.name), tagDots(site),
+      el("button", { type: "button", class: "goto", translate: "no", title: site.name, onclick: () => on.site(site.id) }, site.name), tagDots(site), siteHint(data.sites, site),
       el("small", {}, String(family(data.sites, site).reduce((n, s) => n + s.switches.length, 0)))),
-    ...(open ? site.switches : []).map((sw) => el("a", { class: `sw${site.parent ? " sub" : ""}${sw.id === activeId ? " active" : ""}`, href: `#/switch/${encodeURIComponent(sw.id)}` },
-      dot(state(sw)), el("span", { class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name), tagDots(sw),
+    ...(open ? [...site.switches, ...(site.routers || [])] : []).map((sw) => el("a", { class: `sw${site.parent ? " sub" : ""}${sw.id === activeId ? " active" : ""}`, href: `#/switch/${encodeURIComponent(sw.id)}` },
+      dot(state(sw)), el("span", { translate: "no", class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name), tagDots(sw),
       alsoMark(sw, site.id, true), sw.summary?.problems?.length ? el("span", { class: "hw", title: sw.summary.problems.join("\n") }, "⚠") : null,
       el("span", { class: "ip" }, sw.host)))];
   }));
@@ -1574,7 +1596,7 @@ function renderSwitch(sites, sw, peek = null) {
   const content = peek || el("main", { class: "content" });
   if (!peek) {
   $("#crumb").replaceChildren(el("a", { href: "#/" }, sw.preview ? "Not added" : sw.site.name), el("span", { class: "sep" }, "›"),
-    el("b", {}, sw.name), el("span", { class: "ip" }, sw.host), el("span", { class: "model" }, d ? d.model || "" : ""));
+    el("b", { translate: "no" }, sw.name), el("span", { class: "ip" }, sw.host), el("span", { class: "model" }, d ? d.model || "" : ""));
   $("#fresh").replaceChildren(dot(sw.disabled ? "none" : sw.error ? "bad" : "ok"),
     sw.preview ? (sw.error ? "no answer" : `read ${age(sw.last_ok)}`) : sw.disabled ? "disabled" : sw.error ? (sw.last_ok ? `last poll failed ${age(sw.last_poll || sw.last_ok)} · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
     sw.refreshing ? " · updating …" : "");
@@ -1584,7 +1606,7 @@ function renderSwitch(sites, sw, peek = null) {
     site: (id) => { openSites.add(id); wantSite = id; sitesInitialised = true; filterText = ""; location.hash = "#/"; },
   });
   $("#switch").replaceChildren(side.node, content);
-  const own = sw.preview ? null : sites.sites.find((s) => s.id === sw.site.id), listed = own?.switches.find((s) => s.id === sw.id);
+  const own = sw.preview ? null : sites.sites.find((s) => s.id === sw.site.id), listed = own && [...own.switches, ...(own.routers || [])].find((s) => s.id === sw.id);
   if (listed && (me.admin || !listed.guest) && (canOn(own, "switches") || (me.can_discover && canOn(own, "discover")))) {
     $("#crumb").querySelector(".ip").before(...burger(switchMenu(listed, own, sites.sites, { onPage: true }), sw.name, "btn burger"));
   }
@@ -1626,6 +1648,7 @@ function renderSwitch(sites, sw, peek = null) {
   }
   if (!d) { content.append(el("p", {}, "No data from this switch yet.")); return; }
   if (peek && otherSites(sw, sw.site.id).length) content.append(el("p", {}, alsoMark(sw, sw.site.id)));
+  if (d.kind === "router") { content.append(routerCard(d)); return; }
   const mayAck = !peek && !sw.preview && canOn(sites.sites.find((s) => s.id === sw.site.id), "switches");
   if (d.health || d.poe_budget) content.append(healthCard(d.health || { temp: null, fans: [], psus: [], problems: [] }, d.poe_budget, sw.acked || {},
     mayAck ? (problem, ack) => acknowledge(sw.id, problem, ack).then(render) : null));
@@ -2145,8 +2168,10 @@ function openUser(mode, user = null, directories = {}, sites = []) {
   $("#user-type-row").hidden = mode !== "add" || !(directories.ldap || directories.sso);
   $('#user-type option[value="ldap"]').hidden = !directories.ldap;
   $('#user-type option[value="oidc"]').hidden = !directories.sso;
-  $("#user-own-row").hidden = !!me.sso;             // SSO users confirm by signing in again
-  $("#user-own").required = !me.sso;
+  const asks = mode === "mine" && !me.sso;          // only your own password change asks for it
+  $("#user-own-row").hidden = !asks;
+  $("#user-own").required = asks;
+  $("#user-own").value = "";
   $("#user-role-row").hidden = ["delete", "mine", "email", "otp-reset", "otp-exempt"].includes(mode);
   $("#user-email").value = (user && user.email) || "";
   $("#user-role").value = user ? user.role : "viewer";
@@ -2182,12 +2207,12 @@ $("#user form").addEventListener("submit", async (ev) => {
   const sites = [...document.querySelectorAll("#user-sites input:checked")].map((i) => i.value);
   const path = user ? `/api/users/${user.source}/${encodeURIComponent(user.username)}` : "/api/users";
   const email = $("#user-email-row").hidden ? null : $("#user-email").value.trim();
-  const [url, body] = mode === "add" ? [path, { username: $("#user-name").value.trim(), source: $("#user-type").value, role, password, sites, email: email || "", own_password: own }]
-    : mode === "edit" ? [path, { role, password, sites: role === "viewer" ? sites : null, email, own_password: own }]
-      : mode === "email" ? [path, { role: user.role, email, own_password: own }]
-      : mode === "delete" ? [`${path}/delete`, { own_password: own }]
-      : mode === "otp-reset" ? [`${path}/otp-reset`, { own_password: own }]
-      : mode === "otp-exempt" ? [`${path}/otp-exempt`, { own_password: own, exempt: !user.otp_exempt }]
+  const [url, body] = mode === "add" ? [path, { username: $("#user-name").value.trim(), source: $("#user-type").value, role, password, sites, email: email || "" }]
+    : mode === "edit" ? [path, { role, password, sites: role === "viewer" ? sites : null, email }]
+      : mode === "email" ? [path, { role: user.role, email }]
+      : mode === "delete" ? [`${path}/delete`, {}]
+      : mode === "otp-reset" ? [`${path}/otp-reset`, {}]
+      : mode === "otp-exempt" ? [`${path}/otp-exempt`, { exempt: !user.otp_exempt }]
         : ["/api/me/password", { password, own_password: own }];
   try {
     await api(url, { method: "POST", body: JSON.stringify(body) });
@@ -2212,7 +2237,6 @@ function mailCard() {
     smtp_user: input("text"), smtp_password: input("password"),
     tenant: input("text"), client_id: input("text"), client_secret: input("password"),
   };
-  const own = input("password", { autocomplete: "current-password" });
   const label = (text, field) => el("label", {}, text, field);
   const smtp = el("div", { class: "admin-form" }, label("Server", f.smtp_host), label("Port", f.smtp_port),
     label("Encryption", f.smtp_security), label("User (empty = no login)", f.smtp_user), label("Password", f.smtp_password));
@@ -2233,12 +2257,12 @@ function mailCard() {
   };
   api("/api/mail").then(show).catch((e) => { msg.textContent = e.message; });
   const form = el("form", {}, el("div", { class: "admin-form" }, label("Send mail by", f.method)), common, smtp, m365,
-    el("div", { class: "admin-form" }, me.sso ? null : label("Your own password, to confirm", own),
+    el("div", { class: "admin-form" },
       el("button", { class: "btn primary", type: "submit" }, "Save mail settings")));
   const send = async (path, body, done) => {
     msg.textContent = "…";
     try {
-      const reply = await api(path, { method: "POST", body: JSON.stringify({ ...body, own_password: own.value }) });
+      const reply = await api(path, { method: "POST", body: JSON.stringify(body) });
       msg.textContent = done;
       return reply;
     } catch (e) { adminError(msg, e); return null; }
@@ -2335,7 +2359,6 @@ const RIGHT = { switches: "disable and enable switches", discover: "discover, ad
 // Colour tags: names with a colour on sites and switches; users with a tag see what carries it, to look only.
 function tagsCard(users) {
   const body = el("div", {}), msg = el("p", { class: "muted", role: "status" });
-  const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password", "aria-label": "Your own password, to save" });
   let model = null;                                  // tags: [{ name, color, items: Set("kind|id"), users: Set("source|name") }]
   const load = (d) => {
     model = { sites: d.sites, sources: d.group_sources || [], groupKeys: [...new Set(d.groups.map((g) => `${g.source}|${g.group}`))],
@@ -2346,12 +2369,22 @@ function tagsCard(users) {
     draw();
   };
   const tick = (tag, set, key, label) => {
-    const box = el("input", { type: "checkbox", "aria-label": label, onchange: () => { if (box.checked) tag[set].add(key); else tag[set].delete(key); } });
+    const box = el("input", { type: "checkbox", "aria-label": label, onchange: () => { if (box.checked) tag[set].add(key); else tag[set].delete(key); if (set !== "items") draw(); } });
     box.checked = tag[set].has(key);
     return el("td", { class: "tagcell" }, box);
   };
-  const matrix = (heading, rows) => el("div", { class: "scroll" }, el("table", { class: "ports tagmatrix" },
-    el("thead", {}, el("tr", {}, el("th", {}, heading), ...model.tags.map((t) => { const th = el("th", {}, tagDots({ tags: [t] }), ` ${t.name}`); return th; }))),
+  // ticks every tag of the row at once; tags made later are not included
+  const allTags = (set, key, who) => {
+    const box = el("input", { type: "checkbox", "aria-label": `All tags for ${who}`, onchange: () => {
+      for (const t of model.tags) { if (box.checked) t[set].add(key); else t[set].delete(key); }
+      draw();
+    } });
+    box.checked = model.tags.every((t) => t[set].has(key));
+    box.indeterminate = !box.checked && model.tags.some((t) => t[set].has(key));
+    return el("td", { class: "tagcell" }, box);
+  };
+  const matrix = (heading, rows, all = false) => el("div", { class: "scroll" }, el("table", { class: "ports tagmatrix" },
+    el("thead", {}, el("tr", {}, el("th", {}, heading), all ? el("th", {}, "All tags") : null, ...model.tags.map((t) => { const th = el("th", {}, tagDots({ tags: [t] }), ` ${t.name}`); return th; }))),
     el("tbody", {}, ...rows)));
   const draw = () => {
     const list = model.tags.map((t) => {
@@ -2373,9 +2406,9 @@ function tagsCard(users) {
       ...s.switches.map((w) => el("tr", {}, el("td", { class: "tagswitch" }, w.name), ...model.tags.map((t) => tick(t, "items", `switch|${w.id}`, `${t.name} on switch ${w.name}`))))]);
     const userRows = users.users.filter((u) => u.role !== "admin").map((u) =>
       el("tr", {}, el("td", {}, `${u.username} `, el("small", { class: "muted" }, u.source)),
-        ...model.tags.map((t) => tick(t, "users", `${u.source}|${u.username}`, `${t.name} for ${u.username}`))));
+        allTags("users", `${u.source}|${u.username}`, u.username), ...model.tags.map((t) => tick(t, "users", `${u.source}|${u.username}`, `${t.name} for ${u.username}`))));
     const groupRows = model.groupKeys.map((k) => el("tr", {}, el("td", {}, `${k.split("|").slice(1).join("|")} `, el("small", { class: "muted" }, SOURCE[k.split("|")[0]] || k.split("|")[0])),
-      ...model.tags.map((t) => tick(t, "groups", k, `${t.name} for group ${k}`))));
+      allTags("groups", k, `group ${k}`), ...model.tags.map((t) => tick(t, "groups", k, `${t.name} for group ${k}`))));
     const gSource = el("select", { "aria-label": "Directory" }, ...model.sources.map((x) => el("option", { value: x }, SOURCE[x] || x)));
     const gName = el("input", { maxlength: "512", placeholder: "Group name or DN", "aria-label": "Group name or DN", autocomplete: "off" });
     const gAdd = el("button", { class: "btn light", type: "button", onclick: () => {
@@ -2384,14 +2417,14 @@ function tagsCard(users) {
       draw();
     } }, "Add group");
     const groupForm = model.sources.length ? el("div", { class: "tagrow" }, gSource, gName, gAdd) : null;
-    body.replaceChildren(...list, add,
+    body.replaceChildren(...[...list, add,
       model.tags.length ? el("h4", {}, "On sites and switches (a tag on a site covers its switches and subsites)") : null,
       model.tags.length ? matrix("Site / switch", siteRows) : null,
       model.tags.length && userRows.length ? el("h4", {}, "Who sees what carries a tag (in addition to their sites; looking only)") : null,
-      model.tags.length && userRows.length ? matrix("User", userRows) : null,
+      model.tags.length && userRows.length ? matrix("User", userRows, true) : null,
       model.tags.length && groupForm ? el("h4", {}, "Members of a directory group (LDAP or SSO) see what carries a tag, in addition to their sites") : null,
-      model.tags.length && groupRows.length ? matrix("Group", groupRows) : null,
-      model.tags.length ? groupForm : null);
+      model.tags.length && groupRows.length ? matrix("Group", groupRows, true) : null,
+      model.tags.length ? groupForm : null].filter(Boolean));      // replaceChildren would print "null"
   };
   const save = el("button", { class: "btn primary", type: "button", onclick: async () => {
     try {
@@ -2401,15 +2434,14 @@ function tagsCard(users) {
         items: model.tags.flatMap((t) => flat(t, "items", (tag, [kind, ...id]) => ({ tag, kind, item: id.join("|") }))),
         users: model.tags.flatMap((t) => flat(t, "users", (tag, [source, ...name]) => ({ tag, source, username: name.join("|") }))),
         groups: model.tags.flatMap((t) => flat(t, "groups", (tag, [source, ...name]) => ({ tag, source, group: name.join("|") }))),
-        makers: model.tags.filter((t) => (t.makers || "").trim()).map((t) => ({ tag: t.name, pattern: t.makers.trim() })),
-        own_password: own.value }) }));
+        makers: model.tags.filter((t) => (t.makers || "").trim()).map((t) => ({ tag: t.name, pattern: t.makers.trim() })) }) }));
       msg.textContent = "Saved.";
     } catch (e) { adminError(msg, e); }
   } }, "Save tags");
   api("/api/tags").then(load).catch((e) => { msg.textContent = e.message; });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Colour tags"),
     el("span", { class: "muted" }, "Coloured dots for sites and switches; a user or directory group with a tag sees what carries it.")),
-    el("div", { class: "tags-form" }, body, el("label", {}, "Your own password, to save", own), save, msg));
+    el("div", { class: "tags-form" }, body, save, msg));
 }
 
 // VLAN groups: named sets used as shortcuts in per-user VLAN limits
@@ -2466,7 +2498,7 @@ function vlanGroupsCard(vg) {
   const reload = () => api("/api/vlan-groups").then((d) => { vg.groups = d.groups; vg.vlan_names = d.vlan_names; draw(d.groups); }).catch((e) => { msg.textContent = e.message; });
   draw(groups);
   return el("div", { class: "card" },
-    el("div", { class: "card-head" }, el("h2", {}, "VLAN groups"), el("span", { class: "muted" }, "Named sets of VLANs — use a group name in the VLAN limits below instead of typing individual IDs.")),
+    el("div", { class: "card-head" }, el("h2", {}, "VLAN groups"), el("span", { class: "muted" }, "Named sets of VLANs — use a group name in the VLAN limits on the Users page instead of typing individual IDs.")),
     el("div", { class: "tags-form" },
       el("div", { class: "scroll" }, el("table", { class: "ports" },
         el("thead", {}, el("tr", {}, el("th", {}, "Name"), el("th", {}, "VLANs", el("br"), el("small", { class: "muted", style: "font-weight:normal" }, "single or range: 1, 10-20")), el("th", {}, "Description"), el("th", {}))),
@@ -2478,7 +2510,6 @@ function vlanGroupsCard(vg) {
 // Viewers who may see only some VLANs: "1, 10-20, 100-120". Empty = all. Enforced by the server.
 function vlanLimitsCard(users, vg = { groups: [], vlan_names: {} }) {
   const msg = el("p", { class: "muted", role: "status" }), table = el("tbody");
-  const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password", "aria-label": "Your own password, to save" });
   const inputs = new Map();
 
   function makePicker(target) {
@@ -2527,8 +2558,7 @@ function vlanLimitsCard(users, vg = { groups: [], vlan_names: {} }) {
   const save = el("button", { class: "btn primary", type: "button", onclick: async () => {
     try {
       load(await api("/api/vlan-limits", { method: "POST", body: JSON.stringify({
-        users: [...inputs].filter(([, i]) => i.value.trim()).map(([k, i]) => { const [source, ...name] = k.split("|"); return { source, username: name.join("|"), spec: i.value }; }),
-        own_password: own.value }) }));
+        users: [...inputs].filter(([, i]) => i.value.trim()).map(([k, i]) => { const [source, ...name] = k.split("|"); return { source, username: name.join("|"), spec: i.value }; }) }) }));
       msg.textContent = "Saved.";
     } catch (e) { adminError(msg, e); }
   } }, "Save VLAN lists");
@@ -2537,15 +2567,14 @@ function vlanLimitsCard(users, vg = { groups: [], vlan_names: {} }) {
     el("span", { class: "muted" }, "Limit a viewer to specific VLANs. Type IDs (1, 10-20), ranges, or group names; or use the picker. Group names stay live — adding a VLAN to the group extends the limit automatically. Empty: all. Administrators always see all.")),
     el("div", { class: "tags-form" }, el("div", { class: "scroll" }, el("table", { class: "ports" },
       el("thead", {}, el("tr", {}, el("th", {}, "User"), el("th", {}, "May see these VLANs"))), table)),
-      el("label", {}, "Your own password, to save", own), save, msg));
+      save, msg));
 }
 
 function rolesCard(roles, users) {
   const msg = el("p", { class: "muted", role: "status" });
-  const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password" });
   const send = async (path, body) => {
     try {
-      await api(path, { method: "POST", body: JSON.stringify({ ...body, own_password: own.value }) });
+      await api(path, { method: "POST", body: JSON.stringify(body) });
       await render();
     } catch (e) { adminError(msg, e); }
   };
@@ -2591,7 +2620,7 @@ function rolesCard(roles, users) {
   return el("div", { class: "card roles" },
     el("div", { class: "card-head" }, el("h2", {}, "Roles"),
       el("span", { class: "muted" }, "Everybody else only looks. A role also lets its holder see the site.")),
-    me.sso ? null : el("div", { class: "admin-form" }, el("label", {}, "Your own password, to change roles", own)), msg,
+    msg,
     table(["Role", "May", ""], roles.roles.map((r) => el("tr", {}, el("td", { class: "num" }, r.name),
       el("td", {}, r.rights.map((x) => RIGHT[x]).join(", ") || "look only"),
       el("td", { class: "choices" }, act("Delete", () => {
@@ -2629,11 +2658,99 @@ function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }) {
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", "One-time password", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    rolesCard(roles, data), tagsCard(data), vlanGroupsCard(vgroups), vlanLimitsCard(data, vgroups),
+    rolesCard(roles, data), vlanLimitsCard(data, vgroups),
     el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Security"),
       el("span", { class: "muted" }, "Allowed networks, login lockout, networks per user, open sessions and backups: ",
-        el("a", { class: "nlink", href: "#/security" }, "Security page"), "."))),
-    mailCard(), sourcesCard(), optionsCard(), loginTextCard());
+        el("a", { class: "nlink", href: "#/security" }, "Security page"), "."))));
+}
+
+// the lock in the top bar: while it is closed, nobody changes the configuration
+function showFreeze() {
+  const b = $("#freeze"), f = me.frozen;
+  b.hidden = !me.admin && !f;
+  b.disabled = !me.admin;
+  const lock = svg("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });        // drawn: not every system has the emoji
+  svg("rect", { x: 3, y: 7, width: 10, height: 7, rx: 1 }, lock);
+  svg("path", { d: f ? "M5 7V5a3 3 0 0 1 6 0v2" : "M5 7V5a3 3 0 0 1 5.8-1" }, lock);
+  b.replaceChildren(lock);
+  b.classList.toggle("armed", !!f);
+  b.title = f ? `Configuration frozen by ${f.by}${f.since ? `, ${age(f.since)}` : ""}: nothing can be changed${me.admin ? ". Click to unfreeze." : ""}` : "Freeze the configuration: nothing can be changed until it is unfrozen";
+  b.setAttribute("aria-label", b.title);
+}
+$("#freeze").addEventListener("click", () => {
+  const arm = !me.frozen, how = me.freeze_with;
+  const secret = el("input", { type: how === "otp" ? "text" : "password", maxlength: "256", autocomplete: how === "otp" ? "one-time-code" : "current-password", inputmode: how === "otp" ? "numeric" : "text" });
+  if (how !== "otp") secret.removeAttribute("inputmode");
+  const msg = el("p", { class: "muted", role: "status" });
+  const dialog = el("dialog", { class: "dialog freeze" });
+  const form = el("form", {}, el("h2", {}, arm ? "Freeze the configuration" : "Unfreeze the configuration"),
+    el("p", { class: "muted" }, arm ? "Until it is unfrozen nobody can add, move or change anything. Looking and acknowledging keep working." : "Changes are possible again afterwards."),
+    how === "sso" ? null : el("label", {}, how === "otp" ? "One-time password" : "Your password", secret), msg,
+    el("div", { class: "admin-form" }, el("button", { class: "btn primary", type: "submit" }, arm ? "Freeze" : "Unfreeze"),
+      el("button", { class: "btn light", type: "button", onclick: () => dialog.close() }, "Cancel")));
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      me.frozen = (await api("/api/freeze", { method: "POST", body: JSON.stringify({ frozen: arm, secret: secret.value }) })).frozen;
+      dialog.close(); showFreeze();
+    } catch (e) { adminError(msg, e); }
+  });
+  dialog.append(form);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+});
+
+// the language button: English, German, ... one after the other; remembered here and for the user
+function keepLanguage(lang) {
+  try { localStorage.setItem("lang", lang); return localStorage.getItem("lang") === lang; } catch { return false; }
+}
+$("#language").textContent = LANG.toUpperCase();
+$("#language").addEventListener("click", async () => {
+  const next = LANGUAGES[(LANGUAGES.indexOf(LANG) + 1) % LANGUAGES.length];
+  try { await api("/api/me/language", { method: "POST", body: JSON.stringify({ language: next }) }); } catch { return; }
+  if (keepLanguage(next)) location.reload();
+});
+
+// How big the windows are that people use, and how tall the pages get: for the layout on phones.
+const sizesSent = new Set();
+let sizeTimer = 0;
+function noteSize() {
+  clearTimeout(sizeTimer);
+  sizeTimer = setTimeout(() => {              // after the page has filled
+    if (document.hidden || $("#app").hidden) return;
+    const page = /^#\/([a-z]+)/.exec(location.hash)?.[1] || "sites";
+    const body = { screen_w: screen.width, screen_h: screen.height, view_w: window.innerWidth, view_h: window.innerHeight, dpr: window.devicePixelRatio || 1,
+      standalone: window.matchMedia("(display-mode: standalone)").matches, page, height: document.documentElement.scrollHeight };
+    const key = `${page} ${body.view_w}x${body.view_h} ${body.screen_w}`;
+    if (sizesSent.has(key)) return;
+    sizesSent.add(key);
+    api("/api/client-size", { method: "POST", body: JSON.stringify(body) }).catch(() => {});
+  }, 4000);
+}
+window.addEventListener("hashchange", noteSize);
+window.addEventListener("resize", noteSize);
+
+function sizesCard() {
+  const body = el("div", {}), msg = el("p", { class: "muted trace-note", role: "status" });
+  const columns = [["Device", (r) => r.device], ["Browser", (r) => r.standalone ? `${r.browser} (home screen)` : r.browser], ["Screen", (r) => r.screen],
+    ["Window", (r) => r.view], ["Pixel ratio", (r) => r.dpr], ["Page", (r) => r.page], ["Tallest page", (r) => r.height],
+    ["Screens to scroll", (r) => (r.height / Number(r.view.split("x")[1])).toFixed(1)], ["Seen", (r) => r.count]];
+  const csv = el("button", { class: "btn light", type: "button" }, "CSV");
+  api("/api/client-size").then((d) => {
+    csv.onclick = () => downloadCSV({ title: "Screen sizes", file: "screen-sizes", rows: d.rows, columns: columns.map(([head, get]) => ({ head, get })) });
+    body.replaceChildren(d.rows.length ? el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...columns.map(([h]) => el("th", {}, h)))),
+      el("tbody", {}, ...d.rows.slice(0, 100).map((r) => el("tr", {}, ...columns.map(([, get]) => el("td", {}, String(get(r))))))))
+      : el("p", { class: "muted empty" }, "Nothing recorded yet."));
+  }).catch((e) => { msg.textContent = e.message; });
+  return el("div", { class: "card discovered" }, el("div", { class: "card-head" }, el("h2", {}, "Screen sizes"),
+    el("span", { class: "muted" }, "The browsers used here and how tall the pages get, without names or addresses."), csv), body, msg);
+}
+
+// what is set for the whole installation and is neither about users nor about security
+function renderSettings(users, vgroups) {
+  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Settings"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
+    tagsCard(users), vlanGroupsCard(vgroups), optionsCard(), sourcesCard(), mailCard(), loginTextCard(), sizesCard());
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -2660,12 +2777,14 @@ async function render() {
     watchIdle(me.idle_minutes);
     document.title = me.title; $("#title").textContent = me.title; $("#title").classList.toggle("product", me.title === "AV Switch Management System"); const version = $("#version");
     queueMicrotask(heartbeat);                     // once the page is shown
+    noteSize();
     version.textContent = me.version; version.disabled = !me.admin;
     $("#pulse-button").disabled = false;
     version.title = me.admin ? "Check for updates (asks github.com)" : ""; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
-    $("#users-link").hidden = !me.admin; $("#security-link").hidden = !me.admin; $("#journal-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner();
+    $("#settings-link").hidden = !me.admin; $("#users-link").hidden = !me.admin; $("#security-link").hidden = !me.admin; $("#journal-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner(); showFreeze();
+    if (me.language && me.language !== LANG && keepLanguage(me.language)) { location.reload(); return; }
     if (map) {
       const chosen = map[1] ? [...new Set(map[1].split(",").map(decodeURIComponent).filter(Boolean))] : [];
       if (chosen.length) mapCentre = null;            // hops are counted across all sites
@@ -2703,6 +2822,11 @@ async function render() {
     if (location.hash === "#/status" && me.admin) {
       const data = await api("/api/status");
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderStatus(data); }
+      return;
+    }
+    if (location.hash === "#/settings" && me.admin) {
+      const [users, vgroups] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} }))]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups); }
       return;
     }
     if (location.hash === "#/users" && me.admin) {
@@ -2942,7 +3066,7 @@ async function showTroubles() {
   document.querySelector(".troubles")?.remove();
   const box = el("div", { class: "menu troubles", popover: "auto" });
   const link = (s) => el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(s.id)}`, onclick: () => box.hidePopover() }, s.name);
-  const mayAck = (id) => sites?.sites.some((site) => canOn(site, "switches") && site.switches.some((sw) => sw.id === id && (me.admin || !sw.guest)));
+  const mayAck = (id) => sites?.sites.some((site) => canOn(site, "switches") && [...site.switches, ...(site.routers || [])].some((sw) => sw.id === id && (me.admin || !sw.guest)));
   const row = (s, ...rest) => el("div", { class: "trouble" }, link(s), el("small", {}, s.site), ...rest);
   const server = h.server || [];
   const open = h.silent.some((s) => !s.acked && mayAck(s.id)) || h.attention.some((s) => mayAck(s.id)) || server.some((w) => !w.by);

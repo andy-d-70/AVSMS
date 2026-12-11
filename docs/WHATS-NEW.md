@@ -7,10 +7,34 @@ exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
 ## 0.1.9-beta
-Released: 2026-12-10
+Released: 2026-12-11
+
+### German
+The button **EN** next to light/dark switches the language. It is remembered for you. Texts the server writes about your network (spanning tree and IGMP advice, hardware problems), PDF/CSV exports and the logs are still English.
+
+### Freeze the configuration
+Administrators have a **lock** in the top bar. Closed, nobody can add, move or change anything; looking, acknowledging and ending sessions keep working. Closing and opening it asks for your one-time password, or your password if you have none. In return, other administrator changes no longer ask for your password.
+
+### MikroTik routers
+Routers are found and added like switches (**Add switch** or **Discover**, administrators): no editing of config.yaml. Click a router tile to see its interfaces. Any MikroTik running RouterOS is shown this way.
+
+### Your own map view
+**Save view** on the map now saves for you only, and everybody can use it. A view an administrator saved earlier stays the starting point until you save your own.
+
+### Status page
+The sections are folders, closed at first. A dot says that something inside needs a look: yellow for a warning, red for a failure. The site list on the left has the same dots.
+
+### Inventory
+**Inventory** in the top bar (administrators): model, serial number and firmware of all switches, as a list, PDF or CSV.
+
+### Screen sizes
+**Settings** shows which screen and window sizes are used here and how tall the pages get, without names or addresses.
 
 ### New name
 Switch Overview is now the **AV Switch Management System** (AVSMS). A title you chose yourself stays.
+
+### Settings
+Administrators find **Settings** in the top bar: colour tags, VLAN groups, general options, device search, mail and the login page text moved there from **Users**. The light/dark button is now next to **Log out**.
 
 ### Journal
 **Journal** (administrators) now records who signed in and out, failed sign-ins with the address, and every change. Search by user or address, filter by action, download as CSV. Entries are kept for 90 days; you can change that on the same page.
@@ -22,7 +46,7 @@ On the **Security** page, give your syslog server, port and transport (UDP, TCP 
 Click the heartbeat line in the top bar, then **Acknowledge all**: what is listed stays quiet until something new turns up. Server warnings can also be acknowledged one by one.
 
 ### Security page
-Administrators find **Security** in the top bar. It shows from where logins are allowed, the login lockout, login networks per user, all open sessions and the state of the backups. Changes there need your own password. If a change would lock you out (for example your own address is not in the list), the page asks before it saves.
+Administrators find **Security** in the top bar. It shows from where logins are allowed, the login lockout, login networks per user, all open sessions and the state of the backups. If a change would lock you out (for example your own address is not in the list), the page asks before it saves.
 
 ### Login networks per user
 On the Security page, limit a user to addresses or networks, e.g. **alice** only from 192.0.2.0/24. A login from anywhere else is refused like a wrong password. Saving ends the user's sessions from other addresses at once. Users without a list may log in from all allowed clients as before.
@@ -37,7 +61,7 @@ The heartbeat warns when switches still use the community `public` or `private`:
 Every update now makes a backup first; if that fails, nothing is changed. Scheduled backups go to a local folder, an NFS mount, a server by scp or an SMB share. They are encrypted with a password you choose on the server (`install.sh --setup backup`); **without it no backup can be opened**, so keep it safe. Each backup is opened and checked before it is copied. Restore with `install.sh --restore FILE`.
 
 ### Routers on the map
-MikroTik RouterOS routers can be listed per site (`routers:` in config.yaml) and appear as tiles and on the map.
+MikroTik RouterOS routers appear as tiles and on the map.
 
 ## 0.1.8-beta
 Released: 2026-12-10

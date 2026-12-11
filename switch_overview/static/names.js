@@ -14,8 +14,11 @@ function readable(s) {
 // "" stays "": nothing was reported
 const deviceName = (s) => (!s ? "" : readable(s) ? s : UNKNOWN);
 
-// a client device in a list: its name, else "<maker> device" (a MAC address as name reads "Unknown device")
-const clientName = (i) => readable(i.name) ? i.name : i.vendor ? `${i.vendor.split(",")[0].slice(0, 28)} device` : UNKNOWN;
+// like deviceName, but an address the server gave because there is no name stays as it is
+const shownName = (s) => (/^([0-9a-f]{2}:){5}[0-9a-f]{2}( \+\d+)?$/i.test(s || "") ? s : deviceName(s));
+
+// a client device in a list: its name, else "<maker> device", else its address
+const clientName = (i) => readable(i.name) ? i.name : i.vendor ? `${i.vendor.split(",")[0].slice(0, 28)} device` : shownName(i.name) || UNKNOWN;
 
 // the reported value with everything unusual written out, e.g. "ÿ"
 const rawText = (s) => JSON.stringify(s || "").slice(1, -1)

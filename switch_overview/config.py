@@ -102,7 +102,6 @@ class SiteCfg:
     name: str
     description: str = ""
     switches: list[SwitchCfg] = field(default_factory=list)
-    routers: list[SwitchCfg] = field(default_factory=list)
     added: bool = False                   # site created in the web UI
     parent: str = ""                      # id of the site this is a subsite of (subsites.py)
 
@@ -377,7 +376,7 @@ def parse(raw: dict[str, Any]) -> AppCfg:
                 kind="router",
             )
             cfg._by_id[rwid] = router
-            site.routers.append(router)
+            site.switches.append(router)
         cfg.sites.append(site)
     default = [s.id for s in cfg._by_id.values() if s.snmp.default_community]
     if default and not cfg.demo:

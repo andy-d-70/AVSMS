@@ -830,7 +830,7 @@ function renderMap(full, chosen, extra) {
     const positions = Object.fromEntries(Object.entries({ ...(saved.positions || {}), ...st.pos }).filter(([id]) => keep.has(id)));
     try {
       await api("/api/layout", { method: "POST", body: JSON.stringify({ site: chosen[0] || "", more: chosen.slice(1), positions, view: st.view.map(Math.round), core: st.core, devices: st.devices, speed: st.speed, warn: st.warn, vlan: st.vlan }) });
-      saved.positions = positions; msg.textContent = "Saved for all users.";
+      saved.positions = positions; full.layout_own = true; msg.textContent = "Saved for you.";
     } catch (e) { msg.textContent = e.message; }
   };
   // back to the default: fresh arrangement, everything shown, nothing selected or highlighted
@@ -868,7 +868,8 @@ function renderMap(full, chosen, extra) {
     });
   });
   const reset = async () => {
-    if (!window.confirm("Remove the saved view of this map, for all users?")) return;
+    if (!full.layout_own && !(me.admin && full.layout)) { msg.textContent = "You have no saved view of this map."; return; }
+    if (!window.confirm(full.layout_own ? "Remove your saved view of this map?" : "Remove the view of this map that was saved for everyone?")) return;
     try { await api(`/api/layout?${siteQuery(chosen)}`, { method: "DELETE" }); mapKept = null; await render(); }
     catch (e) { msg.textContent = e.message; }
   };
@@ -908,7 +909,7 @@ function renderMap(full, chosen, extra) {
     : explore(`Discover neighbours: ${shownNames || "all sites"}`, { site }));
   // Two rows that never rearrange: what does not apply is greyed out, not taken away
   coreCheck.disabled = !(site && spine.size);
-  const saving = me.admin ? [button("Reset", reset), button("Save view", save, true)] : [];
+  const saving = [button("Reset", reset), button("Save view", save, true)];
   for (const b of saving) b.disabled = !!mapCentre;
   const help = `${data.links.length ? "." : ""} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to look at it, or walk the cables with the arrow keys.`;
   const about = el("p", { class: "muted map-about" }, notes, help);

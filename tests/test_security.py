@@ -165,10 +165,8 @@ class SecurityPageTest(unittest.TestCase):
         self.assertNotIn("_hash", d["sessions"][0])
         self.assertTrue(all(s["ip"] for s in d["sessions"]))
 
-    def test_rule_ends_sessions_from_elsewhere_and_needs_the_password(self):
+    def test_rule_ends_sessions_from_elsewhere(self):
         admin, away = self.client(), self.client(AWAY, "viewer")
-        self.assertEqual(self.post(admin, "/api/security/ip-rules/htpasswd/viewer", cidrs=["192.0.2.50"],
-                                   own_password="wrong").status_code, 403)
         r = self.post(admin, "/api/security/ip-rules/htpasswd/viewer", cidrs=["192.0.2.50", "192.0.2.50/32"])
         self.assertEqual(r.json(), {"ok": True, "cidrs": ["192.0.2.50/32"], "ended": 1})
         self.assertEqual(away.get("/api/me").status_code, 401)
@@ -245,7 +243,6 @@ class SecurityPageTest(unittest.TestCase):
         keys = {l["key"] for l in d["locked"]}
         self.assertEqual(keys, {f"ip:{AWAY}", "user:viewer"})
         self.assertEqual(self.post(admin, "/api/security/unlock", key="ip:192.0.2.1").status_code, 404)
-        self.assertEqual(self.post(admin, "/api/security/unlock", key="user:viewer", own_password="wrong").status_code, 403)
         for key in keys:
             self.assertEqual(self.post(admin, "/api/security/unlock", key=key).status_code, 200)
         self.assertEqual(bad.post("/api/login", json={"username": "viewer", "password": PW}).status_code, 200)

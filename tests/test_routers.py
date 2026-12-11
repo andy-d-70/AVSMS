@@ -1,0 +1,95 @@
+"""MikroTik routers in the web UI, and the recorded browser sizes (python -m unittest -v)."""
+import os
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+
+from switch_overview import auth, config, demo, inventory, sizes, snmp
+from switch_overview.models import is_router
+from switch_overview.web import create_app
+
+PW = "correct-horse-battery"
+DESCR = "RouterOS RB750Gr3"
+
+
+async def poll(sw):
+    if sw.kind != "router":
+        return await demo.poll_switch(sw)
+    return {"sys": {"name": sw.name, "descr": DESCR}, "model": "RouterOS", "kind": "router",
+            "interfaces": [{"name": "vlan30", "type": "vlan", "comment": "office", "vlan": 30}]}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        htp = os.path.join(self.tmp.name, "htpasswd")
+        for name in ("alice", "viewer"):
+            auth.set_htpasswd_user(htp, name, PW, rounds=4)
+        self.cfg = config.parse({
+            "database": os.path.join(self.tmp.name, "t.db"),
+            "web": {"allowed_clients": ["192.0.2.0/24"], "tls": {"mode": "off"}},
+            "auth": {"htpasswd": htp, "otp": "off"}, "admins": ["alice"], "snmp_defaults": {"community": "test-only"},
+            "sites": [{"name": "Hall", "switches": [{"name": "sw-1", "host": "192.0.2.1"}],
+                       "routers": [{"name": "gate", "host": "192.0.2.9"}]}]})
+        self.app = create_app(self.cfg, poll_fn=poll)
+        self.outer = TestClient(self.app, base_url="https://localhost", client=("192.0.2.50", 1000))
+        self.outer.__enter__()
+
+    def tearDown(self):
+        self.outer.__exit__(None, None, None)
+        self.tmp.cleanup()
+
+    def client(self, user="alice"):
+        c = TestClient(self.app, base_url="https://localhost", client=("192.0.2.50", 1000))
+        self.assertEqual(c.post("/api/login", json={"username": user, "password": PW}).status_code, 200)
+        return c
+
+
+class RouterTest(Base):
+    def test_a_router_of_the_file_is_polled_and_listed_apart(self):
+        c = self.client()
+        page = c.get("/api/switches/gate").json()
+        self.assertEqual(page["data"]["interfaces"][0]["vlan"], 30)
+        site = c.get("/api/sites").json()["sites"][0]
+        self.assertEqual([s["id"] for s in site["switches"]], ["sw-1"])
+        self.assertEqual([r["id"] for r in site["routers"]], ["gate"])
+
+    def test_the_real_poller_asks_routers_differently(self):
+        with open(os.path.join(os.path.dirname(snmp.__file__), "web.py")) as fh:
+            self.assertIn("snmp.poll_device", fh.read())
+
+    def test_an_added_routeros_device_is_a_router(self):
+        self.assertTrue(is_router("RouterOS", DESCR))
+        self.assertFalse(is_router("GSM4248PX", "NETGEAR AV Line"))
+        self.cfg.discovery_networks = ("192.0.2.0/24",)
+        row = {"host": "192.0.2.20", "site_id": "hall", "site_name": "Hall", "switch_id": "edge", "switch_name": "edge",
+               "snmp_from": inventory.DEFAULTS, "model": "RouterOS", "descr": DESCR}
+        inventory.apply(self.cfg, [row])
+        self.assertEqual(self.cfg.switch("edge").kind, "router")
+        self.assertEqual(self.cfg.switch("gate").kind, "router")        # the file's one stays
+
+
+class SizeTest(Base):
+    BODY = {"screen_w": 390, "screen_h": 844, "view_w": 390, "view_h": 700, "dpr": 3, "page": "sites", "height": 2100}
+    UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Mobile/15E148 Safari/604.1"
+
+    def test_counted_per_size_without_names(self):
+        viewer = self.client("viewer")
+        for height in (2100, 1500):
+            r = viewer.post("/api/client-size", json={**self.BODY, "height": height}, headers={"user-agent": self.UA})
+            self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(viewer.get("/api/client-size").status_code, 403)
+        row, = self.client().get("/api/client-size").json()["rows"]
+        self.assertEqual((row["device"], row["browser"], row["count"], row["height"]), ("iPhone", "Safari", 2, 2100))
+        self.assertNotIn("viewer", str(row))
+
+    def test_only_sensible_values(self):
+        c = self.client()
+        for bad in ({"page": "<b>"}, {"view_w": 0}, {"dpr": 100}, {"extra": 1}):
+            self.assertEqual(c.post("/api/client-size", json={**self.BODY, **bad}).status_code, 422, bad)
+        self.assertEqual(sizes.agent("curl/8"), ("other", "other"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -132,6 +132,11 @@ td.descr { max-width:280px; overflow:hidden; text-overflow:ellipsis; }
 .btn.primary { border-color:var(--accent); background:var(--accent); color:#fff; }
 .btn:disabled { opacity:.5; cursor:default; }
 .dialog { width:min(760px, 94vw); border:0; border-radius:10px; padding:20px 24px; box-shadow:0 20px 60px rgba(0,0,0,.35); }
+.dialog.freeze { width:min(420px, 94vw); }
+.dialog.freeze label { display:block; margin:10px 0; }
+.dialog.freeze input { display:block; width:100%; margin-top:4px; }
+.btn.armed { outline:2px solid var(--bad); }
+#freeze svg { width:14px; height:14px; vertical-align:-2px; fill:none; stroke:currentColor; stroke-width:2; }
 .dialog::backdrop { background:rgba(23,32,51,.55); }
 .dialog h2 { margin:0 0 8px; font-size:18px; }
 .preview { max-height:45vh; overflow:auto; }
@@ -401,6 +406,16 @@ th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; te
 .status .facts dl { display:grid; grid-template-columns:auto 1fr; gap:6px 18px; margin:0; padding:14px 20px; font-size:13px; }
 .status .facts dt { color:var(--muted); }
 .status .facts dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
+.hint { width:8px; height:8px; border-radius:50%; display:inline-block; flex:none; background:#e0a526; }
+.hint.bad { background:var(--bad); }
+.status .folder { margin-bottom:12px; }
+.status .folder > summary { display:flex; align-items:center; gap:10px; cursor:pointer; padding:12px 16px; background:var(--surface); border:1px solid var(--line); border-radius:10px; list-style:none; }
+.status .folder > summary::-webkit-details-marker { display:none; }
+.status .folder > summary::before { content:"\25B6"; font-size:10px; color:var(--muted); }
+.status .folder[open] > summary::before { content:"\25BC"; }
+.status .folder[open] > summary { margin-bottom:10px; }
+.status .folder > summary h2 { margin:0; font-size:15px; }
+.status .folder > .card > .card-head h2 { display:none; }
 .status .warnings { padding:4px 20px; margin-bottom:16px; border-color:#e0a526; border-left-width:5px; font-weight:700; }
 .status .chart .reading { margin:10px 20px 0; font-size:13px; }
 .status .chart .reading b { font-size:22px; }
@@ -550,7 +565,7 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 @media (max-width:1800px) { .crumb .model, .crumb .also { display:none; } .topbar > .find { flex-basis:190px; } }
 @media (max-width:1450px) { .topbar { gap:10px; padding:8px 16px; } .topbar > .fresh, .topbar > .user { display:none; } }
 @media (max-width:1200px) { .crumb > a, .crumb > .sep, .crumb > .ip { display:none; } .pulse-button, .topbar .version, .topbar .news { display:none; } }
-@media (max-width:1000px) { .topbar { flex-wrap:wrap; } }
+@media (max-width:1800px) { .topbar { flex-wrap:wrap; } }
 
 /* the map's controls stay where they are, whatever is chosen */
 .toolbar.map-bar { flex-wrap:nowrap; overflow-x:auto; margin-bottom:8px; gap:12px; }
@@ -766,4 +781,4 @@ table.ports th.sortable { cursor:pointer; user-select:none; } table.ports th.sor
 .bare-macs { color:var(--muted); font-size:11px; font-family:monospace; }
 .card.journal td { overflow-wrap:anywhere; } .card.journal { overflow:auto; margin-top:16px; }
 /* the product name is long: laptop-sized windows show the short form (an own title stays as it is) */
-@media (min-width:1001px) and (max-width:1450px) { .topbar #title.product { font-size:0; } .topbar #title.product::after { content:"AVSMS"; font-size:16px; } }
+@media (min-width:1001px) and (max-width:1700px) { .topbar #title.product { font-size:0; } .topbar #title.product::after { content:"AVSMS"; font-size:16px; } }

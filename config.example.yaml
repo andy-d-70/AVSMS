@@ -149,6 +149,7 @@ sites:
         # model: "M4250-26G4F-PoE+"   # override auto-detection
         # fiber_ports: "27-30"        # override which ports are drawn as SFP
     # routers: appear on the Sites page and on the topology map (diamond shape).
+    # They can also be added in the web UI, like switches (no need to list them here).
     # They are polled via SNMP; use the same snmp: options as switches.
     # routers:
     #   - name: "Core Router"

@@ -3,10 +3,10 @@
 
 const SEC_SOURCE = { local: "created here", htpasswd: "server file", ldap: "directory", oidc: "SSO" };
 
-// One password field for the whole page. A change that would lock you out is answered with
+// A change that would lock you out is answered with
 // "SELF: ..." by the server and sent again only after you said yes.
-async function securitySend(path, body, own, out) {
-  const go = (extra) => api(path, { method: "POST", body: JSON.stringify({ ...body, ...extra, own_password: own.value }) });
+async function securitySend(path, body, out) {
+  const go = (extra) => api(path, { method: "POST", body: JSON.stringify({ ...body, ...extra }) });
   try {
     return await go({});
   } catch (e) {
@@ -32,13 +32,13 @@ function networkCard(d) {
   secRow("One-time passwords", d.otp));
 }
 
-function lockoutCard(d, own) {
+function lockoutCard(d) {
   const msg = el("p", { class: "muted", role: "status" });
   const l = d.lockout;
   const failures = el("input", { type: "number", min: "1", max: "100", value: l.failures, "aria-label": "Failed logins before lockout" });
   const minutes = el("input", { type: "number", min: "1", max: "1440", value: l.minutes, "aria-label": "Lockout in minutes" });
   const save = async (body) => {
-    const r = await securitySend("/api/security/lockout", body, own, msg);
+    const r = await securitySend("/api/security/lockout", body, msg);
     if (r) { msg.textContent = `Saved: ${r.failures} failures, ${r.minutes} min.`; failures.value = r.failures; minutes.value = r.minutes; }
   };
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Login lockout"),
@@ -49,10 +49,10 @@ function lockoutCard(d, own) {
   msg);
 }
 
-function failuresCard(d, own) {
+function failuresCard(d) {
   const msg = el("p", { class: "muted", role: "status" });
   const unlock = async (l) => {
-    if (await securitySend("/api/security/unlock", { key: l.key }, own, msg)) await render();
+    if (await securitySend("/api/security/unlock", { key: l.key }, msg)) await render();
   };
   const locked = d.locked.map((l) => el("tr", {},
     el("td", {}, l.kind), el("td", {}, el("code", {}, l.name)), el("td", { class: "num" }, String(l.failures)),
@@ -67,7 +67,7 @@ function failuresCard(d, own) {
   secTable(["When", "User name typed", "Address", "What happened"], recent, "No failed logins since the last restart."), msg);
 }
 
-function ipRulesCard(d, users, own) {
+function ipRulesCard(d, users) {
   const msg = el("p", { class: "muted", role: "status" });
   const source = el("select", { "aria-label": "Type of user" }, ...Object.entries(SEC_SOURCE).map(([k, v]) => el("option", { value: k }, v)));
   const names = el("datalist", { id: "sec-users" });
@@ -77,7 +77,7 @@ function ipRulesCard(d, users, own) {
   source.addEventListener("change", fill);
   fill();
   const set = async (src, user, list) => {
-    const r = await securitySend(`/api/security/ip-rules/${encodeURIComponent(src)}/${encodeURIComponent(user)}`, { cidrs: list }, own, msg);
+    const r = await securitySend(`/api/security/ip-rules/${encodeURIComponent(src)}/${encodeURIComponent(user)}`, { cidrs: list }, msg);
     if (r) await render();        // own session may be gone: render() then shows the login
   };
   const edit = (r) => { source.value = r.source; fill(); name.value = r.username; cidrs.value = r.cidrs.join(", "); cidrs.focus(); };
@@ -97,11 +97,11 @@ function ipRulesCard(d, users, own) {
   el("p", { class: "muted" }, "Your current address: ", el("code", {}, d.your_ip || "unknown")), msg);
 }
 
-function sessionsCard(d, own) {
+function sessionsCard(d) {
   const msg = el("p", { class: "muted", role: "status" });
   const end = async (s) => {
     if (!window.confirm(`End the session of ${s.username} (${s.ip || "address unknown"})? They have to log in again.`)) return;
-    if (await securitySend(`/api/security/sessions/${s.id}/end`, {}, own, msg)) await render();
+    if (await securitySend(`/api/security/sessions/${s.id}/end`, {}, msg)) await render();
   };
   const rows = d.sessions.map((s) => el("tr", {},
     el("td", {}, el("b", {}, s.username), s.me ? el("span", { class: "muted" }, " (this one)") : null),
@@ -113,7 +113,7 @@ function sessionsCard(d, own) {
   secTable(["User", "Type", "Address", "Since", "Last active", ""], rows, "Nobody is logged in."), msg);
 }
 
-function syslogCard(d, own) {
+function syslogCard(d) {
   const msg = el("p", { class: "muted", role: "status" });
   const s = d.syslog || {};
   const host = el("input", { type: "text", maxlength: "253", value: s.host || "", placeholder: "host name or address, empty = off", size: "32", "aria-label": "Syslog server" });
@@ -122,10 +122,10 @@ function syslogCard(d, own) {
   proto.value = s.proto || "udp";
   proto.addEventListener("change", () => { if (["514", "6514"].includes(port.value)) port.value = proto.value === "tls" ? "6514" : "514"; });
   const body = () => ({ host: host.value.trim(), port: Number(port.value), proto: proto.value });
-  const save = async () => { if (await securitySend("/api/security/syslog", body(), own, msg)) msg.textContent = host.value.trim() ? "Saved." : "Saved: export is off."; };
+  const save = async () => { if (await securitySend("/api/security/syslog", body(), msg)) msg.textContent = host.value.trim() ? "Saved." : "Saved: export is off."; };
   const test = async () => {
     msg.textContent = "Sending …";
-    const r = await securitySend("/api/security/syslog/test", body(), own, msg);
+    const r = await securitySend("/api/security/syslog/test", body(), msg);
     if (r) msg.textContent = r.confirmed ? "Test message delivered." : "Test message sent. UDP cannot tell whether it arrived: look at the server.";
   };
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Syslog export"),
@@ -159,13 +159,9 @@ function backupCard(d) {
 }
 
 function renderSecurity(d, users) {
-  const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password", "aria-label": "Your own password" });
-  const confirmRow = me.sso
-    ? el("p", { class: "muted" }, "Changes need a recent sign-in at your provider.")
-    : el("div", { class: "admin-form" }, el("label", {}, "Your own password, to confirm changes on this page", own));
   $("#sites").replaceChildren(
     el("div", { class: "toolbar" }, el("h1", {}, "Security"), el("a", { class: "nlink", href: "#/" }, "← Sites"),
       el("a", { class: "nlink", href: "#/journal" }, "Journal")),
-    el("div", { class: "security" }, el("div", { class: "card" }, confirmRow),
-      networkCard(d), lockoutCard(d, own), failuresCard(d, own), ipRulesCard(d, users, own), sessionsCard(d, own), syslogCard(d, own), backupCard(d)));
+    el("div", { class: "security" },
+      networkCard(d), lockoutCard(d), failuresCard(d), ipRulesCard(d, users), sessionsCard(d), syslogCard(d), backupCard(d)));
 }

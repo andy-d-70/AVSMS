@@ -98,8 +98,7 @@ class JournalTest(Base):
         store = Store(self.cfg.database)
         try:
             store._db.execute("UPDATE admin_journal SET ts = ? WHERE admin = 'viewer'", (time.time() - 40 * 86400,))
-            self.assertEqual(c.post("/api/journal/retention", json={"days": 30, "own_password": "wrong"}).status_code, 403)
-            self.assertEqual(c.post("/api/journal/retention", json={"days": 30, "own_password": PW}).status_code, 200)
+            self.assertEqual(c.post("/api/journal/retention", json={"days": 30}).status_code, 200)
             self.assertNotIn("viewer", [r["admin"] for r in store.journal_get(100)])
         finally:
             store.close()

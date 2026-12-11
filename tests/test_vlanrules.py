@@ -112,7 +112,6 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.limit("1", client=self.vera).status_code, 403)
         self.assertEqual(self.vera.get("/api/vlan-limits").status_code, 403)
         self.assertEqual(self.vera.post("/api/vlan-notes", json={"vlan": 20, "text": "x"}).status_code, 403)
-        self.assertEqual(self.limit("1", password="wrong").status_code, 403)
         self.assertEqual(self.limit("1, abc").status_code, 422)
         self.assertEqual(self.boss.post("/api/vlan-notes", json={"vlan": 5000, "text": "x"}).status_code, 422)
         self.assertEqual(self.boss.post("/api/vlan-notes", json={"vlan": 5, "text": "x" * 201}).status_code, 422)

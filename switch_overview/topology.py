@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 import logging
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
-from . import access, neighbors
+from . import access
+from . import auth as authmod, neighbors
 from .config import AppCfg
 from .models import is_switch
 
@@ -276,6 +278,9 @@ class Layout(BaseModel):
         return v
 
 
+MAX_VIEW_BYTES = 300_000
+
+
 def layout_key(sites: list[str]) -> str:
     """One saved view per site, and one per combination of sites."""
     return "\n".join(sorted({s for s in sites if s}))
@@ -283,10 +288,8 @@ def layout_key(sites: list[str]) -> str:
 
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, same_origin,
              vlan_colors, found_for) -> None:
-    def admin(user=Depends(require_user)):
-        if not user["admin"]:
-            raise HTTPException(403, "only administrators may save the map for everyone")
-        return user
+    def owner(user: dict[str, Any]) -> tuple[str, str]:
+        return user["source"], authmod.name_key(user["source"], user["username"])
 
     def scope(sites: list[str], seen: AppCfg = cfg) -> str:
         if len(sites) > 51 or any(s and not seen.site(s) for s in sites):
@@ -308,10 +311,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         add_found(data, seen, rows, await found_for(user))
         data["sites"] = [{"id": s.id, "name": seen.label(s)} for s in seen.sites]
         data["vlan_colors"] = await vlan_colors(chosen[0] if len(chosen) == 1 else "", user)
-        layout = await asyncio.to_thread(store.layout_get, key)
+        own = await asyncio.to_thread(store.own_layout_get, *owner(user), key)
+        layout = own or await asyncio.to_thread(store.layout_get, key)
+        data["layout_own"] = own is not None
         if layout and seen is not cfg:      # positions of what is shown only; fit to it
             shown = {n["id"] for n in data["nodes"]} | {d["id"] for d in data["devices"]}
-            layout = {**layout, "view": None,
+            layout = {**layout, "view": layout["view"] if own else None,
                       "positions": {k: v for k, v in layout["positions"].items() if k in shown}}
         if layout and not access.vlan_ok(seen, layout.get("vlan")):
             layout = {**layout, "vlan": None}           # the saved highlight is a VLAN this user does not see
@@ -319,15 +324,22 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         return data
 
     @app.post("/api/layout", dependencies=[Depends(same_origin)])
-    async def save(body: Layout, user=Depends(admin)):
-        key = scope([body.site, *body.more])
-        await asyncio.to_thread(state["store"].layout_set, key, body.model_dump(exclude={"site", "more"}))
-        log.info("user %s saved the map '%s'", user["username"], key.replace("\n", " + ") or "all sites")
+    async def save(body: Layout, user=Depends(require_user)):
+        key = scope([body.site, *body.more], access.view(cfg, user))
+        data = body.model_dump(exclude={"site", "more"})
+        if len(json.dumps(data)) > MAX_VIEW_BYTES:          # every user may store views: keep them small
+            raise HTTPException(422, "this map view is too large to save")
+        if not await asyncio.to_thread(state["store"].own_layout_set, *owner(user), key, data):
+            raise HTTPException(409, "you have too many saved map views: reset one first")
         return {"ok": True}
 
     @app.delete("/api/layout", dependencies=[Depends(same_origin)])
-    async def remove(site: list[str] = Query([]), user=Depends(admin)):
-        key = scope(site)
-        await asyncio.to_thread(state["store"].layout_set, key, None)
-        log.info("user %s reset the map '%s'", user["username"], key.replace("\n", " + ") or "all sites")
+    async def remove(site: list[str] = Query([]), user=Depends(require_user)):
+        key = scope(site, access.view(cfg, user))
+        store = state["store"]
+        if await asyncio.to_thread(store.own_layout_get, *owner(user), key) is not None:
+            await asyncio.to_thread(store.own_layout_set, *owner(user), key, None)
+        elif user["admin"]:         # none of their own: the view an older version saved for everyone
+            await asyncio.to_thread(store.layout_set, key, None)
+            log.info("user %s reset the shared map '%s'", user["username"], key.replace("\n", " + ") or "all sites")
         return {"ok": True}

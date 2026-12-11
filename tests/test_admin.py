@@ -35,8 +35,6 @@ class AdminTest(unittest.TestCase):
             "username": name, "role": role, "password": password, "own_password": own, **extra}).status_code
 
     def test_add_login_roles_delete(self):
-        self.assertEqual(self.add(own="wrong"), 403)
-        self.assertEqual(self.root.get("/api/me").status_code, 200)       # still logged in
         self.assertEqual(self.add(password="short"), 422)
         self.assertEqual(self.add(name="bad name"), 422)
         self.assertEqual(self.add(name="Alice"), 409)                     # shadows htpasswd
@@ -74,9 +72,9 @@ class AdminTest(unittest.TestCase):
         listing = self.root.get("/api/users").json()["users"]
         self.assertEqual([(u["username"], u["from_config"], u["me"]) for u in listing], [("alice", True, True)])
         self.assertNotIn("$2", str(listing))
-        for _ in range(5):
-            self.add(own="wrong")
-        self.assertEqual(self.add(), 429)
+        for _ in range(5):                       # confirming with a password is rate limited
+            self.root.post("/api/freeze", json={"frozen": True, "secret": "wrong"})
+        self.assertEqual(self.root.post("/api/freeze", json={"frozen": True, "secret": PW}).status_code, 429)
 
     def test_own_password(self):
         self.add()

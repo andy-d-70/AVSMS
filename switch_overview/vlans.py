@@ -6,6 +6,7 @@ names are claims of the devices.
 from __future__ import annotations
 
 import asyncio
+import re
 from collections import Counter
 from typing import Any
 
@@ -19,9 +20,28 @@ def _snapshot(rows: dict[str, dict[str, Any]], switch_id: str) -> dict[str, Any]
     return (rows.get(switch_id) or {}).get("snapshot")
 
 
+def _readable(name: str) -> bool:
+    """A name somebody can read: not a MAC address or hex dump, mostly letters and digits."""
+    return bool(name) and "\ufffd" not in name and not re.fullmatch(r"(?i)([0-9a-f]{2}:){3,}[0-9a-f]{2}", name) \
+        and sum(c.isalnum() for c in name) * 2 >= len(name)
+
+
+def _neighbor_mac(found: list[dict[str, Any]]) -> str:
+    """12 hex digits of the first neighbor that tells its MAC address, or ""."""
+    for n in found:
+        mac = clients.own_mac(n.get("chassis")) or clients.own_mac(n.get("port_id"))
+        if mac:
+            return f"{mac:012x}"
+    return ""
+
+
 def _neighbor(port: dict[str, Any]) -> str:
+    """Its name; if it has none to read, its IP or MAC address."""
     found = neighbors.of(port)
-    name = next((n["sys_name"] for n in found if n.get("sys_name")), "")
+    mac = _neighbor_mac(found)
+    name = next((n["sys_name"] for n in found if _readable(n.get("sys_name", ""))), "") \
+        or next((n["address"] for n in found if n.get("address")), "") or (clients.colons(mac) if mac else "") \
+        or next((n["sys_name"] for n in found if n.get("sys_name")), "")
     return f"{name} +{len(found) - 1}" if name and len(found) > 1 else name
 
 
@@ -36,7 +56,11 @@ def _members(snap: dict[str, Any]) -> dict[int, list[tuple[dict, str]]]:
 
 
 def _device_label(item: dict[str, Any]) -> str:
-    return item.get("name") or item.get("mac") or ""
+    """Name, else IP address, else MAC address."""
+    name = item.get("name") or ""
+    if _readable(name):
+        return name
+    return next(iter(item.get("ips") or []), "") or (clients.colons(item["mac"]) if item.get("mac") else name)
 
 
 def _port(p: dict[str, Any], how: str, link: str, devs: list[dict[str, Any]],
@@ -59,6 +83,9 @@ def _port(p: dict[str, Any], how: str, link: str, devs: list[dict[str, Any]],
         "device_words": " ".join(w for d in devs[:20] for w in (d.get("vendor"), d.get("mac"), *d.get("ips", [])) if w),
         "empty": not up and not found and not devs,
         "bare_macs": stale[:4],
+        # who made what is on the port: the device, else the neighbor, else what was there last
+        "vendor": next((d["vendor"] for d in devs if d.get("vendor")), "")
+                  or (clients.vendor(mac) if (mac := _neighbor_mac(found) or next(iter(stale), "")) else ""),
     }
 
 

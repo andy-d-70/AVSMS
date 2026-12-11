@@ -2,13 +2,29 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## 0.1.9-beta (2026-12-10)
+## 0.1.9-beta (2026-12-11)
 
 ```
++ German user interface (language button, remembered per user); texts in static/languages, English is the default
++ Freeze: a lock in the top bar blocks all configuration changes; one-time password (or password) to close and open it
+~ Administrators' changes no longer ask for their own password
++ MikroTik RouterOS devices are discovered and added in the web UI like switches
+~ Map: "Save view" saves for the user, not for everybody; every user may use it
++ Status page: sections are folders with a warning or failure dot; warnings listed first
++ Site list: dot on a site with a device that does not answer or reports a problem
++ Inventory (top bar, administrators): model, serial, firmware; PDF and CSV; switch details card
++ Status page: disk space used by this software
++ VLAN trace: Vendor column, also in CSV and PDF
++ Colour tags: "All tags" box per user and group
++ Settings: screen and window sizes of the browsers in use, without names or addresses
+- VLAN trace showed "Unknown device" where only the MAC or IP address was known
+- Routers listed in config.yaml were not polled by the running service
+~ Settings page (top bar, administrators): colour tags, VLAN groups, general options, device search, mail, login page text moved there from Users; light/dark button next to Log out
 ~ New name: AV Switch Management System (AVSMS), formerly Switch Overview; folders, service and commands unchanged
 + Journal: sign-ins, sign-outs, failed sign-ins (user and address) and every change by any user; search, filter, CSV; kept 90 days (changeable)
 + Syslog export (Security page): journal plus app warnings and errors, RFC 5424 over UDP, TCP or TLS, with a test message
 + Heartbeat list: "Acknowledge all", and server warnings can be acknowledged (they return when something new turns up)
+- Colour tags card printed "nullnull..." while no tag existed
 - Trace VLAN suggestions were hard to read in light mode
 - Trace VLAN box: only the number pad on phones, and at most 4 characters, so names could not be typed
 - Status page: spanning tree and IGMP cards were red, bold and did not wrap; port lists now one switch per line

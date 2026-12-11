@@ -34,6 +34,11 @@ def is_switch(model: str | None, descr: str | None) -> bool:
                 or re.search(r"\bswitch(es|ing)?\b", descr or "", re.I))
 
 
+def is_router(model: str | None, descr: str | None) -> bool:
+    """A MikroTik device running RouterOS: polled through its interface table."""
+    return bool(re.search(r"\b(RouterOS|MikroTik)\b", f"{model or ''} {descr or ''}", re.I))
+
+
 def detect_model(*texts: str | None) -> str | None:
     for t in texts:
         if not t:

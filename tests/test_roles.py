@@ -94,11 +94,9 @@ class RoleTest(Base):
         self.assertEqual(self.andy.get("/api/sites").json()["sites"], [])
         self.assertEqual(self.andy.post("/api/vlan-colors", json=body).status_code, 403)
 
-    def test_changes_need_the_own_password(self):
-        self.assertEqual(self.boss.post("/api/roles", json={"name": "R", "own_password": "wrong"}).status_code, 403)
-        self.assertEqual(self.boss.post("/api/roles", json={"name": "R"}).status_code, 403)
-        bad = {"kind": "group", "source": "htpasswd", "name": "g", "role": "R", "sites": ["hall"], "own_password": PW}
-        self.boss.post("/api/roles", json={"name": "R", "own_password": PW})
+    def test_group_of_a_file_user_is_refused(self):
+        bad = {"kind": "group", "source": "htpasswd", "name": "g", "role": "R", "sites": ["hall"]}
+        self.assertEqual(self.boss.post("/api/roles", json={"name": "R"}).status_code, 200)
         self.assertEqual(self.boss.post("/api/grants", json=bad).status_code, 422)
 
 

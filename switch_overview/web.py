@@ -23,9 +23,9 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, clients, config, demo, dns as dnslib, find, igmp, inventory, journal, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
+from . import access, admin, clients, config, demo, dns as dnslib, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
 from .worker import Worker
-from .models import is_switch
+from .models import is_router, is_switch
 from .poller import Poller
 from .store import OFFLINE_ACK, SERVER_ACKS, SCANNED, Store
 
@@ -116,6 +116,11 @@ class WebCfg(BaseModel):
     @property
     def secure(self) -> bool:
         return self.https or self.secure_cookies
+
+
+class Language(BaseModel):
+    model_config = {"extra": "forbid"}
+    language: Literal["en", "de"]
 
 
 class Login(BaseModel):
@@ -303,8 +308,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         snmp.collect_clients = cfg.client_search_days > 0
         state["arp"] = worker.wrap(demo.arp_table if cfg.demo else snmp.arp_table)
         poller = Poller(cfg, store, worker.wrap(
-            poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_switch)))
-        state.update(store=store, poller=poller,
+            poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_device)))
+        state.update(store=store, poller=poller, frozen=freeze.load(store.settings_get()),
                      auth=authmod.Authenticator(auth_cfg, store, ldap, sso,
                                                admins=frozenset(cfg.admins)))
         inventory.apply(cfg, store.discovered_all(), store.moves_all(),     # before start(): it prunes unknown ids
@@ -452,6 +457,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if origin and origin.split("://", 1)[-1] not in (request.headers.get("host"),
                                                          request.state.forwarded_host):
             raise HTTPException(403, "cross-origin request refused")
+        freeze.refuse(state, request)           # every writing route has this dependency
 
     # --- auth --------------------------------------------------------------
     @app.post("/api/login", dependencies=[Depends(same_origin)])
@@ -643,6 +649,14 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         stored = await asyncio.to_thread(state["store"].settings_get)
         return stored.get("login_heading") or cfg.title
 
+    def language_key(user: dict[str, Any]) -> str:
+        return f"language:{user['source']}:{authmod.name_key(user['source'], user['username'])}"
+
+    @app.post("/api/me/language", dependencies=[Depends(same_origin)])
+    async def set_language(body: Language, user=Depends(require_user)):
+        await asyncio.to_thread(state["store"].settings_set, {language_key(user): body.language})
+        return {"ok": True}
+
     @app.get("/api/me")
     async def me(request: Request, user=Depends(require_user)):
         return {"user": user["username"], "title": await headline(), "demo": cfg.demo, "version": __version__,
@@ -653,7 +667,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "can_edit_colors": roles.may(user, "colors") or listed(user, cfg.color_editors),
                 "can_discover": (roles.may(user, "discover") or listed(user, cfg.discovery_users))
                                 and bool(cfg.discovery_networks),
-                "client_ip": client_ip(request)}
+                "client_ip": client_ip(request), "frozen": state.get("frozen"),
+                "language": (await asyncio.to_thread(state["store"].settings_get)).get(language_key(user)),
+                "freeze_with": await freeze.method(state["auth"], user) if user["admin"] else None}
 
     def imported(site: str) -> dict[int, tuple[str, str]]:
         """Imports that apply to a site: its own over the one for all sites."""
@@ -742,16 +758,17 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "parent": site.parent if seen.site(site.parent) else "", "label": seen.label(site),
                 "can": can(site.id), "tags": marks.get(("site", site.id), []),
                 **colored.get(site.id, {}),
-                "switches": [{"id": sw.id, "name": sw.name, "host": sw.host, **placed(sw, seen), "guest": cfg.switch(sw.id).site_id != site.id,
+                **by_kind([{"id": sw.id, "name": sw.name, "kind": sw.kind, "host": sw.host, **placed(sw, seen), "guest": cfg.switch(sw.id).site_id != site.id,
                               "tags": marks.get(("switch", sw.id), []),
                               **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id),
                               "offline_ack": (acks.get(sw.id) or {}).get(OFFLINE_ACK)}
-                             for sw in ordered("switch", site.switches + [s for s in seen.all_switches() if site.id in s.also])],
-                "routers": [{"id": rw.id, "name": rw.name, "host": rw.host,
-                              **(status.get(rw.id) or {}), "disabled": cfg.disabled.get(rw.id)}
-                             for rw in ordered("router", site.routers)],
+                             for sw in ordered("switch", site.switches + [s for s in seen.all_switches() if site.id in s.also])]),
             } for site in ordered("site", seen.sites)],
         }
+
+    def by_kind(devices: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+        return {"switches": [d for d in devices if d["kind"] != "router"],
+                "routers": [d for d in devices if d["kind"] == "router"]}
 
     async def decorate(own_id: str, snapshot: dict[str, Any], seen: config.AppCfg) -> None:
         """Neighbours of a snapshot, as this user may see them, with links to known switches."""
@@ -891,7 +908,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         where = seen.name if seen else row["seen_on"] if mine is cfg else "another site"
         return {"host": row["host"], "name": row["found_name"], "model": row["model"],
                 "descr": row["descr"], "found_at": row["found_at"],
-                "switch": is_switch(row["model"], row["descr"]),
+                "switch": is_switch(row["model"], row["descr"]) or is_router(row["model"], row["descr"]),   # can be added
+                "router": is_router(row["model"], row["descr"]),
                 "ptr": row["ptr"], "ptr_ok": bool(row["ptr_ok"]),
                 "seen_on": {"name": where, "port": row["seen_port"], "ports": seen_ports(
                     row, (polled.get(seen.id) or {}).get("snapshot") if seen else None)}
@@ -1248,6 +1266,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return await probe(sw, address, user, switch_id, port)
 
     status.register(app, state, cfg, web, require_user)
+    sizes.register(app, state, require_user, same_origin)
+    freeze.register(app, state, require_user, same_origin)
     stpadvice.register(app, state, cfg, require_user)
     igmp.register(app, state, cfg, require_user)
     otpweb.register(app, state, require_user, same_origin, client_ip)

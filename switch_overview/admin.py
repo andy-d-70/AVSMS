@@ -146,7 +146,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
 
     @app.post("/api/users", dependencies=[Depends(same_origin)])
     async def add(body: NewUser, user=Depends(admin)):
-        await confirm(user, body.own_password)
         if body.source == "oidc":                    # the name as the provider sends it
             valid = body.username.isprintable() and "/" not in body.username and body.username.strip(". ")
         else:
@@ -180,7 +179,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
 
     @app.post("/api/users/{source}/{username}", dependencies=[Depends(same_origin)])
     async def change(source: Source, username: str, body: Change, user=Depends(admin)):
-        await confirm(user, body.own_password)
         target = await existing(source, username)
         name = target["username"]
         email = None if body.email is None else address(body.email, source)
@@ -211,7 +209,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
 
     @app.post("/api/users/{source}/{username}/delete", dependencies=[Depends(same_origin)])
     async def delete(source: Source, username: str, body: Confirm, user=Depends(admin)):
-        await confirm(user, body.own_password)
         name = (await existing(source, username))["username"]
         if is_me(user, source, name):
             raise HTTPException(422, "you cannot delete yourself")
@@ -225,7 +222,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
 
     @app.post("/api/users/{source}/{username}/otp-reset", dependencies=[Depends(same_origin)])
     async def otp_reset(source: Source, username: str, body: Confirm, user=Depends(admin)):
-        await confirm(user, body.own_password)
         name = (await existing(source, username))["username"]
         if source not in authmod.OTP_SOURCES:
             raise HTTPException(422, "single sign-on users get their second factor from the provider")
@@ -239,7 +235,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
 
     @app.post("/api/users/{source}/{username}/otp-exempt", dependencies=[Depends(same_origin)])
     async def otp_exempt(source: Source, username: str, body: OtpExempt, user=Depends(admin)):
-        await confirm(user, body.own_password)
         name = (await existing(source, username))["username"]
         if source not in authmod.OTP_SOURCES:
             raise HTTPException(422, "single sign-on users get their second factor from the provider")
@@ -294,7 +289,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
 
     @app.post("/api/journal/retention", dependencies=[Depends(same_origin)])
     async def journal_retention(body: Retention, user=Depends(admin)):
-        await confirm(user, body.own_password)      # shortening it deletes entries
         store = state["store"]
         await run(store.settings_set, {"journal_days": str(body.days)})
         await run(journal.prune, store)

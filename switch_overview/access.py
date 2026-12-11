@@ -77,6 +77,8 @@ def scrub(cfg: AppCfg, seen: AppCfg, switch_id: str, snapshot: dict[str, Any] | 
         return
     if vlans_of(seen) is not None:
         vlanrules.limit_snapshot(snapshot, vlans_of(seen))
+        if snapshot and snapshot.get("kind") == "router":
+            snapshot["interfaces"] = []          # names and comments would tell of other VLANs
     for port in (snapshot or {}).get("ports") or []:
         found = neighbors.of(port)
         port.pop("lldp", None)

@@ -117,7 +117,6 @@ class ResetTest(unittest.TestCase):
         self.assertFalse(self.boss.get("/api/login-page").json()["reset"])
         self.assertEqual(self.browser().get("/api/mail").status_code, 401)
         self.assertEqual(self.browser().post("/api/reset/request", json={"username": "bob"}).status_code, 404)
-        self.assertEqual(self.boss.post("/api/mail", json=SMTP).status_code, 403)          # not confirmed
         self.setup_user()
         shown = self.boss.get("/api/mail").json()
         self.assertEqual((shown["has_smtp_password"], "smtp_password" in shown), (True, False))
