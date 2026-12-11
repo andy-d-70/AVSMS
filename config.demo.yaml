@@ -1,5 +1,5 @@
 # Demo configuration: generated data, no switches needed.
-title: "AV Switch Overview (demo)"
+title: "AV Switch Management System (demo)"
 demo: true
 database: ./data/demo.db
 web:

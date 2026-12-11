@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import logging
 import re
 import time
@@ -22,11 +23,11 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, clients, config, demo, dns as dnslib, find, igmp, inventory, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, snmp, stpadvice, subsites, sso as ssomod, status, tags, topology, update, vlanrules, vlans
+from . import access, admin, clients, config, demo, dns as dnslib, find, igmp, inventory, journal, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
 from .worker import Worker
 from .models import is_switch
 from .poller import Poller
-from .store import OFFLINE_ACK, SCANNED, Store
+from .store import OFFLINE_ACK, SERVER_ACKS, SCANNED, Store
 
 log = logging.getLogger("switch_overview.web")
 STATIC = Path(__file__).parent / "static"
@@ -149,7 +150,7 @@ class Colors(BaseModel):
         return {vid: snmp.text(t)[:64] for vid, t in v.items()}     # shown as text only
 
 
-LOGIN_DEFAULTS = {"heading": "Switch Overview", "subtitle": "Read-only VLAN and port overview"}
+LOGIN_DEFAULTS = {"heading": "AV Switch Management System", "subtitle": "Read-only VLAN and port overview"}
 
 
 # General options for everybody; a user may override them in the browser. key: (default, allowed values)
@@ -196,6 +197,12 @@ class Offline(BaseModel):
     ack: bool = True
 
     model_config = {"extra": "forbid"}
+
+
+class ServerAck(BaseModel):
+    model_config = {"extra": "forbid"}
+    key: str = Field(..., min_length=1, max_length=80)
+    ack: bool = True
 
 
 class Acknowledge(BaseModel):
@@ -306,6 +313,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         names_set = store.site_names()                        # renamed in the web UI, removed ones too
         for site, _switches in cfg.file_layout:
             site.name = names_set.get(site.id, site.name)
+        forwarder = state["syslog"] = syslogout.Forwarder(store)
+        forwarder.start()
         await poller.start()
         await state["status_start"]()
         await state["clients_start"]()
@@ -326,6 +335,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             await state["clients_stop"]()
             await poller.stop()
             await asyncio.to_thread(worker.stop)
+            await asyncio.to_thread(forwarder.stop)
             store.close()
 
     async def reapply() -> None:               # after any change to switches or sites
@@ -345,7 +355,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if ptr:                                 # a failed lookup keeps what was known
             await asyncio.to_thread(state["store"].discovered_dns, host, ptr, ptr_ok)
 
-    app = FastAPI(title="Switch Overview", lifespan=lifespan,
+    app = FastAPI(title="AV Switch Management System", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
 
     refused_log = netaccess.LogThrottle()
@@ -369,7 +379,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             response = Response("access denied\n", status_code=403, media_type="text/plain")
             response.headers.update(SECURITY_HEADERS)
             return response
-        response = await call_next(request)
+        response = await journaled(request, call_next)
         response.headers.update(SECURITY_HEADERS)
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
@@ -377,6 +387,30 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             response.headers["Cache-Control"] = "no-cache"
         if web.secure:  # served via HTTPS (built-in or Caddy)
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return response
+
+    async def journaled(request: Request, call_next):
+        """Every successful change goes into the journal (which ones: journal.ACTIONS)."""
+        if request.method not in ("POST", "PUT", "DELETE"):
+            return await call_next(request)
+        body = None
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and 0 < int(length) <= 4096:
+            try:
+                body = json.loads(await request.body())
+            except (ValueError, RecursionError):
+                pass
+        response = await call_next(request)
+        route = request.scope.get("route")
+        action = journal.ACTIONS.get((request.method, getattr(route, "path", "")))
+        if action and response.status_code < 400:
+            if action == "switch_enabled" and isinstance(body, dict):
+                action = "switch_enable" if body.get("enabled") else "switch_disable"
+            user = getattr(request.state, "user", None) or {"source": "-", "username": "(not signed in)"}
+            target = " ".join(str(v) for v in request.scope.get("path_params", {}).values())
+            what = getattr(request.state, "journal_detail", None) or journal.describe(body)
+            await asyncio.to_thread(journal.record, state["store"], user, action, target,
+                                    f"from {request.state.client_ip}" + (f": {what}" if what else ""))
         return response
 
     def client_ip(request: Request) -> str:
@@ -389,6 +423,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         s = await state["auth"].session(request.cookies.get(cookie), active=active)
         if not s:
             raise HTTPException(401, "login required")
+        request.state.user = s                   # for the journal
         oidc = state["auth"].cfg.oidc
         s["admin"] = (listed(s, cfg.admins) or await state["auth"].has_admin_role(s)
                       or bool(s["source"] == "oidc" and oidc and set(s["groups"]) & set(oidc.admin_groups)))
@@ -500,6 +535,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
 
     @app.post("/api/logout", dependencies=[Depends(same_origin)])
     async def logout(request: Request, response: Response):
+        s = await state["auth"].session(request.cookies.get(cookie), active=False)
+        if s:
+            journal.record(state["store"], s, "logout", "", f"from {request.state.client_ip}")
         await state["auth"].logout(request.cookies.get(cookie))
         response.delete_cookie(cookie, path="/", secure=web.secure, httponly=True,
                                samesite="strict")
@@ -534,10 +572,59 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         broken = [named(i, problems=found) for i in shown
                   if (found := ((status.get(i) or {}).get("summary") or {}).get("problems"))]
         polled = await asyncio.to_thread(state["store"].polled)
+        server = await asyncio.to_thread(server_warnings, acks.get(SERVER_ACKS) or {}) if user["admin"] else []
         return {"switches": len(shown), "offline": sum(1 for i in shown if i in failing and not quiet(i)), "hardware": len(broken),
                 "silent": [named(i, acked=(quiet(i) or {}).get("by")) for i in shown if i in failing][:200], "attention": broken[:200],
                 "waiting": sum(1 for i in shown if i not in polled),            # server below: admins only
-                "warnings": await asyncio.to_thread(state["status_warnings"]) if user["admin"] else []}
+                "warnings": [w["text"] for w in server if not w["by"]], "server": server}
+
+    def server_warnings(acked: dict[str, Any]) -> list[dict[str, Any]]:
+        """Blocking. Current warnings with who acknowledged them; an acknowledgement of a
+        warning that is gone is forgotten, so it shows again when it comes back."""
+        found = state["status_warnings"]()
+        for key in set(acked) - {k for k, _ in found}:
+            state["store"].ack_set(SERVER_ACKS, key, None)
+        return [{"key": k, "text": t, "by": (acked.get(k) or {}).get("by")} for k, t in found]
+
+    @app.post("/api/health/server", dependencies=[Depends(same_origin)])
+    async def acknowledge_server(body: ServerAck, user=Depends(require_user)):
+        if not user["admin"]:
+            raise HTTPException(403, "only administrators acknowledge server warnings")
+        if body.ack and body.key not in {k for k, _ in await asyncio.to_thread(state["status_warnings"])}:
+            raise HTTPException(409, "this warning is gone")
+        await asyncio.to_thread(state["store"].ack_set, SERVER_ACKS, body.key,
+                                user["username"] if body.ack else None, time.time())
+        log.warning("user %s %s the server warning %r", user["username"],
+                    "acknowledged" if body.ack else "took back the acknowledgement of", body.key[:60])
+        return {"ok": True}
+
+    @app.post("/api/health/ack-all", dependencies=[Depends(same_origin)])
+    async def acknowledge_all(request: Request, user=Depends(require_user)):
+        """Everything the heartbeat lists now that this user may acknowledge."""
+        store, now, name, done = state["store"], time.time(), user["username"], 0
+        if roles.may(user, "switches"):
+            seen = access.view(cfg, roles.narrowed(user, "switches"))
+            failing = await asyncio.to_thread(store.failing)
+            status = await store.astatus_all()                    # problems here: not yet acknowledged
+            acks = await asyncio.to_thread(store.acks_all)
+            for sw in seen.all_switches():
+                if sw.id in cfg.disabled:
+                    continue
+                todo = list(((status.get(sw.id) or {}).get("summary") or {}).get("problems") or [])
+                if sw.id in failing and OFFLINE_ACK not in (acks.get(sw.id) or {}):
+                    todo.append(OFFLINE_ACK)
+                for problem in todo:
+                    await asyncio.to_thread(store.ack_set, sw.id, problem, name, now)
+                done += len(todo)
+        if user["admin"]:
+            acked = (await asyncio.to_thread(store.acks_all)).get(SERVER_ACKS) or {}
+            for key, _text in await asyncio.to_thread(state["status_warnings"]):
+                if key not in acked:
+                    await asyncio.to_thread(store.ack_set, SERVER_ACKS, key, name, now)
+                    done += 1
+        request.state.journal_detail = f"{done} warnings"
+        log.warning("user %s acknowledged all warnings (%d)", name, done)
+        return {"ok": True, "acknowledged": done}
 
     @app.get("/api/whats-new")
     async def whats_new(user=Depends(require_user)):

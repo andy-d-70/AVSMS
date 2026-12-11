@@ -48,9 +48,9 @@ limit set in Exchange would have no effect. Give the permission in Exchange, for
 
 ```powershell
 Connect-ExchangeOnline
-New-ServicePrincipal -AppId APPLICATION-ID -ObjectId ENTERPRISE-APP-OBJECT-ID -DisplayName "Switch Overview mail"
-New-ManagementScope -Name "Switch Overview sender" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'overview@example.org'"
-New-ManagementRoleAssignment -App ENTERPRISE-APP-OBJECT-ID -Role "Application Mail.Send" -CustomResourceScope "Switch Overview sender"
+New-ServicePrincipal -AppId APPLICATION-ID -ObjectId ENTERPRISE-APP-OBJECT-ID -DisplayName "AVSMS mail"
+New-ManagementScope -Name "AVSMS sender" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'overview@example.org'"
+New-ManagementRoleAssignment -App ENTERPRISE-APP-OBJECT-ID -Role "Application Mail.Send" -CustomResourceScope "AVSMS sender"
 Test-ServicePrincipalAuthorization -Identity ENTERPRISE-APP-OBJECT-ID -Resource overview@example.org   # InScope: True
 ```
 

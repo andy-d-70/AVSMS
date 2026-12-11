@@ -115,7 +115,7 @@ function renderStatus(data) {
       el("td", { class: s.error ? "failed" : "" }, s.error ? `⚠ ${s.error}` : s.last_poll ? "answered" : "not polled yet")))));
 
   // spanning tree advice: read only, administrators only (this page is theirs)
-  const advice = el("section", { class: "card stp" }, el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice")), el("p", { class: "muted pad" }, "Reading …"));
+  const advice = el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice")), el("p", { class: "muted pad" }, "Reading …"));
   api("/api/stp").then((d) => {
     advice.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice"),
       el("span", { class: "muted" }, `${d.checked} switches read, ${d.networks} linked network${d.networks === 1 ? "" : "s"}`)),
@@ -128,7 +128,7 @@ function renderStatus(data) {
   }).catch((e) => { advice.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice")), el("p", { class: "muted pad" }, e instanceof LoginRequired ? "" : e.message)); });
 
   // IGMP snooping: overview per switch + advice, read only, administrators only
-  const igmp = el("section", { class: "card stp" }, el("div", { class: "card-head" }, el("h2", {}, "IGMP snooping")), el("p", { class: "muted pad" }, "Reading …"));
+  const igmp = el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "IGMP snooping")), el("p", { class: "muted pad" }, "Reading …"));
   api("/api/igmp").then((d) => {
     const yes = (v) => (v ? "on" : "off");
     const ports = (n) => (n.length ? n.slice(0, 8).join(", ") + (n.length > 8 ? ` +${n.length - 8}` : "") : "–");

@@ -5,6 +5,14 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## 0.1.9-beta (2026-12-10)
 
 ```
+~ New name: AV Switch Management System (AVSMS), formerly Switch Overview; folders, service and commands unchanged
++ Journal: sign-ins, sign-outs, failed sign-ins (user and address) and every change by any user; search, filter, CSV; kept 90 days (changeable)
++ Syslog export (Security page): journal plus app warnings and errors, RFC 5424 over UDP, TCP or TLS, with a test message
++ Heartbeat list: "Acknowledge all", and server warnings can be acknowledged (they return when something new turns up)
+- Trace VLAN suggestions were hard to read in light mode
+- Trace VLAN box: only the number pad on phones, and at most 4 characters, so names could not be typed
+- Status page: spanning tree and IGMP cards were red, bold and did not wrap; port lists now one switch per line
+- CSV export: a cell starting with = + - @ is no longer read as a formula
 + Security page (administrators): network access, login lockout, login networks per user, open sessions, backup state
 + Login networks per user ("alice only from 192.0.2.0/24"): checked before the one-time password, at the code and at SSO login; saving ends the user's sessions from elsewhere
 + Login lockout (failures, minutes) changeable on the Security page; back to config.yaml with one click

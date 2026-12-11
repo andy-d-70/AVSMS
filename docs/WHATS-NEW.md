@@ -9,6 +9,18 @@ Under it, a line `Released: 2026-12-09` gives the date shown next to the version
 ## 0.1.9-beta
 Released: 2026-12-10
 
+### New name
+Switch Overview is now the **AV Switch Management System** (AVSMS). A title you chose yourself stays.
+
+### Journal
+**Journal** (administrators) now records who signed in and out, failed sign-ins with the address, and every change. Search by user or address, filter by action, download as CSV. Entries are kept for 90 days; you can change that on the same page.
+
+### Syslog export
+On the **Security** page, give your syslog server, port and transport (UDP, TCP or TLS) and use **Send test message**.
+
+### Acknowledge all
+Click the heartbeat line in the top bar, then **Acknowledge all**: what is listed stays quiet until something new turns up. Server warnings can also be acknowledged one by one.
+
 ### Security page
 Administrators find **Security** in the top bar. It shows from where logins are allowed, the login lockout, login networks per user, all open sessions and the state of the backups. Changes there need your own password. If a change would lock you out (for example your own address is not in the list), the page asks before it saves.
 

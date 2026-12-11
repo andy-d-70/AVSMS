@@ -62,7 +62,7 @@ function failuresCard(d, own) {
     el("td", {}, secWhen(f.at)), el("td", {}, el("code", {}, f.username)), el("td", {}, el("code", {}, f.ip)),
     el("td", { class: f.reason.startsWith("refused") || f.reason.endsWith("locked out") ? "failed" : "" }, f.reason)));
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Failed logins"),
-    el("span", { class: "muted" }, "Locked now, and the latest failed or refused logins since the last restart (all of them are in the system log).")),
+    el("span", { class: "muted" }, "Locked now, and the latest failed or refused logins since the last restart (also in the journal; all of them are in the system log).")),
   secTable(["Locked", "Name or address", "Failures", "Until", ""], locked, "Nothing is locked."),
   secTable(["When", "User name typed", "Address", "What happened"], recent, "No failed logins since the last restart."), msg);
 }
@@ -113,6 +113,30 @@ function sessionsCard(d, own) {
   secTable(["User", "Type", "Address", "Since", "Last active", ""], rows, "Nobody is logged in."), msg);
 }
 
+function syslogCard(d, own) {
+  const msg = el("p", { class: "muted", role: "status" });
+  const s = d.syslog || {};
+  const host = el("input", { type: "text", maxlength: "253", value: s.host || "", placeholder: "host name or address, empty = off", size: "32", "aria-label": "Syslog server" });
+  const port = el("input", { type: "number", min: "1", max: "65535", value: s.port || 514, "aria-label": "Port" });
+  const proto = el("select", { "aria-label": "Transport" }, el("option", { value: "udp" }, "UDP"), el("option", { value: "tcp" }, "TCP"), el("option", { value: "tls" }, "TLS (certificate checked)"));
+  proto.value = s.proto || "udp";
+  proto.addEventListener("change", () => { if (["514", "6514"].includes(port.value)) port.value = proto.value === "tls" ? "6514" : "514"; });
+  const body = () => ({ host: host.value.trim(), port: Number(port.value), proto: proto.value });
+  const save = async () => { if (await securitySend("/api/security/syslog", body(), own, msg)) msg.textContent = host.value.trim() ? "Saved." : "Saved: export is off."; };
+  const test = async () => {
+    msg.textContent = "Sending …";
+    const r = await securitySend("/api/security/syslog/test", body(), own, msg);
+    if (r) msg.textContent = r.confirmed ? "Test message delivered." : "Test message sent. UDP cannot tell whether it arrived: look at the server.";
+  };
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Syslog export"),
+    el("span", { class: "muted" }, "Sends the journal (sign-ins, failed sign-ins, changes) and the app's warnings and errors. UDP and TCP are not encrypted.")),
+  s.error ? el("p", { class: "failed" }, `⚠ ${s.error}`) : s.sent_at ? el("p", { class: "muted" }, `Last sent ${secWhen(s.sent_at)}.`) : null,
+  el("div", { class: "admin-form" }, el("label", {}, "Server", host), el("label", {}, "Port", port), el("label", {}, "Transport", proto),
+    el("button", { class: "btn primary", type: "button", onclick: save }, "Save"),
+    el("button", { class: "btn light", type: "button", onclick: test }, "Send test message")),
+  msg);
+}
+
 function backupCard(d) {
   const b = d.backup;
   if (b.error) return el("div", { class: "card" }, el("h2", {}, "Backups"), el("p", { class: "failed" }, `⚠ ${b.error}`));
@@ -143,5 +167,5 @@ function renderSecurity(d, users) {
     el("div", { class: "toolbar" }, el("h1", {}, "Security"), el("a", { class: "nlink", href: "#/" }, "← Sites"),
       el("a", { class: "nlink", href: "#/journal" }, "Journal")),
     el("div", { class: "security" }, el("div", { class: "card" }, confirmRow),
-      networkCard(d), lockoutCard(d, own), failuresCard(d, own), ipRulesCard(d, users, own), sessionsCard(d, own), backupCard(d)));
+      networkCard(d), lockoutCard(d, own), failuresCard(d, own), ipRulesCard(d, users, own), sessionsCard(d, own), syslogCard(d, own), backupCard(d)));
 }

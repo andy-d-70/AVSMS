@@ -706,12 +706,14 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
 }
 
 /* spanning tree advice on the Status page */
-.stp { margin-bottom:16px; }
-.stp .pad { padding:10px 20px; margin:0; }
+.stp-card { margin-bottom:16px; }
+.stp-card .pad { padding:10px 20px; margin:0; }
 .stp-list { padding:6px 20px; display:grid; gap:10px; }
 .stp-item { border:1px solid var(--line); border-left:4px solid #8da2c8; border-radius:6px; padding:8px 12px; }
 .stp-item.warn { border-left-color:#e5a000; }
-.stp-item p { margin:4px 0 0; overflow-wrap:anywhere; }
+.stp-item p { margin:4px 0 0; overflow-wrap:anywhere; white-space:pre-line; }
+.status .stp-card table.ports td { white-space:normal; overflow-wrap:anywhere; }
+.status .facts dd, .status .warnings p { min-width:0; overflow-wrap:anywhere; white-space:pre-line; }
 .stp-item .stp-switches { font-size:13px; }
 table.ports th.sortable { cursor:pointer; user-select:none; } table.ports th.sortable:hover { color:var(--text, inherit); }
 
@@ -755,9 +757,13 @@ table.ports th.sortable { cursor:pointer; user-select:none; } table.ports th.sor
 /* --- VLAN tracer find-as-you-type suggestion dropdown --------------------------- */
 .tracer-wrap { position:relative; display:inline-flex; }
 .vlan-suggest-wrap { position:absolute; top:100%; left:0; min-width:240px; max-width:380px; z-index:300; }
-.vlan-suggest { list-style:none; margin:2px 0 0; padding:4px 0; background:var(--surface); border:1px solid var(--line); border-radius:6px; box-shadow:0 4px 16px rgba(0,0,0,.14); }
+.vlan-suggest { list-style:none; margin:2px 0 0; padding:4px 0; color:var(--text); background:var(--surface); border:1px solid var(--line); border-radius:6px; box-shadow:0 4px 16px rgba(0,0,0,.14); }
 .vlan-suggest li { padding:5px 12px; cursor:pointer; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .vlan-suggest li:hover, .vlan-suggest li:focus { background:var(--accent); color:#fff; outline:none; }
-.vlan-suggest li small, .vlan-suggest li .muted { opacity:.75; font-size:11px; }
+.vlan-suggest li small, .vlan-suggest li .muted { font-size:11px; }
+.vlan-suggest li:hover .muted, .vlan-suggest li:focus .muted { color:inherit; }
 /* --- bare MAC on deviceless ports (muted, shown when no resolved device) -------- */
 .bare-macs { color:var(--muted); font-size:11px; font-family:monospace; }
+.card.journal td { overflow-wrap:anywhere; } .card.journal { overflow:auto; margin-top:16px; }
+/* the product name is long: laptop-sized windows show the short form (an own title stays as it is) */
+@media (min-width:1001px) and (max-width:1450px) { .topbar #title.product { font-size:0; } .topbar #title.product::after { content:"AVSMS"; font-size:16px; } }

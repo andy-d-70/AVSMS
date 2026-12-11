@@ -1,31 +1,82 @@
 "use strict";
-// Admin journal page. Uses el(), age(), $ of app.js. No innerHTML.
+// Journal page (administrators). Uses el(), $, api(), me, adminError() of app.js and downloadCSV() of export.js. No innerHTML.
 
 const ACTION_LABELS = {
+  login: "Signed in", logout: "Signed out", login_failed: "Sign-in FAILED", ip_refused: "Sign-in refused (network)", lockout: "Account locked out",
   user_add: "Added user", user_change: "Changed user", user_delete: "Deleted user",
   otp_reset: "Reset OTP", otp_exempt: "Exempted from OTP", otp_unexempt: "Removed OTP exemption",
-  switch_enable: "Enabled switch", switch_disable: "Disabled switch",
-  lockout: "Account locked out", lockout_set: "Changed login lockout", ip_refused: "Login refused (network)",
-  ip_rule_set: "Set login networks", ip_rule_removed: "Removed login networks", session_end: "Ended a session",
+  otp_setup: "Set up OTP", otp_backup_codes: "New backup codes", otp_disable: "Removed own OTP",
+  password_change: "Changed own password", password_reset: "Reset password by mail",
+  switch_enable: "Enabled switch", switch_disable: "Disabled switch", switch_add: "Added switch", switch_unadd: "Took switch out of a site",
+  switch_move: "Moved switch", switch_sites: "Changed sites of switch", switch_remove: "Removed switch", discover: "Discovered", discovered_forget: "Forgot discovered device",
+  restore: "Restored removed item", site_add: "Added site", site_change: "Changed site", site_delete: "Deleted site", site_parent: "Moved site",
+  order: "Changed order", order_reset: "Reset order", scan: "Scanned a network", scan_clear: "Cleared scan results", network_forget: "Forgot network",
+  arp_add: "Added address source", arp_remove: "Removed address source",
+  ack_offline: "Acknowledged (no answer)", ack_problem: "Acknowledged (hardware)", ack_server: "Acknowledged (server)", ack_all: "Acknowledged all",
+  colors_set: "Set VLAN colours", colors_reset: "Reset VLAN colours", vlan_note: "VLAN note", vlan_limit: "VLAN limit of a user",
+  vlan_group_add: "Added VLAN group", vlan_group_change: "Changed VLAN group", vlan_group_delete: "Deleted VLAN group",
+  tags_change: "Changed tags", list_save: "Saved a device list", list_delete: "Deleted a device list",
+  role_change: "Changed role", role_delete: "Deleted role", grant_change: "Changed rights",
+  login_page: "Changed login page", options: "Changed options", mail_change: "Changed mail settings", mail_test: "Sent test mail",
+  lockout_set: "Changed login lockout", ip_rule_set: "Set login networks", ip_rule_removed: "Removed login networks", session_end: "Ended a session",
+  unlock: "Ended a lockout", syslog_set: "Changed syslog export", journal_days: "Changed journal retention",
   backup_ok: "Backup made", backup_failed: "Backup FAILED", pre_upgrade_backup_ok: "Backup before update",
-  pre_upgrade_backup_failed: "Backup before update FAILED", unlock: "Ended a lockout",
+  pre_upgrade_backup_failed: "Backup before update FAILED",
 };
 
+const journalFilter = { who: "", action: "" };
+const journalQuery = (limit = 500) => `/api/journal?${new URLSearchParams({ limit, ...journalFilter })}`;
+
 function renderJournal(data) {
-  const fmt = (ts) => new Date(ts * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+  const fmt = (ts) => new Date(ts * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "medium" });
+  const label = (a) => ACTION_LABELS[a] || a;
+  const msg = el("p", { class: "muted", role: "status" });
+  const who = el("input", { type: "search", maxlength: "100", value: journalFilter.who, placeholder: "user, target or address", "aria-label": "Search the journal" });
+  const action = el("select", { "aria-label": "Action" }, el("option", { value: "" }, "every action"),
+    ...data.actions.map((a) => el("option", { value: a }, label(a))));
+  action.value = journalFilter.action;
+  const apply = () => { journalFilter.who = who.value.trim(); journalFilter.action = action.value; render(); };
+  who.addEventListener("keydown", (e) => { if (e.key === "Enter") apply(); });
+  action.addEventListener("change", apply);
+  const csv = async () => {
+    try {
+      const all = await api(journalQuery(50000));
+      downloadCSV({ title: "Journal", file: "journal", rows: all.rows, columns: [
+        { head: "Time", get: (r) => new Date(r.ts * 1000).toISOString() }, { head: "User", get: (r) => r.admin },
+        { head: "Type", get: (r) => r.source }, { head: "Action", get: (r) => label(r.action) },
+        { head: "Target", get: (r) => r.target }, { head: "Detail", get: (r) => r.detail }] });
+    } catch (e) { adminError(msg, e); }
+  };
+
+  const days = el("input", { type: "number", min: "1", max: "3650", value: data.days, "aria-label": "Days to keep" });
+  const own = el("input", { type: "password", maxlength: "256", autocomplete: "current-password", "aria-label": "Your own password" });
+  const keep = async () => {
+    if (Number(days.value) < data.days && !window.confirm(`Entries older than ${days.value} days are deleted now. Go on?`)) return;
+    try {
+      await api("/api/journal/retention", { method: "POST", body: JSON.stringify({ days: Number(days.value), own_password: own.value }) });
+      await render();
+    } catch (e) { adminError(msg, e); }
+  };
+
   const rows = (data.rows || []).map((r) =>
     el("tr", {},
       el("td", { class: "num" }, fmt(r.ts)),
-      el("td", {}, r.admin, el("span", { class: "muted" }, ` (${r.source})`)),
-      el("td", {}, ACTION_LABELS[r.action] || r.action),
+      el("td", {}, r.admin, r.source === "-" ? null : el("span", { class: "muted" }, ` (${r.source})`)),
+      el("td", { class: r.action === "login_failed" || r.action === "ip_refused" ? "failed" : "" }, label(r.action)),
       el("td", {}, r.target),
       el("td", { class: "muted" }, r.detail)));
   const body = rows.length
     ? el("table", { class: "ports" },
-        el("thead", {}, el("tr", {}, ...["Time", "Admin", "Action", "Target", "Detail"].map((t) => el("th", {}, t)))),
+        el("thead", {}, el("tr", {}, ...["Time", "User", "Action", "Target", "Detail"].map((t) => el("th", {}, t)))),
         el("tbody", {}, ...rows))
-    : el("p", { class: "muted empty" }, "No admin actions recorded yet.");
+    : el("p", { class: "muted empty" }, journalFilter.who || journalFilter.action ? "Nothing matches." : "Nothing recorded yet.");
   $("#sites").replaceChildren(
-    el("div", { class: "toolbar" }, el("h1", {}, "Admin journal"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
-    el("div", { class: "card discovered" }, body));
+    el("div", { class: "toolbar" }, el("h1", {}, "Journal"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
+    el("div", { class: "card" }, el("div", { class: "admin-form" }, el("label", {}, "Search", who), el("label", {}, "Action", action),
+      el("button", { class: "btn light", type: "button", onclick: apply }, "Show"),
+      el("button", { class: "btn light", type: "button", onclick: csv }, "CSV")),
+    el("div", { class: "admin-form" }, el("label", {}, "Keep for days", days), me.sso ? null : el("label", {}, "Your own password", own),
+      el("button", { class: "btn light", type: "button", onclick: keep }, "Save")), msg),
+    el("div", { class: "card discovered journal" }, body),
+    data.rows.length === 500 ? el("p", { class: "muted" }, "The newest 500 are shown; the CSV has all of them.") : "");
 }

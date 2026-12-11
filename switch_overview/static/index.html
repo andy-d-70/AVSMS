@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Switch Overview</title>
+<title>AV Switch Management System</title>
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/theme.js"></script>
 <script src="/static/names.js" defer></script>
@@ -20,7 +20,7 @@
 <body>
 <div id="app" hidden>
   <header class="topbar">
-    <a class="brand" href="#/"><span class="logo"></span><span id="title">Switch Overview</span></a>
+    <a class="brand" href="#/"><span class="logo"></span><span id="title" class="product">AV Switch Management System</span></a>
     <button id="version" class="version" type="button"></button><button id="news" class="news" type="button" title="What's new in this release">What's new</button><button id="pulse-button" class="pulse-button" type="button" disabled><svg id="pulse" class="pulse" viewBox="0 0 60 16" width="60" height="16" role="img" aria-label="status">
       <title></title>
       <path class="base" d="M1 8H13l3-2.5L19 8h4l2 3 3.500-10 3.500 13 2.500-6H40l3.500-3.500L47 8h5"/>
@@ -35,7 +35,7 @@
       <input id="find" type="search" placeholder="Find a device  ( / )" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Find a device">
       <div id="find-results" class="find-results" hidden></div>
     </div>
-    <span class="tracer-wrap"><input id="tracer" class="tracer" type="text" inputmode="numeric" maxlength="4" placeholder="Trace VLAN" autocomplete="off" aria-label="Trace a VLAN: type its number, then Enter" title="Trace a VLAN to its ports: type the number, then Enter"></span>
+    <span class="tracer-wrap"><input id="tracer" class="tracer" type="text" maxlength="64" placeholder="Trace VLAN" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Trace a VLAN: type its number or name, then Enter" title="Trace a VLAN to its ports: type the number or name, then Enter"></span>
     <a class="btn" href="#/vlans">VLANs</a>
     <a class="btn" href="#/map">Map</a>
     <button id="refresh" class="btn" type="button">&#8635; Refresh</button>
@@ -234,7 +234,7 @@
 <main id="login-page" class="login-page" hidden>
   <button class="btn theme corner" type="button"></button>
   <form id="login" class="login">
-    <div class="brand"><span class="logo"></span><span id="login-heading">Switch Overview</span></div>
+    <div class="brand"><span class="logo"></span><span id="login-heading">AV Switch Management System</span></div>
     <p id="login-sub" class="sub">Read-only VLAN and port overview</p>
     <label>Username <input name="username" autocomplete="username" required maxlength="64"></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>

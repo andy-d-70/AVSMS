@@ -116,7 +116,7 @@ def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin) -
             raise HTTPException(422, "this is not a mail address")
         values = await settings()
         try:
-            await send(values, body.to, "Switch Overview: test mail",
+            await send(values, body.to, "AV Switch Management System: test mail",
                        f"Mail works. Reset links will point to {values['base_url']}\n")
         except mail.MailError as exc:
             log.warning("test mail failed: %s", exc)
@@ -140,7 +140,7 @@ def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin) -
         await run(state["store"].reset_put, authmod.token_hash(token), username,
                   authmod.stamp_of(row["hash"]), time.time() + VALID_S)
         try:
-            await send(values, row["email"], "Switch Overview: set a new password",
+            await send(values, row["email"], "AV Switch Management System: set a new password",
                        f"Somebody, probably you, asked for a new password for the user {username}.\n\n"
                        f"Set it here, within {VALID_S // 60} minutes:\n"
                        f"{values['base_url']}/#/reset/{token}\n\n"
@@ -190,7 +190,7 @@ def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin) -
 
         async def tell() -> None:
             try:
-                await send(values, row["email"], "Switch Overview: password changed",
+                await send(values, row["email"], "AV Switch Management System: password changed",
                            f"The password of the user {name} was just changed with a reset link.\n"
                            "If this was not you, tell your administrator.\n")
             except mail.MailError as exc:

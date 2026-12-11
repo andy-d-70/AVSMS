@@ -23,6 +23,7 @@ from typing import Any
 
 import bcrypt
 
+from . import journal
 from . import otp as otpmod
 from . import sso as ssomod
 from .config import ConfigError
@@ -361,7 +362,7 @@ class AuthCfg:
     oidc: ssomod.OidcCfg | None = None
     otp: str = "required"                  # required | optional | off: one-time passwords for password users
     otp_grace_logins: int = 5              # logins without one before it must be set up (required)
-    otp_issuer: str = "Switch Overview"    # the name the authenticator app shows
+    otp_issuer: str = "AV Switch Management System"    # the name the authenticator app shows
     lockout_failures: int = 5             # wrong passwords before lockout
     lockout_minutes: int = 5              # how long the lockout lasts
     admin_allowed_ips: tuple[str, ...] = ()  # if set, admin login only from these IPs/subnets
@@ -395,7 +396,7 @@ def parse(raw: dict[str, Any]) -> AuthCfg:
     if not isinstance(grace, int) or isinstance(grace, bool) or not 0 <= grace <= 50:
         raise ConfigError("auth.otp_grace_logins must be a whole number from 0 to 50")
     cfg.otp_grace_logins = grace
-    issuer = raw.get("otp_issuer", "Switch Overview")
+    issuer = raw.get("otp_issuer", "AV Switch Management System")
     if not isinstance(issuer, str) or not issuer.strip() or len(issuer) > 40 or ":" in issuer:
         raise ConfigError("auth.otp_issuer: a short name (at most 40 characters, no ':')")
     cfg.otp_issuer = issuer.strip()
@@ -453,6 +454,7 @@ class Authenticator:
                                    window_s=cfg.lockout_minutes * 60)
         self._attempts = {kind: deque(maxlen=10000) for kind in ("failed", "blocked")}     # Status page
         self._failures: deque[dict[str, Any]] = deque(maxlen=RECENT_FAILURES)                 # Security page
+        self._failed_journal = journal.FailedLogins(store)
         path = getattr(store, "path", ":memory:")         # no store (some tests): a key for this run only
         self.vault = otpmod.Vault(None if path == ":memory:" else os.path.join(os.path.dirname(os.path.abspath(path)), "otp.key"))
         self._tickets: dict[str, dict[str, Any]] = {}       # token hash -> a login or a set-up waiting for its code
@@ -476,8 +478,10 @@ class Authenticator:
         return max(self.limiter.count(f"ip:{client_ip}"), self.limiter.count(f"user:{username.lower()}")) >= failures
 
     def _note(self, username: str, client_ip: str, reason: str) -> None:
-        """One failed or refused login for the Security page (in memory; the system log keeps them all)."""
+        """One failed or refused login: for the Security page (in memory) and the journal."""
         self._failures.append({"at": time.time(), "username": username[:64], "ip": client_ip[:64], "reason": reason})
+        if not reason.startswith("refused"):          # those have their own entry (ip_refused)
+            self._failed_journal.add(username, client_ip, reason)
 
     def failures(self, limit: int = 100) -> list[dict[str, Any]]:
         return list(self._failures)[::-1][:limit]
@@ -705,6 +709,7 @@ class Authenticator:
                                 now, now + self.cfg.session_hours * 3600, groups, confirmed,
                                 await asyncio.to_thread(self.password_stamp, source, username), client_ip)
         log.info("login %s (%s) from %s", username, source, client_ip)
+        journal.record(self.store, {"source": source, "username": username}, "login", "", f"from {client_ip}")
         return token
 
     async def login(self, username: str, password: str, client_ip: str) -> str | dict[str, Any] | None:

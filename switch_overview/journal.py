@@ -1,13 +1,150 @@
-"""Append-only log of admin-initiated changes (never raises)."""
+"""The journal: sign-ins, failed sign-ins and every change made in the web UI (never raises).
+
+Changes are recorded by one middleware in web.py from the table ACTIONS, so an endpoint
+cannot forget it; tests require every writing route to be in ACTIONS, OWN or NOT_A_CHANGE.
+"""
 from __future__ import annotations
 
 import logging
+import threading
+import time
+from typing import Any
 
 log = logging.getLogger("switch_overview.journal")
+
+KEEP_DAYS = 90                     # default; changeable on the Journal page
+MAX_FAILED_ROWS = 20_000           # failed sign-ins alone never push out anything else
+FAILED_PER_MINUTE = 60
+FAILED = "login_failed"
+
+ACTIONS: dict[tuple[str, str], str] = {
+    ("POST", "/api/login-page"): "login_page",
+    ("POST", "/api/options"): "options",
+    ("POST", "/api/vlan-colors"): "colors_set",
+    ("DELETE", "/api/vlan-colors"): "colors_reset",
+    ("POST", "/api/vlan-notes"): "vlan_note",
+    ("POST", "/api/vlan-limits"): "vlan_limit",
+    ("POST", "/api/vlan-groups"): "vlan_group_add",
+    ("PUT", "/api/vlan-groups/{gid}"): "vlan_group_change",
+    ("DELETE", "/api/vlan-groups/{gid}"): "vlan_group_delete",
+    ("POST", "/api/discovered/check"): "discover",
+    ("POST", "/api/discovered/{host}/add"): "switch_add",
+    ("POST", "/api/discovered/{host}/move"): "switch_move",
+    ("POST", "/api/discovered/{host}/unadd"): "switch_unadd",
+    ("DELETE", "/api/discovered/{host}"): "discovered_forget",
+    ("POST", "/api/switches/{switch_id}/ports/{port}/discover"): "discover",
+    ("POST", "/api/switches/{switch_id}/move"): "switch_move",
+    ("POST", "/api/switches/{switch_id}/sites"): "switch_sites",
+    ("POST", "/api/switches/{switch_id}/enabled"): "switch_enabled",
+    ("POST", "/api/switches/{switch_id}/offline"): "ack_offline",
+    ("POST", "/api/switches/{switch_id}/problems"): "ack_problem",
+    ("POST", "/api/switches/{switch_id}/remove"): "switch_remove",
+    ("POST", "/api/health/server"): "ack_server",
+    ("POST", "/api/health/ack-all"): "ack_all",
+    ("POST", "/api/removed/restore"): "restore",
+    ("POST", "/api/sites"): "site_add",
+    ("POST", "/api/sites/{site_id}"): "site_change",
+    ("DELETE", "/api/sites/{site_id}"): "site_delete",
+    ("POST", "/api/sites/{site_id}/parent"): "site_parent",
+    ("POST", "/api/order"): "order",
+    ("DELETE", "/api/order"): "order_reset",
+    ("POST", "/api/scan"): "scan",
+    ("POST", "/api/scan/forget"): "network_forget",
+    ("DELETE", "/api/scan"): "scan_clear",
+    ("POST", "/api/arp-sources"): "arp_add",
+    ("POST", "/api/arp-sources/remove"): "arp_remove",
+    ("POST", "/api/tags"): "tags_change",
+    ("POST", "/api/lists"): "list_save",
+    ("DELETE", "/api/lists/{list_id}"): "list_delete",
+    ("POST", "/api/roles"): "role_change",
+    ("POST", "/api/roles/delete"): "role_delete",
+    ("POST", "/api/grants"): "grant_change",
+    ("POST", "/api/mail"): "mail_change",
+    ("POST", "/api/mail/test"): "mail_test",
+    ("POST", "/api/reset"): "password_reset",
+    ("POST", "/api/me/password"): "password_change",
+    ("POST", "/api/me/otp/confirm"): "otp_setup",
+    ("POST", "/api/me/otp/backup"): "otp_backup_codes",
+    ("POST", "/api/me/otp/disable"): "otp_disable",
+}
+# these write their own, more exact entry
+OWN = {
+    ("POST", "/api/logout"),
+    ("POST", "/api/users"), ("POST", "/api/users/{source}/{username}"),
+    ("POST", "/api/users/{source}/{username}/delete"), ("POST", "/api/users/{source}/{username}/otp-reset"),
+    ("POST", "/api/users/{source}/{username}/otp-exempt"),
+    ("POST", "/api/security/lockout"), ("POST", "/api/security/ip-rules/{source}/{username}"),
+    ("POST", "/api/security/unlock"), ("POST", "/api/security/sessions/{session_id}/end"),
+    ("POST", "/api/security/syslog"), ("POST", "/api/security/syslog/test"),
+    ("POST", "/api/journal/retention"),
+}
+# looking, signing in (recorded in auth.py) and view settings
+NOT_A_CHANGE = {
+    ("POST", "/api/login"), ("POST", "/api/login/otp"), ("POST", "/api/session"),
+    ("POST", "/api/me/otp/setup"), ("POST", "/api/reset/request"), ("POST", "/api/update-check"),
+    ("POST", "/api/layout"), ("DELETE", "/api/layout"), ("POST", "/api/discovered/{host}/dns"),
+    ("POST", "/api/discovered/{host}/look"), ("POST", "/api/explore/targets"), ("POST", "/api/explore/probe"),
+}
+# fields of a request that may be written down; nothing else of a body ever is
+SHOWN = ("enabled", "ack", "problem", "name", "site", "site_id", "switch_id", "parent", "role", "vlan",
+         "vid", "color", "network", "address", "key")
+
+
+def describe(body: Any) -> str:
+    if not isinstance(body, dict):
+        return ""
+    return ", ".join(f"{k}={str(body[k])[:60]}" for k in SHOWN
+                     if k in body and isinstance(body[k], (str, int, float, bool)) and body[k] != "")
 
 
 def record(store, user: dict, action: str, target: str = "", detail: str = "") -> None:
     try:
         store.journal_add(user["source"], user["username"], action, target, detail)
     except Exception:
-        log.debug("journal write failed", exc_info=True)
+        log.warning("journal write failed", exc_info=True)
+
+
+class FailedLogins:
+    """Writes failed sign-ins without letting somebody who hammers the login fill the disk."""
+
+    def __init__(self, store):
+        self.store = store
+        self._lock = threading.Lock()
+        self._seen: dict[tuple[str, str, str], float] = {}
+        self._minute: list[float] = []
+        self._written = 0
+
+    def add(self, username: str, client_ip: str, reason: str) -> None:
+        now = time.time()
+        key = (username[:64], client_ip[:64], reason[:100])
+        with self._lock:
+            if now - self._seen.get(key, 0) < 60:            # the same again: one line a minute
+                return
+            self._minute = [t for t in self._minute if now - t < 60]
+            if len(self._minute) > FAILED_PER_MINUTE:
+                return
+            self._minute.append(now)
+            if len(self._seen) > 1000:
+                self._seen.clear()
+            self._seen[key] = now
+            if len(self._minute) > FAILED_PER_MINUTE:
+                key = ("(many)", "", "more failed sign-ins in this minute are not recorded; see the system log")
+            self._written += 1
+            trim = self._written % 100 == 0
+        try:
+            self.store.journal_add("-", key[0], FAILED, "", f"from {key[1]}: {key[2]}" if key[1] else key[2])
+            if trim:
+                self.store.journal_cap(FAILED, MAX_FAILED_ROWS)
+        except Exception:
+            log.warning("journal write failed", exc_info=True)
+
+
+def keep_days(store) -> int:
+    try:
+        return int(store.settings_get().get("journal_days") or KEEP_DAYS)
+    except ValueError:
+        return KEEP_DAYS
+
+
+def prune(store) -> None:
+    store.journal_prune(time.time() - keep_days(store) * 86400)

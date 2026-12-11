@@ -249,7 +249,7 @@ async function downloadList(spec, choice) {
 function downloadCSV(spec) {
   const when = new Date();
   const cols = spec.columns || [];
-  const esc = (v) => { const s = String(v ?? ""); return s.includes(",") || s.includes('"') || s.includes("\n") ? `"${s.replace(/"/g, '""')}"` : s; };
+  const esc = (v) => { const s = String(v ?? "").replace(/^(?=[=+\-@\t\r])/, "'"); return s.includes(",") || s.includes('"') || s.includes("\n") ? `"${s.replace(/"/g, '""')}"` : s; };
   const header = cols.map((c) => esc(c.head)).join(",");
   const rows = (spec.rows || []).map((r) => cols.map((c) => esc(c.get(r))).join(","));
   const body = [header, ...rows].join("\r\n");
