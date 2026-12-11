@@ -2,6 +2,14 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
++ Inventory list (administrators): switches of all or chosen sites, sortable, rows and columns can be left out; PDF handout and CSV
++ Switch details card on the switch page: site, name, IP, model, serial number, firmware, MAC, uptime, status, last seen
+- CSV exports: a value starting like a formula (= + - @) is written as text
+```
+
 ## 0.1.9-beta (2026-12-10)
 
 ```

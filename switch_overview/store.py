@@ -579,6 +579,16 @@ class Store:
                 summary["problems"] = [p for p in summary["problems"] if p not in acked]
         return found
 
+    def inventory_rows(self) -> dict[str, dict[str, Any]]:
+        """What the inventory list needs of every switch, without loading the whole snapshots."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT switch_id, last_ok, error, json_extract(snapshot, '$.model'), json_extract(snapshot, '$.hw.serial'), "
+                "json_extract(snapshot, '$.hw.firmware'), json_extract(snapshot, '$.hw.mac'), "
+                "json_extract(snapshot, '$.sys.uptime_s') FROM switch_state").fetchall()
+        keys = ("last_ok", "error", "model", "serial", "firmware", "mac", "uptime_s")
+        return {r[0]: dict(zip(keys, r[1:])) for r in rows}
+
     def get(self, switch_id: str) -> dict[str, Any] | None:
         with self._lock:
             row = self._db.execute(

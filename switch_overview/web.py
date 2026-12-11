@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, clients, config, demo, dns as dnslib, find, igmp, inventory, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, snmp, stpadvice, subsites, sso as ssomod, status, tags, topology, update, vlanrules, vlans
+from . import access, admin, assets, clients, config, demo, dns as dnslib, find, igmp, inventory, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, snmp, stpadvice, subsites, sso as ssomod, status, tags, topology, update, vlanrules, vlans
 from .worker import Worker
 from .models import is_switch
 from .poller import Poller
@@ -1163,6 +1163,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     status.register(app, state, cfg, web, require_user)
     stpadvice.register(app, state, cfg, require_user)
     igmp.register(app, state, cfg, require_user)
+    assets.register(app, state, cfg, require_user)
     otpweb.register(app, state, require_user, same_origin, client_ip)
     clients.register(app, state, cfg, require_user, same_origin, dns.reverse)
     scan.register(app, state, cfg, require_user, same_origin, reverse_checked)

@@ -52,6 +52,12 @@ async def identify(sw: SwitchCfg) -> dict[str, str]:
             "model": "M4250-10G2XF-PoE+"}
 
 
+def _hardware(sw: SwitchCfg) -> dict[str, str]:
+    rnd = random.Random(f"hw:{sw.id}")           # its own sequence: the rest of the demo data stays as it was
+    return {"serial": f"DEMO{rnd.randrange(10**8):08d}", "firmware": f"13.0.{rnd.randint(2, 4)}.{rnd.randint(1, 30)}",
+            "mac": ":".join(["02", "00", *(f"{rnd.randrange(256):02x}" for _ in range(4))])}
+
+
 async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     await asyncio.sleep(0.05)
     if sw.host.endswith(".99"):  # demo: one unreachable switch
@@ -61,6 +67,7 @@ async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     broken = sw.name == "Floor 2"            # demo: one switch with a failed fan
     return {
         "model": model,
+        "hw": _hardware(sw),
         "sys": {"name": sw.name.replace(" ", "-"), "descr": f"{model} (demo)",
                 "location": "Demo", "uptime_s": rnd.randint(100_000, 5_000_000)},
         "vlans": {str(k): v for k, v in _VLANS.items()},
