@@ -83,7 +83,7 @@ function renderVlans(data) {
     onkeydown: (e) => { if (e.key === "Enter" && /^\d+$/.test(vlanFilter.trim())) location.hash = `#/vlans/${Number(vlanFilter)}`; } });
   draw();
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "VLANs"), el("a", { class: "nlink", href: "#/" }, "← Sites"), search,
-    el("a", { class: "nlink", href: "#/devices" }, "Devices by vendor →")), body);
+    me.features.includes("vendors") ? el("a", { class: "nlink", href: "#/devices" }, "Devices by vendor →") : ""), body);
 }
 
 // filters of the VLAN page; they stay while moving from VLAN to VLAN
@@ -310,7 +310,7 @@ function renderVendors(data) {
   const hash = here(asked);
   const what = mode === "neighbour" ? "behind" : "of";
   // reset client-side filters when the maker query changes (prevents stale text filter from hiding devices)
-  if (vendorView._q !== q) { vendorView.text = ""; vendorView.vlan = ""; vendorView._q = q; }
+  if (vendorView._q !== q) { picked.clear(); vendorView.text = ""; vendorView.vlan = ""; vendorView._q = q; }
   const vlanIds = [...new Set(data.items.map((i) => i.vlan).filter((v) => v !== null))].sort((a, b) => a - b);
   if (vendorView.vlan && !vlanIds.includes(Number(vendorView.vlan))) vendorView.vlan = "";
   const shown = () => {
@@ -337,19 +337,20 @@ function renderVendors(data) {
     const rows = shown();
     return [el("p", { class: "trace-summary" }, `${rows.length} device${rows.length === 1 ? "" : "s"} ${what} ${q}`,
       el("span", { class: "muted" }, `${filterWords().length ? ` · ${filterWords().join(" · ")}` : ""}${data.more ? ` · ${data.more} more are not listed` : ""}`)),
+      bulkBar(rows.slice(0, ROWS_SHOWN)) || "",
       rows.length ? el("div", { class: "card scroll" }, el("table", { class: "ports" },
-        el("thead", {}, el("tr", {}, ...[["Site", "site"], ["Switch", "site"], ["Port", ""], ["VLAN", "vlan"], ["Device", "name"], ["Neighbour", ""], ["IP address", "ip"], ["MAC address", "mac"], ["DNS name", ""], ["Seen", "seen"]].map(([t, k]) => k
+        el("thead", {}, el("tr", {}, el("th", {}, pickAll(rows.slice(0, ROWS_SHOWN), draw)), ...[["Site", "site"], ["Switch", "site"], ["Port", ""], ["VLAN", "vlan"], ["Device", "name"], ["Neighbour", ""], ["IP address", "ip"], ["MAC address", "mac"], ["DNS name", ""], ["Seen", "seen"], ["Comment", ""]].map(([t, k]) => k
           ? el("th", { class: "sortable", tabindex: "0", role: "button", title: "Sort by this column", "aria-sort": vendorView.sort === k ? (vendorView.dir > 0 ? "ascending" : "descending") : "none",
               onclick: () => sortBy(k), onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sortBy(k); } } }, t, vendorView.sort === k ? (vendorView.dir > 0 ? " ↑" : " ↓") : "")
           : el("th", {}, t)))),
-        el("tbody", {}, ...rows.slice(0, ROWS_SHOWN).map((i) => el("tr", {}, el("td", { class: "muted" }, i.site),
+        el("tbody", {}, ...rows.slice(0, ROWS_SHOWN).map((i) => el("tr", {}, el("td", {}, pickBox(i.mac, draw)), el("td", { class: "muted" }, i.site),
           el("td", {}, el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(i.switch)}`, onclick: () => { wantPort = { id: i.switch, port: i.port }; } }, i.switch_name)),
           el("td", { class: "num" }, String(i.port), i.uplink ? el("small", { class: "muted", title: "Only seen behind a link to another switch" }, " via link") : null),
           el("td", {}, i.vlan === null ? "" : el("span", {}, vlanSwatch(i.vlan), ` ${i.vlan}`)),
           el("td", {}, vendorIcon(i.vendor), tagDots(i), clientName(i)),
           el("td", {}, i.lldp ? el("a", { class: "nlink", href: here(i.lldp, "neighbour"), title: "All devices behind this neighbour" }, i.lldp) : ""),
           el("td", {}, i.ips.join(", ")), el("td", { class: "mono" }, macText(i.mac)),
-          el("td", {}, i.dns), el("td", { class: "muted" }, i.seen ? age(i.seen) : "now")))))) : el("p", { class: "muted" }, "No device matches."),
+          el("td", {}, i.dns), el("td", { class: "muted" }, i.seen ? age(i.seen) : "now"), commentCell(i)))))) : el("p", { class: "muted" }, "No device matches."),
       rows.length > ROWS_SHOWN ? el("p", { class: "muted" }, `The first ${ROWS_SHOWN} are shown; the handout has up to ${LIST_ROWS_MAX}.`) : null];
   };
   const sortBy = (k) => {
@@ -376,7 +377,8 @@ function renderVendors(data) {
     columns: [{ head: "Site", width: 10, get: (i) => i.site }, { head: "Switch", width: 12, bold: true, get: (i) => i.switch_name },
       { head: "Port", width: 4, bold: true, get: (i) => String(i.port) + (i.uplink ? " (via link)" : "") }, { head: "VLAN", width: 4, get: (i) => (i.vlan === null ? "" : String(i.vlan)) },
       { head: "Device", width: 16, get: (i) => clientName(i) }, { head: "Neighbour", width: 12, get: (i) => i.lldp || "" }, { head: "IP address", width: 10, get: (i) => i.ips.join(", ") },
-      { head: "MAC address", width: 10, get: (i) => macText(i.mac) }, { head: "Vendor", width: 14, get: (i) => i.vendor }, { head: "DNS name", width: 14, get: (i) => i.dns }] });
+      { head: "MAC address", width: 10, get: (i) => macText(i.mac) }, { head: "Vendor", width: 14, get: (i) => i.vendor }, { head: "DNS name", width: 14, get: (i) => i.dns },
+      { head: "Comment", width: 18, get: (i) => [i.comment, commentHint(i)].filter(Boolean).join(" · ") }] });
   const printList = el("button", { type: "button", class: "btn light", title: "A sorted list as a PDF", onclick: async () => {
     try { await downloadList(listSpec(), await handoutChoice()); } catch (e) { window.alert(e.message); }
   } }, "Handout (PDF)");

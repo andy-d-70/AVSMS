@@ -1,5 +1,5 @@
 "use strict";
-// Inventory list (administrators). Uses el(), age(), $, api() of app.js and the list handout of export.js. No innerHTML.
+// Inventory list (administrators, and users who have the feature). Uses el(), age(), $, api() of app.js and the list handout of export.js. No innerHTML.
 
 const invUptime = (s) => (s === null || s === undefined ? "" : s >= 86400 ? `${Math.floor(s / 86400)} d ${Math.floor((s % 86400) / 3600)} h`
   : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`);
@@ -24,7 +24,7 @@ function invColumnsOff() {
   try { return new Set(JSON.parse(localStorage.getItem("inventoryOff") || "[]")); } catch { return new Set(); }
 }
 
-function renderInventory(data) {
+function renderInventory(data, devices = []) {
   const off = invColumnsOff(), body = el("div"), bar = el("div", { class: "filters" });
   for (const id of invView.sites) if (!data.sites.some((s) => s.id === id)) invView.sites.delete(id);
   const columns = () => INV_COLUMNS.filter(([k]) => !off.has(k));
@@ -100,6 +100,7 @@ function renderInventory(data) {
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Inventory"), el("a", { class: "nlink", href: "#/" }, "← Sites")), bar, body);
   filters();
   draw();
+  $("#sites").append(deviceInventory(devices));
 }
 
 // The same facts on the page of one switch, for everybody who may see it.

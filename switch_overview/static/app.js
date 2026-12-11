@@ -482,8 +482,8 @@ function renderSites(data, discovered = []) {
     me.admin && me.can_discover ? button("Autodiscover", openAuto) : null,
     me.admin ? button("New site", () => newSite()) : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
-    el("a", { class: "btn light", href: "#/devices" }, "Vendors"),
-    me.admin ? el("a", { class: "btn light", href: "#/inventory" }, "Inventory") : null,
+    me.features.includes("vendors") ? el("a", { class: "btn light", href: "#/devices" }, "Vendors") : null,
+    me.features.includes("inventory") ? el("a", { class: "btn light", href: "#/inventory" }, "Inventory") : null,
     me.can_edit_colors && (me.admin || data.sites.some((s) => canOn(s, "colors"))) ? el("button", { class: "btn light", type: "button", onclick: () => openImport(data) }, "Import VLAN colours") : null),
     !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", tagBar || "", list, discoveredCard(discovered, managed(data.sites)) || "",
     removedCard(data.removed) || "");
@@ -1711,7 +1711,7 @@ function renderSwitch(sites, sw, peek = null) {
     const trunk = p.neighbors.some((x) => x.switch_id) || p.tagged.length > 1 ? `Trunk · ${vlans} VLAN${vlans === 1 ? "" : "s"}` : "";
     const cell = (k, v, title) => el("div", { class: "row", title: title || v || "" }, el("span", {}, k), el("span", {}, v || ""));
     return el("div", { class: "nbr fixed" }, cell("Neighbour", name, hover), cell("Its port", theirs, hover), cell("Address", address),
-      cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Vendor"), el("span", {}, maker ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent("=" + maker)}`, title: "All devices of this vendor" }, maker) : "")),
+      cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Vendor"), el("span", {}, maker ? vendorLink(maker, "All devices of this vendor") : "")),
       cell("DNS name", c ? c.dns || "" : ""), cell("Its description", desc), cell("Connection", trunk));
   };
   // the devices of the address table arrive after the panel: draw the shown port again, without making it the chosen one
@@ -1909,6 +1909,8 @@ const ICONS = {
   computer: [["rect", { x: 4, y: 5, width: 16, height: 10, rx: 1.5 }], ["path", { d: "M2 19h20" }]],
   printer: [["rect", { x: 3, y: 9, width: 18, height: 8, rx: 1.5 }], ["path", { d: "M7 9V4h10v5M7 14h10v6H7z" }]],
 };
+// a link for those who have the vendor lists, else the name
+const vendorLink = (name, title) => (me.features.includes("vendors") ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent("=" + name)}`, title }, name) : name);
 function vendorIcon(vendor) {
   if (!vendor) return "";
   const kind = (VENDOR_KINDS.find(([, re]) => re.test(vendor)) || [])[0];
@@ -1973,7 +1975,7 @@ function devicesCard(sw, showPort) {
         el("td", { class: "num" }, String(r.port)),
         el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name,
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
-        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent("=" + r.vendor)}`, title: "All devices of this maker" }, r.vendor) : ""),
+        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? vendorLink(r.vendor, "All devices of this maker") : ""),
         el("td", {}, r.vlan !== null ? String(r.vlan) : r.trunk ? `trunk (${r.trunk} VLANs)` : ""), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
     count.textContent = !here.devices ? "looking …" : `${all.filter((r) => !r.fold).length} seen${words.length ? ` · ${found.length} match` : ""}`
       + (here.devices.days ? "" : " · client devices are not collected (client_search_days: 0)");
@@ -2696,10 +2698,7 @@ function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }) {
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", "One-time password", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    rolesCard(roles, data), vlanLimitsCard(data, vgroups),
-    el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Security"),
-      el("span", { class: "muted" }, "Allowed networks, login lockout, networks per user, open sessions and backups: ",
-        el("a", { class: "nlink", href: "#/security" }, "Security page"), "."))));
+    rolesCard(roles, data), vlanLimitsCard(data, vgroups));
 }
 
 // the lock in the top bar: while it is closed, nobody changes the configuration
@@ -2774,12 +2773,28 @@ function sizesCard() {
   const columns = [["Device", (r) => r.device], ["Browser", (r) => r.standalone ? `${r.browser} (home screen)` : r.browser], ["Screen", (r) => r.screen],
     ["Window", (r) => r.view], ["Pixel ratio", (r) => r.dpr], ["Page", (r) => r.page], ["Tallest page", (r) => r.height],
     ["Screens to scroll", (r) => (r.height / Number(r.view.split("x")[1])).toFixed(1)], ["Seen", (r) => r.count]];
-  const csv = el("button", { class: "btn light", type: "button" }, "CSV");
+  const csv = el("button", { class: "btn light", type: "button", title: "As sorted here, widths and heights in columns of their own" }, "Export CSV");
   api("/api/client-size").then((d) => {
-    csv.onclick = () => downloadCSV({ title: "Screen sizes", file: "screen-sizes", rows: d.rows, columns: columns.map(([head, get]) => ({ head, get })) });
-    body.replaceChildren(d.rows.length ? el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...columns.map(([h]) => el("th", {}, h)))),
-      el("tbody", {}, ...d.rows.slice(0, 100).map((r) => el("tr", {}, ...columns.map(([, get]) => el("td", {}, String(get(r))))))))
+    let sort = "Seen", dir = -1;
+    const sorted = () => {
+      const get = columns.find(([h]) => h === sort)[1];
+      return [...d.rows].sort((a, b) => String(get(a)).localeCompare(String(get(b)), undefined, { numeric: true }) * dir);
+    };
+    const side = (key, n) => (r) => String(r[key]).split("x")[n] || "";          // numbers a spreadsheet can use
+    csv.onclick = () => {
+      try {
+        downloadCSV({ title: "Screen sizes", file: "screen-sizes", rows: sorted(), columns: [...columns.map(([head, get]) => ({ head, get })),
+          { head: "Screen width", get: side("screen", 0) }, { head: "Screen height", get: side("screen", 1) },
+          { head: "Window width", get: side("view", 0) }, { head: "Window height", get: side("view", 1) }] });
+      } catch (e) { window.alert(e.message); }
+    };
+    const head = (h) => el("th", { class: "sortable", tabindex: "0", role: "button", title: "Sort by this column",
+      onclick: () => { if (sort === h) dir = -dir; else { sort = h; dir = 1; } draw(); },
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.target.click(); } } }, h, sort === h ? (dir > 0 ? " ↑" : " ↓") : "");
+    const draw = () => body.replaceChildren(d.rows.length ? el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...columns.map(([h]) => head(h)))),
+      el("tbody", {}, ...sorted().slice(0, 100).map((r) => el("tr", {}, ...columns.map(([, get]) => el("td", {}, String(get(r))))))))
       : el("p", { class: "muted empty" }, "Nothing recorded yet."));
+    draw();
   }).catch((e) => { msg.textContent = e.message; });
   return el("div", { class: "card discovered" }, el("div", { class: "card-head" }, el("h2", {}, "Screen sizes"),
     el("span", { class: "muted" }, "The browsers used here and how tall the pages get, without names or addresses."), csv), body, msg);
@@ -2822,7 +2837,7 @@ async function render() {
     $("#login-page").hidden = true; $("#app").hidden = false;
     simulationBar();
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
-    $("#inventory-link").hidden = !me.admin; $("#settings-link").hidden = !me.admin; $("#users-link").hidden = !me.admin; $("#security-link").hidden = !me.admin; $("#journal-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner(); showFreeze();
+    $("#inventory-link").hidden = !me.features.includes("inventory"); $("#settings-link").hidden = !me.admin; $("#users-link").hidden = !me.admin; $("#security-link").hidden = !me.admin; $("#journal-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner(); showFreeze();
     if (me.language && me.language !== LANG && keepLanguage(me.language)) { location.reload(); return; }
     if (map) {
       const chosen = map[1] ? [...new Set(map[1].split(",").map(decodeURIComponent).filter(Boolean))] : [];
@@ -2854,9 +2869,9 @@ async function render() {
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderVendors(data); }
       return;
     }
-    if (location.hash === "#/inventory" && me.admin) {
-      const data = await api("/api/inventory");
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderInventory(data); }
+    if (location.hash === "#/inventory" && me.features.includes("inventory")) {
+      const [data, found] = await Promise.all([api("/api/inventory"), api("/api/inventory/devices")]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderInventory(data, found.devices); }
       return;
     }
     if (location.hash === "#/journal" && me.admin) {

@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
-from . import journal, mail, reset, roles, security, tags, vlanrules
+from . import features, journal, mail, reset, roles, security, tags, vlanrules
 
 log = logging.getLogger("switch_overview.admin")
 
@@ -170,6 +170,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
             raise HTTPException(409, "this user exists already")
         await run(state["store"].user_put, body.source, name, body.role, hashed)
         await run(state["store"].otp_delete, body.source, name)       # a new user never inherits an old one-time password
+        await run(features.put, state["store"], body.source, name, [])
         if email:
             await run(state["store"].user_email, name, email)
         await grant(body.source, name, body.sites)
@@ -215,6 +216,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         if source == "htpasswd":
             raise HTTPException(422, "this user is in the htpasswd file; remove it on the server")
         await run(state["store"].user_delete, source, name)
+        await run(features.put, state["store"], source, name, [])
         await run(state["store"].session_delete_user, source, name)
         log.warning("user %s deleted %s user %s", user["username"], source, name)
         journal.record(state["store"], user, "user_delete", f"{source}/{name}")

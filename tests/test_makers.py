@@ -100,6 +100,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.boss.post("/api/tags", json={**body, "makers": [{"tag": "Rooms", "pattern": ""}]}).status_code, 422)
 
     def test_vendor_search_by_neighbour_answers_for_everybody_in_their_view(self):
+        self.assertEqual(self.boss.post("/api/security/features/htpasswd/vera", json={"features": ["vendors"]}).status_code, 200)
         for by in ("maker", "neighbour", "other"):
             r = self.vera.get(f"/api/vendors?by={by}&q=core*")
             self.assertEqual(r.status_code, 200, r.text)

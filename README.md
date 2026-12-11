@@ -53,14 +53,14 @@ Small footprint: it runs fine and smoothly on a VM with 1 CPU and 1 GB of memory
 - Light, dark or automatic colour mode (follows the device); log file with rotation set up by the installer
 - Optional password reset by mail (SMTP or Microsoft 365) for users created in the app:
   [docs/MAIL.md](docs/MAIL.md)
-- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on; one-time passwords (TOTP, any authenticator app) for password users, required by default after 5 logins, with backup codes and reset by an administrator or on the server; login lockout (N failures → X minutes, changeable on the Security page); optional admin-login IP restriction; login networks per user (e.g. "alice only from 192.0.2.0/24"); open sessions listed and ended by administrators; failed logins and current lockouts with Unlock; warning for the factory SNMP community; administrators can simulate a local user (Users page: see what that user sees, look only)
+- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on; one-time passwords (TOTP, any authenticator app) for password users, required by default after 5 logins, with backup codes and reset by an administrator or on the server; login lockout (N failures → X minutes, changeable on the Security page); optional admin-login IP restriction; login networks per user (e.g. "alice only from 192.0.2.0/24"); open sessions listed and ended by administrators; failed logins and current lockouts with Unlock; warning for the factory SNMP community; administrators can simulate a local user (Users page: see what that user sees, look only); comments on devices (the MAC address is the asset) with bulk edit, device list on the Inventory page and export of selected devices as a FreeRADIUS users file for MAC authentication; Vendors and Inventory switched on per user on the Security page (off by default)
   (OpenID Connect, e.g. Microsoft Entra ID)
 - Encrypted backups (AES-256-GCM, operator's password), scheduled to local, NFS, scp or SMB, each one checked
   by opening it; every update backs up first and stops if that fails; restore with `install.sh --restore`
 - Users only look, and only at their sites. Admins can define roles and assign them per site
   to users or directory groups
 
-> **Status: BETA 0.1.10. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> **Status: BETA 0.1.11. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
 > port, VLAN and neighbor data, SNMP v2c) and an M4350. M4300-48X: model and ports checked from
 > its SNMP answers; VLANs, neighbours and spanning tree not yet. Not yet
 > verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,

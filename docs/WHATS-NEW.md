@@ -6,6 +6,24 @@ explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading o
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
+## 0.1.11-beta
+Released: 2026-12-11
+
+### Vendors and Inventory per user
+Users no longer see the Vendors pages by themselves: an administrator ticks **Vendors** or **Inventory** per user on the **Security** page. Users see only their sites and VLANs.
+
+### Comments on devices
+The lists of devices (Vendors, Inventory) have a **Comment** column. Tick several devices to give them all the same comment. You can change your own comments; an administrator's comment is read only for users. A comment stays with the MAC address.
+
+### Export to FreeRADIUS
+Administrators tick devices, choose how the MAC address is written (as the switches send it) and optionally a VLAN, and get a users file for MAC authentication. Check the selection: MAC addresses are easy to copy.
+
+### Simulate a user
+**Users** → **Simulate** shows everything as that local user sees it. The orange bar says who you are looking as; **Stop** ends it. Nothing can be changed meanwhile.
+
+### Column widths
+Drag the line at the right of a column heading; double-click it to go back.
+
 ## 0.1.10-beta
 Released: 2026-12-11
 

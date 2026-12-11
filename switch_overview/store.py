@@ -120,6 +120,16 @@ CREATE TABLE IF NOT EXISTS settings (        -- set by administrators in the web
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS device_comments (   -- a device (MAC address) as an asset: kept until the comment is removed
+    mac      TEXT PRIMARY KEY,
+    text     TEXT NOT NULL,
+    source   TEXT NOT NULL,          -- who wrote it
+    username TEXT NOT NULL,
+    by_admin INTEGER NOT NULL,
+    at       REAL NOT NULL,
+    admin_at REAL,                   -- an administrator changed a user's comment
+    last     TEXT NOT NULL           -- where the device was last seen (JSON)
+);
 CREATE TABLE IF NOT EXISTS user_sites (
     source   TEXT NOT NULL,
     username TEXT NOT NULL,
@@ -1180,6 +1190,26 @@ class Store:
                 self._db.execute("INSERT OR REPLACE INTO vlan_notes VALUES (?, ?)", (vlan, text))
             else:
                 self._db.execute("DELETE FROM vlan_notes WHERE vlan=?", (vlan,))
+
+    def device_comments(self) -> dict[str, dict]:
+        keys = ("mac", "text", "source", "username", "by_admin", "at", "admin_at", "last")
+        with self._lock:
+            rows = self._db.execute(f"SELECT {', '.join(keys)} FROM device_comments").fetchall()
+        return {r[0]: {**dict(zip(keys, r)), "last": json.loads(r[7])} for r in rows}
+
+    def device_comment_save(self, rows: list[tuple]) -> None:
+        """rows: (mac, text, source, username, by_admin, at, admin_at, last); an empty text removes."""
+        with self._lock:
+            for row in rows:
+                if row[1]:
+                    self._db.execute("INSERT OR REPLACE INTO device_comments VALUES (?,?,?,?,?,?,?,?)",
+                                     (*row[:7], json.dumps(row[7])))
+                else:
+                    self._db.execute("DELETE FROM device_comments WHERE mac=?", (row[0],))
+
+    def device_comment_seen(self, mac: str, last: dict) -> None:
+        with self._lock:
+            self._db.execute("UPDATE device_comments SET last=? WHERE mac=?", (json.dumps(last), mac))
 
     def vlan_groups_all(self) -> list[dict]:
         with self._lock:

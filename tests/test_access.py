@@ -61,6 +61,7 @@ class AccessTest(unittest.TestCase):
             self.assertEqual(client.post("/api/login", json={"username": name, "password": PW}).status_code, 200)
         for sid in ("front", "vault-core"):
             self.boss.get(f"/api/switches/{sid}")                       # poll both
+        self.assertEqual(self.boss.post("/api/security/features/htpasswd/vera", json={"features": ["vendors", "inventory"]}).status_code, 200)
         store = Store(self.cfg.database)               # a view saved for everyone by an older version
         self.addCleanup(store.close)
         store.layout_set("", {"positions": {"front": [1, 2], "vault-core": [3, 4]}, "view": [0, 0, 9, 9]})
@@ -72,7 +73,8 @@ class AccessTest(unittest.TestCase):
     def everything(self, client):
         paths = ("/api/me", "/api/sites", "/api/switches/front", "/api/topology", "/api/topology?site=open",
                  "/api/vlans", "/api/vlans/1", "/api/devices", "/api/discovered", "/api/health",
-                 "/api/switches/front/devices", "/api/vendors?q=a", "/api/vendors?by=neighbour&q=a", "/api/vendors", "/api/lists")
+                 "/api/switches/front/devices", "/api/vendors?q=a", "/api/vendors?by=neighbour&q=a", "/api/vendors", "/api/lists",
+                 "/api/inventory", "/api/inventory/devices")
         return " ".join(json.dumps(client.get(p).json()) for p in paths).casefold()
 
     def test_nothing_until_selected(self):

@@ -2,9 +2,17 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.1.11-beta (2026-12-11)
 
 ```
++ Device comments (the MAC address is the asset), one or many at once; administrators' comments are locked for users
++ Inventory: device list with filter, sort, CSV and PDF
++ "Export to FreeRADIUS": selected devices as a users file for MAC authentication (administrators)
++ Security page: Vendors and Inventory switched on per user
++ Tables: column widths can be dragged (double-click to reset)
++ Settings, Screen sizes: sortable; CSV with widths and heights in own columns
+~ Users page: only user things (the pointer to the Security page is gone)
+~ Users no longer see the Vendors pages until an administrator switches them on
 + Users page: "Simulate" shows the overview as a local user sees it (administrators only, look only, bar at the bottom)
 + Connected devices: a neighbouring switch shows its MAC address and vendor, and "trunk (N VLANs)"
 + Vendors page: "All vendors" link

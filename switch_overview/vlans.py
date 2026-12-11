@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Path
 
-from . import access, clients, makers, neighbors
+from . import access, clients, makers, neighbors, comments, features
 from .config import AppCfg
 
 
@@ -200,9 +200,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
     async def vendors(q: str = "", by: str = "maker", exact: bool = False, user=Depends(require_user)):
         """Who makes the client devices (from the MAC addresses) and which neighbours they sit behind; with q (a pattern,
         see makers.py) the devices of the makers (by=maker) or behind the neighbours (by=neighbour) that match it."""
+        features.need(user, "vendors")
         seen = access.view(cfg, user)
         by = "neighbour" if by == "neighbour" else "maker"
         items = await asyncio.to_thread(clients.items_for, state["store"], cfg, seen)
+        if user.get("vlans") is not None:             # a list of VLANs: only devices in one of them
+            items = [i for i in items if i["vlan"] is not None]
         names = Counter(i["vendor"] for i in items if i["vendor"])
         near = Counter(i["lldp"] for i in items if i["lldp"])
         exact_name = q.strip().casefold()
@@ -216,7 +219,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
         found = found[:3000 + 1]
         more, found = max(0, len(found) - 3000), found[:3000]
         await asyncio.to_thread(makers.paint, state["store"], found)
-        keep = ("switch", "switch_name", "site", "port", "name", "mac", "ips", "vendor", "dns", "lldp", "vlan", "seen", "uplink", "tags")
+        notes = await asyncio.to_thread(state["store"].device_comments)
+        found = [{**i, **comments.shown(user, notes.get(i["mac"]))} for i in found]
+        keep = ("comment", "comment_by", "comment_admin_at", "comment_locked", "switch", "switch_name", "site", "port", "name", "mac", "ips", "vendor", "dns", "lldp", "vlan", "seen", "uplink", "tags")
         return {"days": cfg.client_search_days, "q": q.strip()[:400], "by": by,
                 "vendors": [{"name": n, "count": c} for n, c in sorted(names.items(), key=lambda x: x[0].casefold())][:500],
                 "neighbours": [{"name": n, "count": c} for n, c in sorted(near.items(), key=lambda x: x[0].casefold())][:500],

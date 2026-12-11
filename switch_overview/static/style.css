@@ -788,3 +788,14 @@ table.ports th.sortable { cursor:pointer; user-select:none; } table.ports th.sor
 .simbar[hidden] { display:none; }
 body.simulating { padding-bottom:64px; }
 body.simulating::after { content:""; position:fixed; inset:0; border:4px solid #b45309; pointer-events:none; z-index:999; }
+
+/* movable separators between columns */
+table.ports th { position:relative; }
+table.ports th .grip { position:absolute; top:0; right:0; width:8px; height:100%; cursor:col-resize; touch-action:none; border-right:1px solid var(--line); }
+table.ports th .grip:hover { border-right:3px solid var(--accent); }
+/* device comments */
+input.comment { width:100%; min-width:180px; font:inherit; font-size:13px; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:transparent; color:inherit; }
+.comment-hint { display:block; }
+.filter-row.bulk input.comment { width:280px; }
+.radius { display:inline-flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.tracer-vlan { width:80px; font:inherit; font-size:13px; padding:3px 6px; }

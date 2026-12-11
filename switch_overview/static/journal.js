@@ -2,6 +2,7 @@
 // Journal page (administrators). Uses el(), $, api(), me, adminError() of app.js and downloadCSV() of export.js. No innerHTML.
 
 const ACTION_LABELS = {
+  device_comment: "Device comment", features_set: "Features of a user",
   simulate_start: "Started simulating a user", simulate_stop: "Stopped simulating a user",
   freeze: "Configuration frozen", unfreeze: "Configuration unfrozen",
   login: "Signed in", logout: "Signed out", login_failed: "Sign-in FAILED", ip_refused: "Sign-in refused (network)", lockout: "Account locked out",

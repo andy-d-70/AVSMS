@@ -104,11 +104,14 @@ def record(cfg: config.AppCfg) -> dict:
         for i in ids:
             get(f"/api/switches/{i}")
             get(f"/api/switches/{i}/devices")
-        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory"):
+        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/security/features"):
             get(path)
         get("/api/vendors")
+        get("/api/vendors?by=maker&q=")
         for maker in answers["/api/vendors"]["vendors"]:                      # the lists of devices by maker
-            get(f"/api/vendors?q={urllib.parse.quote(maker['name'], safe="!*'()")}")
+            word = urllib.parse.quote(maker['name'], safe="!*'()")
+            for path in (f"/api/vendors?q={word}", f"/api/vendors?by=maker&q={word}&exact=1"):
+                get(path)
         for site in ["", *(s.id for s in cfg.sites)]:
             get(f"/api/topology?site={site}")
         for vid in sorted({int(v) for i in ids for v in ((answers[f"/api/switches/{i}"]["data"] or {})

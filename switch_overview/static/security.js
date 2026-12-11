@@ -158,10 +158,35 @@ function backupCard(d) {
     el("code", {}, "sudo ./install.sh --restore FILE"), ". Every update makes a backup first."));
 }
 
+// what a user who is not an administrator may open; the server applies sites and VLAN lists to it
+function featuresCard(users) {
+  const body = el("div", { class: "muted" }, "…");
+  const draw = (data) => {
+    const others = users.filter((u) => u.role !== "admin" && !u.from_config);
+    const box = (u, name, label) => {
+      const key = `${u.source}:${u.username}`, mine = data.users[key] || data.users[key.toLowerCase()] || [];
+      const input = el("input", { type: "checkbox", onchange: async () => {
+        const next = data.names.filter((n) => (n === name ? input.checked : mine.includes(n)));
+        try { draw(await api(`/api/security/features/${u.source}/${encodeURIComponent(u.username)}`, { method: "POST", body: JSON.stringify({ features: next }) })); }
+        catch (e) { window.alert(e.message); draw(data); }
+      } });
+      input.checked = mine.includes(name);
+      return el("label", { class: "check" }, input, ` ${label}`);
+    };
+    body.className = "";
+    body.replaceChildren(others.length ? el("table", { class: "ports" }, el("tbody", {}, ...others.map((u) => el("tr", {},
+      el("td", { class: "num", translate: "no" }, u.username), el("td", {}, box(u, "vendors", "Vendors")), el("td", {}, box(u, "inventory", "Inventory"))))))
+      : el("p", { class: "muted empty" }, "No users besides administrators."));
+  };
+  api("/api/security/features").then(draw).catch((e) => { body.textContent = e.message; });
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Features for users"),
+    el("span", { class: "muted" }, "Off unless ticked. Limited to the user's sites and VLANs.")), body);
+}
+
 function renderSecurity(d, users) {
   $("#sites").replaceChildren(
     el("div", { class: "toolbar" }, el("h1", {}, "Security"), el("a", { class: "nlink", href: "#/" }, "← Sites"),
       el("a", { class: "nlink", href: "#/journal" }, "Journal")),
     el("div", { class: "security" },
-      networkCard(d), lockoutCard(d), failuresCard(d), ipRulesCard(d, users), sessionsCard(d), syslogCard(d), backupCard(d)));
+      networkCard(d), lockoutCard(d), failuresCard(d), ipRulesCard(d, users), featuresCard(users), sessionsCard(d), syslogCard(d), backupCard(d)));
 }

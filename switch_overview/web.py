@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, assets, clients, config, demo, dns as dnslib, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
+from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, news, otpweb, preview, removal, roles, scan, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -443,6 +443,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         s["sites"], s["rights"] = (None, None) if s["admin"] else await asyncio.to_thread(
             roles.permissions, s, cfg, state["store"], listed)
         s["tag_switches"], s["vlans"] = set(), None
+        s["features"] = list(features.NAMES) if s["admin"] else features.of(
+            await asyncio.to_thread(state["store"].settings_get), s)
         if not s["admin"]:                       # a list of VLANs limits what they see of every switch
             spec = await asyncio.to_thread(
                 state["store"].vlan_limit_of, s["source"], authmod.name_key(s["source"], s["username"]))
@@ -682,7 +684,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "can_edit_colors": roles.may(user, "colors") or listed(user, cfg.color_editors),
                 "can_discover": (roles.may(user, "discover") or listed(user, cfg.discovery_users))
                                 and bool(cfg.discovery_networks),
-                "client_ip": client_ip(request), "frozen": state.get("frozen"), "simulated_by": user.get("simulated_by"),
+                "client_ip": client_ip(request), "frozen": state.get("frozen"), "simulated_by": user.get("simulated_by"), "features": user["features"],
                 "language": (await asyncio.to_thread(state["store"].settings_get)).get(language_key(user)),
                 "freeze_with": await freeze.method(state["auth"], user) if user["admin"] else None}
 
@@ -1289,6 +1291,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     stpadvice.register(app, state, cfg, require_user)
     igmp.register(app, state, cfg, require_user)
     assets.register(app, state, cfg, require_user)
+    comments.register(app, state, cfg, require_user, same_origin)
+    features.register(app, state, require_user, same_origin)
     otpweb.register(app, state, require_user, same_origin, client_ip)
     clients.register(app, state, cfg, require_user, same_origin, dns.reverse)
     scan.register(app, state, cfg, require_user, same_origin, reverse_checked)

@@ -1,0 +1,117 @@
+"use strict";
+// Devices as assets: comments (one or many at once) and the FreeRADIUS export. Uses el(), api(), me of app.js. No innerHTML.
+
+const picked = new Set();                      // MAC addresses ticked in the list on screen
+const colonMac = (m) => m.replace(/(..)(?=.)/g, "$1:");
+const randomMac = (m) => "26ae".includes(m[1]);      // a private address: it may change
+const canComment = () => (me.features || []).length > 0;
+
+function pickBox(mac, changed) {
+  const box = el("input", { type: "checkbox", "aria-label": `Select ${colonMac(mac)}`, onchange: () => { if (box.checked) picked.add(mac); else picked.delete(mac); changed(); } });
+  box.checked = picked.has(mac);
+  return box;
+}
+function pickAll(rows, changed) {
+  const box = el("input", { type: "checkbox", "aria-label": "Select all listed", onchange: () => { for (const r of rows) if (box.checked) picked.add(r.mac); else picked.delete(r.mac); changed(); } });
+  box.checked = rows.length > 0 && rows.every((r) => picked.has(r.mac));
+  return box;
+}
+
+async function saveComment(macs, text) {
+  const r = await api("/api/device-comments", { method: "POST", body: JSON.stringify({ macs, text }) });
+  if (r.skipped) window.alert(`${r.saved} saved · ${r.skipped} skipped (not yours to change)`);
+  return r;
+}
+
+const commentHint = (i) => (i.comment_admin_at ? `changed by admin on ${new Date(i.comment_admin_at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}` : "");
+function commentCell(i) {
+  const hint = commentHint(i);
+  const note = hint ? el("small", { class: "muted comment-hint" }, hint) : null;
+  if (i.comment_locked || !canComment()) return el("td", { title: i.comment_by ? `Written by ${i.comment_by}` : "" }, el("span", { translate: "no" }, i.comment || ""), note);
+  const input = el("input", { class: "comment", maxlength: "300", value: i.comment || "", "aria-label": `Comment for ${colonMac(i.mac)}`, title: i.comment_by ? `Written by ${i.comment_by}` : "",
+    onchange: async () => {          // saved in place: the next field keeps the cursor
+      try { const r = await saveComment([i.mac], input.value); if (r.skipped) await render(); else i.comment = input.value.trim(); }
+      catch (e) { window.alert(e.message); }
+    } });
+  return el("td", {}, input, note);
+}
+
+// the same comment for everything ticked (only what is listed counts)
+function bulkBar(rows) {
+  const chosen = rows.filter((r) => picked.has(r.mac));
+  if (!chosen.length || !canComment()) return null;
+  const input = el("input", { class: "comment", maxlength: "300", placeholder: "Comment for all selected", "aria-label": "Comment for all selected" });
+  const apply = async () => {
+    if (chosen.length > 500) { window.alert("Select at most 500 at once."); return; }
+    if (!input.value.trim() && !window.confirm(`Remove the comment of ${chosen.length} devices?`)) return;
+    try { await saveComment(chosen.map((r) => r.mac), input.value); await render(); } catch (e) { window.alert(e.message); }
+  };
+  return el("div", { class: "filter-row bulk" }, el("b", {}, `${chosen.length} selected`), input,
+    el("button", { type: "button", class: "btn light", onclick: apply }, "Set comment"), me.admin ? radiusControls(chosen) : null);
+}
+
+// FreeRADIUS "users" file for MAC authentication
+const RADIUS_FORMATS = [["aabbccddeeff", ""], ["AABBCCDDEEFF", ""], ["aa-bb-cc-dd-ee-ff", "-"], ["AA-BB-CC-DD-EE-FF", "-"], ["aa:bb:cc:dd:ee:ff", ":"], ["AA:BB:CC:DD:EE:FF", ":"]];
+function radiusFile(rows, format, vlan) {
+  const [sample, sep] = RADIUS_FORMATS.find(([f]) => f === format) || RADIUS_FORMATS[0];
+  const written = (mac) => { const m = mac.match(/../g).join(sep); return sample[0] === "A" ? m.toUpperCase() : m; };
+  const clean = (s) => String(s || "").replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").slice(0, 300).replace(/[\\\s]+$/, "");      // no line continuation
+  return rows.map((r) => {
+    const name = written(r.mac), note = [r.comment, r.vendor, r.name].map(clean).filter(Boolean).join(" · ");
+    return `${note ? `# ${note}\n` : ""}${name} Cleartext-Password := "${name}"\n`
+      + (vlan ? `\tTunnel-Type = VLAN,\n\tTunnel-Medium-Type = IEEE-802,\n\tTunnel-Private-Group-Id = "${vlan}"\n` : "");
+  }).join("\n");
+}
+function radiusControls(chosen) {
+  const format = el("select", { class: "pick", "aria-label": "MAC address format", title: "As your switches send it" }, ...RADIUS_FORMATS.map(([f]) => el("option", { value: f }, f)));
+  const vlan = el("input", { type: "number", min: "1", max: "4094", class: "tracer-vlan", placeholder: "VLAN", "aria-label": "VLAN to assign (optional)" });
+  const random = el("input", { type: "checkbox" });
+  return el("span", { class: "radius" }, format, vlan, el("label", { class: "check" }, random, " with private addresses"),
+    el("button", { type: "button", class: "btn light", onclick: () => {
+      const rows = chosen.filter((r) => random.checked || !randomMac(r.mac)), n = Number(vlan.value);
+      if (vlan.value && !(Number.isInteger(n) && n >= 1 && n <= 4094)) { window.alert("VLAN: 1 to 4094"); return; }
+      if (!rows.length) { window.alert("Only private addresses are selected."); return; }
+      download(new Blob([radiusFile(rows, format.value, vlan.value ? n : 0)], { type: "text/plain" }), "freeradius-users.txt");
+    } }, "Export to FreeRADIUS"));
+}
+
+// the device part of the Inventory page
+const DEV_COLUMNS = [
+  ["mac", "MAC address", 11, (i) => colonMac(i.mac)], ["vendor", "Vendor", 14, (i) => i.vendor || ""], ["name", "Device", 14, (i) => clientName(i)],
+  ["ip", "IP address", 10, (i) => (i.ips || []).join(", ")], ["site", "Site", 10, (i) => i.site || ""], ["switch", "Switch", 11, (i) => i.switch_name || ""],
+  ["port", "Port", 4, (i) => String(i.port ?? ""), (i) => i.port || 0], ["vlan", "VLAN", 4, (i) => String(i.vlan ?? ""), (i) => i.vlan ?? 99999],
+  ["seen", "Last seen", 9, (i) => invSeen(i.seen), (i) => i.seen || 0], ["comment", "Comment", 18, (i) => [i.comment, commentHint(i)].filter(Boolean).join(" · ")],
+];
+const devView = { sort: "vendor", dir: 1, text: "" };
+const DEV_SHOWN = 500;
+function deviceInventory(devices) {
+  picked.clear();
+  const body = el("div");
+  const shown = () => {
+    const words = devView.text.toLowerCase().split(/\s+/).filter(Boolean), col = DEV_COLUMNS.find(([k]) => k === devView.sort), value = col[4] || col[3];
+    return devices.filter((i) => { const text = DEV_COLUMNS.map((c) => c[3](i)).join(" ").toLowerCase(); return words.every((w) => text.includes(w)); })
+      .sort((a, b) => { const x = value(a), y = value(b); return (typeof x === "string" ? x.localeCompare(y, undefined, { numeric: true }) : x - y) * devView.dir || a.mac.localeCompare(b.mac); });
+  };
+  const draw = () => {
+    const rows = shown(), listed = rows.slice(0, DEV_SHOWN);
+    const head = ([k, title]) => el("th", { class: "sortable", tabindex: "0", role: "button", title: "Sort by this column",
+      onclick: () => { if (devView.sort === k) devView.dir = -devView.dir; else { devView.sort = k; devView.dir = 1; } draw(); } },
+      title, devView.sort === k ? (devView.dir > 0 ? " ↑" : " ↓") : "");
+    body.replaceChildren(el("p", { class: "trace-summary" }, `${rows.length} device${rows.length === 1 ? "" : "s"}`,
+      rows.length > DEV_SHOWN ? el("span", { class: "muted" }, ` · the first ${DEV_SHOWN} are listed`) : ""), bulkBar(listed) || "",
+    listed.length ? el("div", { class: "card scroll" }, el("table", { class: "ports" },
+      el("thead", {}, el("tr", {}, el("th", {}, pickAll(listed, draw)), ...DEV_COLUMNS.map(head))),
+      el("tbody", {}, ...listed.map((i) => el("tr", {}, el("td", {}, pickBox(i.mac, draw)),
+        ...DEV_COLUMNS.map(([k, , , get]) => (k === "comment" ? commentCell(i)
+          : el("td", { class: k === "mac" ? "mono" : "", title: k === "mac" && randomMac(i.mac) ? "Private address: it may change" : "" },
+            get(i), k === "mac" && randomMac(i.mac) ? el("small", { class: "muted" }, " private") : null)))))))) : el("p", { class: "muted" }, "No device to list."));
+  };
+  const spec = () => ({ title: "Device inventory", file: "devices", rows: shown(), filters: devView.text ? `text "${devView.text}"` : "",
+    subtitle: `${shown().length} devices`, columns: DEV_COLUMNS.map(([, title, width, get]) => ({ head: title, width, get })) });
+  const search = el("input", { class: "search", type: "search", placeholder: "Filter the devices", value: devView.text, "aria-label": "Filter the devices",
+    oninput: (e) => { devView.text = e.target.value.trim(); draw(); } });
+  draw();
+  return el("div", {}, el("div", { class: "toolbar" }, el("h1", {}, "Devices"), search,
+    el("button", { type: "button", class: "btn light", onclick: async () => { try { await downloadList(spec(), await handoutChoice()); } catch (e) { window.alert(e.message); } } }, "Handout (PDF)"),
+    el("button", { type: "button", class: "btn light", onclick: () => { try { downloadCSV(spec()); } catch (e) { window.alert(e.message); } } }, "Export CSV")), body);
+}
