@@ -50,12 +50,14 @@ class WebOtpTest(unittest.TestCase):
         auth.set_htpasswd_user(self.cfg.auth["htpasswd"], "bob", PW, rounds=4)
         grant(self.cfg, "bob")
         self.app = create_app(self.cfg, poll_fn=demo.poll_switch)
+        # Started once, like a server: a second start of the same app takes over its background tasks,
+        # and stopping the first then fails on Python 3.11 ("Event loop is closed").
+        started = TestClient(self.app, base_url="http://testserver", client=("192.0.2.50", 1))
+        started.__enter__()
+        self.addCleanup(started.__exit__, None, None, None)
 
     def client(self):
-        c = TestClient(self.app, base_url="http://testserver", client=("192.0.2.50", 1))
-        c.__enter__()
-        self.addCleanup(c.__exit__, None, None, None)
-        return c
+        return TestClient(self.app, base_url="http://testserver", client=("192.0.2.50", 1))
 
     def login(self, c, user="bob"):
         return c.post("/api/login", json={"username": user, "password": PW})
@@ -171,9 +173,7 @@ class OptionalAndOffTest(WebOtpTest):
 class ExemptTest(WebOtpTest):
     def test_exempt_suppresses_banner_and_grace(self):
         c = self.client()
-        admin_c = TestClient(self.app, base_url="http://testserver", client=("192.0.2.50", 1))
-        admin_c.__enter__()
-        self.addCleanup(admin_c.__exit__, None, None, None)
+        admin_c = self.client()
         # admin exempts bob
         admin_c.post("/api/login", json={"username": "alice", "password": PW})
         r = admin_c.post("/api/users/htpasswd/bob/otp-exempt",
