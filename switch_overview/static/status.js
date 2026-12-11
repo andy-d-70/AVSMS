@@ -12,7 +12,7 @@ const dayName = (t) => new Date(t * 1000).toLocaleDateString([], { weekday: "sho
 // The page is a row of folders, closed until asked for. A dot on a closed one says that something
 // in it needs a look: red = a failure, yellow = a warning.
 const statusOpen = new Set();
-const hintDot = (level, what) => el("span", { class: `hint ${level}`, title: what, role: "img", "aria-label": what });
+const hintDot = (level, what) => el("span", { class: `warn-dot ${level}`, title: what, role: "img", "aria-label": what });
 const warnFirst = (list) => [...list].sort((a, b) => (b.level === "warn") - (a.level === "warn"));
 
 function folder(key, title, ...content) {

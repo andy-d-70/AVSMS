@@ -447,6 +447,7 @@
  "Limit a viewer to specific VLANs. Type IDs (1, 10-20), ranges, or group names; or use the picker. Group names stay live — adding a VLAN to the group extends the limit automatically. Empty: all. Administrators always see all.": "Einen Betrachter auf bestimmte VLANs beschränken. IDs (1, 10-20), Bereiche oder Gruppennamen eintippen, oder die Auswahl nutzen. Gruppennamen bleiben aktuell: kommt ein VLAN in die Gruppe, wächst die Beschränkung mit. Leer: alle. Administratoren sehen immer alle.",
  "Limit of {} reached": "Grenze von {} erreicht",
  "Link": "Link",
+ "no link": "kein Link",
  "Link aggregation": "Link-Aggregation",
  "Link speed": "Linkgeschwindigkeit",
  "List": "Liste",

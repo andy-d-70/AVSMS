@@ -6,6 +6,12 @@ explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading o
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
+## 0.1.10-beta
+Released: 2026-12-11
+
+### Port details
+Every port of a switch now shows the same lines, with "–" where there is nothing. Point at a long value to read all of it.
+
 ## 0.1.9-beta
 Released: 2026-12-11
 

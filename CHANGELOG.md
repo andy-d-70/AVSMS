@@ -2,6 +2,13 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## 0.1.10-beta (2026-12-11)
+
+```
+- Switch view: the front panel legend showed as a yellow dot with scrambled text (since 0.1.9)
+- Port details jumped from port to port; unused ports had no "Spanning tree" line
+```
+
 ## 0.1.9-beta (2026-12-11)
 
 ```

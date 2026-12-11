@@ -566,6 +566,7 @@
  "No failed logins since the last restart.": "No failed logins since the last restart.",
  "No figures yet: the first one is taken half a minute after a start.": "No figures yet: the first one is taken half a minute after a start.",
  "No interfaces to show.": "No interfaces to show.",
+ "no link": "no link",
  "No linked switches found (links come from LLDP), so there is no spanning tree to judge.": "No linked switches found (links come from LLDP), so there is no spanning tree to judge.",
  "No links between switches found: they appear when LLDP on one switch names another one here.": "No links between switches found: they appear when LLDP on one switch names another one here.",
  "No links to other switches.": "No links to other switches.",

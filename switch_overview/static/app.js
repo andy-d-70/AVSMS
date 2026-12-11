@@ -1534,7 +1534,7 @@ function siteHint(sites, site) {
   const ill = new Set(inside.filter((s) => s.summary?.problems?.length).map((s) => s.id)).size;
   if (!down && !ill) return null;
   const what = [down ? `${down} not answering` : "", ill ? `${ill} with problems` : ""].filter(Boolean).join(", ");
-  return el("span", { class: down ? "hint bad" : "hint warn", title: what, role: "img", "aria-label": what });
+  return el("span", { class: down ? "warn-dot bad" : "warn-dot warn", title: what, role: "img", "aria-label": what });
 }
 
 function sidebar(data, activeId, on) {
@@ -1581,9 +1581,10 @@ function healthCard(h, poe, acks = {}, onAck = null) {
     ...h.problems.map(problem));
 }
 // the SFP module of a port, if the switch reports on it
+// always three lines; a port without a module or without readings shows "–"
 function opticLines(o) {
-  if (!o) return [];
-  const row = (k, v, bad) => el("div", { class: bad ? "row bad" : "row" }, el("span", {}, k), el("span", {}, v));
+  const row = (k, v, bad) => el("div", { class: bad ? "row bad" : "row", title: v }, el("span", {}, k), el("span", {}, v));
+  if (!o) return ["SFP receive", "SFP transmit", "SFP module"].map((k) => row(k, "–"));
   const power = (v) => (v === null || v === undefined ? "no light" : `${v.toFixed(1)} dBm`);
   return [row("SFP receive", `${power(o.rx)}${o.los ? " · signal lost" : ""}`, o.los), row("SFP transmit", power(o.tx)),
     row("SFP module", [o.temp !== undefined ? `${o.temp} °C` : "", o.volt !== undefined ? `${o.volt.toFixed(2)} V` : "",
@@ -1658,6 +1659,7 @@ function renderSwitch(sites, sw, peek = null) {
   const detail = el("div", { class: "detail" });
   const rows = new Map();
   let front;
+  const hasSfp = !!d && d.ports.some((p) => p.optic || p.media === "fiber" || p.media === "combo");
   if (viewed.id !== sw.id) viewed = newView(sw.id);
   viewed.host = sw.host;
   if (wantPort && wantPort.id === sw.id) { viewed.pinned = viewed.arrow = wantPort.port; wantPort = null; }     // chosen in the search
@@ -1674,15 +1676,16 @@ function renderSwitch(sites, sw, peek = null) {
     viewed.shown = n;
     const several = p.neighbors.length > 1, only = several ? null : p.neighbors[0];
     detail.replaceChildren(el("h4", {}, `Port ${p.port}`), neighborBlock(p, several, only),
-      line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : p.media === "combo" ? " · combo port (copper or SFP+)" : ""}`),
-      p.stp ? line("Spanning tree", p.stp === "blocked" ? "blocked (STP)" : p.stp) : "",
-      p.lag ? line("Link aggregation", p.lag) : "",
-      p.errors ? line("Errors", `${p.errors[0]} in · ${p.errors[1]} out`, "Counted by the switch since it started") : "",
-      line("Description", p.alias),
-      line("PoE", p.poe), line("ifName", p.name), ...opticLines(p.optic), vlanList(p),
+      el("div", { class: "facts" },
+        line("Link", `${speed(p)}${p.media === "fiber" ? " · SFP" : p.media === "combo" ? " · combo port (copper or SFP+)" : ""}`),
+        line("Spanning tree", p.oper !== "up" ? "no link" : p.stp === "blocked" ? "blocked (STP)" : p.stp),
+        line("Link aggregation", p.lag),
+        line("Errors", p.errors ? `${p.errors[0]} in · ${p.errors[1]} out` : "", "Counted by the switch since it started"),
+        line("Description", p.alias),
+        line("PoE", p.poe), line("ifName", p.name), ...(hasSfp ? opticLines(p.optic) : [])), vlanList(p),
       several ? neighborList(p) : (only && actions(sw, p, only, found, discover)) || "");
   };
-  const line = (k, v, hover) => el("div", { class: "row", title: hover || "" }, el("span", {}, k), el("span", {}, v || "–"));
+  const line = (k, v, hover) => el("div", { class: "row", title: hover || v || "" }, el("span", {}, k), el("span", {}, v || "–"));
   // The neighbour of the port: always the same eight lines, so that the panel does not jump from port to port.
   // An LLDP neighbour is first; else the one device the address table has seen there; what is unknown stays blank.
   viewed.shown = null;
