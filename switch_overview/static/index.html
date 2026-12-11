@@ -17,6 +17,7 @@
 <script src="/static/find.js" defer></script>
 <script src="/static/journal.js" defer></script>
 <script src="/static/security.js" defer></script>
+<script src="/static/inventory.js" defer></script>
 </head>
 <body>
 <div id="app" hidden>
@@ -39,6 +40,7 @@
     <span class="tracer-wrap"><input id="tracer" class="tracer" type="text" maxlength="64" placeholder="Trace VLAN" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Trace a VLAN: type its number or name, then Enter" title="Trace a VLAN to its ports: type the number or name, then Enter"></span>
     <a class="btn" href="#/vlans">VLANs</a>
     <a class="btn" href="#/map">Map</a>
+    <a id="inventory-link" class="btn" href="#/inventory" hidden>Inventory</a>
     <button id="refresh" class="btn" type="button">&#8635; Refresh</button>
     <a id="settings-link" class="btn" href="#/settings" hidden>Settings</a>
     <a id="users-link" class="btn" href="#/users" hidden>Users</a>

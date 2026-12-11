@@ -483,6 +483,7 @@ function renderSites(data, discovered = []) {
     me.admin ? button("New site", () => newSite()) : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
     el("a", { class: "btn light", href: "#/devices" }, "Vendors"),
+    me.admin ? el("a", { class: "btn light", href: "#/inventory" }, "Inventory") : null,
     me.can_edit_colors && (me.admin || data.sites.some((s) => canOn(s, "colors"))) ? el("button", { class: "btn light", type: "button", onclick: () => openImport(data) }, "Import VLAN colours") : null),
     !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", tagBar || "", list, discoveredCard(discovered, managed(data.sites)) || "",
     removedCard(data.removed) || "");
@@ -1858,6 +1859,7 @@ function renderSwitch(sites, sw, peek = null) {
     el("div", { class: half < d.ports.length ? "tables split" : "tables" },
       table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null)));
   if (sw.changes?.length) content.append(changesCard(sw.changes));
+  content.append(detailsCard(sw));
   drawBulk();
   firstPort();
   // ports that differ from what was shown a moment ago light up
@@ -2783,7 +2785,7 @@ async function render() {
     version.title = me.admin ? "Check for updates (asks github.com)" : ""; $("#who").textContent = me.user;
     $("#login-page").hidden = true; $("#app").hidden = false;
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
-    $("#settings-link").hidden = !me.admin; $("#users-link").hidden = !me.admin; $("#security-link").hidden = !me.admin; $("#journal-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner(); showFreeze();
+    $("#inventory-link").hidden = !me.admin; $("#settings-link").hidden = !me.admin; $("#users-link").hidden = !me.admin; $("#security-link").hidden = !me.admin; $("#journal-link").hidden = !me.admin; $("#my-password").hidden = !me.can_change_password; otpBanner(); showFreeze();
     if (me.language && me.language !== LANG && keepLanguage(me.language)) { location.reload(); return; }
     if (map) {
       const chosen = map[1] ? [...new Set(map[1].split(",").map(decodeURIComponent).filter(Boolean))] : [];
@@ -2812,6 +2814,11 @@ async function render() {
       const [lists] = await Promise.all([api("/api/lists").catch(() => ({ lists: [] }))]);
       data.saved = lists.lists;
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderVendors(data); }
+      return;
+    }
+    if (location.hash === "#/inventory" && me.admin) {
+      const data = await api("/api/inventory");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderInventory(data); }
       return;
     }
     if (location.hash === "#/journal" && me.admin) {

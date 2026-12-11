@@ -35,6 +35,7 @@ Small footprint: it runs fine and smoothly on a VM with 1 CPU and 1 GB of memory
 - Notes on VLANs, and a list of VLANs per user (e.g. `1, 10-20, 100`): a viewer sees only those, enforced on the server
 - Link aggregation, port error counters and the PoE budget; history of VLAN and port changes
 - Live view of a switch (read again every 10 to 60 seconds)
+- Inventory list (administrators, Sites page): switches of all or chosen sites with IP, model, serial number, firmware, MAC, uptime, status; sortable, rows and columns can be left out; PDF handout and CSV. The same details are on every switch page for everybody who may see the switch
 - Handout of a switch as a one-page PDF (A4/A3/Letter/Legal, landscape) or PNG: front panel, VLANs, port lines; cut-out of the map to
   copy or download
 - Disable a switch that is offline on purpose: it is not polled and shown greyed
@@ -180,7 +181,7 @@ communities.
 
 | Data | MIB objects |
 |---|---|
-| System | `sysName`, `sysDescr`, `sysUpTime`, `sysLocation`, `entPhysicalModelName` |
+| System | `sysName`, `sysDescr`, `sysUpTime`, `sysLocation`, `entPhysicalModelName`; serial number, firmware and MAC address: `entPhysicalSerialNum`, `entPhysicalSoftwareRev` (else the version in `sysDescr`), `entPhysicalClass`, `dot1dBaseBridgeAddress` (not yet checked on real switches) |
 | Ports | `ifName`, `ifAlias`, `ifType`, `ifAdminStatus`, `ifOperStatus`, `ifHighSpeed` |
 | VLANs | `dot1qPvid`, `dot1qVlanStaticName`, `dot1qVlanCurrentEgressPorts`, `dot1qVlanCurrentUntaggedPorts` (static tables as fallback), `dot1dBasePortIfIndex` |
 | PoE | `pethPsePortDetectionStatus`, `pethMainPsePower`, `pethMainPseConsumptionPower` |

@@ -14,7 +14,7 @@ sudo /opt/switch-overview/install.sh
 
 If there is a newer release, the installer lists it: **Enter installs the newest**, a number
 picks another, `0` stays (use that when you run it only to apply a config change). It only
-goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.1.8-beta`).
+goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.1.9-beta`).
 
 Coming from 0.1.2 or earlier, once: `sudo git -C /opt/switch-overview pull`, then the installer.
 

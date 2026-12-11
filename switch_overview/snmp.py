@@ -39,6 +39,10 @@ IF_HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"  # Mbit/s
 IF_ALIAS = "1.3.6.1.2.1.31.1.1.1.18"    # port description set by the admin
 # --- ENTITY-MIB --------------------------------------------------------------
 ENT_MODEL = "1.3.6.1.2.1.47.1.1.1.1.13"
+ENT_CLASS = "1.3.6.1.2.1.47.1.1.1.1.5"            # 3 = chassis
+ENT_FIRMWARE = "1.3.6.1.2.1.47.1.1.1.1.10"        # UNVERIFIED on NETGEAR; else taken from sysDescr
+ENT_SERIAL = "1.3.6.1.2.1.47.1.1.1.1.11"          # UNVERIFIED on NETGEAR
+BRIDGE_ADDRESS = "1.3.6.1.2.1.17.1.1.0"           # dot1dBaseBridgeAddress: the MAC of the switch
 # --- BRIDGE-MIB / Q-BRIDGE-MIB ----------------------------------------------
 BASEPORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"       # dot1dBasePortIfIndex.{bridgePort}
 Q_PVID = "1.3.6.1.2.1.17.7.1.4.5.1.1"             # dot1qPvid.{bridgePort}
@@ -122,7 +126,7 @@ HEALTH_COLUMNS = [NETGEAR_CIST, FAN_STATE, FAN_RPM, PSU_STATE, TEMP_STATE, TEMP_
                   SFP_TEMP, SFP_VOLT, SFP_BIAS, SFP_TX, SFP_RX, SFP_LOS, SFP_FAULT]
 
 REQUIRED = {IF_OPER, IF_NAME}
-TEXT_COLUMNS = {IF_NAME, IF_ALIAS, ENT_MODEL, Q_VLAN_NAME,
+TEXT_COLUMNS = {IF_NAME, IF_ALIAS, ENT_MODEL, ENT_FIRMWARE, ENT_SERIAL, Q_VLAN_NAME,
                 LLDP_REM_PORT_ID, LLDP_REM_PORT_DESC, LLDP_REM_SYS_NAME}
 IF_IN_ERRORS = "1.3.6.1.2.1.2.2.1.14"
 IF_OUT_ERRORS = "1.3.6.1.2.1.2.2.1.20"
@@ -130,7 +134,7 @@ LAG_ATTACHED = "1.2.840.10006.300.43.1.2.1.1.13"       # port ifIndex -> ifIndex
 PETH_MAIN_POWER = "1.3.6.1.2.1.105.1.3.1.1.2"          # watts, per power group
 PETH_MAIN_USED = "1.3.6.1.2.1.105.1.3.1.1.4"
 
-COLUMNS = [IF_IN_ERRORS, IF_OUT_ERRORS, LAG_ATTACHED, PETH_MAIN_POWER, PETH_MAIN_USED, IF_TYPE, IF_ADMIN, IF_OPER, IF_NAME, IF_HIGH_SPEED, IF_ALIAS, ENT_MODEL,
+COLUMNS = [IF_IN_ERRORS, IF_OUT_ERRORS, LAG_ATTACHED, PETH_MAIN_POWER, PETH_MAIN_USED, IF_TYPE, IF_ADMIN, IF_OPER, IF_NAME, IF_HIGH_SPEED, IF_ALIAS, ENT_MODEL, ENT_CLASS, ENT_FIRMWARE, ENT_SERIAL,
            BASEPORT_IFINDEX, Q_PVID, Q_VLAN_NAME, Q_CUR_EGRESS, Q_CUR_UNTAGGED,
            Q_STATIC_EGRESS, Q_STATIC_UNTAGGED, PETH_DETECT,
            LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID, LLDP_REM_PORT_ID_SUBTYPE,
@@ -522,7 +526,7 @@ async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     t0 = time.monotonic()
     s = Session(sw)
     await s.open()
-    sysv = await s.get([SYS_DESCR, SYS_UPTIME, SYS_NAME, SYS_LOCATION])
+    sysv = await s.get([SYS_DESCR, SYS_UPTIME, SYS_NAME, SYS_LOCATION, BRIDGE_ADDRESS])
 
     results = await asyncio.gather(*[s.walk(c) for c in COLUMNS], return_exceptions=True)
     w: dict[str, dict[str, Any]] = {}
@@ -659,6 +663,23 @@ def group_counts(w: dict[str, dict[str, Any]], to_if) -> dict[int, int]:
     return count
 
 
+def hardware(sysv: dict[str, Any], w: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Serial number, firmware and MAC address of the switch itself; what it does not tell is left out."""
+    classes = w.get(ENT_CLASS) or {}
+
+    def own(column: str) -> str:
+        # the chassis entry first: modules and SFPs have serial numbers too
+        found = {k: t for k, v in (w.get(column) or {}).items() if (t := text(v))}
+        order = sorted(found, key=lambda k: (classes.get(k) != 3, int(k) if k.isdigit() else 0))
+        return found[order[0]] if order else ""
+
+    version = re.search(r"(?<![\d.])\d+\.\d+\.\d+\.\d+(?![\d.])", text(sysv.get(SYS_DESCR)))
+    mac = sysv.get(BRIDGE_ADDRESS)
+    found = {"serial": own(ENT_SERIAL), "firmware": own(ENT_FIRMWARE) or (version.group(0) if version else ""),
+             "mac": mac.hex(":") if isinstance(mac, bytes) and len(mac) == 6 and any(mac) else ""}
+    return {k: v for k, v in found.items() if v}
+
+
 def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, Any]],
                    poll_ms: int) -> dict[str, Any]:
     """Pure function: raw SNMP tables -> snapshot dict (unit-testable)."""
@@ -758,6 +779,7 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
         **({"rstp": rstp} if rstp else {}),
         **({"igmp": snoop} if (snoop := igmp_switch(w, sorted(vlans), to_if)) else {}),
         "model": model,
+        **({"hw": hw} if (hw := hardware(sysv, w)) else {}),
         "sys": {"name": text(sysv.get(SYS_NAME)), "descr": text(sysv.get(SYS_DESCR)),
                 "location": text(sysv.get(SYS_LOCATION)),
                 "uptime_s": round(uptime / 100) if isinstance(uptime, int) else None},
