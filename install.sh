@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install or update Switch Overview on Debian or Ubuntu. Ends with a running,
+# Install or update AV Switch Management System on Debian or Ubuntu. Ends with a running,
 # checked web server, or with an error. Safe to run again: an existing config,
 # user file and database are kept. An update starts with an encrypted backup; no backup,
 # no update.
@@ -665,7 +665,7 @@ ask_snmp() {
 first_switch() {
     local site= name= host= networks= version community= v3_user= auth= auth_key= priv= priv_key=
     local proxy=0 proxies= way hostnames= clients cidr ip= net= title= minutes= cert= key=
-    ask title "Name shown at the top of the web page" "AV Switch Overview"
+    ask title "Name shown at the top of the web page" "AV Switch Management System"
     echo
     echo "Switches."
     if yes_no "Enter a first switch now (n = add all switches later in the web page)?"; then

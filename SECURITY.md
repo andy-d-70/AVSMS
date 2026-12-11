@@ -22,5 +22,8 @@ Only the latest release gets fixes.
 - SNMP credentials stay in the server's config file and are not sent to browsers.
 - Logins are refused from outside the allowed networks: globally, for administrators, and per user.
 - Backups cannot be opened or changed unnoticed without the operator's backup password.
+- Sign-ins and changes are recorded in a journal that only administrators read. It holds user names and
+  addresses, also the names typed at failed sign-ins; the optional syslog export sends them on, unencrypted
+  unless TLS is chosen.
 
 Reports about any way around these are especially welcome.

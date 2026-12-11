@@ -471,7 +471,7 @@ sites, which win over `config.yaml`. Map and VLAN list across all sites use the 
 
    Each line looks like `!vlan:10{"vlanId":10,"color":"#0099DB","profileName":"Example",...}`.
    Delete the full download when you no longer need it.
-4. In Switch Overview: Sites page > *Import VLAN colours* > choose where they apply and
+4. In AVSMS: Sites page > *Import VLAN colours* > choose where they apply and
    `vlan-colors.txt`, check the preview, *Import*.
 
 The file is read in your browser; only VLAN IDs, colours and types (e.g. "Audio Dante")

@@ -96,8 +96,8 @@ def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, 
 
     def add(level: str, title: str, text: str, kind: str) -> None:
         if found[kind]:
-            lines = "; ".join(f"{names.get(i, i)}: {_ports(v[0][1])}" for i, v in sorted(found[kind].items(), key=lambda x: names.get(x[0], x[0]))[:20])
-            out.append({"level": level, "title": title, "text": f"{text} {lines}.",
+            lines = "\n".join(f"{names.get(i, i)}: {_ports(v[0][1])}" for i, v in sorted(found[kind].items(), key=lambda x: names.get(x[0], x[0]))[:20])
+            out.append({"level": level, "title": title, "text": f"{text}\n{lines}",
                         "switches": [{"id": i, "name": names.get(i, i)} for i in sorted(found[kind])][:50]})
 
     add("warn", "Client ports that are not acting as edge ports", "A device is plugged in, but spanning tree does not treat the port as an edge "
@@ -192,9 +192,9 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
             root_guarded[sid] = found
     if root_guarded:
         add("warn", "Root Guard on the root port", "Root Guard belongs on ports that face away from the root. On the port that leads to the root it can put the "
-            "uplink into the discarding state as soon as the root bridge sends better information, and cut the switch off. Ports: " + "; ".join(
-                f"{names.get(i, i)}: {_ports(v)}" for i, v in sorted(root_guarded.items(), key=lambda x: names.get(x[0], x[0]))[:20]) + ". "
-            "(The root port is inferred: a forwarding port whose segment is led by another bridge.)", sorted(root_guarded))
+            "uplink into the discarding state as soon as the root bridge sends better information, and cut the switch off. "
+            "(The root port is inferred: a forwarding port whose segment is led by another bridge.) Ports:\n" + "\n".join(
+                f"{names.get(i, i)}: {_ports(v)}" for i, v in sorted(root_guarded.items(), key=lambda x: names.get(x[0], x[0]))[:20]), sorted(root_guarded))
     advice += client_ports(cfg, rows, names)[0]
     order = {"warn": 0, "info": 1}
     advice.sort(key=lambda a: order[a["level"]])

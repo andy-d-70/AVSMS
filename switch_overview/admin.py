@@ -12,7 +12,7 @@ import logging
 import time
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
@@ -61,6 +61,12 @@ class OtpExempt(Confirm):
 class Order(_Body):
     sites: list[str] = Field(max_length=1000)
     switches: list[str] = Field(max_length=5000)
+
+
+class Retention(BaseModel):
+    model_config = {"extra": "forbid"}
+    days: int = Field(..., ge=1, le=3650)
+    own_password: str = Field("", max_length=authmod.MAX_PASSWORD)
 
 
 def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user, same_origin,
@@ -280,6 +286,18 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
         return {"ok": True}
 
     @app.get("/api/journal")
-    async def get_journal(user=Depends(admin), limit: int = 100, offset: int = 0):
-        rows = await run(state["store"].journal_get, min(limit, 500), max(offset, 0))
-        return {"rows": rows}
+    async def get_journal(user=Depends(admin), limit: int = 500, offset: int = 0,
+                          who: str = Query("", max_length=100), action: str = Query("", max_length=80)):
+        store = state["store"]
+        rows = await run(store.journal_get, max(1, min(limit, 50_000)), max(offset, 0), who.strip(), action)
+        return {"rows": rows, "actions": await run(store.journal_actions), "days": await run(journal.keep_days, store)}
+
+    @app.post("/api/journal/retention", dependencies=[Depends(same_origin)])
+    async def journal_retention(body: Retention, user=Depends(admin)):
+        await confirm(user, body.own_password)      # shortening it deletes entries
+        store = state["store"]
+        await run(store.settings_set, {"journal_days": str(body.days)})
+        await run(journal.prune, store)
+        log.warning("user %s set the journal to keep %d days", user["username"], body.days)
+        journal.record(store, user, "journal_days", "", f"{body.days} days")
+        return {"ok": True}

@@ -24,7 +24,7 @@ body:
       options: [v2c, v3, not related]
   - type: input
     attributes:
-      label: Switch Overview version and server OS
+      label: AVSMS version and server OS
       description: The version is shown at the top left.
   - type: textarea
     attributes:

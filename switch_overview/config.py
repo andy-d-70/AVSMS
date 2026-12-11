@@ -43,6 +43,15 @@ WEAK = {"MD5", "DES"}
 DEFAULT_COMMUNITIES = {"public", "private"}   # factory settings: anyone on the network knows them
 
 
+PRODUCT = "AV Switch Management System"
+OLD_TITLES = ("Switch Overview", "AV Switch Overview")      # defaults the installer wrote before the rename
+
+
+def product_title(title: str) -> str:
+    """A title the operator chose stays; an old default becomes the new name."""
+    return PRODUCT if title in OLD_TITLES else title
+
+
 @dataclass(frozen=True)
 class SnmpCreds:
     version: str = "2c"                                    # "2c" or "3"
@@ -100,7 +109,7 @@ class SiteCfg:
 
 @dataclass
 class AppCfg:
-    title: str = "Switch Overview"
+    title: str = "AV Switch Management System"
     poll_interval_s: float = 900.0
     refresh_on_view_s: float = 60.0
     live_min_s: float = 10.0             # live view: a switch is not polled more often
@@ -300,7 +309,7 @@ def parse(raw: dict[str, Any]) -> AppCfg:
         raise ConfigError(f"unknown config key(s): {', '.join(sorted(unknown))}")
 
     cfg = AppCfg(
-        title=str(raw.get("title", "Switch Overview")),
+        title=product_title(str(raw.get("title", PRODUCT))),
         poll_interval_s=_number(raw, "poll_interval_minutes", 15, 1, 1440) * 60,
         refresh_on_view_s=_number(raw, "refresh_on_view_seconds", 60, 0, 86400),
         live_min_s=_number(raw, "live_min_seconds", 10, 5, 3600),

@@ -284,7 +284,7 @@ class ApiTest(unittest.TestCase):
     def test_login_page_text(self):
         client = self.start(admin=True)
         default = client.get("/api/login-page").json()                  # before logging in
-        self.assertEqual(default["heading"], "Switch Overview")
+        self.assertEqual(default["heading"], "AV Switch Management System")
         body = {"heading": "Town Hall\u001b[31m", "subtitle": "AV network"}
         self.assertEqual(client.post("/api/login-page", json=body).status_code, 401)
         self.login(client)

@@ -204,7 +204,7 @@ CREATE TABLE IF NOT EXISTS acks (          -- hardware problems somebody declare
     at         REAL NOT NULL,
     PRIMARY KEY (switch_id, problem)
 );
-CREATE TABLE IF NOT EXISTS admin_journal (  -- append-only log of admin-initiated changes
+CREATE TABLE IF NOT EXISTS admin_journal (  -- sign-ins and changes (journal.py); admin = the user
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     ts      REAL NOT NULL,
     source  TEXT NOT NULL,     -- admin's auth source
@@ -303,6 +303,7 @@ MAX_CLIENT_ROWS = 300_000
 
 
 OFFLINE_ACK = "offline"        # in the acks table: a switch that does not answer is known; ends with its next answer
+SERVER_ACKS = "@server"        # acks.switch_id of an acknowledged server warning (problem = its key)
 
 
 class Store:
@@ -615,7 +616,7 @@ class Store:
                                   if r[0] not in keep_ids])
             self._db.executemany("DELETE FROM acks WHERE switch_id = ?",
                                  [(r[0],) for r in self._db.execute("SELECT DISTINCT switch_id FROM acks").fetchall()
-                                  if r[0] not in keep_ids])
+                                  if r[0] not in keep_ids and r[0] != SERVER_ACKS])
             self._db.executemany("DELETE FROM changes WHERE switch_id = ?",
                                  [(r[0],) for r in self._db.execute("SELECT DISTINCT switch_id FROM changes").fetchall()
                                   if r[0] not in keep_ids])
@@ -1338,12 +1339,46 @@ class Store:
                 "INSERT INTO admin_journal (ts, source, admin, action, target, detail) VALUES (?, ?, ?, ?, ?, ?)",
                 (time.time(), source, admin, action[:80], target[:200], detail[:500]))
 
-    def journal_get(self, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+    def journal_get(self, limit: int = 100, offset: int = 0, who: str = "", action: str = "") -> list[dict[str, Any]]:
+        """Newest first. who: part of the user name, the target or the detail (an address)."""
+        where, args = [], []
+        if who:
+            where.append("(instr(lower(admin), ?) OR instr(lower(target), ?) OR instr(lower(detail), ?))")
+            args += [who.lower()] * 3
+        if action:
+            where.append("action = ?")
+            args.append(action)
+        sql = "SELECT ts, source, admin, action, target, detail FROM admin_journal "
+        if where:
+            sql += "WHERE " + " AND ".join(where) + " "
         with self._lock:
-            rows = self._db.execute(
-                "SELECT ts, source, admin, action, target, detail FROM admin_journal "
-                "ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
+            rows = self._db.execute(sql + "ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?", (*args, limit, offset)).fetchall()
         return [{"ts": r[0], "source": r[1], "admin": r[2], "action": r[3], "target": r[4], "detail": r[5]} for r in rows]
+
+    def journal_actions(self) -> list[str]:
+        with self._lock:
+            return [r[0] for r in self._db.execute("SELECT DISTINCT action FROM admin_journal ORDER BY action")]
+
+    def journal_after(self, last_id: int, limit: int) -> list[dict[str, Any]]:
+        """Oldest first, for the syslog export."""
+        with self._lock:
+            rows = self._db.execute("SELECT id, ts, source, admin, action, target, detail FROM admin_journal "
+                                    "WHERE id > ? ORDER BY id LIMIT ?", (last_id, limit)).fetchall()
+        return [{"id": r[0], "ts": r[1], "source": r[2], "admin": r[3], "action": r[4], "target": r[5], "detail": r[6]}
+                for r in rows]
+
+    def journal_last_id(self) -> int:
+        with self._lock:
+            return self._db.execute("SELECT coalesce(max(id), 0) FROM admin_journal").fetchone()[0]
+
+    def journal_prune(self, before: float) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM admin_journal WHERE ts < ?", (before,))
+
+    def journal_cap(self, action: str, keep: int) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM admin_journal WHERE action = ? AND id NOT IN "
+                             "(SELECT id FROM admin_journal WHERE action = ? ORDER BY id DESC LIMIT ?)", (action, action, keep))
 
     # --- async wrappers ------------------------------------------------------
     async def asave_ok(self, *a) -> None:

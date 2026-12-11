@@ -7,6 +7,7 @@ made up, so the published demo carries nothing about the machine that built it.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import platform
@@ -17,7 +18,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException
 
-from . import __version__
+from . import __version__, journal
 from .config import AppCfg
 
 log = logging.getLogger("switch_overview.status")
@@ -181,47 +182,53 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
                 "busy": round(100 * needed / cfg.poll_interval_s, 1) if needed is not None else None,
                 "certificate": certificate(cfg, web)}
 
-    def warnings_of(found: dict[str, Any]) -> list[str]:
+    def warnings_of(found: dict[str, Any]) -> list[tuple[str, str]]:
+        """-> (key, text). The key says what an acknowledgement covers: while it stays the same
+        the warning stays quiet; a new switch or another failed backup gives a new key."""
         h, cert, out = found["host"], found["certificate"], []
         if h["disk"] is not None and h["disk"] < DISK_LOW:
-            out.append(f"Disk almost full: {h['disk']:g} % free")
+            out.append(("disk", f"Disk almost full: {h['disk']:g} % free"))
         if h["memory"] is not None and 100 - h["memory"] < MEMORY_LOW:
-            out.append(f"Little memory left: {100 - h['memory']:.0f} % available")
+            out.append(("memory", f"Little memory left: {100 - h['memory']:.0f} % available"))
         if found["busy"] is not None and found["busy"] > POLL_BUSY:
-            out.append(f"Polling needs {found['busy']:g} % of its interval")
+            out.append(("polling", f"Polling needs {found['busy']:g} % of its interval"))
         if cert["expires"] is not None and cert["expires"] - time.time() < CERT_DAYS * DAY_S:
             days = int((cert["expires"] - time.time()) // DAY_S)
-            out.append(f"The certificate expires in {days} days" if days >= 0 else "The certificate has expired")
-        default = [] if cfg.demo else [s.name for s in found["switches"] if s.snmp.default_community]
+            out.append((f"cert:{int(cert['expires'])}:{days < 0}",
+                        f"The certificate expires in {days} days" if days >= 0 else "The certificate has expired"))
+        factory = [] if cfg.demo else [s for s in found["switches"] if s.snmp.default_community]
+        default = [s.name for s in factory]
         if default:
-            out.append(f"{len(default)} switch{'es' if len(default) > 1 else ''} use{'' if len(default) > 1 else 's'} "
+            which = hashlib.sha256("\n".join(sorted(s.id for s in factory)).encode()).hexdigest()[:16]
+            out.append((f"community:{which}", f"{len(default)} switch{'es' if len(default) > 1 else ''} use{'' if len(default) > 1 else 's'} "
                        f"the factory SNMP community (public/private): {', '.join(default[:5])}"
-                       + (" …" if len(default) > 5 else ""))
+                       + (" …" if len(default) > 5 else "")))
         out += backup_warnings()
         return out
 
-    def backup_warnings() -> list[str]:
+    def backup_warnings() -> list[tuple[str, str]]:
         """Scheduled backups: the last one failed, or none for two days."""
         from . import backup
         try:
             bcfg = backup.parse(cfg.backup)
         except ValueError:
-            return ["The backup settings in config.yaml are not valid"]
+            return [("backup-config", "The backup settings in config.yaml are not valid")]
         if not bcfg.destinations or bcfg.schedule.lower() == "off":
             return []
         last = backup.read_status(cfg)
         if not last:
-            return ["No scheduled backup has run yet"]
+            return [("backup-none", "No scheduled backup has run yet")]
         if not last.get("ok"):
-            return ["The last backup failed (Security page)"]
+            return [(f"backup-failed:{int(last.get('at', 0))}", "The last backup failed (Security page)")]
         if time.time() - last.get("at", 0) > 2 * DAY_S:
-            return ["No backup for more than two days"]
+            return [(f"backup-old:{int(last.get('at', 0))}", "No backup for more than two days")]
         return []
 
     def sample() -> None:
         found = figures()
         h = found["host"]
         state["store"].sample_add(time.time(), h["cpu"], h["memory"], found["busy"], KEEP_S)
+        journal.prune(state["store"])
 
     async def sampler() -> None:
         await asyncio.sleep(FIRST_S)
@@ -253,7 +260,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
         switches.sort(key=lambda s: (s["error"] is None, -(s["seconds"] or 0), s["name"].casefold()))
         history = demo_history(now) if cfg.demo else store.samples(now - KEEP_S)
         return {
-            "warnings": warnings_of(found),
+            "warnings": [text for _key, text in warnings_of(found)],
             "polling": {"interval": cfg.poll_interval_s, "parallel": cfg.max_parallel_polls,
                         "round": found["round"], "busy": found["busy"], "switches": switches,
                         "disabled": len(cfg.disabled)},

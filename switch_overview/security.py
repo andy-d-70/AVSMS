@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from . import auth as authmod
 from . import backup as backupmod
-from . import journal, netaccess
+from . import journal, netaccess, syslogout
 
 log = logging.getLogger("switch_overview.security")
 
@@ -37,6 +37,12 @@ class Lockout(_Body):
 
 class Unlock(_Body):
     key: str = Field(..., min_length=3, max_length=300)
+
+
+class Syslog(_Body):
+    host: str = Field("", max_length=253)                  # empty = off
+    port: int = Field(514, ge=1, le=65535)
+    proto: Literal["udp", "tcp", "tls"] = "udp"
 
 
 class IpRule(_Body):
@@ -88,7 +94,40 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
             "backup": await run(backup_view),
             "locked": auth.locked(),
             "failures": auth.failures(),
+            "syslog": {**(state["syslog"].target or {}), **state["syslog"].state},
         }
+
+    def syslog_target(body: Syslog) -> dict[str, Any] | None:
+        host = body.host.strip()
+        if not host:
+            return None
+        if not syslogout.HOST_RE.match(host):
+            raise HTTPException(422, "give a host name or an IP address, without protocol or port")
+        return {"host": host, "port": body.port, "proto": body.proto}
+
+    @app.post("/api/security/syslog", dependencies=[Depends(same_origin)])
+    async def set_syslog(body: Syslog, request: Request, user=Depends(admin)):
+        await confirm(user, body.own_password)
+        target = syslog_target(body)
+        detail = f"{target['host']}:{target['port']} {target['proto']}" if target else "off"
+        # before the switch: the old server learns that it is being replaced
+        journal.record(state["store"], user, "syslog_set", "", f"from {ip_of(request)}: {detail}")
+        await run(state["syslog"].configure, target)
+        log.warning("user %s set the syslog export: %s", user["username"], detail)
+        return {"ok": True}
+
+    @app.post("/api/security/syslog/test", dependencies=[Depends(same_origin)])
+    async def test_syslog(body: Syslog, user=Depends(admin)):
+        await confirm(user, body.own_password)
+        target = syslog_target(body)
+        if not target:
+            raise HTTPException(422, "give a host first")
+        text = syslogout.message(time.time(), syslogout.INFO, "test", f"test message, sent by {user['username']}")
+        try:
+            await run(syslogout.send, target, [text])
+        except OSError as exc:
+            raise HTTPException(502, f"not sent: {str(exc)[:200]}")
+        return {"ok": True, "confirmed": target["proto"] != "udp"}
 
     @app.post("/api/security/lockout", dependencies=[Depends(same_origin)])
     async def lockout(body: Lockout, request: Request, user=Depends(admin)):

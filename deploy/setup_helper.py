@@ -55,7 +55,7 @@ def write(path):
         web["trusted_proxies"] = words(env["SO_PROXIES"])
 
     cfg = {
-        "title": env.get("SO_TITLE") or "AV Switch Overview",
+        "title": env.get("SO_TITLE") or "AV Switch Management System",
         "poll_interval_minutes": int(env.get("SO_POLL_MINUTES") or 15),
         "database": env["SO_DATABASE"],
         "snmp_defaults": snmp,

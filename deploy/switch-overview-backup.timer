@@ -1,5 +1,5 @@
 [Unit]
-Description=Switch Overview scheduled backup
+Description=AVSMS scheduled backup
 
 [Timer]
 # written by install.sh from backup.schedule in config.yaml

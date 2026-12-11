@@ -334,7 +334,7 @@ def cmd_backup(cfg: config.AppCfg, args) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="switch_overview",
-                                 description="Read-only VLAN/port overview for NETGEAR AV switches")
+                                 description="AV Switch Management System (AVSMS): VLAN and port overview for AV switches")
     ap.add_argument("--config", default=os.environ.get("SWITCH_OVERVIEW_CONFIG",
                                                        "/etc/switch-overview/config.yaml"))
     ap.add_argument("--log-level", default="warning")

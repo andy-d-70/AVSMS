@@ -1,7 +1,7 @@
-# Switch Overview configuration
+# AV Switch Management System configuration
 # Lists need square brackets, also with one entry:  color_editors: [admin]
 # Copy to /etc/switch-overview/config.yaml and chmod 640 (contains SNMP communities).
-title: "AV Switch Overview"
+title: "AV Switch Management System"
 
 poll_interval_minutes: 15        # background poll of every switch
 refresh_on_view_seconds: 60      # opening a switch in the UI re-polls if data is older
@@ -59,7 +59,7 @@ auth:
   # idle_exempt: [display]          # users who stay logged in, e.g. a wall display
   otp: required                     # one-time password (any authenticator app) for password users: required | optional | off
   otp_grace_logins: 5               # required: logins without one, counting down to 0; then it must be set up at login
-  # otp_issuer: Switch Overview     # the name the authenticator app shows; SSO users get their second factor from the provider
+  # otp_issuer: AV Switch Management System     # the name the authenticator app shows; SSO users get their second factor from the provider
   # lockout_failures: 5             # wrong passwords before account/IP lockout (default 5)
   # lockout_minutes: 5              # lockout duration in minutes (default 5); writes to system log
   # admin_allowed_ips: []           # if set, admin login only from these IPs/subnets, e.g. [192.0.2.0/24, 198.51.100.1]

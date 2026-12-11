@@ -1,4 +1,6 @@
-# Switch Overview
+# AV Switch Management System (AVSMS)
+
+Formerly *Switch Overview*; folders, the service and the commands keep the name `switch-overview` for now.
 
 Read-only web overview of NETGEAR AV line switches (M4250, M4350; M4300 partly):
 which port is patched to which VLAN (untagged and tagged), grouped into sites.
@@ -41,8 +43,8 @@ which port is patched to which VLAN (untagged and tagged), grouped into sites.
 - Look at a discovered switch without adding it; remove sites and switches of the config file
   from the overview (and restore them) without editing the file
 - Heartbeat line next to the version: green, red when a switch does not answer, amber for
-  hardware or server problems; click it for the list of switches, and acknowledge harmless
-  hardware messages. Administrators get from there to the Status page: polling time per switch,
+  hardware or server problems; click it for the list, and acknowledge single items or all
+  of them. Administrators get from there to the Status page: polling time per switch,
   CPU, memory, disk, certificate and login figures with a week of history, kept locally,
   plus spanning tree and IGMP snooping advice (read only)
 - Light, dark or automatic colour mode (follows the device); log file with rotation set up by the installer
@@ -149,7 +151,10 @@ A login is always required. New passwords need at least 14 characters. Users com
   QR code or key for any authenticator app, 8 backup codes (stored as hashes, each works once), a used code is
   refused again, wrong codes are rate limited; secrets encrypted with `otp.key` next to the database.
   Per-user OTP exempt (admin toggle in Users) for service accounts or users with hardware tokens managed elsewhere.
-- Admin journal: append-only log of admin-initiated changes (add/change/delete user, OTP reset/exempt) on the Journal page.
+- Journal page (administrators): sign-ins, sign-outs, failed sign-ins with user name and address, and every change made
+  in the web UI; search, CSV, kept 90 days (changeable). Passwords and other secrets of a request are never written.
+- Optional syslog export (Security page): the journal and the app's warnings and errors, RFC 5424 over UDP, TCP or TLS
+  (certificate checked against the system's trust store).
 
 Sessions are stored server-side (only a hash of the token) and end after 30 minutes without
 activity (`auth.idle_minutes`), at the latest after `auth.session_hours`. After 5 failed logins

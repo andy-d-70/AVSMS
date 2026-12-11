@@ -110,10 +110,10 @@ class ClientPortTest(unittest.TestCase):
         found = self.advice(client(1, **{**GOOD, "edge": False}), client(2, **{**GOOD, "bpdu": 42}),
                             client(3, **{**GOOD, "root_guard": False}), client(4, **{**GOOD, "tcn_guard": False}))
         self.assertEqual(len(found), 4)
-        self.assertIn("Ports: one: 1.", found["Client ports that are not acting as edge ports"])
-        self.assertIn("one: 2.", found["Client ports that received spanning tree messages"])
-        self.assertIn("one: 3.", found["Client ports without Root Guard"])
-        self.assertIn("one: 4.", found["Client ports without TCN Guard"])
+        self.assertIn("Ports:\none: 1", found["Client ports that are not acting as edge ports"])
+        self.assertIn("one: 2", found["Client ports that received spanning tree messages"])
+        self.assertIn("one: 3", found["Client ports without Root Guard"])
+        self.assertIn("one: 4", found["Client ports without TCN Guard"])
 
     def test_new_rules(self):
         import time
@@ -121,11 +121,11 @@ class ClientPortTest(unittest.TestCase):
         found = self.advice(client(1, **{**edge, "bpdu_guard": False}), client(2, **{**GOOD, "auto_edge": False}),
                             client(3, **{**GOOD, "bpdu_filter": True}), client(4, **{**GOOD, "bpdu": 9, "bpdu_at": time.time() - 3600}),
                             client(5, **{**GOOD, "bpdu": 9, "bpdu_at": time.time() - 30 * 86400}))
-        self.assertIn("one: 1.", found["Edge client ports without BPDU Guard"])
-        self.assertIn("one: 2.", found["Client ports with Auto Edge off"])
-        self.assertIn("one: 3.", found["Client ports with BPDU Filter on"])
-        self.assertIn("one: 4.", found["Spanning tree messages keep arriving on client ports"])
-        self.assertIn("one: 5.", found["Client ports that received spanning tree messages"])
+        self.assertIn("one: 1", found["Edge client ports without BPDU Guard"])
+        self.assertIn("one: 2", found["Client ports with Auto Edge off"])
+        self.assertIn("one: 3", found["Client ports with BPDU Filter on"])
+        self.assertIn("one: 4", found["Spanning tree messages keep arriving on client ports"])
+        self.assertIn("one: 5", found["Client ports that received spanning tree messages"])
 
     def test_shut_ports_links_and_unread_switches_are_left_out(self):
         link = {**client(1, **{**GOOD, "edge": False}), "neighbors": [{"address": "192.0.2.2"}]}
@@ -136,7 +136,7 @@ class ClientPortTest(unittest.TestCase):
 
     def test_unused_port_is_enabled_without_link(self):
         idle = {**client(5, **GOOD), "oper": "down", "stp": None}
-        self.assertIn("one: 5.", self.advice(client(1, **GOOD), idle)["Unused ports that are not shut down"])
+        self.assertIn("one: 5", self.advice(client(1, **GOOD), idle)["Unused ports that are not shut down"])
 
 
 class StpColumnsTest(unittest.TestCase):

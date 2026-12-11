@@ -2660,7 +2660,7 @@ async function render() {
     me = await api("/api/me");
     if (nav !== navigation) return;
     watchIdle(me.idle_minutes);
-    document.title = me.title; $("#title").textContent = me.title; const version = $("#version");
+    document.title = me.title; $("#title").textContent = me.title; $("#title").classList.toggle("product", me.title === "AV Switch Management System"); const version = $("#version");
     queueMicrotask(heartbeat);                     // once the page is shown
     version.textContent = me.version; version.disabled = !me.admin;
     $("#pulse-button").disabled = false;
@@ -2703,7 +2703,7 @@ async function render() {
       return;
     }
     if (location.hash === "#/journal" && me.admin) {
-      const data = await api("/api/journal");
+      const data = await api(journalQuery());
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderJournal(data); }
       return;
     }
@@ -2924,6 +2924,19 @@ const acknowledgeOffline = async (id, ack = true) => {
     await heartbeat();
   } catch (e) { window.alert(e.message); }
 };
+const acknowledgeServer = async (key, ack) => {
+  try {
+    await api("/api/health/server", { method: "POST", body: JSON.stringify({ key, ack }) });
+    await heartbeat();
+  } catch (e) { window.alert(e.message); }
+};
+const acknowledgeAll = async () => {
+  try {
+    await api("/api/health/ack-all", { method: "POST" });
+    await heartbeat();
+    await render();
+  } catch (e) { window.alert(e.message); }
+};
 // "Core A, Stage Left and 4 more"
 const someNames = (list) => `${list.slice(0, 4).map((s) => s.name).join(", ")}${list.length > 4 ? ` and ${list.length - 4} more` : ""}`;
 
@@ -2938,15 +2951,22 @@ async function showTroubles() {
   const link = (s) => el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(s.id)}`, onclick: () => box.hidePopover() }, s.name);
   const mayAck = (id) => sites?.sites.some((site) => canOn(site, "switches") && site.switches.some((sw) => sw.id === id && (me.admin || !sw.guest)));
   const row = (s, ...rest) => el("div", { class: "trouble" }, link(s), el("small", {}, s.site), ...rest);
+  const server = h.server || [];
+  const open = h.silent.some((s) => !s.acked && mayAck(s.id)) || h.attention.some((s) => mayAck(s.id)) || server.some((w) => !w.by);
   box.append(...[
+    open ? el("div", { class: "trouble" }, el("button", { type: "button", class: "ack", title: "Everything listed here: it stays quiet until something new turns up",
+      onclick: async () => { await acknowledgeAll(); await showTroubles(); } }, "Acknowledge all")) : null,
     h.silent.length ? el("h4", {}, `Do not answer (${h.offline}${h.silent.length > h.offline ? ` of ${h.silent.length}` : ""})`) : null,
     ...h.silent.map((s) => row(s, mayAck(s.id) ? el("button", { type: "button", class: "ack", title: s.acked ? `Acknowledged by ${s.acked}` : "Known, for example planned: stop the red pulse until it answers again",
       onclick: async () => { await acknowledgeOffline(s.id, !s.acked); await showTroubles(); } }, s.acked ? "✓ Acknowledged · undo" : "Acknowledge until it answers") : s.acked ? el("small", {}, `✓ acknowledged by ${s.acked}`) : null)),
     h.attention.length ? el("h4", {}, `Hardware problems (${h.hardware})`) : null,
     ...h.attention.map((s) => row(s, ...s.problems.map((p) => el("div", { class: "what" }, el("span", {}, `⚠ ${p}`),
       mayAck(s.id) ? el("button", { type: "button", class: "ack", onclick: async () => { await acknowledge(s.id, p); await showTroubles(); } }, "Acknowledge") : null)))),
-    h.warnings.length ? el("h4", {}, "Server") : null, ...h.warnings.map((w) => el("div", { class: "trouble" }, w)),
-    !h.silent.length && !h.attention.length && !h.warnings.length ? el("p", {}, "Nothing needs a look.") : null,
+    server.length ? el("h4", {}, "Server") : null, ...server.map((w) => el("div", { class: "trouble" }, el("div", { class: "what" },
+      el("span", { class: w.by ? "muted" : "" }, w.text),
+      el("button", { type: "button", class: "ack", title: w.by ? `Acknowledged by ${w.by}` : "Known: no amber light for this one",
+        onclick: async () => { await acknowledgeServer(w.key, !w.by); await showTroubles(); } }, w.by ? "✓ undo" : "Acknowledge")))),
+    !h.silent.length && !h.attention.length && !server.length ? el("p", {}, "Nothing needs a look.") : null,
     me.admin ? el("a", { class: "nlink status-link", href: "#/status", onclick: () => box.hidePopover() }, "Server status →") : null].filter(Boolean));
   document.body.append(box);
   box.showPopover();

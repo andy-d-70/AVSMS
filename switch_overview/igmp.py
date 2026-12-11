@@ -58,18 +58,18 @@ def advise(switches: list[dict[str, Any]]) -> list[dict[str, Any]]:
         add("warn", "No IGMP querier found", "Snooping is on, but no switch acts as querier in any VLAN. Without a querier (here or on a multicast router) "
             "the learnt groups time out and multicast may stop reaching its receivers. Check that a router queries these VLANs, or enable the "
             "snooping querier on one switch per VLAN.", live)
-    add("info", "VLANs with snooping off", "On these switches snooping is on, but not in every VLAN (" + "; ".join(
-        f"{s['name']}: {len(s['vlans_off'])} off, e.g. {', '.join(str(v) for v in s['vlans_off'][:5])}" for s in live if s["vlans_off"][:1]) + ").",
+    add("info", "VLANs with snooping off", "On these switches snooping is on, but not in every VLAN:\n" + "\n".join(
+        f"{s['name']}: {len(s['vlans_off'])} off, e.g. {', '.join(str(v) for v in s['vlans_off'][:5])}" for s in live if s["vlans_off"][:1]),
         [s for s in live if s["vlans_off"]])
-    add("info", "Static multicast router ports", "Ports set as multicast router ports (all learnt groups are sent there): " + "; ".join(
-        f"{s['name']}: {_ports(s['router_ports'])}" for s in switches if s["router_ports"]) + ".", [s for s in switches if s["router_ports"]])
+    add("info", "Static multicast router ports", "Ports set as multicast router ports (all learnt groups are sent there):\n" + "\n".join(
+        f"{s['name']}: {_ports(s['router_ports'])}" for s in switches if s["router_ports"]), [s for s in switches if s["router_ports"]])
     add("info", "Router ports reported by the standard table", "The standard bridge table (forward-all) lists these ports as multicast router ports "
-        "in addition to the static ones (it may include ports learnt from queries): " + "; ".join(
-            f"{s['name']}: {_ports(s['router_ports_seen'])}" for s in switches if s["router_ports_seen"]) + ".", [s for s in switches if s["router_ports_seen"]])
+        "in addition to the static ones (it may include ports learnt from queries):\n" + "\n".join(
+            f"{s['name']}: {_ports(s['router_ports_seen'])}" for s in switches if s["router_ports_seen"]), [s for s in switches if s["router_ports_seen"]])
     add("info", "MLD (IPv6) snooping is off", "IGMP snooping is on, but MLD snooping is off: IPv6 multicast is flooded.",
         [s for s in live if s["mld"] is not None and not s["mld"]["on"]])
     add("info", "A switch is probably behind these client ports", "The port carries most of the switch's multicast groups and received spanning tree "
-        "messages: a small switch or a device with its own bridge. Ports: " + "; ".join(f"{s['name']}: {_ports(s['behind'])}" for s in switches if s["behind"]) + ".",
+        "messages: a small switch or a device with its own bridge. Ports:\n" + "\n".join(f"{s['name']}: {_ports(s['behind'])}" for s in switches if s["behind"]),
         [s for s in switches if s["behind"]])
     order = {"warn": 0, "info": 1}
     out.sort(key=lambda a: order[a["level"]])
