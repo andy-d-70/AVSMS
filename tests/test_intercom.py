@@ -39,8 +39,9 @@ class IntercomTest(unittest.TestCase):
 
     def login(self, name):
         client = TestClient(self.app, headers=ORIGIN, client=("192.0.2.50", 1))
-        client.__enter__()
-        self.addCleanup(client.__exit__, None, None, None)
+        if name == "boss":                       # the app starts once; the others only sign in
+            client.__enter__()
+            self.addCleanup(client.__exit__, None, None, None)
         self.assertEqual(client.post("/api/login", json={"username": name, "password": PASSWORD}).status_code, 200)
         return client
 
