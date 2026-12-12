@@ -20,6 +20,12 @@ FAILED = "login_failed"
 ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/login-page"): "login_page",
     ("POST", "/api/port-limits"): "port_limit",
+    ("POST", "/api/intercom/requests"): "request",
+    ("POST", "/api/intercom/announce"): "announcement",
+    ("POST", "/api/intercom/{message_id}/approve"): "request_approved",
+    ("POST", "/api/intercom/{message_id}/answer"): "request_answered",
+    ("POST", "/api/intercom/{message_id}/delete"): "message_delete",
+    ("POST", "/api/retention"): "retention",
     ("POST", "/api/settings/{section}"): "settings_set",
     ("POST", "/api/device-comments"): "device_comment",
     ("POST", "/api/security/features/{source}/{username}"): "features_set",
@@ -93,6 +99,7 @@ NOT_A_CHANGE = {
     ("POST", "/api/layout"), ("DELETE", "/api/layout"), ("POST", "/api/discovered/{host}/dns"),
     ("POST", "/api/discovered/{host}/look"), ("POST", "/api/explore/targets"), ("POST", "/api/explore/probe"),
     ("POST", "/api/client-size"), ("POST", "/api/me/language"), ("POST", "/api/inventory/hidden"),
+    ("POST", "/api/intercom/read"), ("POST", "/api/intercom/prefs"),
 }
 # fields of a request that may be written down; nothing else of a body ever is
 SHOWN = ("enabled", "ack", "problem", "name", "site", "site_id", "switch_id", "parent", "role", "vlan",

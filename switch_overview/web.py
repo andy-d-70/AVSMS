@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
-from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, portlimits, preview, removal, roles, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
+from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, portlimits, preview, removal, roles, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -643,6 +643,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return {"changes": state["changes"], "switches": len(shown), "offline": sum(1 for i in shown if i in failing and not quiet(i)), "hardware": len(broken),
                 "silent": [named(i, acked=(quiet(i) or {}).get("by")) for i in shown if i in failing][:200], "attention": broken[:200],
                 "waiting": sum(1 for i in shown if i not in polled),            # server below: admins only
+                "inbox": await asyncio.to_thread(intercom.unread, state["store"], cfg, user),
                 "warnings": [w["text"] for w in server if not w["by"]], "server": server}
 
     def server_warnings(acked: dict[str, Any]) -> list[dict[str, Any]]:

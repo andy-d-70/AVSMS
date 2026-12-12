@@ -23,6 +23,7 @@
 <script src="/static/columns.js" defer></script>
 <script src="/static/serversettings.js" defer></script>
 <script src="/static/portlimits.js" defer></script>
+<script src="/static/intercom.js" defer></script>
 </head>
 <body>
 <div id="app" hidden>
@@ -53,6 +54,7 @@
     <span class="tracer-wrap"><input id="tracer" class="tracer" type="text" maxlength="64" placeholder="Trace VLAN" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Trace a VLAN: type its number or name, then Enter" title="Trace a VLAN to its ports: type the number or name, then Enter"></span>
     <span class="tools">
       <button id="freeze" class="btn" type="button" hidden></button>
+      <a id="inbox" class="btn inbox" href="#/intercom" title="Intercom" aria-label="Intercom"><svg viewBox="0 0 20 14" width="18" height="13" aria-hidden="true"><path d="M1 1h18v12H1zM1 2l9 7 9-7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span id="inbox-count" class="count" hidden></span></a>
       <button id="account" class="btn" type="button" popovertarget="account-menu"><span id="who" translate="no"></span> ▾</button>
     </span>
     <div class="subbar"><nav id="crumb" class="crumb"></nav><span class="spacer"></span><span id="fresh" class="fresh"></span></div>

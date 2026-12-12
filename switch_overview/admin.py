@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
-from . import features, journal, mail, reset, roles, security, tags, vlanrules
+from . import features, intercom, journal, mail, reset, roles, security, tags, vlanrules
 
 log = logging.getLogger("switch_overview.admin")
 
@@ -269,6 +269,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
     vlanrules.register(app, state, admin, confirm, same_origin, require_user)
     reset.register(app, state, admin, confirm, same_origin)
     security.register(app, state, cfg, admin, confirm, same_origin, cookie, everyone, is_me, web_cfg)
+    intercom.register(app, state, cfg, admin, confirm, same_origin, require_user, everyone)
 
     @app.post("/api/order", dependencies=[Depends(same_origin)])
     async def order(body: Order, user=Depends(admin)):

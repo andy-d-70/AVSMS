@@ -185,6 +185,11 @@ Server installation: see [INSTALL.md](INSTALL.md).
 ports (and VLANs there), e.g. ports 1-12 with VLANs 15-18. The server sends nothing about the other
 ports; uplinks to other switches stay readable, with the user's VLANs only.
 
+**Intercom** (envelope in the top bar): users ask the administrators for access, VLANs, ports, rights or
+anything else. All administrators share one list; approving applies the rights at once and the user is
+told without signing in again. Administrators can send one-way announcements, and everybody can switch
+on messages about their switches. In the app only: no mail or Teams yet.
+
 See [`config.example.yaml`](config.example.yaml). The first start copies it into the database; after
 that almost everything is changed on the Settings page, and the file only says how to reach the app,
 the first administrator and their networks. Keep the real config outside the repository

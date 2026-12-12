@@ -833,3 +833,28 @@ body.welcome .map-bar { flex-wrap:wrap; overflow:visible; row-gap:6px; }
 .set-switch { border-top:1px dashed var(--line); margin-left:20px; }
 .admin-form textarea { border:1px solid #cfd4da; border-radius:6px; padding:7px 10px; font:inherit; min-width:320px; background:transparent; color:inherit; }
 .admin-form label > small { font-weight:400; }
+
+/* Intercom */
+.btn.inbox { position:relative; display:inline-flex; align-items:center; }
+.btn.inbox .count { position:absolute; top:-7px; right:-7px; min-width:17px; padding:0 4px; border-radius:9px; background:var(--bad); color:#fff; font-size:11px; font-weight:700; line-height:17px; text-align:center; }
+.message { padding:12px 20px; border-bottom:1px solid var(--line); }
+.message.new { border-left:4px solid var(--accent); padding-left:16px; }
+.message p { margin:6px 0 0; }
+.message-head { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.message-head .spacer { flex:1; }
+.message .choices { display:flex; gap:8px; margin-top:8px; }
+.words { white-space:pre-wrap; overflow-wrap:anywhere; }
+.chip.state { border:1px solid var(--line); }
+.chip.state.open, .chip.state.accepted { border-color:var(--accent); }
+.chip.state.approved, .chip.state.done { border-color:var(--ok); }
+.chip.state.denied { border-color:var(--bad); }
+.btn.approve { border-color:var(--ok); background:var(--ok); color:#fff; }
+.btn.deny { border-color:var(--bad); background:var(--bad); color:#fff; }
+.admin-form .wide-field { flex:1 1 320px; }
+.admin-form textarea, .answer-fields textarea { border:1px solid #cfd4da; border-radius:6px; padding:7px 10px; font:inherit; resize:vertical; }
+.dialog.answer { width:min(520px, 94vw); }
+.answer-fields { display:flex; flex-direction:column; gap:12px; }
+.answer-fields label:not(.check) { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:700; }
+.answer-fields .ticks { display:flex; flex-direction:column; gap:4px; max-height:220px; overflow:auto; }
+.answer-fields label.check { display:flex; flex-direction:row; align-items:center; gap:8px; margin:0; font-weight:400; }
+.answer-fields label.check input { width:auto; min-width:0; margin:0; display:inline; }

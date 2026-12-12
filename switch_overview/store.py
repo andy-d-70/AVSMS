@@ -120,6 +120,32 @@ CREATE TABLE IF NOT EXISTS settings (        -- set by administrators in the web
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS messages (        -- the Intercom inbox (intercom.py): requests, announcements, system
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    at         REAL NOT NULL,
+    changed    REAL NOT NULL,
+    kind       TEXT NOT NULL,      -- request | announce | system
+    source     TEXT NOT NULL DEFAULT '',       -- who wrote it
+    username   TEXT NOT NULL DEFAULT '',
+    to_kind    TEXT NOT NULL DEFAULT '',       -- admins | all | site | user | group
+    to_name    TEXT NOT NULL DEFAULT '',
+    topic      TEXT NOT NULL DEFAULT '',
+    site       TEXT NOT NULL DEFAULT '',
+    switch_id  TEXT NOT NULL DEFAULT '',
+    text       TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT '',       -- requests: open | accepted | approved | denied | done | withdrawn
+    decided_by TEXT NOT NULL DEFAULT '',
+    answer     TEXT NOT NULL DEFAULT '',
+    done       TEXT NOT NULL DEFAULT '',       -- what an approval gave
+    groups     TEXT NOT NULL DEFAULT ''        -- the requester's directory groups then
+);
+CREATE TABLE IF NOT EXISTS intercom_users (  -- per user: inbox read up to here; system messages wanted
+    source   TEXT NOT NULL,
+    username TEXT NOT NULL,
+    seen     REAL NOT NULL DEFAULT 0,
+    system   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source, username)
+);
 CREATE TABLE IF NOT EXISTS port_limits (     -- on a switch, a user or group works with these ports only (portlimits.py)
     switch_id TEXT NOT NULL,
     source    TEXT NOT NULL,
@@ -451,6 +477,7 @@ class Store:
             before = self._db.execute("SELECT snapshot FROM switch_state WHERE switch_id=?", (switch_id,)).fetchone()
             last = json.loads(before[0]) if before and before[0] else None
             history.bpdu_rises(last, snapshot, when)
+            self._news(switch_id, when, snapshot)
             data = json.dumps(snapshot, separators=(",", ":"))
             found = history.changes(last, snapshot) if last and before[0] != data else []
             if found:
@@ -458,7 +485,7 @@ class Store:
                                      [(switch_id, when, port, what[:300]) for port, what in found])
                 self._db.execute("DELETE FROM changes WHERE switch_id=? AND (at < ? OR rowid NOT IN "
                                  "(SELECT rowid FROM changes WHERE switch_id=? ORDER BY at DESC, rowid DESC LIMIT ?))",
-                                 (switch_id, when - history.KEEP_DAYS * 86400, switch_id, history.KEEP_PER_SWITCH))
+                                 (switch_id, when - self._history_days() * 86400, switch_id, history.KEEP_PER_SWITCH))
             self._db.execute(
                 "INSERT INTO switch_state (switch_id, last_poll, last_ok, error, snapshot, summary, took) "
                 "VALUES (?, ?, ?, NULL, ?, ?, ?) ON CONFLICT(switch_id) DO UPDATE SET "
@@ -467,9 +494,109 @@ class Store:
                 (switch_id, when, when, data, summary, took))
             self._gen += 1
 
+    def _news(self, switch_id: str, when: float, snapshot: dict[str, Any] | None) -> None:
+        """Before a poll is saved (lock held): a system message when a switch stops or starts
+        answering, or reports a new hardware problem. snapshot None: the poll failed."""
+        row = self._db.execute("SELECT error, last_ok, summary FROM switch_state WHERE switch_id=?",
+                               (switch_id,)).fetchone()
+        if not row or not row[1]:                    # never answered yet: nothing has changed
+            return
+        found = []
+        if snapshot is None:
+            if row[0] is None:
+                found.append(("offline", ""))
+        else:
+            if row[0] is not None:
+                found.append(("online", ""))
+            if "health" in snapshot and row[2]:
+                before = set(json.loads(row[2]).get("problems") or [])
+                found += [("hardware", p) for p in (snapshot["health"] or {}).get("problems") or [] if p not in before][:5]
+        for topic, text in found:
+            self._db.execute("INSERT INTO messages (at, changed, kind, topic, switch_id, text) VALUES (?, ?, 'system', ?, ?, ?)",
+                             (when, when, topic, switch_id, text[:300]))
+        if found:
+            self._db.execute("DELETE FROM messages WHERE kind='system' AND id NOT IN "
+                             "(SELECT id FROM messages WHERE kind='system' ORDER BY id DESC LIMIT 1000)")
+
+    def _history_days(self) -> int:
+        row = self._db.execute("SELECT value FROM settings WHERE key='history_days'").fetchone()
+        return int(row[0]) if row and row[0].isdigit() else history.KEEP_DAYS
+
+    def history_days(self) -> int:
+        with self._lock:
+            return self._history_days()
+
+    def changes_prune(self, before: float) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM changes WHERE at < ?", (before,))
+
+    # --- Intercom (intercom.py) ----------------------------------------------------
+    MESSAGE_COLUMNS = ("id", "at", "changed", "kind", "source", "username", "to_kind", "to_name", "topic", "site",
+                       "switch_id", "text", "status", "decided_by", "answer", "done", "groups")
+
+    def message_add(self, values: dict[str, str]) -> None:
+        keys = [k for k in self.MESSAGE_COLUMNS if k in values]
+        now = time.time()
+        with self._lock:
+            self._db.execute(f"INSERT INTO messages (at, changed, {', '.join(keys)}) VALUES (?, ?, {', '.join('?' * len(keys))})",
+                             (now, now, *(values[k] for k in keys)))
+
+    def messages_all(self) -> list[dict[str, Any]]:
+        """Newest change first."""
+        with self._lock:
+            rows = self._db.execute(f"SELECT {', '.join(self.MESSAGE_COLUMNS)} FROM messages ORDER BY changed DESC, id DESC").fetchall()
+        found = [dict(zip(self.MESSAGE_COLUMNS, r)) for r in rows]
+        for m in found:
+            m["groups"] = json.loads(m["groups"] or "[]")
+        return found
+
+    def message_status(self, message_id: int, before: tuple[str, ...], status: str, by: str, answer: str, done: str) -> bool:
+        """False if the request is not in one of these states (any more)."""
+        with self._lock:
+            return self._db.execute(f"UPDATE messages SET status=?, decided_by=?, answer=?, done=?, changed=? "
+                                    f"WHERE id=? AND status IN ({', '.join('?' * len(before))})",
+                                    (status, by, answer, done, time.time(), message_id, *before)).rowcount == 1
+
+    def message_delete(self, message_id: int) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM messages WHERE id=?", (message_id,))
+
+    def messages_prune(self, before: float) -> None:
+        """Requests that still wait for something never expire."""
+        with self._lock:
+            self._db.execute("DELETE FROM messages WHERE changed < ? AND status NOT IN ('open', 'accepted')", (before,))
+
+    def requests_of(self, source: str, username: str, since: float) -> tuple[int, int]:
+        """-> (unanswered, written since then)"""
+        with self._lock:
+            row = self._db.execute("SELECT SUM(status='open'), SUM(at > ?) FROM messages WHERE kind='request' "
+                                   "AND source=? AND username=?", (since, source, username)).fetchone()
+        return row[0] or 0, row[1] or 0
+
+    def intercom_prefs(self, source: str, username: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._db.execute("SELECT seen, system FROM intercom_users WHERE source=? AND username=?",
+                                   (source, username)).fetchone()
+        return {"seen": row[0] if row else 0, "system": bool(row and row[1])}
+
+    def intercom_seen(self, source: str, username: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO intercom_users (source, username, seen) VALUES (?, ?, ?) "
+                             "ON CONFLICT(source, username) DO UPDATE SET seen=excluded.seen", (source, username, time.time()))
+
+    def intercom_system(self, source: str, username: str, system: bool) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO intercom_users (source, username, system) VALUES (?, ?, ?) "
+                             "ON CONFLICT(source, username) DO UPDATE SET system=excluded.system", (source, username, int(system)))
+
+    def vlan_limit_set(self, source: str, username: str, spec: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO user_vlans VALUES (?, ?, ?)", (source, username, spec))
+
     def save_error(self, switch_id: str, when: float, error: str, took: float | None = None) -> None:
         # keeps the last good snapshot, only records the failed attempt
         with self._lock:
+            self._news(switch_id, when, None)
             self._db.execute(
                 "INSERT INTO switch_state (switch_id, last_poll, error, took) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(switch_id) DO UPDATE SET last_poll=excluded.last_poll, "
@@ -1020,6 +1147,9 @@ class Store:
                 self._db.execute("DELETE FROM resets WHERE username=?", (username,))
             self._db.execute("DELETE FROM user_sites WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM port_limits WHERE source=? AND subject=? AND grp=0", (source, username))
+            self._db.execute("DELETE FROM messages WHERE (source=? AND username=? AND kind != 'system') "
+                             "OR (to_kind='user' AND to_name=?)", (source, username, f"{source}:{username}"))
+            self._db.execute("DELETE FROM intercom_users WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM user_otp WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM user_ips WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM user_layouts WHERE source=? AND username=?", (source, username))

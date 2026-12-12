@@ -10,7 +10,7 @@ from typing import Any, Literal
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-PAGES = ("sites", "switch", "look", "map", "vlans", "devices", "status", "users", "settings", "security", "journal", "inventory")
+PAGES = ("sites", "switch", "look", "map", "vlans", "devices", "status", "users", "settings", "security", "journal", "inventory", "intercom")
 
 
 class Size(BaseModel):

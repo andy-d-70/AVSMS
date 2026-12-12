@@ -2929,9 +2929,9 @@ function sizesCard() {
 }
 
 // what is set for the whole installation and is neither about users nor about security
-function renderSettings(users, vgroups, server) {
+function renderSettings(users, vgroups, server, retention) {
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Settings"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
-    ...serverSettingsCards(server), tagsCard(users), vlanGroupsCard(vgroups), optionsCard(), sourcesCard(), mailCard(), loginTextCard(), sizesCard());
+    ...serverSettingsCards(server), retentionCard(retention), tagsCard(users), vlanGroupsCard(vgroups), optionsCard(), sourcesCard(), mailCard(), loginTextCard(), sizesCard());
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -3020,9 +3020,18 @@ async function render() {
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); (location.hash === "#/network" ? renderNetwork : renderStatus)(data); }
       return;
     }
+    if (location.hash === "#/intercom") {
+      const [data, sites, users, roles] = await Promise.all([api("/api/intercom"), api("/api/sites"),
+        me.admin ? api("/api/users") : null, me.admin ? api("/api/roles") : null]);
+      if (nav === navigation) {
+        $("#crumb").replaceChildren(); $("#fresh").replaceChildren();
+        renderIntercom(data, sites.sites, me.admin ? { users: users.users, roles: roles.roles, sites: roles.sites } : null);
+      }
+      return;
+    }
     if (location.hash === "#/settings" && me.admin) {
-      const [users, vgroups, server] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })), api("/api/settings")]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups, server); }
+      const [users, vgroups, server, retention] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })), api("/api/settings"), api("/api/retention")]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups, server, retention); }
       return;
     }
     if (location.hash === "#/users" && me.admin) {
@@ -3324,6 +3333,9 @@ async function heartbeat() {
       background = true;
       render().finally(() => { background = false; });
     }
+    const more = h.inbox > Number($("#inbox-count").textContent || 0);
+    inboxBadge(h.inbox);
+    if (more && location.hash === "#/intercom" && mayRedraw()) render();
     state = h.offline ? "warn" : h.warnings.length || h.hardware ? "amber" : "";
     const switches = !h.switches ? "Running: no switches to poll yet"
       : h.offline ? `${h.offline} of ${h.switches} switches do not answer: ${someNames(h.silent)}`

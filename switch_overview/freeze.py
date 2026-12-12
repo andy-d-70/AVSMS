@@ -25,6 +25,9 @@ ALLOWED = journal.NOT_A_CHANGE | {
     ("POST", "/api/health/server"), ("POST", "/api/health/ack-all"),
     ("POST", "/api/security/unlock"), ("POST", "/api/security/sessions/{session_id}/end"),
     ("POST", "/api/simulate"), ("DELETE", "/api/simulate"),
+    # messages change nothing; approving a request does, and waits until the freeze is off
+    ("POST", "/api/intercom/requests"), ("POST", "/api/intercom/announce"),
+    ("POST", "/api/intercom/{message_id}/answer"), ("POST", "/api/intercom/{message_id}/delete"),
 }
 
 
