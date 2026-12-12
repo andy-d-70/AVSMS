@@ -466,6 +466,18 @@ class Authenticator:
         except (AttributeError, ValueError):        # a test double without settings, or a damaged value
             pass
 
+    def reconfigure(self, cfg: AuthCfg) -> None:
+        """Settings changed in the web UI: sessions, counted failures and a sign-in under way stay."""
+        old, self.cfg = self.cfg, cfg
+        self.config_lockout = (cfg.lockout_failures, cfg.lockout_minutes)
+        if cfg.ldap != old.ldap:
+            self.ldap = LdapAuth(cfg.ldap) if cfg.ldap else None
+        if cfg.oidc != old.oidc:
+            self.sso = ssomod.Oidc(cfg.oidc) if cfg.oidc else None
+        stored = self.store.settings_get()
+        kept = all(stored.get(k, "").isdigit() for k in LOCKOUT_KEYS)    # set on the Security page
+        self.set_lockout(*((int(stored[k]) for k in LOCKOUT_KEYS) if kept else self.config_lockout))
+
     def set_lockout(self, failures: int, minutes: int) -> None:
         """Takes effect at once; counts already made stay."""
         if not (1 <= failures <= 100 and 1 <= minutes <= 1440):

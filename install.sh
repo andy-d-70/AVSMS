@@ -802,7 +802,9 @@ fi
 # already is not asked. A new feature gets a setup_NAME function and a line below.
 # --setup NAME asks again.
 
-# writes what the SO_* variables say into the config (checked first, old file kept)
+# writes what the SO_* variables say into the config (checked first, old file kept). ADOPT names
+# the settings to take over into the web UI's, only when the file really changed: an answer left
+# as it was must not overwrite what was changed in the browser since
 apply_change() {
     local backup
     tmp_config=$(mktemp "$ETC_DIR/.config.XXXXXX")
@@ -820,9 +822,17 @@ apply_change() {
         cp -p -- "$CONFIG" "$backup"
         cat -- "$tmp_config" >"$CONFIG"      # keeps owner and permissions
         echo "changed $CONFIG; the old file is $backup"
+        # shellcheck disable=SC2086  # a list of keys
+        [[ -z ${ADOPT-} ]] || adopt $ADOPT
     fi
     rm -f -- "$tmp_config"
     tmp_config=
+}
+
+# once the web UI holds the settings, config.yaml does not count for them any more: take over
+# what was just answered here (before the first start of such a version there is nothing to do)
+adopt() {
+    app "$CONFIG" settings import "$@" >/dev/null || echo "WARNING: not taken over into the web UI's settings (see above)"
 }
 
 setup_web() {
@@ -881,7 +891,7 @@ setup_discovery() {
         [[ -z $current ]] || empty=keep
         ask_optional networks "Networks your switches are in (empty = $empty)" "$current"
         [[ -n $networks && $networks != "$current" ]] || break
-        SO_NETWORKS=$networks apply_change && break
+        SO_NETWORKS=$networks ADOPT=discovery apply_change && break
     done
     remember discovery
 }
@@ -894,7 +904,7 @@ setup_snmp() {
         ask_snmp
         SO_SNMP_VERSION=$version SO_COMMUNITY=$community SO_V3_USER=$v3_user \
         SO_V3_AUTH_PROTO=${auth:-none} SO_V3_AUTH_KEY=$auth_key \
-        SO_V3_PRIV_PROTO=${priv:-none} SO_V3_PRIV_KEY=$priv_key apply_change && break
+        SO_V3_PRIV_PROTO=${priv:-none} SO_V3_PRIV_KEY=$priv_key ADOPT=snmp_defaults apply_change && break
         yes_no "Enter them again?" || break
     done
 }
@@ -935,7 +945,7 @@ setup_ldap() {
         ask_optional group "Only members of this group may log in (DN, empty = every user)" ""
         [[ -z $group || -n $base ]] || ask base "Where users are searched (DN), needed for the group"
         if SO_LDAP_URL=$url SO_LDAP_CA=$ca SO_LDAP_BIND_DN=$bind_dn SO_LDAP_BIND_PASSWORD=$bind_password \
-            SO_LDAP_BASE=$base SO_LDAP_TEMPLATE=$template SO_LDAP_GROUP=$group apply_change; then
+            SO_LDAP_BASE=$base SO_LDAP_TEMPLATE=$template SO_LDAP_GROUP=$group ADOPT=auth.ldap apply_change; then
             echo "Try a login in the web page; assign rights there under Users."
             break
         fi
@@ -985,6 +995,7 @@ setup_sso() {
     cat -- "$tmp_config" >"$CONFIG"      # keeps owner and permissions
     rm -f -- "$tmp_config"
     tmp_config=
+    adopt auth.oidc
     remember sso
     echo "added to $CONFIG; the old file is $backup"
     echo "Register exactly this redirect URI at the provider: ${base%/}/api/sso/callback"
@@ -1142,7 +1153,8 @@ setup_backup() {
     fi
     SO_BACKUP=$(SO_BK_SCHEDULE=$schedule SO_BK_KEEP=$keep SO_BK_KEEP_DESTS=$keep_dests SO_BK_ADD=$adds \
         helper backup_section "$CONFIG") || die "cannot build the backup settings"
-    SO_BACKUP=$SO_BACKUP apply_change || echo "WARNING: backup settings not saved (see above)"
+    SO_BACKUP=$SO_BACKUP ADOPT="backup.schedule backup.keep backup.destinations" apply_change \
+        || echo "WARNING: backup settings not saved (see above)"
     remember backup
 }
 

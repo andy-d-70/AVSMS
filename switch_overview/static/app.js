@@ -805,7 +805,7 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   if (canOn(site, "switches")) menu.append(el("hr"));
   const others = managed(sites).filter((s) => s.id !== site.id);
   menu.append(el("h4", {}, "Move to site"), ...others.map((s) =>
-    item(sw.home && sw.home.id === s.id ? `${labelOf(s)} (config.yaml)` : labelOf(s), () => {
+    item(sw.home && sw.home.id === s.id ? `${labelOf(s)} (Settings)` : labelOf(s), () => {
       if (window.confirm(`Move ${sw.name} from ${site.name} to ${s.name}?`)) {
         move({ site: "existing", site_id: s.id }).catch((e) => window.alert(e.message));
       }
@@ -822,9 +822,9 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   return menu;
 }
 
-// a switch listed in config.yaml: kept out of the overview until restored (administrators)
+// a switch listed on the Settings page: kept out of the overview until restored (administrators)
 async function removeSwitch(sw) {
-  if (!window.confirm(`Remove ${sw.name} from the overview? It is not polled any more and its port data is deleted. config.yaml stays as it is; you can restore it at the bottom of the Sites page.`)) return;
+  if (!window.confirm(`Remove ${sw.name} from the overview? It is not polled any more and its port data is deleted. The Settings page stays as it is; you can restore it at the bottom of the Sites page.`)) return;
   try {
     await api(`/api/switches/${encodeURIComponent(sw.id)}/remove`, { method: "POST" });
     if (location.hash.startsWith("#/switch/")) backToSite();
@@ -839,7 +839,7 @@ function removedCard(removed) {
     catch (e) { window.alert(e.message); }
   };
   return el("div", { class: "card discovered" },
-    el("div", { class: "card-head" }, el("h2", {}, "Removed"), el("span", { class: "muted" }, "Listed in config.yaml, but taken out of the overview")),
+    el("div", { class: "card-head" }, el("h2", {}, "Removed"), el("span", { class: "muted" }, "Listed on the Settings page, but taken out of the overview")),
     el("table", { class: "ports" }, el("tbody", {}, ...removed.map((r) => el("tr", {}, el("td", { class: "num" }, r.name),
       el("td", { class: "muted" }, r.detail),
       el("td", { class: "choices" }, el("button", { class: "btn light", type: "button", onclick: () => restore(r) }, "Restore")))))));
@@ -867,7 +867,7 @@ function entryItems(menu, e, sites) {
       menu.append(item(`Remove from ${e.site.name}`, () => removeFromSite(e.host, e.site.name)), el("hr"),
         el("h4", {}, "Move to site"), ...sites.filter((s) => s.id !== e.site.id).map((s) => item(labelOf(s), () => moveTo(e, s))),
         ...(me.admin ? [item("New site …", () => openAdd(e, "move"))] : []), el("hr"));
-    } else menu.append(el("p", {}, `In ${e.site.name}, listed in config.yaml: move it with the ☰ on its tile or page.`));
+    } else menu.append(el("p", {}, `In ${e.site.name}, listed on the Settings page: move it with the ☰ on its tile or page.`));
   } else if (!e.added) {
     menu.append(item("Look at it (without adding)", () => lookAt(e.host)), el("hr"),
       el("h4", {}, "Add to site"), ...sites.map((s) =>
@@ -959,7 +959,7 @@ function siteMenu(site, sites, discovered) {
   }
   menu.append(el("hr"), site.added ? item("Delete site", () => deleteSite(site, below))
     : me.admin ? item("Remove site from overview", () => removeSite(site))
-      : el("p", {}, "Set in config.yaml: only an administrator can remove it."));
+      : el("p", {}, "Set on the Settings page: only an administrator can remove it."));
   return burger(menu, site.name);
 }
 
@@ -1004,13 +1004,13 @@ $("#rename form").addEventListener("submit", async (ev) => {
 $("#rename-cancel").addEventListener("click", () => $("#rename").close());
 
 async function removeSite(site) {
-  if (!window.confirm(`Remove the site ${site.name} from the overview? Its switches from config.yaml are not polled any more and their port data is deleted. Switches added here go back to the discovered list, moved-in ones to their own site. You can restore the site at the bottom of this page.`)) return;
+  if (!window.confirm(`Remove the site ${site.name} from the overview? Its switches from the Settings page are not polled any more and their port data is deleted. Switches added here go back to the discovered list, moved-in ones to their own site. You can restore the site at the bottom of this page.`)) return;
   try { await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "DELETE" }); await render(); }
   catch (err) { window.alert(err.message); }
 }
 async function deleteSite(site, below) {
   const n = site.switches.length + (site.routers || []).length;
-  if (!window.confirm(`Delete the site ${site.name}? ${n === 1 ? "Its switch stays" : `Its ${n} switches stay`} in the discovered list, as "not added". Switches from config.yaml go back to their own site.${below ? " Its subsites stay, as top-level sites." : ""}`)) return;
+  if (!window.confirm(`Delete the site ${site.name}? ${n === 1 ? "Its switch stays" : `Its ${n} switches stay`} in the discovered list, as "not added". Switches from the Settings page go back to their own site.${below ? " Its subsites stay, as top-level sites." : ""}`)) return;
   try { await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "DELETE" }); await render(); }
   catch (err) { window.alert(err.message); }
 }
@@ -1066,7 +1066,7 @@ const discChosen = new Set();         // hosts
 
 const defaultName = (e) => (e.name || e.ptr.split(".")[0] || e.host).slice(0, 64);
 const fixedEntry = (e) => e.switch_id && !e.added;      // set in config.yaml: cannot be moved or removed
-const entryStatus = (e) => (e.switch_id ? (e.added ? "added here" : "in config.yaml") : e.added ? "added, inactive" : e.switch ? "not added" : "not a switch");
+const entryStatus = (e) => (e.switch_id ? (e.added ? "added here" : "on the Settings page") : e.added ? "added, inactive" : e.switch ? "not added" : "not a switch");
 
 // Switches that already have a site step back: greyed and below the others. On by default.
 let dimAdded = true;
@@ -1208,7 +1208,7 @@ function discoveredCard(entries, sites) {
           label, discSort.key !== key ? "" : discSort.dir > 0 ? " ▲" : " ▼"))), el("th", {})));
     tbody.replaceChildren(...shown.map((e) => {
       const check = el("input", { type: "checkbox", "aria-label": `Select ${e.name || e.host}`,
-        title: fixedEntry(e) ? "Set in config.yaml" : "", onchange: () => { if (check.checked) discChosen.add(e.host); else discChosen.delete(e.host); tick(); } });
+        title: fixedEntry(e) ? "Set on the Settings page" : "", onchange: () => { if (check.checked) discChosen.add(e.host); else discChosen.delete(e.host); tick(); } });
       check.checked = discChosen.has(e.host);
       check.disabled = !!fixedEntry(e);
       return el("tr", { class: otherDevice(e) ? "other" : dimAdded && onboarded(e) ? "onboarded" : "" }, el("td", {}, check),
@@ -2915,9 +2915,9 @@ function sizesCard() {
 }
 
 // what is set for the whole installation and is neither about users nor about security
-function renderSettings(users, vgroups) {
+function renderSettings(users, vgroups, server) {
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Settings"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
-    tagsCard(users), vlanGroupsCard(vgroups), optionsCard(), sourcesCard(), mailCard(), loginTextCard(), sizesCard());
+    ...serverSettingsCards(server), tagsCard(users), vlanGroupsCard(vgroups), optionsCard(), sourcesCard(), mailCard(), loginTextCard(), sizesCard());
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -3007,8 +3007,8 @@ async function render() {
       return;
     }
     if (location.hash === "#/settings" && me.admin) {
-      const [users, vgroups] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} }))]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups); }
+      const [users, vgroups, server] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })), api("/api/settings")]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups, server); }
       return;
     }
     if (location.hash === "#/users" && me.admin) {

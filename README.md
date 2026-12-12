@@ -181,9 +181,10 @@ Server installation: see [INSTALL.md](INSTALL.md).
 
 ## Configuration
 
-See [`config.example.yaml`](config.example.yaml). Keep the real config outside the
-repository (e.g. `/etc/switch-overview/config.yaml`, mode 640), it contains SNMP
-communities.
+See [`config.example.yaml`](config.example.yaml). The first start copies it into the database; after
+that almost everything is changed on the Settings page, and the file only says how to reach the app,
+the first administrator and their networks. Keep the real config outside the repository
+(e.g. `/etc/switch-overview/config.yaml`, mode 640), it contains SNMP communities.
 
 ## SNMP data read
 

@@ -1,4 +1,7 @@
 # AV Switch Management System configuration
+# Only the first start reads all of it. After that these keys count here: web, database, demo,
+# admins, auth.htpasswd, auth.admin_allowed_ips, backup.password_file. Everything else is changed on
+# the Settings page of the web UI (command "settings import KEY" takes a key over from here again).
 # Lists need square brackets, also with one entry:  color_editors: [admin]
 # Copy to /etc/switch-overview/config.yaml and chmod 640 (contains SNMP communities).
 title: "AV Switch Management System"

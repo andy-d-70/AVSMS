@@ -173,10 +173,26 @@ sudo systemctl start switch-overview
 (With pm2, first remove its process and startup unit: `p delete switch-overview`,
 `p save --force`, `sudo pm2 unstartup systemd -u OLDUSER --hp /var/lib/switch-overview`.)
 
+## Settings: web UI or config.yaml
+
+At the first start the app copies the file's settings into its database. From then on:
+
+- **In `config.yaml`** (restart after a change): `web`, `database`, `admins`, `auth.htpasswd`,
+  `auth.admin_allowed_ips`, `backup.password_file`.
+- **On the Settings page** (counts at once): everything else, including sites and switches, SNMP,
+  discovery, one-time passwords, LDAP and single sign-on. Backup schedule and destinations are
+  still set with `sudo ./install.sh --setup backup`.
+- `install.sh --setup snmp|discovery|ldap|sso|backup` writes the file and takes the answer over.
+- Locked out, or a setting broke it (`so` as in section 3): `so settings reset` goes back to the
+  file, `so settings show` prints what counts (no secrets). Then restart the service.
+
+Where the text below says to add one of these keys to `config.yaml` of a running install, use the
+Settings page, or edit the file and run `so settings import KEY`.
+
 ## 2. Add switches and users
 
 ```bash
-sudo nano /etc/switch-overview/config.yaml     # more sites/switches; see config.example.yaml
+# more sites and switches: Settings page of the web UI (Admin menu)
 sudo /opt/switch-overview/install.sh           # checks the config, restarts, verifies
 
 sudo htpasswd -B -C 12 /etc/switch-overview/htpasswd USERNAME     # add / change a web user

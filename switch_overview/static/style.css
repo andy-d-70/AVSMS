@@ -826,3 +826,10 @@ body.welcome .map-bar { flex-wrap:wrap; overflow:visible; row-gap:6px; }
 /* the tags being put into order */
 .tagchip.sorting { cursor:grab; border-style:dashed; touch-action:none; user-select:none; -webkit-user-select:none; }
 .tagchip.dragging { opacity:.55; outline:2px solid var(--accent, #3e63dd); }
+
+/* Settings page: the site and switch editor */
+.set-site { border-top:1px solid var(--line); }
+.set-site > summary { padding:10px 20px; cursor:pointer; }
+.set-switch { border-top:1px dashed var(--line); margin-left:20px; }
+.admin-form textarea { border:1px solid #cfd4da; border-radius:6px; padding:7px 10px; font:inherit; min-width:320px; background:transparent; color:inherit; }
+.admin-form label > small { font-weight:400; }

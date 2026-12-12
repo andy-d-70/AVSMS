@@ -6,6 +6,7 @@
   python -m switch_overview serve [--config FILE]
   python -m switch_overview passwd USERNAME [--config FILE | --file HTPASSWD]
   python -m switch_overview otp-reset USERNAME [--source local|htpasswd|ldap] [--config FILE]
+  python -m switch_overview settings show|import [KEY ...]|reset [--config FILE]
   python -m switch_overview backup run|verify FILE|extract FILE DIR|list|schedule|check-password
 """
 from __future__ import annotations
@@ -19,7 +20,9 @@ import ssl
 import sys
 import time
 
-from . import config, demo, diag, inventory, neighbors, snmp
+import yaml
+
+from . import config, demo, diag, inventory, neighbors, settings, snmp
 from .poller import Poller
 from .store import Store
 
@@ -45,7 +48,11 @@ def _validate_web(cfg: config.AppCfg):
         raise config.ConfigError(f"web: {exc.errors()[0]['loc']}: {exc.errors()[0]['msg']}") from None
 
 
-def cmd_check_config(cfg: config.AppCfg, _args) -> int:
+def cmd_check_config(cfg: config.AppCfg, args) -> int:
+    from . import backup
+    written = config.load(args.config)          # the file on its own too: the installer checks what it writes
+    _validate_web(written)
+    backup.parse(written.backup)
     auth_cfg, web = _validate_web(cfg)
     print(f"web: {'https' if web.https else 'http'}://{web.listen}:{web.effective_port} "
           f"(tls={web.tls.mode}), secure cookies={web.secure}\n"
@@ -53,7 +60,6 @@ def cmd_check_config(cfg: config.AppCfg, _args) -> int:
           f"trusted proxies: {', '.join(web.trusted_proxies) or '-'}\n     "
           f"login: htpasswd={auth_cfg.htpasswd or '-'}, ldap={'on' if auth_cfg.ldap else 'off'}, "
           f"sso={auth_cfg.oidc.issuer if auth_cfg.oidc else 'off'}")
-    from . import backup
     bcfg = backup.parse(cfg.backup)
     print(f"     backup: {bcfg.schedule if bcfg.destinations else 'off'}"
           f"{''.join(f'; {d.label}' for d in bcfg.destinations)}")
@@ -165,6 +171,12 @@ def cmd_serve(cfg: config.AppCfg, args) -> int:
     import uvicorn
 
     from .web import create_app
+    store = Store(cfg.database)
+    try:
+        settings.take_over(cfg, store)        # the first start copies config.yaml into the database
+    finally:
+        store.close()
+    cfg = settings.load(args.config)
     _auth, web = _validate_web(cfg)
     log = logging.getLogger("switch_overview")
     local = web.listen in ("127.0.0.1", "::1", "localhost")
@@ -244,6 +256,46 @@ def cmd_passwd(cfg: config.AppCfg | None, args) -> int:
     auth.set_htpasswd_user(path, args.username, pw)
     print(f"saved {args.username} in {path}")
     return 0
+
+
+def cmd_settings(cfg: config.AppCfg | None, args) -> int:
+    """The settings of the web UI from the command line: look, take over parts of config.yaml again,
+    or forget them all (when a setting locks you out). Restart the service afterwards."""
+    raw = settings.read_file(args.config)
+    database = str(raw.get("database", config.AppCfg.database))
+    store = Store(database)
+    try:
+        text = store.config_get(settings.NAME)
+        if args.action == "reset":
+            store.config_set(settings.NAME, settings.seal(database, settings.with_ids(settings.ui_part(raw))))
+            print("the settings are those of config.yaml again; restart the service")
+            return 0
+        if text is None:
+            print("no settings in the database yet: config.yaml counts (they are copied at the next start)")
+            return 0
+        ui = settings.unseal(database, text)
+        if args.action == "show":
+            from .settingsweb import masked
+            print(yaml.safe_dump(masked(ui), sort_keys=False, allow_unicode=True).rstrip())
+            return 0
+        known = [*settings.UI_TOP, *(f"auth.{k}" for k in settings.UI_AUTH), *(f"backup.{k}" for k in settings.UI_BACKUP)]
+        if not args.keys or set(args.keys) - set(known):
+            print(f"settings import needs one or more of: {', '.join(known)}", file=sys.stderr)
+            return 2
+        fresh = settings.with_ids(settings.ui_part(raw))
+        for key in args.keys:
+            section, _, name = key.rpartition(".")
+            source, target = fresh.get(section, {}) if section else fresh, ui.setdefault(section, {}) if section else ui
+            if name in source:
+                target[name] = source[name]
+            else:
+                target.pop(name, None)
+        config.parse(settings.merge(raw, ui))           # nothing that would not load again
+        store.config_set(settings.NAME, settings.seal(database, ui))
+        print(f"taken over from config.yaml: {', '.join(args.keys)}; restart the service")
+        return 0
+    finally:
+        store.close()
 
 
 def cmd_otp_reset(cfg: config.AppCfg, args) -> int:
@@ -359,6 +411,9 @@ def main(argv: list[str] | None = None) -> int:
     o.add_argument("username")
     o.add_argument("--source", default="htpasswd", choices=["local", "htpasswd", "ldap"],
                    help="where the user comes from (default htpasswd; local = created in the web UI)")
+    st = sub.add_parser("settings", help="settings of the web UI: show, import KEY... from config.yaml, reset to config.yaml")
+    st.add_argument("action", choices=["show", "import", "reset"])
+    st.add_argument("keys", nargs="*", help="e.g. snmp_defaults discovery auth.ldap")
     b = sub.add_parser("backup", help="encrypted backup: run, verify FILE, extract FILE DIR, list")
     b.add_argument("action", choices=["run", "verify", "extract", "list", "schedule", "check-password"])
     b.add_argument("file", nargs="?")
@@ -377,9 +432,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_passwd(None, args)
     cmds = {"check-config": cmd_check_config, "poll": cmd_poll, "show": cmd_show, "diag": cmd_diag, "switches": cmd_switches,
             "serve": cmd_serve, "passwd": cmd_passwd, "otp-reset": cmd_otp_reset,
-            "backup": cmd_backup}
+            "backup": cmd_backup, "settings": cmd_settings}
     try:
-        cfg = config.load(args.config)
+        # "settings" must work when the stored settings are what is broken
+        cfg = None if args.cmd == "settings" else settings.load(args.config)
         return cmds[args.cmd](cfg, args)
     except (OSError, config.ConfigError, ValueError, TypeError) as exc:
         print(f"config error: {exc}", file=sys.stderr)

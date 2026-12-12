@@ -25,7 +25,7 @@ const secWhen = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: "short
 
 function networkCard(d) {
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Network access"),
-    el("span", { class: "muted" }, "Set in config.yaml (edit there, then restart): a web form must not be able to lock everybody out.")),
+    el("span", { class: "muted" }, "Networks are set in config.yaml (edit there, then restart): a web form must not be able to lock everybody out.")),
   secRow("Your current address", el("code", { class: "accent" }, d.your_ip || "unknown")),
   secRow("Allowed clients (everybody)", ...secList(d.allowed_clients, "nobody — the list is empty")),
   secRow("Administrators only from", ...secList(d.admin_allowed_ips, "anywhere allowed above")),
@@ -43,9 +43,9 @@ function lockoutCard(d) {
   };
   const form = watchEdits(el("div", { class: "admin-form" }, el("label", {}, "Failed logins", failures), el("label", {}, "Minutes locked", minutes),
     el("button", { class: "btn primary", type: "button", onclick: () => save({ failures: Number(failures.value), minutes: Number(minutes.value) }) }, "Save"),
-    l.changed ? el("button", { class: "btn light", type: "button", onclick: () => save({ failures: null, minutes: null }) }, "Back to config.yaml") : null));
+    l.changed ? el("button", { class: "btn light", type: "button", onclick: () => save({ failures: null, minutes: null }) }, "Back to the default") : null));
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Login lockout"),
-    el("span", { class: "muted" }, `After this many wrong passwords from one address or for one user, logins are refused for a while. config.yaml says ${l.config_failures} / ${l.config_minutes} min${l.changed ? "; changed here" : ""}.`)),
+    el("span", { class: "muted" }, `After this many wrong passwords from one address or for one user, logins are refused for a while. The default is ${l.config_failures} / ${l.config_minutes} min${l.changed ? "; changed here" : ""}.`)),
   form,
   msg);
 }

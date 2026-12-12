@@ -650,7 +650,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.exit("Refusing to run as root. Run it as the service user.")
     logging.basicConfig(level="WARNING", format="%(levelname)s %(message)s")
     try:
-        cfg = config.load(args.config)
+        cfg = settings.load(args.config)
         status = run(cfg, args.config, parse(cfg.backup), args.pre_upgrade_dir)
     except (BackupError, OSError, ValueError) as exc:
         print(f"backup: {exc}", file=sys.stderr)

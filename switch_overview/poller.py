@@ -76,6 +76,20 @@ class Poller:
         self.cfg.disabled.pop(switch_id, None)
         self.next_due[switch_id] = 0
 
+    def reconfigure(self, before: dict[str, SwitchCfg]) -> None:
+        """Switches or polling settings changed in the web UI; 'before': the switches until now."""
+        self.sem = asyncio.Semaphore(self.cfg.max_parallel_polls)
+        now = {s.id: s for s in self.cfg.all_switches()}
+        for gone in set(before) - set(now):
+            self.forget(gone)
+        for sid, sw in now.items():
+            old = before.get(sid)
+            if old is None or (old.host, old.snmp) != (sw.host, sw.snmp):
+                self.next_due[sid] = 0               # new or reachable differently: ask at the next tick
+                self.failing.discard(sid)
+            else:                                    # a shorter interval counts at once
+                self.next_due[sid] = min(self.next_due.get(sid, 0), time.time() + self.cfg.poll_interval_s)
+
     def forget(self, switch_id: str) -> None:
         """A switch was removed: its id may be used again later."""
         self.next_due.pop(switch_id, None)

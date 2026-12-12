@@ -130,6 +130,7 @@ class AppCfg:
     backup: dict[str, Any] = field(default_factory=dict)  # validated by the backup module
     sites: list[SiteCfg] = field(default_factory=list)
     _by_id: dict[str, SwitchCfg] = field(default_factory=dict, repr=False)
+    file_raw: dict[str, Any] | None = field(default=None, repr=False)     # config.yaml itself (settings.py)
     # config.yaml entries removed in the web UI: {("site"|"switch", id): since when}
     removed: dict[tuple[str, str], float] = field(default_factory=dict, repr=False)
     # not polled: {switch id: since when}; from the database, shared by all views of this config

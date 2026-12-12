@@ -1,0 +1,222 @@
+"use strict";
+// Settings page: what used to be in config.yaml (administrators). Uses el(), api(), adminError() of
+// app.js and watchEdits() of unsaved.js. No innerHTML. Secrets never arrive here: the server sends a
+// placeholder ("keep") that is sent back unchanged.
+
+const csv = (list) => (list || []).join(", ");
+const uncsv = (text) => text.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+const lines = (list) => (list || []).join("\n");
+const unlines = (text) => text.split("\n").map((s) => s.trim()).filter(Boolean);     // LDAP names contain commas
+
+// one input for one setting; value() gives what to send, undefined = leave it at the default
+function setField(spec, current, keep) {
+  const { key, label, type = "text", choices, placeholder = "", hint } = spec;
+  let input, value;
+  if (type === "check") {
+    input = el("input", { type: "checkbox" });
+    input.checked = current ?? spec.fallback ?? false;
+    value = () => input.checked;
+    return { key, input, value, row: el("label", { class: "check" }, input, ` ${label}`) };
+  }
+  if (type === "choice") {
+    input = el("select", {}, el("option", { value: "" }, "Default"), ...choices.map(([v, text]) => el("option", { value: v }, text)));
+    input.value = current === undefined || current === false ? (current === false ? "off" : "") : String(current);
+    value = () => input.value || undefined;
+  } else if (type === "lines") {
+    input = el("textarea", { rows: "3", placeholder });
+    input.value = lines(current);
+    value = () => unlines(input.value);
+  } else if (type === "secret") {
+    const kept = current === keep;
+    input = el("input", { type: "password", autocomplete: "new-password", maxlength: "500", placeholder: kept ? "stored (empty = keep)" : "" });
+    value = () => input.value || (kept ? keep : undefined);
+  } else {
+    input = el("input", { type: type === "number" ? "number" : "text", step: "any", placeholder, maxlength: "1000", autocomplete: "off", spellcheck: "false" });
+    input.value = type === "list" ? csv(current) : current ?? "";
+    value = () => (type === "list" ? uncsv(input.value) : input.value.trim() === "" ? undefined : type === "number" ? Number(input.value) : input.value.trim());
+  }
+  return { key, input, value, row: el("label", {}, label, input, hint ? el("small", { class: "muted" }, hint) : null) };
+}
+const setValues = (fields) => Object.fromEntries(fields.map((f) => [f.key, f.value()]).filter(([, v]) => v !== undefined));
+
+async function setSend(section, values, msg) {
+  const post = (confirm_self) => api(`/api/settings/${section}`, { method: "POST", body: JSON.stringify({ values, confirm_self }) });
+  msg.textContent = "…";
+  try {
+    try { await post(false); } catch (e) {
+      if (!e.message.startsWith("SELF: ")) throw e;
+      if (!window.confirm(`Careful: ${e.message.slice(6)}.\n\nDo it anyway?`)) { msg.textContent = "Not saved."; return false; }
+      await post(true);
+    }
+  } catch (e) { adminError(msg, e); return false; }
+  msg.textContent = "Saved.";
+  return true;
+}
+
+const setCard = (title, about, ...body) => el("div", { class: "card" },
+  el("div", { class: "card-head" }, el("h2", {}, title), el("span", { class: "muted" }, about)), ...body);
+
+// a card with plain fields; 'build' turns what the server has into {specs, current}
+function plainCard(title, about, section, specs, current, keep, wrap = (v) => v) {
+  const msg = el("p", { class: "muted trace-note", role: "status" });
+  const fields = specs.map((s) => setField(s, current[s.key], keep));
+  const form = watchEdits(el("form", {}, el("div", { class: "admin-form" }, ...fields.map((f) => f.row),
+    el("button", { class: "btn primary", type: "submit" }, "Save"))));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!(await setSend(section, wrap(setValues(fields)), msg))) return;
+    markSaved(form);
+    for (const f of fields) if (f.input.type === "password" && f.input.value) { f.input.value = ""; f.input.placeholder = "stored (empty = keep)"; f.value = () => keep; }
+  });
+  return setCard(title, about, form, msg);
+}
+
+const SNMP_FIELDS = [
+  { key: "version", label: "SNMP version", type: "choice", choices: [["2c", "2c"], ["3", "3"]] },
+  { key: "community", label: "Community (v2c)", type: "secret" },
+  { key: "user", label: "User (v3)" },
+  { key: "auth_protocol", label: "Authentication (v3)", type: "choice", choices: ["none", "MD5", "SHA", "SHA224", "SHA256", "SHA384", "SHA512"].map((v) => [v, v]) },
+  { key: "auth_key", label: "Authentication key", type: "secret" },
+  { key: "priv_protocol", label: "Encryption (v3)", type: "choice", choices: ["none", "DES", "AES", "AES192", "AES256", "AES192C", "AES256C"].map((v) => [v, v]) },
+  { key: "priv_key", label: "Encryption key", type: "secret" },
+  { key: "port", label: "UDP port", type: "number", placeholder: "161" },
+  { key: "timeout", label: "Timeout (seconds)", type: "number", placeholder: "2" },
+  { key: "retries", label: "Retries", type: "number", placeholder: "1" },
+];
+
+// --- sites and switches ------------------------------------------------------------
+function switchEditor(sw, router, added, keep, remove) {
+  const input = (label, value, extra = {}) => {
+    const field = el("input", { type: "text", maxlength: "253", autocomplete: "off", spellcheck: "false", ...extra });
+    field.value = value ?? "";
+    return { field, row: el("label", {}, label, field) };
+  };
+  const name = input("Name", sw.name), host = input("IP address or host name", sw.host, { required: "" });
+  const model = input("Model (empty = detected)", sw.model);
+  const fiber = input("SFP ports (empty = detected)", Array.isArray(sw.fiber_ports) ? sw.fiber_ports.join(",") : sw.fiber_ports, { placeholder: "25-28" });
+  const own = el("input", { type: "checkbox" });
+  own.checked = !!sw.snmp;
+  const fields = SNMP_FIELDS.map((s) => setField(s, sw.snmp?.[s.key], keep));
+  const creds = el("div", { class: "admin-form" }, ...fields.map((f) => f.row));
+  creds.hidden = !own.checked;
+  own.addEventListener("change", () => { creds.hidden = !own.checked; });
+  const box = el("div", { class: "set-switch" },
+    el("div", { class: "admin-form" }, name.row, host.row, router ? null : model.row, router ? null : fiber.row,
+      el("label", { class: "check" }, own, " Own SNMP settings"),
+      el("button", { class: "btn light", type: "button", onclick: () => remove(box) }, router ? "Delete router" : "Delete switch")),
+    creds);
+  box.router = router;
+  box.value = () => {
+    const out = { id: sw.id, name: name.field.value.trim(), host: host.field.value.trim() };
+    if (!router) { out.model = model.field.value.trim(); out.fiber_ports = fiber.field.value.trim(); }
+    if (own.checked) out.snmp = setValues(fields);
+    return out;
+  };
+  return box;
+}
+
+function sitesCard(values, keep, redraw) {
+  const msg = el("p", { class: "muted trace-note", role: "status" });
+  const form = watchEdits(el("form", {}));
+  const sites = el("div", {});
+  const siteEditor = (site, open) => {
+    const name = el("input", { type: "text", maxlength: "64", required: "", autocomplete: "off" });
+    name.value = site.name ?? "";
+    const about = el("input", { type: "text", maxlength: "200", autocomplete: "off" });
+    about.value = site.description ?? "";
+    const list = el("div", {});
+    const remove = (child) => { if (window.confirm("Delete this switch and what is stored about it?")) { child.remove(); markUnsaved(form); } };
+    const add = (sw, router) => list.append(switchEditor(sw, router, false, keep, remove));
+    (site.switches || []).forEach((sw) => add(sw, false));
+    (site.routers || []).forEach((sw) => add(sw, true));
+    const title = el("b", { translate: "no" }, site.name ?? "");
+    name.addEventListener("input", () => { title.textContent = name.value; });
+    const box = el("details", { class: "set-site" }, el("summary", {}, title, " ", el("span", { class: "muted" }, `${list.children.length} switches`)),
+      el("div", { class: "admin-form" }, el("label", {}, "Site name", name), el("label", {}, "Description", about),
+        el("button", { class: "btn light", type: "button", onclick: () => add({}, false) }, "+ Switch"),
+        el("button", { class: "btn light", type: "button", onclick: () => add({}, true) }, "+ Router"),
+        el("button", { class: "btn light", type: "button", onclick: () => { if (window.confirm("Delete this site with all its switches?")) { box.remove(); markUnsaved(form); } } }, "Delete site")),
+      list);
+    box.open = open;
+    box.value = () => ({ id: site.id, name: name.value.trim(), description: about.value.trim(),
+      switches: [...list.children].filter((c) => !c.router).map((c) => c.value()),
+      routers: [...list.children].filter((c) => c.router).map((c) => c.value()) });
+    return box;
+  };
+  (values.sites || []).forEach((s) => sites.append(siteEditor(s, false)));
+  form.append(sites, el("div", { class: "admin-form" },
+    el("button", { class: "btn light", type: "button", onclick: () => { sites.append(siteEditor({}, true)); markUnsaved(form); } }, "+ Site"),
+    el("button", { class: "btn primary", type: "submit" }, "Save sites and switches")));
+  form.noValidate = true;               // a closed site cannot show the browser's own hint; the server checks
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!(await setSend("sites", { sites: [...sites.children].map((c) => c.value()) }, msg))) return;
+    markSaved(form);
+    redraw();
+  });
+  return setCard("Sites and switches", "Added here or found by discovery. Saving polls new switches at once.", form, msg);
+}
+
+// --- the page ----------------------------------------------------------------------
+function serverSettingsCards(data) {
+  if (!data || !data.managed) return [];
+  const keep = data.keep, v = data.values, login = v.auth || {};
+  const redraw = async () => {
+    const fresh = await api("/api/settings");
+    const old = document.getElementById("set-sites");
+    const card = sitesCard(fresh.values, keep, redraw);
+    card.id = "set-sites";
+    card.querySelector(".trace-note").textContent = "Saved.";
+    old.replaceWith(card);
+  };
+  const sites = sitesCard(v, keep, redraw);
+  sites.id = "set-sites";
+  return [
+    plainCard("General and polling", "How often switches are read and what the app is called.", "general", [
+      { key: "title", label: "Title" },
+      { key: "poll_interval_minutes", label: "Poll every (minutes)", type: "number", placeholder: "15" },
+      { key: "refresh_on_view_seconds", label: "Read again on opening, if older than (seconds)", type: "number", placeholder: "60" },
+      { key: "live_min_seconds", label: "Live view: shortest interval (seconds)", type: "number", placeholder: "10" },
+      { key: "max_parallel_polls", label: "Switches read at the same time", type: "number", placeholder: "8" },
+      { key: "client_search_days", label: "Keep seen devices (days, 0 = off)", type: "number", placeholder: "7" },
+      { key: "color_editors", label: "Users who may import VLAN colours", type: "list" },
+    ], v, keep),
+    plainCard("SNMP defaults", "Read only. Every switch without own settings uses these.", "snmp", SNMP_FIELDS, v.snmp_defaults || {}, keep),
+    sites,
+    plainCard("Discovery", "Who may look up LLDP neighbours, and where they may be. Both empty = off.", "discovery", [
+      { key: "users", label: "Users", type: "list" },
+      { key: "networks", label: "Networks", type: "list", placeholder: "192.0.2.0/24" },
+    ], v.discovery || {}, keep),
+    plainCard("Login and one-time passwords", "Lockout is set on the Security page.", "login", [
+      { key: "otp", label: "One-time password", type: "choice", choices: [["required", "required"], ["optional", "optional"], ["off", "off"]] },
+      { key: "otp_grace_logins", label: "Logins without one before it must be set up", type: "number", placeholder: "5" },
+      { key: "otp_issuer", label: "Name the authenticator app shows" },
+      { key: "session_hours", label: "Longest session (hours)", type: "number", placeholder: "12" },
+      { key: "idle_minutes", label: "Log out when idle (minutes, 0 = never)", type: "number", placeholder: "30" },
+      { key: "idle_exempt", label: "Users who stay logged in", type: "list" },
+    ], login, keep),
+    plainCard("Directory (LDAP / Active Directory)", "Empty the server address to switch it off.", "ldap", [
+      { key: "url", label: "Server", placeholder: "ldaps://dc1.example.org" },
+      { key: "start_tls", label: "StartTLS (for ldap://)", type: "check" },
+      { key: "ca_file", label: "CA certificate file on the server" },
+      { key: "bind_dn", label: "Service account (DN)" },
+      { key: "bind_password", label: "Service account password", type: "secret" },
+      { key: "user_base", label: "Search users below" },
+      { key: "user_filter", label: "User filter" },
+      { key: "user_template", label: "Or: direct bind as", placeholder: "{username}@example.org" },
+      { key: "required_group", label: "Only members of this group (DN)" },
+    ], login.ldap || {}, keep, (values) => (values.url ? { ...values, enabled: login.ldap?.enabled ?? true } : {})),
+    plainCard("Single sign-on (OpenID Connect)", "Empty the issuer to switch it off.", "sso", [
+      { key: "issuer", label: "Issuer", placeholder: "https://login.microsoftonline.com/TENANT-ID/v2.0" },
+      { key: "client_id", label: "Application (client) ID" },
+      { key: "client_secret", label: "Client secret", type: "secret" },
+      { key: "redirect_uri", label: "Redirect address", placeholder: `${location.origin}/api/sso/callback` },
+      { key: "button", label: "Button text" },
+      { key: "username_claim", label: "User name claim", placeholder: "preferred_username" },
+      { key: "groups_claim", label: "Groups claim", placeholder: "groups" },
+      { key: "scopes", label: "Scopes", placeholder: "openid profile" },
+      { key: "allowed_groups", label: "Allowed groups (one per line, empty = all)", type: "lines" },
+      { key: "admin_groups", label: "Administrator groups (one per line)", type: "lines" },
+    ], login.oidc || {}, keep, (values) => (values.issuer ? { ...values, enabled: login.oidc?.enabled ?? true } : {})),
+  ];
+}

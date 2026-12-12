@@ -6,6 +6,7 @@ Meant to run on 127.0.0.1 behind Caddy (HTTPS). Every API call except
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import ipaddress
 import json
 import logging
@@ -23,7 +24,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from . import auth as authmod
-from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, preview, removal, roles, scan, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
+from . import backup as backupmod
+from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, preview, removal, roles, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -315,9 +317,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         inventory.apply(cfg, store.discovered_all(), store.moves_all(),     # before start(): it prunes unknown ids
                         store.removed_all(), store.sites_created(), store.site_parents(), store.also_all())
         cfg.discovery_added = tuple(store.networks_all())
-        names_set = store.site_names()                        # renamed in the web UI, removed ones too
-        for site, _switches in cfg.file_layout:
-            site.name = names_set.get(site.id, site.name)
+        set_names()
         forwarder = state["syslog"] = syslogout.Forwarder(store)
         forwarder.start()
         await poller.start()
@@ -342,6 +342,39 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             await asyncio.to_thread(worker.stop)
             await asyncio.to_thread(forwarder.stop)
             store.close()
+
+    def set_names(of: config.AppCfg = cfg) -> None:     # renamed in the web UI, removed ones too
+        names_set = state["store"].site_names()
+        for site, _switches in of.file_layout:
+            site.name = names_set.get(site.id, site.name)
+
+    def check_settings(new: config.AppCfg) -> None:
+        """What config.parse leaves to the modules that use it: refuse before anything is stored."""
+        authmod.parse(new.auth)
+        backupmod.parse(new.backup)
+
+    async def apply_settings(new: config.AppCfg) -> None:
+        """Puts changed settings into effect without a restart. 'cfg' stays the same object; the
+        new sites are complete (with the added switches) before anybody gets to see them."""
+        store = state["store"]
+        rows = [await asyncio.to_thread(read) for read in (
+            store.discovered_all, store.moves_all, store.removed_all, store.sites_created,
+            store.site_parents, store.also_all)]
+        before = {s.id: s for s in cfg.all_switches()}
+        new.disabled, new.discovery_added = cfg.disabled, cfg.discovery_added
+        inventory.apply(new, *rows)
+        set_names(new)
+        for f in dataclasses.fields(config.AppCfg):
+            setattr(cfg, f.name, getattr(new, f.name))
+        await asyncio.to_thread(state["auth"].reconfigure, authmod.parse(cfg.auth))
+        state["poller"].reconfigure(before)
+        if set(before) - {s.id for s in cfg.all_switches()}:
+            await asyncio.to_thread(store.prune, {s.id for s in cfg.all_switches()})
+        snmp.collect_clients = cfg.client_search_days > 0
+        await state["clients_stop"]()
+        await state["clients_start"]()
+
+    state.update(apply_settings=apply_settings, check_settings=check_settings)
 
     async def reapply() -> None:               # after any change to switches or sites
         store = state["store"]
@@ -492,7 +525,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             raise HTTPException(401, "invalid username or password")
         if isinstance(token, dict):                 # a one-time password comes next: no session yet
             return token
-        response.set_cookie(cookie, token, max_age=int(auth_cfg.session_hours * 3600),
+        response.set_cookie(cookie, token, max_age=int(state["auth"].cfg.session_hours * 3600),
                             httponly=True, secure=web.secure, samesite="strict", path="/")
         s = await state["auth"].session(token, active=False)
         return {"ok": True, "otp": await state["auth"].otp_status(s["source"], s["username"]) if s else None}
@@ -508,7 +541,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if not found:
             raise HTTPException(403, "wrong code")
         token, codes = found
-        response.set_cookie(cookie, token, max_age=int(auth_cfg.session_hours * 3600),
+        response.set_cookie(cookie, token, max_age=int(state["auth"].cfg.session_hours * 3600),
                             httponly=True, secure=web.secure, samesite="strict", path="/")
         return {"ok": True, **({"backup": codes} if codes else {})}
 
@@ -557,7 +590,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             return back("failed")
         await state["auth"].logout(request.cookies.get(cookie))
         response = back()
-        response.set_cookie(cookie, token, max_age=int(auth_cfg.session_hours * 3600),
+        response.set_cookie(cookie, token, max_age=int(state["auth"].cfg.session_hours * 3600),
                             httponly=True, secure=web.secure, samesite="strict", path="/")
         return response
 
@@ -1324,6 +1357,13 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     find.register(app, state, cfg, require_user)
     makers.register(app, state, cfg, require_user, lambda user: bool(user.get("admin")), same_origin)
     update.register(app, require_user, same_origin, releases_fn)
+
+    def administrator(user=Depends(require_user)) -> dict[str, Any]:
+        if not user["admin"]:
+            raise HTTPException(403, "administrators only")
+        return user
+
+    settingsweb.register(app, state, cfg, administrator, same_origin, inventory_lock)
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc):

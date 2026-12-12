@@ -120,6 +120,10 @@ CREATE TABLE IF NOT EXISTS settings (        -- set by administrators in the web
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS config_store (    -- settings of the web UI, encrypted (settings.py)
+    name  TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS switch_comments (   -- written by administrators, shown in the inventory
     switch_id TEXT PRIMARY KEY,
     text      TEXT NOT NULL,
@@ -740,6 +744,20 @@ class Store:
                     self._db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
                 else:
                     self._db.execute("DELETE FROM settings WHERE key=?", (key,))
+
+    def config_get(self, name: str) -> str | None:
+        with self._lock:
+            row = self._db.execute("SELECT value FROM config_store WHERE name=?", (name,)).fetchone()
+        return row[0] if row else None
+
+    def config_set(self, name: str, value: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO config_store (name, value) VALUES (?, ?)", (name, value))
+
+    def site_name_forget(self, site_id: str) -> None:
+        """The settings carry the site's name again."""
+        with self._lock:
+            self._db.execute("DELETE FROM site_names WHERE id=?", (site_id,))
 
     # --- discovered / added switches --------------------------------------------
     _DISCOVERED = ("host", "found_name", "model", "descr", "seen_on", "seen_port", "snmp_from",
