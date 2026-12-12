@@ -120,6 +120,15 @@ CREATE TABLE IF NOT EXISTS settings (        -- set by administrators in the web
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS port_limits (     -- on a switch, a user or group works with these ports only (portlimits.py)
+    switch_id TEXT NOT NULL,
+    source    TEXT NOT NULL,
+    subject   TEXT NOT NULL,
+    grp       INTEGER NOT NULL,    -- 1: subject is a directory group
+    ports     TEXT NOT NULL,
+    vlans     TEXT NOT NULL,       -- "" = no VLAN restriction of its own
+    PRIMARY KEY (switch_id, source, subject, grp)
+);
 CREATE TABLE IF NOT EXISTS config_store (    -- settings of the web UI, encrypted (settings.py)
     name  TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -745,6 +754,22 @@ class Store:
                 else:
                     self._db.execute("DELETE FROM settings WHERE key=?", (key,))
 
+    def port_limits_all(self) -> list[dict[str, Any]]:
+        keys = ("switch_id", "source", "subject", "grp", "ports", "vlans")
+        with self._lock:
+            rows = self._db.execute(f"SELECT {', '.join(keys)} FROM port_limits ORDER BY switch_id, grp, subject").fetchall()
+        return [dict(zip(keys, row)) for row in rows]
+
+    def port_limit_set(self, switch_id: str, source: str, subject: str, group: bool, ports: str, vlans: str) -> None:
+        """No ports: the entry is removed."""
+        with self._lock:
+            if ports:
+                self._db.execute("INSERT OR REPLACE INTO port_limits VALUES (?, ?, ?, ?, ?, ?)",
+                                 (switch_id, source, subject, int(group), ports, vlans))
+            else:
+                self._db.execute("DELETE FROM port_limits WHERE switch_id=? AND source=? AND subject=? AND grp=?",
+                                 (switch_id, source, subject, int(group)))
+
     def config_get(self, name: str) -> str | None:
         with self._lock:
             row = self._db.execute("SELECT value FROM config_store WHERE name=?", (name,)).fetchone()
@@ -994,6 +1019,7 @@ class Store:
             if source == "local":
                 self._db.execute("DELETE FROM resets WHERE username=?", (username,))
             self._db.execute("DELETE FROM user_sites WHERE source=? AND username=?", (source, username))
+            self._db.execute("DELETE FROM port_limits WHERE source=? AND subject=? AND grp=0", (source, username))
             self._db.execute("DELETE FROM user_otp WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM user_ips WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM user_layouts WHERE source=? AND username=?", (source, username))

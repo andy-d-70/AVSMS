@@ -181,6 +181,10 @@ Server installation: see [INSTALL.md](INSTALL.md).
 
 ## Configuration
 
+**Port restrictions:** on a switch page, an administrator can limit a user or directory group to some
+ports (and VLANs there), e.g. ports 1-12 with VLANs 15-18. The server sends nothing about the other
+ports; uplinks to other switches stay readable, with the user's VLANs only.
+
 See [`config.example.yaml`](config.example.yaml). The first start copies it into the database; after
 that almost everything is changed on the Settings page, and the file only says how to reach the app,
 the first administrator and their networks. Keep the real config outside the repository

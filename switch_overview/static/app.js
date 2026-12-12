@@ -183,7 +183,8 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
     const w = p.fiber ? 46 : 36, h = p.fiber ? 24 : 30, py = p.fiber ? y + 3 : y;
     const g = svg("g", { class: "port" }, root);
     const fill = p.vid !== null ? color(p.vid) : p.tagged.length ? `url(#${hatch})` : "#4b5059";
-    const body = svg("g", { opacity: p.up ? 1 : 0.4 }, g);
+    const body = svg("g", { opacity: p.locked === "outside" ? 0.18 : p.locked ? 0.45 : p.up ? 1 : 0.4 }, g);
+    if (p.locked) svg("title", {}, g).textContent = LOCKED[p.locked];
     const edge = isDark(fill) ? "#aeb4bd" : "#0d0e10";
     if (p.fiber) {
       svg("rect", { x: px, y: py, width: w, height: h, rx: 2, fill, stroke: edge, "stroke-width": 2 }, body);
@@ -229,6 +230,10 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
   return { node: root, point, select: (n) => marks.forEach((m, port) => m.classList.toggle("on", port === n)),
     flash: (n) => marks.get(n)?.classList.add("flash") };
 }
+
+// ports of a switch this user is restricted on (the server sends nothing else about them)
+const LOCKED = { outside: "Not one of your ports", others: "Used by others" };
+const lockedKind = (p) => (p.access === "outside" || p.access === "others" ? p.access : null);
 
 // --- site overview --------------------------------------------------------------
 const openSites = new Set();
@@ -1764,6 +1769,7 @@ function renderSwitch(sites, sw, peek = null) {
     paint(p);
   };
   const paint = (p) => {
+    if (lockedKind(p)) { detail.replaceChildren(el("h4", {}, `Port ${p.port}`), el("p", { class: "muted" }, LOCKED[p.access])); return; }
     const several = p.neighbors.length > 1, only = several ? null : p.neighbors[0];
     detail.replaceChildren(el("h4", {}, `Port ${p.port}`), neighborBlock(p, several, only),
       el("div", { class: "facts" },
@@ -1854,7 +1860,7 @@ function renderSwitch(sites, sw, peek = null) {
       })));
   };
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber" || p.media === "combo", up: p.oper === "up",
-    disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged })), { onSelect: select });
+    disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged, locked: lockedKind(p) })), { onSelect: select });
 
   const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
   const LEGEND_SHOWN = 12;
@@ -1930,11 +1936,18 @@ function renderSwitch(sites, sw, peek = null) {
     return el("td", { title: neighborRaw(n) }, n.switch_id ? switchLink(n.switch_id, neighbor(n) || "known switch") : neighbor(n));
   };
   const row = (p) => {
+    if (lockedKind(p)) {
+      const tr = el("tr", { class: "down", onclick: () => select(p.port, true) }, el("td", { class: "num" }, String(p.port)),
+        el("td", { colspan: "6" }, LOCKED[p.access]));
+      rows.set(p.port, tr);
+      return tr;
+    }
     const tr = el("tr", { class: p.oper === "up" ? "" : "down", onclick: () => select(p.port, true) },
       el("td", { class: "num" }, String(p.port)),
       el("td", {}, dot(p.oper === "up" ? "ok" : "none"), ` ${speed(p)}`,
         p.stp === "blocked" ? el("span", { class: "stp", title: "Spanning tree does not forward on this port" }, "blocked (STP)") : null,
-        p.lag ? el("span", { class: "lag", title: "Link aggregation" }, p.lag) : null),
+        p.lag ? el("span", { class: "lag", title: "Link aggregation" }, p.lag) : null,
+        p.access === "uplink" ? el("span", { class: "lag", title: "A link to another switch: to look at, not to change" }, "uplink") : null),
       el("td", { class: "descr", title: p.alias || "" }, p.alias || ""),
       el("td", {}, ...(p.untagged.length ? p.untagged.map((v) => chip(v, names)) : [p.pvid && !p.tagged.length ? `PVID ${p.pvid}` : "–"])),
       el("td", {}, ...p.tagged.slice(0, VLANS_SHOWN).map((v) => chip(v, names, true)),
@@ -1961,6 +1974,7 @@ function renderSwitch(sites, sw, peek = null) {
       table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null)));
   if (sw.changes?.length) content.append(changesCard(sw.changes));
   content.append(detailsCard(sw));
+  if (me.admin && !sw.preview && !me.simulated_by) content.append(portLimitsCard(sw));
   drawBulk();
   firstPort();
   // ports that differ from what was shown a moment ago light up

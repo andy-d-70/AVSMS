@@ -106,6 +106,8 @@ def record(cfg: config.AppCfg) -> dict:
             get(f"/api/switches/{i}/devices")
         for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/security/features", "/api/settings"):
             get(path)
+        for path in [f"/api/port-limits/{i}" for i in ids]:
+            get(path)
         get("/api/vendors")
         get("/api/vendors?by=maker&q=")
         for maker in answers["/api/vendors"]["vendors"]:                      # the lists of devices by maker

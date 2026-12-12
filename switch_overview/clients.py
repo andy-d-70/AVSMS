@@ -106,6 +106,13 @@ def index(cfg: AppCfg, seen: AppCfg, rows: dict[str, dict[str, Any]], sightings:
         ips = addresses.get(mac, [])
         if not sw or sw.id in cfg.disabled or any(ip in switch_hosts for ip, _ in ips):
             continue                    # not theirs to see, old news of a disabled switch, or a switch itself
+        rules = access.port_rules(seen, switch_id)
+        if rules is not None:           # a port restriction: only devices on a port and VLAN of theirs
+            there = next((p for p in ((rows.get(switch_id) or {}).get("snapshot") or {}).get("ports") or []
+                          if p.get("port") == port), None)
+            kind, allowed = access.port_kind(cfg, switch_id, there or {"port": port}, rules, sys_names)
+            if kind not in ("own", "uplink") or (allowed is not None and vlan not in allowed):
+                continue
         dns = next((ptr for _, ptr in ips if ptr), "")
         lldp = named.get((switch_id, port), "") if peers == 1 else ""
         if (switch_id, port) in theirs and is_neighbour(mac, theirs[(switch_id, port)]):

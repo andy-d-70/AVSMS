@@ -48,7 +48,9 @@ def visible(store, cfg: AppCfg, seen: AppCfg, user: dict[str, Any], notes: dict 
             now = {k: found[mac].get(k) for k in LAST}
             if now["switch"] != last.get("switch") or now["port"] != last.get("port") or (now["seen"] or 0) - (last.get("seen") or 0) > 86400:
                 store.device_comment_seen(mac, now)
-        elif sw := seen.switch(last.get("switch") or ""):        # named as it is today, and as this user may see it
+        elif (sw := seen.switch(last.get("switch") or "")) and (         # named as it is today, and as this user may see it
+                (rules := access.port_rules(seen, sw.id)) is None or
+                (last.get("port") in rules and (rules[last.get("port")] is None or last.get("vlan") in rules[last.get("port")]))):
             found[mac] = {**last, "mac": mac, "switch_name": sw.name, "site": seen.site(sw.site_id).name,
                           "dns": last.get("dns") if clients.dns_enabled(store) else "",
                           "vlan": last.get("vlan") if access.vlan_ok(seen, last.get("vlan")) else None}

@@ -90,7 +90,11 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_ids: str | list[str
     inside = {s.id for s in cfg.all_switches() if not chosen or s.site_id in wanted or wanted & set(s.also)}
     links = []
     for (a, b), ports in seen.items():
+        only = access.link_vlans(cfg, a, b)
         for pa, pb in _pair(ports[a], ports[b]):
+            if only is not None:
+                pa, pb = ({**p, "untagged": [v for v in p.get("untagged") or [] if v in only],
+                           "tagged": [v for v in p.get("tagged") or [] if v in only]} if p else None for p in (pa, pb))
             known = pa or pb
             vlans = (_vlans(pa) if pa else set()) | (_vlans(pb) if pb else set())
             links.append({

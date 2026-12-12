@@ -8,6 +8,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ~ Settings move into the web UI: config.yaml is copied into the database (encrypted) at the first start and then only says how to reach the app, the first administrator and their networks
 + Settings page: polling, SNMP, sites and switches, discovery, one-time passwords and sessions, LDAP, single sign-on; changes count without a restart
 + Command "settings show | import KEY | reset", e.g. when a setting locks you out
++ Port restrictions: on a switch, a user or directory group works with chosen ports and VLANs only; other ports are greyed without details, uplinks stay readable
 ```
 
 ## 0.1.12-beta (2026-12-11)

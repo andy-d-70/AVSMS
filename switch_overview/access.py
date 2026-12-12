@@ -30,6 +30,7 @@ def view(cfg: AppCfg, user: dict[str, Any]) -> AppCfg:
         return replace(s, switches=only) if only else None
 
     seen._vlans = user.get("vlans")         # None = every VLAN, else a frozenset (see vlanrules)
+    seen._ports = user.get("ports") or {}   # port restrictions per switch (see portlimits)
     seen.sites = [s for s in map(keep, cfg.sites) if s]
     # A switch of a hidden site that is also shown in a visible one appears there, and its home
     # is not told. Not for actions ("home_only"): managing follows the home site alone.
@@ -54,6 +55,88 @@ def vlans_of(seen: AppCfg) -> frozenset[int] | None:
     return getattr(seen, "_vlans", None)
 
 
+# --- port restrictions (portlimits.py) ----------------------------------------------
+def port_rules(seen: AppCfg, switch_id: str) -> dict[int, frozenset[int] | None] | None:
+    """{port: usable VLANs} of a restricted switch; None: this user sees all its ports."""
+    return getattr(seen, "_ports", {}).get(switch_id)
+
+
+def _usable(rules: dict[int, frozenset[int] | None]) -> frozenset[int] | None:
+    """The VLANs of all restricted ports together (None = all)."""
+    if any(v is None for v in rules.values()):
+        return None
+    return frozenset().union(*rules.values())
+
+
+def port_kind(cfg: AppCfg, switch_id: str, port: dict[str, Any], rules: dict[int, frozenset[int] | None],
+              names: dict[str, str]) -> tuple[str, frozenset[int] | None]:
+    """What a port of a restricted switch is to this user, and the VLANs they see on it:
+    uplink (a link to another switch: may be read, never changed), own, others (theirs by
+    number, but in use with a VLAN that is not), outside."""
+    if any(neighbors.known_switch(cfg, switch_id, n, names) for n in neighbors.of(port)):
+        return "uplink", _usable(rules)
+    number = port.get("port")
+    if number not in rules:
+        return "outside", frozenset()
+    allowed = rules[number]
+    if allowed is None:
+        return "own", None
+    used = set(port.get("untagged") or []) | set(port.get("tagged") or [])
+    if port.get("oper") != "up" and not port.get("tagged"):
+        used -= {1}                             # an idle port in the default VLAN is free
+    return ("others", frozenset()) if used - allowed else ("own", allowed)
+
+
+def restrict(cfg: AppCfg, seen: AppCfg, switch_id: str, snapshot: dict[str, Any] | None,
+             names: dict[str, str]) -> None:
+    """Applies, in place, the user's port restriction of one switch. Ports that are not theirs
+    keep their number and shape for the front panel, and nothing else."""
+    rules = port_rules(seen, switch_id)
+    if rules is None or not snapshot:
+        return
+    ports = snapshot.get("ports") or []
+    for i, port in enumerate(ports):
+        kind, allowed = port_kind(cfg, switch_id, port, rules, names)
+        if kind in ("own", "uplink"):
+            if allowed is not None:
+                vlanrules.limit_snapshot({"ports": [port]}, allowed)
+            port["access"] = kind
+            continue
+        ports[i] = {**{k: port.get(k) for k in ("port", "ifindex", "name", "media")},
+                    "admin": port.get("admin") if kind == "others" else "up",
+                    "oper": port.get("oper") if kind == "others" else "unknown",
+                    "speed": 0, "alias": "", "pvid": None, "untagged": [], "tagged": [], "poe": None,
+                    "neighbors": [], "access": kind}
+    every = _usable(rules)
+    if every is not None:
+        snapshot["vlans"] = {k: v for k, v in (snapshot.get("vlans") or {}).items() if k.isdigit() and int(k) in every}
+
+
+def port_changes(seen: AppCfg, switch_id: str, snapshot: dict[str, Any] | None,
+                 changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The change history of a restricted switch: its own and uplink ports, and their VLANs.
+    'snapshot' is the one restrict() has already been applied to."""
+    rules = port_rules(seen, switch_id)
+    if rules is None:
+        return changes
+    mine = {p.get("port") for p in (snapshot or {}).get("ports") or [] if p.get("access") in ("own", "uplink")}
+    kept = [c for c in changes if c.get("port") is None or c["port"] in mine]
+    every = _usable(rules)
+    return kept if every is None else vlanrules.limit_changes(kept, every)
+
+
+def link_vlans(seen: AppCfg, a: str, b: str) -> frozenset[int] | None:
+    """The VLANs a link between two switches may be compared by: what a restriction hides on one
+    end must not show up as a difference seen from the other."""
+    found = None
+    for switch_id in (a, b):
+        rules = port_rules(seen, switch_id)
+        mine = None if rules is None else _usable(rules)
+        if mine is not None:
+            found = mine if found is None else found & mine
+    return found
+
+
 def sys_names(rows: dict[str, dict[str, Any]]) -> dict[str, str]:
     return neighbors.names_of(rows)
 
@@ -75,6 +158,7 @@ def scrub(cfg: AppCfg, seen: AppCfg, switch_id: str, snapshot: dict[str, Any] | 
     """Removes, in place, the neighbors of one switch that the user may not see."""
     if seen is cfg:
         return
+    restrict(cfg, seen, switch_id, snapshot, names)        # before neighbours are taken out
     if vlans_of(seen) is not None:
         vlanrules.limit_snapshot(snapshot, vlans_of(seen))
         if snapshot and snapshot.get("kind") == "router":

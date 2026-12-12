@@ -25,11 +25,11 @@ from pydantic import BaseModel, Field, field_validator
 from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
-from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, preview, removal, roles, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
+from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, portlimits, preview, removal, roles, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
-from .store import OFFLINE_ACK, SERVER_ACKS, SCANNED, Store
+from .store import OFFLINE_ACK, SERVER_ACKS, SCANNED, Store, summarize
 
 log = logging.getLogger("switch_overview.web")
 STATIC = Path(__file__).parent / "static"
@@ -479,7 +479,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                      "simulated_by": s["username"]}
         s["sites"], s["rights"] = (None, None) if s["admin"] else await asyncio.to_thread(
             roles.permissions, s, cfg, state["store"], listed)
-        s["tag_switches"], s["vlans"] = set(), None
+        s["tag_switches"], s["vlans"], s["ports"] = set(), None, {}
         s["features"] = list(features.NAMES) if s["admin"] else features.of(
             await asyncio.to_thread(state["store"].settings_get), s)
         if not s["admin"]:                       # a list of VLANs limits what they see of every switch
@@ -493,6 +493,12 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 s["vlans"] = vlanrules.expand(spec, groups_by_name)
             except ValueError:                    # a damaged entry: see nothing rather than everything
                 s["vlans"] = frozenset()
+        if not s["admin"]:                       # port restrictions of single switches
+            limits = await asyncio.to_thread(state["store"].port_limits_all)
+            if limits:
+                by_name = {g["name"].lower(): frozenset(g["vlan_ids"])
+                           for g in await asyncio.to_thread(state["store"].vlan_groups_all)}
+                s["ports"] = portlimits.compile_for(limits, s, s["vlans"], by_name)
         if not s["admin"]:                       # colour tags add to the sites; they only give the right to look
             tag_sites, s["tag_switches"] = await asyncio.to_thread(tags.visible, cfg, state["store"], s)
             s["sites"] = s["sites"] | tag_sites
@@ -799,6 +805,14 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if user.get("vlans") is not None:          # the small front panels name the VLANs of each port
             status = {i: {**st, "summary": vlanrules.limit_summary(st.get("summary"), user["vlans"])} for i, st in status.items()}
 
+        for sid in [i for i in status if seen is not cfg and seen.switch(i) and access.port_rules(seen, i) is not None]:
+            row = await state["store"].aget(sid) or {}         # the small panel shows their ports only
+            snapshot = row.get("snapshot")
+            if snapshot:
+                access.scrub(cfg, seen, sid, snapshot,          # names: to know an uplink by its neighbour's name
+                             {i: (st.get("summary") or {}).get("sys_name") for i, st in status.items()})
+                status[sid] = {**status[sid], "summary": summarize(snapshot)}
+
         def can(site_id: str) -> list[str]:          # for the menus; every action checks again
             return [r for r in roles.RIGHTS if user["admin"] or site_id in user["rights"][r]]
 
@@ -864,6 +878,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         changes = await asyncio.to_thread(state["store"].changes_of, sw.id)
         if user.get("vlans") is not None:
             changes = vlanrules.limit_changes(changes, user["vlans"])
+        changes = access.port_changes(seen, sw.id, snapshot, changes)
         return {"id": sw.id, "name": sw.name, "host": sw.host,
                 "site": {"id": site.id, "name": site.name},
                 **placed(sw, seen),
@@ -1364,6 +1379,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return user
 
     settingsweb.register(app, state, cfg, administrator, same_origin, inventory_lock)
+    portlimits.register(app, state, cfg, administrator, same_origin)
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc):
