@@ -53,12 +53,14 @@ def _pw_bytes(password: str) -> bytes:
 
 
 MIN_PASSWORD = 14               # for new passwords; existing ones keep working
+PASSWORD_FLOOR = 12             # the lowest minimum an administrator may set
+_policy = {"min": MIN_PASSWORD}       # auth.password_min of the running app
 
 
 def hash_password(password: str) -> str:
     """For new passwords. ValueError with a text for the user."""
-    if len(password) < MIN_PASSWORD:
-        raise ValueError(f"the password needs at least {MIN_PASSWORD} characters")
+    if len(password) < _policy["min"]:
+        raise ValueError(f"the password needs at least {_policy['min']} characters")
     if len(password.encode("utf-8")) > BCRYPT_MAX:
         raise ValueError(f"the password is too long (at most {BCRYPT_MAX} bytes)")
     return bcrypt.hashpw(_pw_bytes(password), bcrypt.gensalt(DEFAULT_ROUNDS)).decode()
@@ -366,6 +368,8 @@ class AuthCfg:
     lockout_failures: int = 5             # wrong passwords before lockout
     lockout_minutes: int = 5              # how long the lockout lasts
     admin_allowed_ips: tuple[str, ...] = ()  # if set, admin login only from these IPs/subnets
+    password_min: int = MIN_PASSWORD       # length of new passwords
+    password_days: int = 0                 # users created in the app change theirs after so long; 0 = never
 
 
 OTP_SOURCES = ("local", "htpasswd", "ldap")   # SSO users: the provider asks for its own second factor
@@ -378,7 +382,8 @@ MAX_TICKETS = 1000
 def parse(raw: dict[str, Any]) -> AuthCfg:
     unknown = set(raw) - {"htpasswd", "ldap", "oidc", "session_hours", "idle_minutes", "idle_exempt",
                           "otp", "otp_grace_logins", "otp_issuer",
-                          "lockout_failures", "lockout_minutes", "admin_allowed_ips"}
+                          "lockout_failures", "lockout_minutes", "admin_allowed_ips",
+                          "password_min", "password_days"}
     if unknown:
         raise ConfigError(f"unknown auth option(s): {', '.join(sorted(unknown))}")
     cfg = AuthCfg(htpasswd=raw.get("htpasswd"), ldap=parse_ldap(raw.get("ldap")),
@@ -414,6 +419,11 @@ def parse(raw: dict[str, Any]) -> AuthCfg:
     if not isinstance(minutes, int) or isinstance(minutes, bool) or not 1 <= minutes <= 1440:
         raise ConfigError("auth.lockout_minutes must be a whole number from 1 to 1440")
     cfg.lockout_minutes = minutes
+    for key, low, high, default in (("password_min", PASSWORD_FLOOR, 64, MIN_PASSWORD), ("password_days", 0, 3650, 0)):
+        value = raw.get(key, default)
+        if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+            raise ConfigError(f"auth.{key} must be a whole number from {low} to {high}")
+        setattr(cfg, key, value)
     admin_ips = raw.get("admin_allowed_ips") or []
     if not isinstance(admin_ips, list) or not all(isinstance(x, str) and x for x in admin_ips):
         raise ConfigError("auth.admin_allowed_ips must be a list of IP addresses or CIDR subnets")
@@ -442,6 +452,7 @@ class Authenticator:
     def __init__(self, cfg: AuthCfg, store: Store, ldap: LdapAuth | None = None,
                  sso: ssomod.Oidc | None = None, admins: frozenset[str] = frozenset()):
         self.cfg = cfg
+        _policy["min"] = cfg.password_min
         self.config_lockout = (cfg.lockout_failures, cfg.lockout_minutes)   # before the Security page changed them
         self.store = store
         self._admin_names_lower = frozenset(a.lower() for a in admins)
@@ -469,6 +480,7 @@ class Authenticator:
     def reconfigure(self, cfg: AuthCfg) -> None:
         """Settings changed in the web UI: sessions, counted failures and a sign-in under way stay."""
         old, self.cfg = self.cfg, cfg
+        _policy["min"] = cfg.password_min
         self.config_lockout = (cfg.lockout_failures, cfg.lockout_minutes)
         if cfg.ldap != old.ldap:
             self.ldap = LdapAuth(cfg.ldap) if cfg.ldap else None

@@ -126,7 +126,7 @@ auth:
 # one first in /opt/switch-overview/backups (no backup = no update).
 # backup:
 #   password_file: /etc/switch-overview/backup_password   # root:switchoverview 0640, at least 14 characters
-#   schedule: "*-*-* 02:30:00"         # systemd calendar time, or "off"
+#   schedule: "*-*-* 02:30:00"         # systemd calendar time, or "off" (changed on the Settings page)
 #   keep: 14                          # per destination
 #   destinations:
 #     - { type: local, path: /opt/switch-overview/backups }

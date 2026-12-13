@@ -1272,34 +1272,20 @@ fi
 # A systemd timer, also for pm2 installs: the backup runs as its own sandboxed one-shot service.
 install_backup_timer() {
     local schedule unit=/etc/systemd/system/$BACKUP_UNIT
-    schedule=$(app "$CONFIG" backup schedule) || { echo "WARNING: cannot read backup.schedule"; return 0; }
-    if [[ $schedule == off ]]; then
-        if [[ -e $unit.timer ]]; then
-            systemctl disable --now "$BACKUP_UNIT.timer" || true
-            rm -f -- "$unit.timer" "$unit.service"
-            systemctl daemon-reload
-            echo "scheduled backups: off"
-        fi
-        return 0
-    fi
-    if ! systemd-analyze calendar "$schedule" >/dev/null 2>&1; then
-        echo "WARNING: backup.schedule '$schedule' is not a systemd calendar time; scheduled backups not changed"
-        return 0
-    fi
+    schedule=$(app "$CONFIG" backup schedule) || { echo "WARNING: cannot read the backup schedule"; schedule='?'; }
     step "Scheduled backups"
     sed -e "s/^User=.*/User=$SVC_USER/" -e "s/^Group=.*/Group=$SVC_GROUP/" "deploy/$BACKUP_UNIT.service" >"$unit.service"
-    sed -e "s|@SCHEDULE@|$schedule|" "deploy/$BACKUP_UNIT.timer" >"$unit.timer"
+    cp "deploy/$BACKUP_UNIT.timer" "$unit.timer"
     chmod 644 "$unit.service" "$unit.timer"
     systemctl daemon-reload
     systemctl enable --quiet "$BACKUP_UNIT.timer"
     systemctl restart "$BACKUP_UNIT.timer"
-    echo "backups: $schedule (next: $(systemctl show -P NextElapseUSecRealtime "$BACKUP_UNIT.timer" 2>/dev/null || echo '?'))"
-    if [[ $setup == backup ]] && ((interactive)) && yes_no "Make a backup now, as a test of every destination?"; then
-        if busy systemctl start "$BACKUP_UNIT.service"; then
+    echo "backups: $schedule (changed in the web UI; the timer checks every 15 minutes)"
+    if [[ $setup == backup && $schedule != off ]] && ((interactive)) && yes_no "Make a backup now, as a test of every destination?"; then
+        if busy app "$CONFIG" backup run; then
             echo "test backup: OK"
         else
-            journalctl -u "$BACKUP_UNIT" -n 20 --no-pager || true
-            echo "WARNING: the test backup failed (see above); fix it and try: sudo systemctl start $BACKUP_UNIT"
+            echo "WARNING: the test backup failed (see above); fix it and try: sudo ./install.sh --setup backup"
         fi
     fi
 }

@@ -8,6 +8,7 @@ body:
         **This is a public page.** Remove SNMP communities and keys, IP addresses, host, site and
         user names, serial and MAC numbers before you post. Security problems: see SECURITY.md.
   - type: textarea
+    id: what
     attributes:
       label: What happened, and what did you expect?
     validations:
@@ -23,6 +24,7 @@ body:
       label: SNMP version
       options: [v2c, v3, not related]
   - type: input
+    id: version
     attributes:
       label: AVSMS version and server OS
       description: The version is shown at the top left.

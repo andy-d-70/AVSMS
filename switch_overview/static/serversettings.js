@@ -68,7 +68,9 @@ function plainCard(title, about, section, specs, current, keep, wrap = (v) => v)
     markSaved(form);
     for (const f of fields) if (f.input.type === "password" && f.input.value) { f.input.value = ""; f.input.placeholder = "stored (empty = keep)"; f.value = () => keep; }
   });
-  return setCard(title, about, form, msg);
+  const card = setCard(title, about, form, msg);
+  card.dataset.section = section;
+  return card;
 }
 
 const SNMP_FIELDS = [
@@ -194,6 +196,8 @@ function serverSettingsCards(data) {
       { key: "session_hours", label: "Longest session (hours)", type: "number", placeholder: "12" },
       { key: "idle_minutes", label: "Log out when idle (minutes, 0 = never)", type: "number", placeholder: "30" },
       { key: "idle_exempt", label: "Users who stay logged in", type: "list" },
+      { key: "password_min", label: "Shortest new password (12 or more)", type: "number", placeholder: "14" },
+      { key: "password_days", label: "Change passwords after (days, 0 = never)", type: "number", placeholder: "0" },
     ], login, keep),
     plainCard("Directory (LDAP / Active Directory)", "Empty the server address to switch it off.", "ldap", [
       { key: "url", label: "Server", placeholder: "ldaps://dc1.example.org" },
@@ -219,4 +223,79 @@ function serverSettingsCards(data) {
       { key: "admin_groups", label: "Administrator groups (one per line)", type: "lines" },
     ], login.oidc || {}, keep, (values) => (values.issuer ? { ...values, enabled: login.oidc?.enabled ?? true } : {})),
   ];
+}
+
+// --- backups: when and where (the password and the keys stay on the server) ----------------
+const DAYS = [["Mon", "Monday"], ["Tue", "Tuesday"], ["Wed", "Wednesday"], ["Thu", "Thursday"], ["Fri", "Friday"], ["Sat", "Saturday"], ["Sun", "Sunday"]];
+const DESTINATIONS = { local: ["Folder on this server", ["path"]], nfs: ["NFS share (mounted)", ["path"]],
+  scp: ["SSH server (scp)", ["host", "user", "port", "path"]], smb: ["SMB share", ["share", "path"]] };
+const FIELD_NAMES = { path: "Folder", host: "Server", user: "User", port: "Port", share: "Share (//server/name)" };
+
+function backupSettingsCard(values) {
+  const msg = el("p", { class: "muted trace-note", role: "status" });
+  const b = values.backup || {};
+  const written = String(b.schedule || "off");
+  const daily = /^\*-\*-\* (\d\d:\d\d):00$/.exec(written), weekly = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \*-\*-\* (\d\d:\d\d):00$/.exec(written);
+  const mode = el("select", {}, el("option", { value: "off" }, "Off"), el("option", { value: "daily" }, "Every day"),
+    el("option", { value: "weekly" }, "Every week"), el("option", { value: "other" }, "Other (systemd calendar time)"));
+  mode.value = written === "off" ? "off" : daily ? "daily" : weekly ? "weekly" : "other";
+  const time = el("input", { type: "time", value: (daily && daily[1]) || (weekly && weekly[2]) || "02:00" });
+  const day = el("select", {}, ...DAYS.map(([v, t]) => el("option", { value: v }, t)));
+  if (weekly) day.value = weekly[1];
+  const other = el("input", { type: "text", value: mode.value === "other" ? written : "", maxlength: "100", autocomplete: "off" });
+  const keep = el("input", { type: "number", min: "1", max: "365", value: String(b.keep || 7) });
+  const timeRow = el("label", {}, "Time", time), dayRow = el("label", {}, "Day", day), otherRow = el("label", {}, "When", other);
+  const toggle = () => { timeRow.hidden = !["daily", "weekly"].includes(mode.value); dayRow.hidden = mode.value !== "weekly"; otherRow.hidden = mode.value !== "other"; };
+  mode.addEventListener("change", toggle);
+  toggle();
+  const list = el("div", {});
+  const entries = [];
+  const add = (d) => {
+    const type = el("select", {}, ...Object.entries(DESTINATIONS).map(([v, [t]]) => el("option", { value: v }, t)));
+    type.value = d.type || "local";
+    const inputs = Object.fromEntries(Object.entries(FIELD_NAMES).map(([key, label]) => {
+      const input = el("input", { type: key === "port" ? "number" : "text", value: d[key] === undefined ? "" : String(d[key]), maxlength: "300", autocomplete: "off", spellcheck: "false" });
+      return [key, { input, row: el("label", {}, label, input) }];
+    }));
+    const entry = { d, type, inputs };
+    const row = el("div", { class: "admin-form" }, el("label", {}, "Destination", type), ...Object.values(inputs).map((i) => i.row),
+      el("button", { class: "btn light", type: "button", onclick: () => { entries.splice(entries.indexOf(entry), 1); row.remove(); markUnsaved(form); } }, "Remove"));
+    const shape = () => Object.entries(inputs).forEach(([key, i]) => { i.row.hidden = !DESTINATIONS[type.value][1].includes(key); });
+    type.addEventListener("change", shape);
+    shape();
+    entries.push(entry);
+    list.append(row);
+  };
+  const password = el("input", { type: "password", autocomplete: "current-password" });
+  const code = el("input", { type: "text", inputmode: "numeric", maxlength: "64", autocomplete: "one-time-code" });
+  const form = watchEdits(el("form", {}, el("div", { class: "admin-form" }, el("label", {}, "How often", mode), dayRow, timeRow, otherRow,
+    el("label", {}, "Backups to keep per destination", keep)), list,
+    el("div", { class: "admin-form" }, el("button", { class: "btn light", type: "button", onclick: () => { add({}); markUnsaved(form); } }, "Add a destination"),
+      me.sso ? null : el("label", {}, "Your own password", password),
+      me.otp && me.otp.enrolled ? el("label", {}, "One-time password", code) : null,
+      el("button", { class: "btn primary", type: "submit" }, "Save"))));
+  (b.destinations || []).forEach(add);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const schedule = mode.value === "off" ? "off" : mode.value === "daily" ? `*-*-* ${time.value}:00`
+      : mode.value === "weekly" ? `${day.value} *-*-* ${time.value}:00` : other.value.trim();
+    const destinations = entries.map(({ d, type, inputs }) => {
+      const out = d.type === type.value ? { ...d } : {};      // keys and credential files stay as they were
+      out.type = type.value;
+      for (const [key, i] of Object.entries(inputs)) {
+        delete out[key];
+        const v = i.input.value.trim();
+        if (v && DESTINATIONS[type.value][1].includes(key)) out[key] = key === "port" ? Number(v) : v;
+      }
+      return out;
+    });
+    try {
+      await api("/api/settings/backup", { method: "POST", body: JSON.stringify({ values: { schedule, keep: Number(keep.value), destinations },
+        own_password: password.value, code: code.value }) });
+      markSaved(form);
+      password.value = code.value = "";
+      msg.textContent = "Saved.";
+    } catch (err) { adminError(msg, err); }
+  });
+  return setCard("Scheduled backups", "Encrypted. The backup password, SSH keys and SMB credentials are set up on the server: sudo ./install.sh --setup backup", form, msg);
 }

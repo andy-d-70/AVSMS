@@ -146,11 +146,11 @@ after updates. To look locally: `python3 -m http.server -d dist/demo -b 127.0.0.
 | `switches` | the switches of the config (id, site, name, address), for scripts |
 | `serve` | web app + background polling |
 | `passwd USER [--delete] [--file PATH]` | add, change or remove a local user (bcrypt) |
-| `backup run\|verify FILE\|extract FILE DIR\|list\|schedule` | encrypted backup now; check or unpack one (asks for the password, or `--password-file`) |
+| `backup run [--if-due]\|verify FILE\|extract FILE DIR\|list\|schedule` | encrypted backup now; check or unpack one (asks for the password, or `--password-file`) |
 
 ## Login
 
-A login is always required. New passwords need at least 14 characters. Users come from
+A login is always required. New passwords need at least 14 characters (changeable, 12 or more). Users come from
 
 - an htpasswd file with **bcrypt** entries (`htpasswd -B -C 12 FILE USER` or the `passwd`
   command); other hash types are ignored. Removing a user ends their sessions.
@@ -188,7 +188,10 @@ ports; uplinks to other switches stay readable, with the user's VLANs only.
 **Intercom** (envelope in the top bar): users ask the administrators for access, VLANs, ports, rights or
 anything else. All administrators share one list; approving applies the rights at once and the user is
 told without signing in again. Administrators can send one-way announcements, and everybody can switch
-on messages about their switches. In the app only: no mail or Teams yet.
+on messages about their switches. A grid on the Settings page decides who is alerted, also by mail or
+to a Microsoft Teams webhook (Teams not yet tried against a real tenant). Users can report bugs and
+missing features; an administrator filters them and may open a pre-filled GitHub issue with their
+own account.
 
 See [`config.example.yaml`](config.example.yaml). The first start copies it into the database; after
 that almost everything is changed on the Settings page, and the file only says how to reach the app,

@@ -12,11 +12,12 @@ from typing import Any, Literal
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import access, auth as authmod, config, features, journal, portlimits, roles, vlanrules
+from . import __version__, access, auth as authmod, config, features, journal, portlimits, routing, vlanrules
 
 log = logging.getLogger("switch_overview.intercom")
 
 TOPICS = ("site", "vlan", "ports", "right", "feature", "otp", "other")
+PROJECT = "https://github.com/andy-d-70/netgear-avline-visualizer/"      # where reports may be taken
 MESSAGE_DAYS = 30
 MAX_OPEN = 20                # requests of one user that nobody has answered yet
 MAX_PER_HOUR = 20
@@ -40,8 +41,9 @@ def me_of(user: dict[str, Any]) -> tuple[str, str]:
     return user["source"], authmod.name_key(user["source"], user["username"])
 
 
-def visible(store, cfg, user: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """-> (what this user's inbox holds, newest first, each with "new"), prefs. Blocking."""
+def visible(store, cfg, user: dict[str, Any], alerted=None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """-> (what this user's inbox holds, newest first, each with "new"), prefs. Blocking.
+    alerted: for administrators, whether the columns of a message are theirs (routing.py)."""
     source, name = me_of(user)
     prefs = store.intercom_prefs(source, name)
     seen = access.view(cfg, user)
@@ -51,10 +53,14 @@ def visible(store, cfg, user: dict[str, Any]) -> tuple[list[dict[str, Any]], dic
     for m in store.messages_all():
         mine = m["source"] == source and m["username"] == name
         sw = seen.switch(m["switch_id"]) if m["switch_id"] else None
+        ours = bool(user["admin"] and alerted and alerted(routing.columns_of(cfg, m, seen)))
         if m["kind"] == "system":
-            if not prefs["system"] or not sw:
+            if m["topic"] == "server":
+                if not (user["admin"] and (ours or prefs["system"])):
+                    continue
+            elif not sw or not (ours or prefs["system"]):
                 continue
-        elif m["kind"] == "request":
+        elif m["kind"] in ("request", "report"):
             if not (mine or user["admin"]) or m["status"] == "withdrawn":
                 continue
         elif not (user["admin"] or m["to_kind"] == "all"
@@ -63,23 +69,25 @@ def visible(store, cfg, user: dict[str, Any]) -> tuple[list[dict[str, Any]], dic
                   or (m["to_kind"] == "group" and m["to_name"].casefold() in groups)):
             continue
         m["mine"] = mine
-        m["sent_by_me"] = mine and m["kind"] != "system"
         site = cfg.site(sw.site_id if sw else m["site"]) if (sw or m["site"] in sites) else None
         m["site_name"] = cfg.label(site) if site else ""
         m["switch_name"] = sw.name if sw else ""
-        if m["kind"] == "request" and user["admin"]:
+        news = m["changed"] > prefs["seen"]
+        if m["kind"] in ("request", "report") and user["admin"]:
             # one shared item for all administrators: it stays new until one of them has answered it
-            m["new"] = m["status"] == "open" and not mine or mine and m["status"] != "open" and m["changed"] > prefs["seen"]
-        elif m["kind"] == "request":
-            m["new"] = m["status"] != "open" and m["changed"] > prefs["seen"]
+            m["new"] = m["status"] == "open" and not mine and ours or mine and m["status"] != "open" and news
+        elif m["kind"] in ("request", "report"):
+            m["new"] = m["status"] != "open" and news
+        elif m["kind"] == "system":
+            m["new"] = news and (ours or not user["admin"])
         else:
-            m["new"] = not m["sent_by_me"] and m["changed"] > prefs["seen"]
+            m["new"] = not mine and news
         found.append(m)
     return found[:SHOWN], prefs
 
 
-def unread(store, cfg, user: dict[str, Any]) -> int:
-    return sum(1 for m in visible(store, cfg, user)[0] if m["new"])
+def unread(store, cfg, user: dict[str, Any], alerted=None) -> int:
+    return sum(1 for m in visible(store, cfg, user, alerted)[0] if m["new"])
 
 
 def text_of(raw: str, required: bool = True) -> str:
@@ -122,10 +130,21 @@ class Approve(BaseModel):
     own_password: str = Field("", max_length=authmod.MAX_PASSWORD)
 
 
+class Report(BaseModel):
+    model_config = {"extra": "forbid"}
+    topic: Literal["bug", "feature"]
+    title: str = Field(max_length=120)
+    text: str = Field(max_length=4000)
+    page: str = Field("", max_length=100)
+    browser: str = Field("", max_length=200)
+    security: bool = False
+
+
 class Answer(BaseModel):
     model_config = {"extra": "forbid"}
-    action: Literal["deny", "accept", "done"]
+    action: Literal["deny", "accept", "done", "sent"]
     answer: str = Field("", max_length=MAX_TEXT)
+    link: str = Field("", max_length=300)           # sent: the issue at the project
 
 
 class Prefs(BaseModel):
@@ -218,22 +237,28 @@ def apply(store, cfg, asked: dict[str, Any], give: Grant) -> str:
     raise HTTPException(422, "there is nothing to apply: accept it, and mark it done when it is")
 
 
-def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_origin, require_user, everyone) -> None:
+def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_origin, require_user, everyone, listed) -> None:
     async def run(fn, *args):
         return await asyncio.to_thread(fn, *args)
 
     def shown(m: dict[str, Any]) -> dict[str, Any]:
         return {k: m[k] for k in ("id", "at", "changed", "kind", "source", "username", "to_kind", "to_name", "topic",
                                   "site", "site_name", "switch_id", "switch_name", "text", "status", "decided_by",
-                                  "answer", "done", "mine", "new")}
+                                  "answer", "done", "mine", "new", "meta")}
+
+    def inbox_of(user: dict[str, Any]):
+        alerted = routing.alerts_for(state["store"], cfg, state["auth"], listed, user) if user["admin"] else None
+        return visible(state["store"], cfg, user, alerted)
+
+    state["unread"] = lambda user: sum(1 for m in inbox_of(user)[0] if m["new"])
 
     async def listing(user: dict[str, Any]) -> dict[str, Any]:
-        found, prefs = await run(visible, state["store"], cfg, user)
+        found, prefs = await run(inbox_of, user)
         return {"items": [shown(m) for m in found], "system": prefs["system"]}
 
     async def pending(message_id: int, *states: str) -> dict[str, Any]:
         for m in await run(state["store"].messages_all):
-            if m["id"] == message_id and m["kind"] == "request":
+            if m["id"] == message_id and m["kind"] in ("request", "report"):
                 if m["status"] not in states:
                     raise HTTPException(409, "somebody has answered this request already")
                 return m
@@ -264,6 +289,21 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
         log.info("user %s asked the administrators (%s)", user["username"], body.topic)
         return await listing(user)
 
+    @app.post("/api/intercom/reports", dependencies=[Depends(same_origin)])
+    async def report(body: Report, request: Request, user=Depends(require_user)):
+        source, name = me_of(user)
+        store = state["store"]
+        open_, recent = await run(store.requests_of, source, name, time.time() - 3600)
+        if open_ >= MAX_OPEN or recent >= MAX_PER_HOUR:
+            raise HTTPException(429, "you have many requests waiting: give the administrators a moment")
+        meta = {"title": " ".join(text_of(body.title).split()), "page": text_of(body.page, False),
+                "browser": text_of(body.browser, False), "version": __version__, "security": body.security}
+        await run(store.message_add, {"kind": "report", "source": source, "username": name, "to_kind": "admins",
+                                      "topic": body.topic, "text": text_of(body.text), "status": "open",
+                                      "meta": json.dumps(meta)})
+        request.state.journal_detail = body.topic
+        return await listing(user)
+
     @app.post("/api/intercom/announce", dependencies=[Depends(same_origin)])
     async def announce(body: Announce, request: Request, user=Depends(admin)):
         name = body.name.strip()
@@ -288,6 +328,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
     @app.post("/api/intercom/{message_id}/approve", dependencies=[Depends(same_origin)])
     async def approve(message_id: int, body: Approve, request: Request, user=Depends(admin)):
         asked = await pending(message_id, "open", "accepted")
+        if asked["kind"] != "request":
+            raise HTTPException(422, "there is nothing to apply: accept it, and mark it done when it is")
         await confirm(user, body.own_password)
         answer = text_of(body.answer, False)
         # claim it first: two administrators must not apply it twice
@@ -305,10 +347,16 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
 
     @app.post("/api/intercom/{message_id}/answer", dependencies=[Depends(same_origin)])
     async def reply(message_id: int, body: Answer, request: Request, user=Depends(admin)):
-        before = ("accepted",) if body.action == "done" else ("open", "accepted") if body.action == "deny" else ("open",)
+        before = {"done": ("accepted",), "deny": ("open", "accepted"), "accept": ("open",),
+                  "sent": ("open", "accepted")}[body.action]
         asked = await pending(message_id, *before)
-        status = {"deny": "denied", "accept": "accepted", "done": "done"}[body.action]
-        await settle(message_id, (asked["status"],), status, user, text_of(body.answer, False))
+        status = {"deny": "denied", "accept": "accepted", "done": "done", "sent": "sent"}[body.action]
+        link = body.link.strip()
+        if link and not (body.action == "sent" and link.startswith(PROJECT) and link.isprintable() and " " not in link):
+            raise HTTPException(422, "the link is one to the project on GitHub")
+        if body.action == "sent" and asked["kind"] != "report":
+            raise HTTPException(422, "only reports go to the project")
+        await settle(message_id, (asked["status"],), status, user, text_of(body.answer, False), link)
         request.state.journal_detail = f"{asked['source']}/{asked['username']}: {status}"
         return await listing(user)
 
@@ -316,7 +364,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
     async def delete(message_id: int, request: Request, user=Depends(require_user)):
         source, name = me_of(user)
         found = next((m for m in await run(state["store"].messages_all) if m["id"] == message_id), None)
-        withdrawn = found and found["kind"] == "request" and found["status"] == "open" \
+        withdrawn = found and found["kind"] in ("request", "report") and found["status"] == "open" \
             and (found["source"], found["username"]) == (source, name)
         if not found or not (user["admin"] or withdrawn):
             raise HTTPException(404, "this message is gone")

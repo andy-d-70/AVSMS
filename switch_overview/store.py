@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS messages (        -- the Intercom inbox (intercom.py)
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     at         REAL NOT NULL,
     changed    REAL NOT NULL,
-    kind       TEXT NOT NULL,      -- request | announce | system
+    kind       TEXT NOT NULL,      -- request | report | announce | system
     source     TEXT NOT NULL DEFAULT '',       -- who wrote it
     username   TEXT NOT NULL DEFAULT '',
     to_kind    TEXT NOT NULL DEFAULT '',       -- admins | all | site | user | group
@@ -137,7 +137,8 @@ CREATE TABLE IF NOT EXISTS messages (        -- the Intercom inbox (intercom.py)
     decided_by TEXT NOT NULL DEFAULT '',
     answer     TEXT NOT NULL DEFAULT '',
     done       TEXT NOT NULL DEFAULT '',       -- what an approval gave
-    groups     TEXT NOT NULL DEFAULT ''        -- the requester's directory groups then
+    groups     TEXT NOT NULL DEFAULT '',       -- the requester's directory groups then
+    meta       TEXT NOT NULL DEFAULT ''        -- reports: title, page, browser, version, security
 );
 CREATE TABLE IF NOT EXISTS intercom_users (  -- per user: inbox read up to here; system messages wanted
     source   TEXT NOT NULL,
@@ -404,6 +405,8 @@ class Store:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=NORMAL")
             self._db.executescript(SCHEMA)
+            if "meta" not in {r[1] for r in self._db.execute("PRAGMA table_info(messages)")}:
+                self._db.execute("ALTER TABLE messages ADD COLUMN meta TEXT NOT NULL DEFAULT ''")
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(switch_state)")}
             if "summary" not in cols:  # upgrade from first schema
                 self._db.execute("ALTER TABLE switch_state ADD COLUMN summary TEXT")
@@ -532,7 +535,7 @@ class Store:
 
     # --- Intercom (intercom.py) ----------------------------------------------------
     MESSAGE_COLUMNS = ("id", "at", "changed", "kind", "source", "username", "to_kind", "to_name", "topic", "site",
-                       "switch_id", "text", "status", "decided_by", "answer", "done", "groups")
+                       "switch_id", "text", "status", "decided_by", "answer", "done", "groups", "meta")
 
     def message_add(self, values: dict[str, str]) -> None:
         keys = [k for k in self.MESSAGE_COLUMNS if k in values]
@@ -548,6 +551,7 @@ class Store:
         found = [dict(zip(self.MESSAGE_COLUMNS, r)) for r in rows]
         for m in found:
             m["groups"] = json.loads(m["groups"] or "[]")
+            m["meta"] = json.loads(m["meta"] or "{}")
         return found
 
     def message_status(self, message_id: int, before: tuple[str, ...], status: str, by: str, answer: str, done: str) -> bool:
@@ -569,7 +573,7 @@ class Store:
     def requests_of(self, source: str, username: str, since: float) -> tuple[int, int]:
         """-> (unanswered, written since then)"""
         with self._lock:
-            row = self._db.execute("SELECT SUM(status='open'), SUM(at > ?) FROM messages WHERE kind='request' "
+            row = self._db.execute("SELECT SUM(status='open'), SUM(at > ?) FROM messages WHERE kind IN ('request', 'report') "
                                    "AND source=? AND username=?", (since, source, username)).fetchone()
         return row[0] or 0, row[1] or 0
 
@@ -588,6 +592,10 @@ class Store:
         with self._lock:
             self._db.execute("INSERT INTO intercom_users (source, username, system) VALUES (?, ?, ?) "
                              "ON CONFLICT(source, username) DO UPDATE SET system=excluded.system", (source, username, int(system)))
+
+    def message_last(self) -> int:
+        with self._lock:
+            return self._db.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
 
     def vlan_limit_set(self, source: str, username: str, spec: str) -> None:
         with self._lock:
@@ -1111,6 +1119,9 @@ class Store:
                 "INSERT INTO users (source, username, hash, role) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(source, username) DO UPDATE SET role=excluded.role, "
                 "hash=COALESCE(excluded.hash, users.hash)", (source, username, hashed, role))
+            if hashed and source == "local":
+                self._db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                                 (f"pw_at:{username}", str(int(time.time()))))
 
     def user_email(self, username: str, email: str) -> None:
         """Address of a user created here; links sent to the old one stop working."""
@@ -1150,6 +1161,8 @@ class Store:
             self._db.execute("DELETE FROM messages WHERE (source=? AND username=? AND kind != 'system') "
                              "OR (to_kind='user' AND to_name=?)", (source, username, f"{source}:{username}"))
             self._db.execute("DELETE FROM intercom_users WHERE source=? AND username=?", (source, username))
+            if source == "local":
+                self._db.execute("DELETE FROM settings WHERE key=?", (f"pw_at:{username}",))
             self._db.execute("DELETE FROM user_otp WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM user_ips WHERE source=? AND username=?", (source, username))
             self._db.execute("DELETE FROM user_layouts WHERE source=? AND username=?", (source, username))

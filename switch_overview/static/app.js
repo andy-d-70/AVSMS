@@ -919,7 +919,7 @@ function topNav() {
   navGroup($("#assets-nav"), "Inventory", [["inventory", "Inventory", "#/inventory"], ["vendors", "Vendors", "#/devices"]]
     .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
   navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], "hr", ["Users", "#/users"],
-    ["Security", "#/security"], ["Journal", "#/journal"], ["Settings", "#/settings"]] : []);
+    ["Security", "#/security"], ["Journal", "#/journal"], ["Settings", "#/settings"], ["Setup check", "#/setup"]] : []);
 }
 placeUnder($("#account-menu"), $("#account"));
 $("#account-menu").addEventListener("click", (e) => { if (e.target.closest("button:not(.theme)")) $("#account-menu").hidePopover(); });
@@ -2297,7 +2297,7 @@ function openUser(mode, user = null, directories = {}, sites = []) {
   $("#user-role").disabled = !!(user && user.from_config);
   if (user && user.from_config) $("#user-role").value = "admin";
   $("#user-pass-rows").hidden = mode === "delete" || mode === "email" || mode === "otp-reset" || mode === "otp-exempt" || !local;
-  $("#user-pass-label").textContent = mode === "edit" ? "New password, 14+ characters (empty = keep)" : "New password, 14+ characters";
+  $("#user-pass-label").textContent = mode === "edit" ? `New password, ${me.password_min}+ characters (empty = keep)` : `New password, ${me.password_min}+ characters`;
   $("#user-msg").textContent = "";
   userFields();
   $("#user").showModal();
@@ -2929,9 +2929,9 @@ function sizesCard() {
 }
 
 // what is set for the whole installation and is neither about users nor about security
-function renderSettings(users, vgroups, server, retention) {
+function renderSettings(users, vgroups, server, retention, routing) {
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Settings"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
-    ...serverSettingsCards(server), retentionCard(retention), tagsCard(users), vlanGroupsCard(vgroups), optionsCard(), sourcesCard(), mailCard(), loginTextCard(), sizesCard());
+    ...serverSettingsCards(server), ...(server.managed ? [backupSettingsCard(server.values)] : []), routingCard(routing), retentionCard(retention), tagsCard(users), vlanGroupsCard(vgroups), optionsCard(), sourcesCard(), mailCard(), loginTextCard(), sizesCard());
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -2963,6 +2963,11 @@ async function render() {
     me = await api("/api/me");
     if (nav !== navigation) return;
     watchIdle(me.idle_minutes);
+    if (me.setup_pending && !me.simulated_by && ["", "#/"].includes(location.hash)) {     // the first installation, once
+      await api("/api/setup/done", { method: "POST" }).catch(() => {});
+      location.hash = "#/setup";
+      return;
+    }
     document.title = me.title; $("#title").textContent = me.title; $("#title").classList.toggle("product", me.title === "AV Switch Management System"); const version = $("#version");
     queueMicrotask(heartbeat);                     // once the page is shown
     noteSize();
@@ -2974,6 +2979,14 @@ async function render() {
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
     topNav(); $("#my-password").hidden = !me.can_change_password; otpBanner(); showFreeze();
     if (me.language && me.language !== LANG && keepLanguage(me.language)) { location.reload(); return; }
+    if (me.password_expired) {                          // the server answers nothing else until it is changed
+      $("#sites").hidden = false; $("#switch").hidden = true;
+      $("#crumb").replaceChildren(); $("#fresh").replaceChildren();
+      $("#sites").replaceChildren(el("p", { class: "alert" }, "Your password has expired. Change it to go on."),
+        el("button", { class: "btn primary", type: "button", onclick: () => openUser("mine") }, "Change my password"));
+      openUser("mine");
+      return;
+    }
     if (map) {
       const chosen = map[1] ? [...new Set(map[1].split(",").map(decodeURIComponent).filter(Boolean))] : [];
       if (chosen.length) mapCentre = null;            // hops are counted across all sites
@@ -3020,18 +3033,24 @@ async function render() {
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); (location.hash === "#/network" ? renderNetwork : renderStatus)(data); }
       return;
     }
+    if (location.hash === "#/setup" && me.admin) {
+      const [setup, server, routing] = await Promise.all([api("/api/setup"), api("/api/settings"), api("/api/routing")]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSetup(setup, server, routing); }
+      return;
+    }
     if (location.hash === "#/intercom") {
       const [data, sites, users, roles] = await Promise.all([api("/api/intercom"), api("/api/sites"),
         me.admin ? api("/api/users") : null, me.admin ? api("/api/roles") : null]);
       if (nav === navigation) {
         $("#crumb").replaceChildren(); $("#fresh").replaceChildren();
-        renderIntercom(data, sites.sites, me.admin ? { users: users.users, roles: roles.roles, sites: roles.sites } : null);
+        renderIntercom(data, sites.sites, me.admin ? { users: users.users, roles: roles.roles, sites: roles.sites,
+          switches: sites.sites.flatMap((s) => s.switches).flatMap((s) => [s.name, s.host]) } : null);
       }
       return;
     }
     if (location.hash === "#/settings" && me.admin) {
-      const [users, vgroups, server, retention] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })), api("/api/settings"), api("/api/retention")]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups, server, retention); }
+      const [users, vgroups, server, retention, routing] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })), api("/api/settings"), api("/api/retention"), api("/api/routing")]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups, server, retention, routing); }
       return;
     }
     if (location.hash === "#/users" && me.admin) {
@@ -3316,13 +3335,13 @@ async function showTroubles() {
 }
 // not on pages where settings are edited, and never under the hands of the user
 function mayRedraw() {
-  if (/^#\/(users|settings|security|journal|status|network|reset|welcome|look)/.test(location.hash)) return false;
+  if (/^#\/(users|settings|setup|security|journal|status|network|reset|welcome|look)/.test(location.hash)) return false;
   if (pointerHeld || arranging || sortingTags || hasUnsaved() || dragSw || discChosen.size || (liveSeconds && location.hash.startsWith("#/switch/"))) return false;
   if (document.querySelector("dialog[open], :popover-open, body > .menu, .snap")) return false;
   return !document.activeElement?.matches("input, select, textarea");
 }
 async function heartbeat() {
-  if (document.hidden || $("#app").hidden) return;
+  if (document.hidden || $("#app").hidden || me.password_expired) return;
   const pulse = $("#pulse");
   let state = "", text = "";
   try {

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import time
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -25,7 +26,9 @@ MAX_SITES, MAX_SWITCHES = 500, 2000
 
 GENERAL = ("title", "poll_interval_minutes", "refresh_on_view_seconds", "live_min_seconds", "max_parallel_polls",
            "client_search_days", "color_editors")
-LOGIN = ("session_hours", "idle_minutes", "idle_exempt", "otp", "otp_grace_logins", "otp_issuer")
+LOGIN = ("session_hours", "idle_minutes", "idle_exempt", "otp", "otp_grace_logins", "otp_issuer",
+         "password_min", "password_days")
+BACKUP_FILES = "/etc/switch-overview/"          # keys and credentials named in the web UI must lie here
 SITE_KEYS = {"id", "name", "description", "switches", "routers"}
 SWITCH_KEYS = {"id", "name", "host", "snmp", "model", "fiber_ports"}
 
@@ -34,6 +37,8 @@ class Change(BaseModel):
     model_config = {"extra": "forbid"}
     values: dict[str, Any] = Field(max_length=40)
     confirm_self: bool = False
+    own_password: str = Field("", max_length=authmod.MAX_PASSWORD)    # backup: asked again
+    code: str = Field("", max_length=64)
 
 
 def _empty(value: Any) -> bool:
@@ -186,6 +191,21 @@ def changed(ui: dict[str, Any], section: str, values: dict[str, Any], taken: set
             login[name] = clean
         else:
             login.pop(name, None)
+    elif section == "backup":
+        clean = _clean(values, settings.UI_BACKUP)
+        entries = clean.get("destinations") or []
+        if not isinstance(entries, list) or len(entries) > 10 or not all(isinstance(d, dict) for d in entries):
+            raise config.ConfigError("'destinations' must be a list of at most 10")
+        clean["destinations"] = [{k: v for k, v in d.items() if not _empty(v)} for d in entries]
+        before = [d for d in (ui.get("backup") or {}).get("destinations") or []]
+        for d in clean["destinations"]:
+            for key in ("key", "known_hosts", "credentials_file"):
+                value = str(d.get(key) or "")
+                if value and not value.startswith(BACKUP_FILES) and not any(o.get(key) == value for o in before):
+                    raise config.ConfigError(f"{key}: a file under {BACKUP_FILES}")
+        if not clean["destinations"]:
+            del clean["destinations"]
+        new["backup"] = clean
     elif section == "sites":
         new["sites"] = _sites(values, ui, taken, taken_sites)
     else:
@@ -202,6 +222,22 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
     def current() -> dict[str, Any] | None:
         text = state["store"].config_get(settings.NAME)
         return None if text is None else settings.unseal(cfg.database, text)
+
+    async def confirm(user: dict[str, Any], password: str, code: str) -> None:
+        """Password again, and a one-time code where one is set up (SSO: a fresh sign-in)."""
+        auth = state["auth"]
+        if user["source"] == "oidc":
+            if user["confirmed"] < time.time():
+                raise HTTPException(403, "please confirm it is you: sign in again")
+            return
+        try:
+            if not await auth.reauth(user, password):
+                raise HTTPException(403, "your own password is not correct")
+            if (await auth.otp_status(user["source"], user["username"])).get("enrolled") \
+                    and not await auth.check_code(user, code):
+                raise HTTPException(403, "the one-time password is not correct")
+        except PermissionError as exc:
+            raise HTTPException(429, str(exc))
 
     async def need() -> dict[str, Any]:
         ui = await asyncio.to_thread(current)
@@ -220,6 +256,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
     @app.post("/api/settings/{section}", dependencies=[Depends(same_origin)])
     async def change(section: str, body: Change, request: Request, user=Depends(admin)):
         request.state.journal_detail = f"section {section[:20]}"      # never the values: they hold secrets
+        if section == "backup":                    # it decides where copies of everything go
+            await confirm(user, body.own_password, body.code)
         async with lock:
             ui = await need()
             store = state["store"]

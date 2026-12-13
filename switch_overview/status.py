@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException
 
-from . import __version__, intercom, journal
+from . import __version__, intercom, journal, routing
 from .config import AppCfg
 
 log = logging.getLogger("switch_overview.status")
@@ -257,6 +257,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
         state["store"].sample_add(time.time(), h["cpu"], h["memory"], found["busy"], KEEP_S)
         journal.prune(state["store"])
         intercom.prune(state["store"])
+        if not cfg.demo:
+            routing.note_server(state["store"], warnings_of(found))
 
     async def sampler() -> None:
         await asyncio.sleep(FIRST_S)

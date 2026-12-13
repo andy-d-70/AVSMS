@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
-from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, portlimits, preview, removal, roles, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans
+from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans, wizard
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -278,6 +278,9 @@ def _is_ip(value: str) -> bool:
         return False
 
 
+EXPIRED_MAY = ("/api/me", "/api/me/password", "/api/session")
+
+
 def listed(user: dict[str, Any], names: tuple[str, ...]) -> bool:
     """Directory names are case-insensitive, local (htpasswd) names are not. SSO users are
     meant only by entries written "sso:name", so no name from the provider matches one
@@ -318,9 +321,12 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                         store.removed_all(), store.sites_created(), store.site_parents(), store.also_all())
         cfg.discovery_added = tuple(store.networks_all())
         set_names()
+        wizard.first_start(store)          # before anything is polled or recorded
         forwarder = state["syslog"] = syslogout.Forwarder(store)
         forwarder.start()
         await poller.start()
+        state["alerts"] = routing.Sender(state, cfg, listed)
+        await state["alerts"].start()
         await state["status_start"]()
         await state["clients_start"]()
 
@@ -337,6 +343,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             await asyncio.gather(names, return_exceptions=True)
             await state["scan_stop"]()
             await state["status_stop"]()
+            await state["alerts"].stop()
             await state["clients_stop"]()
             await poller.stop()
             await asyncio.to_thread(worker.stop)
@@ -469,6 +476,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         oidc = state["auth"].cfg.oidc
         s["admin"] = (listed(s, cfg.admins) or await state["auth"].has_admin_role(s)
                       or bool(s["source"] == "oidc" and oidc and set(s["groups"]) & set(oidc.admin_groups)))
+        if s["source"] in ("ldap", "oidc"):      # their groups are only known while signed in
+            await asyncio.to_thread(note_admin, routing.key_of(s["source"], s["username"]), s["admin"])
         token = simulate.key(request.cookies.get(cookie))
         target = state["simulate"].get(token)
         if target:                                # from here on: the other user's view
@@ -502,7 +511,29 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if not s["admin"]:                       # colour tags add to the sites; they only give the right to look
             tag_sites, s["tag_switches"] = await asyncio.to_thread(tags.visible, cfg, state["store"], s)
             s["sites"] = s["sites"] | tag_sites
+        # an expired password: nothing but changing it
+        if not target and await asyncio.to_thread(expired, s):
+            s["password_expired"] = True
+            if request.url.path not in EXPIRED_MAY:
+                raise HTTPException(403, "your password has expired: change it")
         return s
+
+    def note_admin(key: str, admin: bool) -> None:
+        known = routing.seen_admins(state["store"].settings_get())
+        if admin != (key in known):
+            state["store"].settings_set({"seen_admins": json.dumps(sorted(known ^ {key}))})
+
+    def expired(user: dict[str, Any]) -> bool:
+        """Only users created in the app: the others change their password elsewhere."""
+        days = state["auth"].cfg.password_days
+        if not days or user["source"] != "local":
+            return False
+        store, key = state["store"], f"pw_at:{user['username']}"
+        since = store.settings_get().get(key, "")
+        if not since.isdigit():             # set before passwords expired: counted from now
+            store.settings_set({key: str(int(time.time()))})
+            return False
+        return time.time() - int(since) > days * 86400
 
     def same_origin(request: Request) -> None:
         """CSRF guard for POSTs, in addition to SameSite=Strict cookies."""
@@ -643,7 +674,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return {"changes": state["changes"], "switches": len(shown), "offline": sum(1 for i in shown if i in failing and not quiet(i)), "hardware": len(broken),
                 "silent": [named(i, acked=(quiet(i) or {}).get("by")) for i in shown if i in failing][:200], "attention": broken[:200],
                 "waiting": sum(1 for i in shown if i not in polled),            # server below: admins only
-                "inbox": await asyncio.to_thread(intercom.unread, state["store"], cfg, user),
+                "inbox": await asyncio.to_thread(state["unread"], user),
                 "warnings": [w["text"] for w in server if not w["by"]], "server": server}
 
     def server_warnings(acked: dict[str, Any]) -> list[dict[str, Any]]:
@@ -721,7 +752,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
 
     @app.get("/api/me")
     async def me(request: Request, user=Depends(require_user)):
-        return {"user": user["username"], "title": await headline(), "demo": cfg.demo, "version": __version__,
+        return {"password_expired": bool(user.get("password_expired")), "password_min": state["auth"].cfg.password_min,
+                "setup_pending": user["admin"] and (await asyncio.to_thread(state["store"].settings_get)).get(wizard.NAME) == "pending",
+                "user": user["username"], "title": await headline(), "demo": cfg.demo, "version": __version__,
                 "idle_minutes": state["auth"].idle_limit(user) / 60,
                 "admin": user["admin"], "can_change_password": user["source"] == "local",
                 "sso": user["source"] == "oidc",

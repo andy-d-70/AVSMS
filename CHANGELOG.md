@@ -11,6 +11,11 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + Port restrictions: on a switch, a user or directory group works with chosen ports and VLANs only; other ports are greyed without details, uplinks stay readable
 + Intercom (envelope in the top bar): users send requests to all administrators, who approve (rights are applied at once), accept or deny; one-way announcements; switch events for those who want them
 + Settings: how long Intercom messages, the journal and the switch change history are kept
++ Who is alerted: a grid of administrators and Microsoft Teams against requests, sites and the server; alerts in Intercom, by mail or to a Teams webhook
++ Report a bug or missing feature (account menu): goes to the administrators, who reject it, handle it or open a pre-filled GitHub issue
++ Setup check (Admin menu): state of DNS, clock, certificate, backups and more; opens by itself at a new installation
++ Settings: shortest new password (12 or more) and password expiry for users created in the app
+~ Backup schedule and destinations are set in the web UI; the timer only wakes the program every 15 minutes (run install.sh once, as every update does)
 ```
 
 ## 0.1.12-beta (2026-12-11)

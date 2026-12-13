@@ -858,3 +858,12 @@ body.welcome .map-bar { flex-wrap:wrap; overflow:visible; row-gap:6px; }
 .answer-fields .ticks { display:flex; flex-direction:column; gap:4px; max-height:220px; overflow:auto; }
 .answer-fields label.check { display:flex; flex-direction:row; align-items:center; gap:8px; margin:0; font-weight:400; }
 .answer-fields label.check input { width:auto; min-width:0; margin:0; display:inline; }
+
+/* routing grid and setup check */
+table.routing td, table.routing th { text-align:center; }
+table.routing td:first-child, table.routing th:first-child { text-align:left; }
+table.routing input[type=email] { border:1px solid #cfd4da; border-radius:6px; padding:5px 8px; font:inherit; min-width:200px; }
+table.routing tr { cursor:default; }
+ul.checks { list-style:none; margin:0; padding:12px 20px; display:flex; flex-direction:column; gap:8px; }
+a.btn.approve { text-decoration:none; }
+a.btn.off { opacity:.5; }

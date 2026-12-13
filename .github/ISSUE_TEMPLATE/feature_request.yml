@@ -6,6 +6,7 @@ body:
     attributes:
       value: This is a public page - please leave out private data. The app only reads from switches.
   - type: textarea
+    id: what
     attributes:
       label: What do you want to do, and why?
     validations:

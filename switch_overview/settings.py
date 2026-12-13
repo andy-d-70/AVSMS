@@ -26,7 +26,7 @@ NAME = "config_ui"
 UI_TOP = ("title", "poll_interval_minutes", "refresh_on_view_seconds", "live_min_seconds", "max_parallel_polls",
           "client_search_days", "snmp_defaults", "vlan_colors", "color_editors", "discovery", "sites")
 UI_AUTH = ("session_hours", "idle_minutes", "idle_exempt", "otp", "otp_grace_logins", "otp_issuer",
-           "lockout_failures", "lockout_minutes", "ldap", "oidc")
+           "lockout_failures", "lockout_minutes", "password_min", "password_days", "ldap", "oidc")
 UI_BACKUP = ("schedule", "keep", "destinations")
 
 

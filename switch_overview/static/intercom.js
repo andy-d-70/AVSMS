@@ -5,6 +5,20 @@
 const TOPICS = { site: "Access to a site", vlan: "A VLAN", ports: "Ports on a switch", right: "A right on a site",
   feature: "Vendors or Inventory", otp: "Reset my one-time password", other: "Something else" };
 const STATUSES = { open: "Waiting", accepted: "Accepted, being worked on", approved: "Approved", denied: "Denied", done: "Done" };
+const REPORTS = { bug: "Bug", feature: "Missing feature" };
+const REPORT_STATUSES = { open: "Received", accepted: "Handled here", sent: "Sent to the project", denied: "Rejected", done: "Done" };
+const PROJECT = "https://github.com/andy-d-70/netgear-avline-visualizer/";
+let lastPage = "", reportWanted = false;
+window.addEventListener("hashchange", (e) => {              // which page a report is about: the kind only, no names
+  const from = /^#\/([a-z]+)/.exec(new URL(e.oldURL).hash)?.[1] || "sites";
+  if (from !== "intercom") lastPage = from;
+});
+$("#report").addEventListener("click", () => {
+  $("#account-menu").hidePopover();
+  reportWanted = true;
+  if (location.hash === "#/intercom") render();
+  else location.hash = "#/intercom";
+});
 const NEWS = { offline: "Switch stopped answering", online: "Switch answers again", hardware: "Hardware problem" };
 const APPLIES = ["site", "vlan", "ports", "right", "feature", "otp"];
 
@@ -26,6 +40,7 @@ function renderIntercom(data, sites, extra) {
     catch (e) { adminError(msg, e); }
   };
   const requests = data.items.filter((m) => m.kind === "request");
+  const reports = data.items.filter((m) => m.kind === "report");
   const notes = data.items.filter((m) => m.kind === "announce");
   const system = data.items.filter((m) => m.kind === "system");
   const card = (title, hint, ...content) => el("div", { class: "card" },
@@ -46,11 +61,19 @@ function renderIntercom(data, sites, extra) {
     m.answer || m.decided_by ? el("p", { class: "muted" }, el("span", { translate: "no" }, m.decided_by), m.answer ? ": " : "", words(m.answer)) : null],
   me.admin && (m.status === "open" || m.status === "accepted") ? [button("Answer…", "primary", () => answerDialog(m, sites, extra))]
     : me.admin ? [remove(m, "Delete")] : m.status === "open" ? [remove(m, "Withdraw")] : []);
+  const report = (m) => entry(m, [el("b", {}, REPORTS[m.topic]), el("span", { translate: "no" }, m.meta.title),
+    me.admin ? el("span", { class: "muted", translate: "no" }, m.username) : null, m.meta.security ? el("span", { class: "chip state denied" }, "Security") : null,
+    el("span", { class: `chip state ${m.status}` }, REPORT_STATUSES[m.status])], [
+    el("p", {}, words(m.text)),
+    m.answer || m.decided_by ? el("p", { class: "muted" }, el("span", { translate: "no" }, m.decided_by), m.answer ? ": " : "", words(m.answer)) : null,
+    m.done ? el("p", {}, el("a", { class: "nlink", href: m.done, target: "_blank", rel: "noopener noreferrer" }, "See it at the project")) : null],
+  me.admin && (m.status === "open" || m.status === "accepted") ? [button("Handle…", "primary", () => reportDialog(m, extra))]
+    : me.admin ? [remove(m, "Delete")] : m.status === "open" ? [remove(m, "Withdraw")] : []);
   const note = (m) => entry(m, [el("b", { translate: "no" }, m.username),
     el("span", { class: "muted" }, m.to_kind === "all" ? "to everyone" : m.to_kind === "site" ? "to a site" : m.to_kind === "group" ? "to a group" : "to one user"),
     me.admin && m.to_kind !== "all" ? el("span", { class: "muted", translate: "no" }, m.to_kind === "site" ? m.site_name : m.to_name) : null],
   [el("p", {}, words(m.text))], me.admin ? [remove(m, "Delete")] : []);
-  const news = (m) => entry(m, [el("b", {}, NEWS[m.topic] || m.topic),
+  const news = (m) => entry(m, m.topic === "server" ? [el("b", {}, "This server")] : [el("b", {}, NEWS[m.topic] || m.topic),
     el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(m.switch_id)}`, translate: "no" }, m.switch_name),
     el("span", { class: "muted", translate: "no" }, m.site_name)], [m.text ? el("p", {}, words(m.text)) : null], []);
 
@@ -63,12 +86,17 @@ function renderIntercom(data, sites, extra) {
     me.admin || me.simulated_by ? "" : askCard(sites, msg),
     card("Requests", me.admin ? "One list for all administrators: the first answer counts." : null,
       requests.length ? el("div", {}, ...requests.map(request)) : none("No requests.")),
+    card("Bugs and ideas", me.admin ? "Sent by your users: you decide what goes to the project." : null,
+      reports.length ? el("div", {}, ...reports.map(report)) : none("Nothing reported.")),
+    me.simulated_by ? "" : reportCard(msg),
     card("Messages", null, notes.length ? el("div", {}, ...notes.map(note)) : none("No messages.")),
     me.admin && !me.simulated_by ? announceCard(sites, extra, msg) : "",
     card("System messages", "Switches you can see that stop answering, answer again or report a hardware problem.",
-      el("div", { class: "admin-form" }, el("label", { class: "check" }, wanted, "Show them in my Intercom")),
-      data.system ? (system.length ? el("div", {}, ...system.map(news)) : none("Nothing has happened.")) : ""));
-  inboxBadge(me.admin ? requests.filter((m) => m.status === "open").length : 0);
+      me.admin ? el("p", { class: "muted trace-note" }, "Which warnings alert you is set under Settings, “Who is alerted”.") : null,
+      el("div", { class: "admin-form" }, el("label", { class: "check" }, wanted, me.admin ? "Show me the others too" : "Show them in my Intercom")),
+      data.system || system.length ? (system.length ? el("div", {}, ...system.map(news)) : none("Nothing has happened.")) : ""));
+  inboxBadge(me.admin ? [...requests, ...reports, ...system].filter((m) => m.new).length : 0);
+  if (reportWanted) { reportWanted = false; $("#report-card")?.scrollIntoView({ block: "center" }); $("#report-card input")?.focus(); }
   if (!me.simulated_by) sendTo("/read").catch(() => {});
 }
 
@@ -195,6 +223,97 @@ function answerDialog(m, sites, extra) {
       m.status === "accepted" ? button("Mark as done", applies ? "light" : "approve", reply("done")) : null,
       applies && m.status === "open" ? button("Accept, work first", "light", reply("accept")) : null,
       button("Deny", "deny", reply("deny")),
+      button("Cancel", "light", () => dialog.close())));
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+// --- bugs and ideas ------------------------------------------------------------------
+function reportCard(msg) {
+  const topic = el("select", {}, ...Object.entries(REPORTS).map(([v, t]) => el("option", { value: v }, t)));
+  const title = el("input", { type: "text", maxlength: "120", required: "", autocomplete: "off" });
+  const text = el("textarea", { rows: "4", maxlength: "4000", required: "" });
+  const security = el("input", { type: "checkbox" });
+  const form = watchEdits(el("form", {}, el("div", { class: "admin-form" }, el("label", {}, "Kind", topic), el("label", {}, "In one line", title),
+    el("label", { class: "wide-field" }, "What happened, or what is missing?", text), el("label", { class: "check" }, security, "This may be a security problem"),
+    el("button", { class: "btn primary", type: "submit" }, "Send"))));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await sendTo("/reports", { topic: topic.value, title: title.value, text: text.value, page: lastPage,
+        browser: navigator.userAgent.slice(0, 200), security: security.checked });
+      markSaved(form);
+      await render();
+    } catch (err) { adminError(msg, err); }
+  });
+  return el("div", { class: "card", id: "report-card" }, el("div", { class: "card-head" }, el("h2", {}, "Report a bug or a missing feature"),
+    el("span", { class: "muted" }, "Goes to your administrators. Sent along: the app version, the page you came from and your browser.")), form);
+}
+
+// What in a text should not be public. A help for the eye, not a guarantee.
+function privateBits(text, names) {
+  const found = new Set();
+  for (const re of [/\b(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?\b/g, /\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b/gi, /\b(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}\b/gi,
+    /[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}/gi, /\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){3,7}\b/gi]) {
+    for (const m of text.match(re) || []) found.add(m);
+  }
+  const low = text.toLowerCase();
+  for (const n of names) if (n.length > 2 && low.includes(n.toLowerCase())) found.add(n);
+  return [...found];
+}
+
+function reportDialog(m, extra) {
+  const dialog = el("dialog", { class: "dialog answer" });
+  const msg = el("p", { class: "error", role: "alert" });
+  const button = (label, kind, onclick) => el("button", { type: "button", class: `btn ${kind}`, onclick }, label);
+  const answer = el("textarea", { rows: "2", maxlength: "1000" });
+  const send = async (action, more = {}) => {
+    try { await sendTo(`/${m.id}/answer`, { action, answer: answer.value, ...more }); dialog.close(); await render(); }
+    catch (e) { adminError(msg, e); }
+  };
+  const prepare = el("div", { class: "answer-fields" });
+  const security = m.meta.security;
+  const title = el("input", { type: "text", value: m.meta.title, maxlength: "120" });
+  const text = el("textarea", { rows: "6", maxlength: "4000" });
+  text.value = m.text;
+  const names = [...extra.users.map((u) => u.username), ...extra.sites.map((s) => s.name), ...extra.switches];
+  const warn = el("p", { class: "alert" });
+  const checked = el("input", { type: "checkbox" });
+  const link = el("input", { type: "text", maxlength: "300", placeholder: `${PROJECT}issues/…`, autocomplete: "off" });
+  const whole = () => `${title.value}\n\n${text.value}\n\nAVSMS ${m.meta.version} · page: ${m.meta.page || "–"} · ${m.meta.browser}`;
+  const open = el("a", { class: "btn approve", target: "_blank", rel: "noopener noreferrer" }, security ? "Open a private report on GitHub" : "Open the form on GitHub");
+  const update = () => {
+    const bits = privateBits(`${title.value}\n${text.value}`, names);
+    warn.hidden = !bits.length;
+    warn.replaceChildren(el("span", {}, "Check these before sending:"), " ", el("span", { translate: "no" }, bits.join(", ")));
+    const q = new URLSearchParams(m.topic === "bug" ? { template: "bug_report.yml", title: title.value, what: text.value, version: m.meta.version }
+      : { template: "feature_request.yml", title: title.value, what: text.value });
+    let url = `${PROJECT}issues/new?${q}`;
+    if (url.length > 6000) url = `${PROJECT}issues/new?${new URLSearchParams({ template: q.get("template"), title: title.value })}`;
+    if (checked.checked) open.setAttribute("href", security ? `${PROJECT}security/advisories/new` : url);
+    else open.removeAttribute("href");
+    open.classList.toggle("off", !checked.checked);
+  };
+  for (const i of [title, text]) i.addEventListener("input", () => { checked.checked = false; update(); });      // look again
+  checked.addEventListener("input", update);
+  const copy = button("Copy text", "light", async () => {
+    try { await navigator.clipboard.writeText(whole()); msg.textContent = "Copied."; }
+    catch { text.select(); msg.textContent = "Copy the marked text by hand."; }
+  });
+  prepare.append(el("p", { class: "muted" }, security ? "A security problem goes in privately: copy the text, then fill in the form."
+    : "You submit it yourself with your GitHub account. Public for everyone: remove names and addresses."),
+    el("label", {}, "Title", title), el("label", {}, "Text", text), warn,
+    el("label", { class: "check" }, checked, "I have checked: no private data in it"), el("div", { class: "buttons" }, open, copy),
+    el("label", {}, "Link to it, once it is there (optional)", link), el("div", { class: "buttons" }, button("Mark as sent", "primary", () => send("sent", { link: link.value }))));
+  prepare.hidden = true;
+  dialog.append(el("h3", {}, REPORTS[m.topic]), el("p", {}, el("b", { translate: "no" }, m.meta.title)),
+    el("p", { class: "muted", translate: "no" }, `${m.username} · ${m.meta.version} · ${m.meta.page || "–"}`), el("p", {}, words(m.text)),
+    el("div", { class: "answer-fields" }, el("label", {}, "Answer (the user reads it)", answer)), prepare, msg,
+    el("div", { class: "buttons" },
+      button("Prepare for the project", "approve", () => { prepare.hidden = false; update(); }),
+      m.status === "open" ? button("Handle here", "light", () => send("accept")) : button("Mark as done", "light", () => send("done")),
+      button("Reject", "deny", () => (answer.value.trim() ? send("deny") : (msg.textContent = "Say why, in a few words."))),
       button("Cancel", "light", () => dialog.close())));
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);

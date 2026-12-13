@@ -247,8 +247,9 @@ def cmd_passwd(cfg: config.AppCfg | None, args) -> int:
         print(f"removed {args.username} from {path} (their sessions end on next request)")
         return 0
     pw = getpass.getpass("Password: ")
-    if len(pw) < auth.MIN_PASSWORD:
-        print(f"password too short (min. {auth.MIN_PASSWORD} characters)", file=sys.stderr)
+    minimum = auth.parse(cfg.auth).password_min
+    if len(pw) < minimum:
+        print(f"password too short (min. {minimum} characters)", file=sys.stderr)
         return 2
     if pw != getpass.getpass("Repeat:   "):
         print("passwords do not match", file=sys.stderr)
@@ -356,7 +357,17 @@ def cmd_backup(cfg: config.AppCfg, args) -> int:
                       f"{'OK' if last.get('ok') else 'FAILED'}")
             return 0
         if args.action == "run":
-            status = backup.run(cfg, args.config, bcfg, args.pre_upgrade_dir)
+            if args.if_due:                             # the timer: quiet unless the schedule says so
+                if not backup.due(cfg, bcfg):
+                    return 0
+                try:
+                    status = backup.run(cfg, args.config, bcfg)
+                except backup.BackupError as exc:
+                    if "another backup" not in str(exc):
+                        backup.failed(cfg, str(exc))
+                    raise
+            else:
+                status = backup.run(cfg, args.config, bcfg, args.pre_upgrade_dir)
             print(f"backup {status.get('file')}: made and checked ({status.get('size', 0) / 1e6:.1f} MB)")
             for d in status["destinations"]:
                 print(f"  {d['name']}: {'OK' if d['ok'] else 'FAILED: ' + d.get('error', '')}")
@@ -416,6 +427,7 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("keys", nargs="*", help="e.g. snmp_defaults discovery auth.ldap")
     b = sub.add_parser("backup", help="encrypted backup: run, verify FILE, extract FILE DIR, list")
     b.add_argument("action", choices=["run", "verify", "extract", "list", "schedule", "check-password"])
+    b.add_argument("--if-due", action="store_true", help="run: only if the schedule says so (used by the timer)")
     b.add_argument("file", nargs="?")
     b.add_argument("dir", nargs="?")
     b.add_argument("--pre-upgrade-dir", help="run: only into this directory, named ...-pre-upgrade")

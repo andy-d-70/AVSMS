@@ -10,6 +10,7 @@ archive is ever written to disk.
 """
 from __future__ import annotations
 
+import calendar
 import contextlib
 import fcntl
 import hashlib
@@ -574,6 +575,37 @@ def _write_status(cfg, data: dict[str, Any]) -> None:
 
 def file_name(pre_upgrade: bool, when: float | None = None) -> str:
     return f"backup-{time.strftime('%Y%m%d-%H%M%S', time.localtime(when))}{'-pre-upgrade' if pre_upgrade else ''}.tar.gz.enc"
+
+
+def next_after(schedule: str, moment: float) -> float | None:
+    """The first time after 'moment' that a systemd calendar expression names, or None."""
+    try:
+        proc = subprocess.run(["systemd-analyze", "calendar", f"--base-time=@{int(moment)}", "--", schedule],
+                              capture_output=True, text=True, timeout=20, env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.search(r"\(in UTC\): \w+ ([0-9-]+ [0-9:]+) UTC", proc.stdout) \
+        or re.search(r"Next elapse: \w+ ([0-9-]+ [0-9:]+) UTC", proc.stdout)
+    if not found:
+        return None
+    return calendar.timegm(time.strptime(found.group(1), "%Y-%m-%d %H:%M:%S"))
+
+
+def due(cfg, bcfg: BackupCfg, now: float | None = None) -> bool:
+    """For the timer, which only wakes up: is a scheduled backup to be made now?"""
+    if bcfg.schedule.lower() == "off" or not bcfg.destinations:
+        return False
+    last = read_status(cfg)
+    if not last or not isinstance(last.get("at"), (int, float)):
+        return True
+    now = time.time() if now is None else now
+    following = next_after(bcfg.schedule, last["at"])
+    return now >= (following if following is not None else last["at"] + 86400)
+
+
+def failed(cfg, error: str) -> None:
+    """A scheduled backup that could not even start: remembered, so it is shown and not retried at once."""
+    _write_status(cfg, {"at": time.time(), "ok": False, "pre_upgrade": False, "destinations": [], "error": error[:500]})
 
 
 def run(cfg, config_path: str, bcfg: BackupCfg, pre_upgrade_dir: str | None = None, log2n: int = LOG2_N) -> dict[str, Any]:

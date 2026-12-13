@@ -2,10 +2,9 @@
 Description=AVSMS scheduled backup
 
 [Timer]
-# written by install.sh from backup.schedule in config.yaml
-OnCalendar=@SCHEDULE@
+# only wakes the program up: the schedule is set in the web UI (backup run --if-due)
+OnCalendar=*:0/15
 Persistent=true
-RandomizedDelaySec=5min
 
 [Install]
 WantedBy=timers.target

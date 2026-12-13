@@ -180,14 +180,17 @@ At the first start the app copies the file's settings into its database. From th
 - **In `config.yaml`** (restart after a change): `web`, `database`, `admins`, `auth.htpasswd`,
   `auth.admin_allowed_ips`, `backup.password_file`.
 - **On the Settings page** (counts at once): everything else, including sites and switches, SNMP,
-  discovery, one-time passwords, LDAP and single sign-on. Backup schedule and destinations are
-  still set with `sudo ./install.sh --setup backup`.
+  discovery, one-time passwords, password rules, LDAP, single sign-on, backup schedule and
+  destinations, who is alerted.
 - `install.sh --setup snmp|discovery|ldap|sso|backup` writes the file and takes the answer over.
 - Locked out, or a setting broke it (`so` as in section 3): `so settings reset` goes back to the
   file, `so settings show` prints what counts (no secrets). Then restart the service.
 
 Where the text below says to add one of these keys to `config.yaml` of a running install, use the
 Settings page, or edit the file and run `so settings import KEY`.
+
+**Alerts** (Settings, "Who is alerted"): mail needs Mail set up; Teams needs a webhook from the
+Power Automate template "Post to a channel when a webhook request is received".
 
 ## 2. Add switches and users
 
@@ -199,7 +202,7 @@ sudo htpasswd -B -C 12 /etc/switch-overview/htpasswd USERNAME     # add / change
 sudo ls -l /etc/switch-overview                # sudo needed to look inside
 ```
 
-New passwords need **at least 14 characters**. The installer, the web UI and the `passwd`
+New passwords need **at least 14 characters** (Settings: 12 or more, and an expiry). The installer, the web UI and the `passwd`
 command check this; the `htpasswd` tool does not, so keep to it yourself. Existing passwords
 keep working. Changing a password ends that user's sessions.
 
@@ -594,7 +597,7 @@ pfSense speaks SNMP v1/v2c only (built-in service), so keep it on the management
 the last 10 are kept). If it fails, nothing is changed and the update stops.
 
 ```bash
-sudo /opt/switch-overview/install.sh --setup backup            # password, schedule, destinations
+sudo /opt/switch-overview/install.sh --setup backup            # password, keys, first schedule
 sudo /opt/switch-overview/install.sh --restore FILE            # asks before it replaces anything
 sudo -u switchoverview /opt/switch-overview/venv/bin/python -m switch_overview \
   --config /etc/switch-overview/config.yaml backup verify FILE   # also: run, list
@@ -603,8 +606,9 @@ sudo -u switchoverview /opt/switch-overview/venv/bin/python -m switch_overview \
 - The file holds database, config (SNMP secrets), OTP key and users, encrypted with **your
   password** (at least 14 characters). **Without the password no backup can be opened**: keep
   it in your password manager too. It is stored in `/etc/switch-overview/backup_password`.
-- Scheduled backups (systemd timer `switch-overview-backup.timer`) are opened and checked
-  before they are copied. Result: Security page, Status heartbeat, Journal.
+- Schedule and destinations: Settings page. The password, SSH keys and SMB credentials stay on the
+  server (`--setup backup`). The systemd timer `switch-overview-backup.timer` wakes every 15
+  minutes; scheduled backups are opened and checked before they are copied. Result: Security page, Status heartbeat, Journal.
 - Destinations, one or more: local folder; **NFS** (mount it in `/etc/fstab` first; a missing
   mount is an error, never the local disk); **scp** (the installer makes an SSH key on request
   and shows the host key to confirm); **SMB** (install `smbclient` yourself).
