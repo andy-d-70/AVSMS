@@ -15,6 +15,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + Report a bug or missing feature (account menu): goes to the administrators, who reject it, handle it or open a pre-filled GitHub issue
 + Setup check (Admin menu): state of DNS, clock, certificate, backups and more; opens by itself at a new installation
 + Settings: shortest new password (12 or more) and password expiry for users created in the app
++ Every update warns when files with secrets are more open than expected
+- Mail password and client secret are encrypted in the database (an existing one at the next start)
 ~ Backup schedule and destinations are set in the web UI; the timer only wakes the program every 15 minutes (run install.sh once, as every update does)
 ```
 

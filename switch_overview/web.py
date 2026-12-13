@@ -321,6 +321,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                         store.removed_all(), store.sites_created(), store.site_parents(), store.also_all())
         cfg.discovery_added = tuple(store.networks_all())
         set_names()
+        store.seal_secrets()               # plain text from an earlier version
         wizard.first_start(store)          # before anything is polled or recorded
         forwarder = state["syslog"] = syslogout.Forwarder(store)
         forwarder.start()

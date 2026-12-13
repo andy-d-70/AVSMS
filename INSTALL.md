@@ -591,6 +591,26 @@ Settings* with LLDP on the ports to the switches.
 
 pfSense speaks SNMP v1/v2c only (built-in service), so keep it on the management network.
 
+## Securing the server
+
+The app protects against network users and other accounts. Whoever has `root`, `sudo` or the
+service account can read everything, so:
+
+- Give `root` / `sudo` on this machine to as few people as possible; keep the system updated.
+- **What is encrypted:** in the database the web UI's settings (SNMP, LDAP and single sign-on
+  secrets), mail password / client secret, Teams webhook and one-time password secrets. The key,
+  `otp.key`, lies next to the database: this helps if `data.db` alone leaks, not if the folder does.
+- **What is not:** switches, IP and MAC addresses, user names, journal, Intercom messages.
+  `config.yaml` keeps the SNMP secrets it started with. Passwords are stored as bcrypt hashes.
+- If the hardware could be stolen, use disk encryption.
+- Use a mail account made only for this app.
+- The journal can be altered by whoever can write the database: send it to a syslog server too
+  (`--setup logs`; TLS, or it travels unencrypted).
+- Backups: copy them to another machine and keep the backup password in a password manager. The
+  server holds that password for scheduled backups, so its `root` can open them.
+- Every update checks owner and mode of the secret files and **warns** with the command to fix it.
+  It changes nothing there itself; later steps reset the folders and the user file.
+
 ## Backups
 
 **Every update makes a backup first** (`/opt/switch-overview/backups/backup-DATE-TIME-pre-upgrade.tar.gz.enc`,

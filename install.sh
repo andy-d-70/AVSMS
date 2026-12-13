@@ -356,6 +356,64 @@ pre_backup() {
     export SO_BACKUP_DONE=1
 }
 
+# --- permissions -------------------------------------------------------------
+# Warns, changes nothing. Runs before anything below sets an owner or mode, which would hide it.
+perm_warnings=0
+# perm PATH OWNER GROUP MODE - MODE is the most that is expected; the group counts if it has rights
+perm() {
+    local mode owner group
+    [[ -e $1 || -L $1 ]] || return 0
+    # a link where the service account writes: never suggest chown or chmod, they would follow it
+    if [[ -L $1 && $2 != root ]]; then
+        printf 'WARNING: %q is a link, which the app never makes: check where it points.\n' "$1"
+        perm_warnings=$((perm_warnings + 1))
+        return 0
+    fi
+    read -r mode owner group < <(stat -L -c '%a %U %G' -- "$1") || return 0
+    if [[ $owner == "$2" ]] && (((8#$mode & ~8#$4) == 0)) \
+            && { (((8#$mode & 8#070) == 0)) || [[ $group == "$3" || $group == root ]]; }; then
+        return 0
+    fi
+    echo "WARNING: $1 is $owner:$group $mode, expected $2:$3 $4 or tighter."
+    printf '         Fix: sudo chown %s:%s %q && sudo chmod %s %q\n' "$2" "$3" "$1" "$4" "$1"
+    perm_warnings=$((perm_warnings + 1))
+}
+
+check_permissions() {
+    local user group file key
+    [[ -d $ETC_DIR || -d $STATE_DIR ]] || return 0      # first installation
+    user=$want_user
+    [[ -n $user || ! -d $STATE_DIR ]] || user=$(stat -c %U "$STATE_DIR")
+    [[ -n $user && $user != root && $user != UNKNOWN ]] || user=$DEFAULT_USER
+    group=$(id -gn "$user" 2>/dev/null) || group=$user
+    step "Permissions of the files with secrets"
+    perm "$ETC_DIR" root "$group" 750
+    perm "$CONFIG" root "$group" 640
+    perm "$USERS" root "$group" 640
+    perm "$BACKUP_PASSWORD" root "$group" 640
+    perm "$ETC_DIR/backup_ssh_key" "$user" "$group" 600
+    perm "$ETC_DIR/backup_smb_credentials" "$user" "$group" 600
+    perm "$ETC_DIR/backup_known_hosts" root "$group" 644
+    perm "$ETC_DIR/proxy.env" root root 600
+    key=$(helper get "$CONFIG" web.tls.key 2>/dev/null) || key=
+    [[ $key != "$ETC_DIR"/* ]] || perm "$key" root "$group" 640      # a key elsewhere has its own rules
+    perm "$STATE_DIR" "$user" "$group" 700
+    for file in "$STATE_DIR"/{data.db,data.db-wal,data.db-shm,otp.key}; do      # only names the app makes
+        perm "$file" "$user" "$group" 600
+    done
+    perm "$BACKUP_DIR" "$user" "$group" 700
+    for file in "$BACKUP_DIR"/*.enc; do
+        [[ ${file##*/} =~ ^backup-[0-9]{8}-[0-9]{6}(-pre-upgrade)?\.tar\.gz\.enc$ ]] || continue
+        perm "$file" "$user" "$group" 600
+    done
+    ((perm_warnings)) || echo "as expected"
+}
+
+if ((!uninstall)) && [[ -z ${SO_PERM_WARNINGS-} ]]; then      # once, also when this script runs itself again
+    check_permissions
+    export SO_PERM_WARNINGS=$perm_warnings
+fi
+
 ((uninstall)) || [[ -n ${SO_BACKUP_DONE-} ]] || pre_backup
 
 # --- newer release -----------------------------------------------------------
@@ -1306,6 +1364,7 @@ if ((loopback)); then
 else
     echo "Open: $scheme://$(hostname -I 2>/dev/null | awk '{print $1}'):$port"
 fi
+((${SO_PERM_WARNINGS:-0} == 0)) || echo "WARNING: ${SO_PERM_WARNINGS} permission warning(s) at the start of this run (see above or the log)."
 ((has_clients)) || echo "WARNING: web.allowed_clients is empty, so NOBODY can open the page. Edit $CONFIG."
 echo "Config: $CONFIG (more switches, VLAN colors)"
 echo "Logs:   $LOG_DIR/app.log (app), $INSTALL_LOG (installer)"

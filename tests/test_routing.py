@@ -150,6 +150,26 @@ class SetupTest(Base):
         self.assertEqual(self.login("audio").get("/api/setup").status_code, 403)
 
 
+class SealTest(unittest.TestCase):
+    def test_mail_password_is_not_in_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "o.db")
+            db = store.Store(path)
+            old = json.dumps({"method": "smtp", "smtp_password": "plain-old-password"})
+            db._db.execute("INSERT INTO settings (key, value) VALUES ('mail', ?)", (old,))     # an earlier version
+            db.seal_secrets()
+
+            def raw():
+                return b"".join(f.read_bytes() for f in Path(tmp).glob("o.db*"))
+
+            self.assertNotIn(b"plain-old-password", raw())
+            self.assertEqual(db.settings_get()["mail"], old)
+            db.settings_set({"mail": json.dumps({"client_secret": "brand-new-secret"})})
+            self.assertNotIn(b"brand-new-secret", raw())
+            self.assertIn("brand-new-secret", db.settings_get()["mail"])
+            db.close()
+
+
 class ScheduleTest(unittest.TestCase):
     def test_due(self):
         with tempfile.TemporaryDirectory() as tmp:

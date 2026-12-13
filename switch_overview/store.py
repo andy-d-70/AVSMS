@@ -8,13 +8,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import sqlite3
 import threading
 import time
 from typing import Any
 
-from . import history, neighbors
+from . import history, neighbors, otp
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS clients (         -- device search: kept client_search_days
@@ -389,6 +392,9 @@ MAX_CLIENT_ROWS = 300_000
 OFFLINE_ACK = "offline"        # in the acks table: a switch that does not answer is known; ends with its next answer
 SERVER_ACKS = "@server"        # acks.switch_id of an acknowledged server warning (problem = its key)
 
+SEALED = ("mail",)          # settings stored encrypted: they hold a password or client secret
+_SEAL = "enc:"
+
 
 class Store:
     def __init__(self, path: str):
@@ -398,6 +404,7 @@ class Store:
             os.makedirs(directory, mode=0o700, exist_ok=True)
             if not os.path.exists(path):  # create private (contains network layout)
                 os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+        self._keys: otp.Vault | None = None
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._lock = threading.Lock()
         self._gen = 0          # incremented on every successful poll; clients.py cache key
@@ -876,14 +883,47 @@ class Store:
                 self._db.execute("INSERT OR IGNORE INTO disabled VALUES (?, ?)", (switch_id, since))
 
     # --- settings made in the web UI ---------------------------------------------
+    def _vault(self) -> otp.Vault:
+        """The key next to the database (made at the first use)."""
+        if self._keys is None:
+            self._keys = otp.Vault(None if self.path == ":memory:" else
+                                   os.path.join(os.path.dirname(os.path.abspath(self.path)), "otp.key"))
+        return self._keys
+
     def settings_get(self) -> dict[str, str]:
         with self._lock:
-            return dict(self._db.execute("SELECT key, value FROM settings").fetchall())
+            values = dict(self._db.execute("SELECT key, value FROM settings").fetchall())
+        for key in SEALED:
+            value = values.get(key, "")
+            if value.startswith(_SEAL):
+                plain = self._vault().decrypt(value[len(_SEAL):])
+                if plain is None:
+                    log.warning("setting %s cannot be decrypted: otp.key does not belong to this database", key)
+                    del values[key]
+                else:
+                    values[key] = plain
+        return values
+
+    def seal_secrets(self) -> None:
+        """Encrypts what an earlier version stored in plain text, and wipes the old copy from the file."""
+        with self._lock:
+            found = [(k, v) for k, v in self._db.execute("SELECT key, value FROM settings").fetchall()
+                     if k in SEALED and not v.startswith(_SEAL)]
+        if not found:
+            return
+        sealed = [(_SEAL + self._vault().encrypt(value), key) for key, value in found]
+        with self._lock:
+            self._db.execute("PRAGMA secure_delete=ON")
+            self._db.executemany("UPDATE settings SET value=? WHERE key=?", sealed)
+            self._db.execute("VACUUM")
+            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     def settings_set(self, values: dict[str, str]) -> None:
         """An empty value removes the setting: the default applies again."""
         with self._lock:
             for key, value in values.items():
+                if value and key in SEALED:
+                    value = _SEAL + self._vault().encrypt(value)
                 if value:
                     self._db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
                 else:
