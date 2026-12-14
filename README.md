@@ -196,7 +196,8 @@ own account.
 
 **SNMP traps** (Settings page, off by default): switches report link and PoE changes at once, and each
 trap makes the switch be polled again, so restarts and fan or power supply faults show without waiting.
-Only SNMPv3 with authentication and encryption, only from configured switches. Uplinks and trunks alert
+Only SNMPv3 with authentication and encryption, only from configured switches (optionally also only from
+listed networks). Uplinks and trunks alert
 the administrators (and the users or **teams** chosen per site or switch), ports marked important also
 their users; other ports alert only their users, who must switch events on. An alert needs 30 seconds
 down; a flapping port is reported once. **Events** shows the log: everything for administrators, their

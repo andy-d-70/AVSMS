@@ -9,7 +9,7 @@ site or switch), a port marked important -> administrators and the users it is a
 other port -> its users, if they want switch events. "Assigned" means port restrictions.
 
 Security: only SNMPv3 with authentication AND encryption, only from the addresses of configured
-switches, rate limited before anything is decoded. pysnmp itself accepts unauthenticated traps for
+switches (and, if set, only inside the allowed networks), rate limited before anything is decoded. pysnmp itself accepts unauthenticated traps for
 a user that has keys, so the security level is checked here. Nothing is sent to a switch.
 
 SSD: events are buffered and written together; repeats are merged into one row.
@@ -17,6 +17,7 @@ SSD: events are buffered and written together; repeats are merged into one row.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import socket
@@ -32,7 +33,7 @@ from pysnmp.entity import engine as snmpengine
 from pysnmp.entity.rfc3413 import ntfrcv
 from pysnmp.proto.api import v2c
 
-from . import access, auth as authmod, config, neighbors, settings, snmp
+from . import access, auth as authmod, config, neighbors, netaccess, settings, snmp
 
 log = logging.getLogger("switch_overview.traps")
 
@@ -40,7 +41,7 @@ KEY = "traps"
 AUTH = ("SHA", "SHA224", "SHA256", "SHA384", "SHA512", "MD5")
 PRIV = ("AES", "AES192", "AES256", "AES192C", "AES256C", "DES")
 DEFAULTS = {"enabled": False, "port": 162, "user": "", "auth": "SHA512", "priv": "AES",
-            "down_seconds": 30, "flap_count": 3, "flap_minutes": 10, "sealed": ""}
+            "down_seconds": 30, "flap_count": 3, "flap_minutes": 10, "allowed": [], "sealed": ""}
 
 LINK_DOWN, LINK_UP = "1.3.6.1.6.3.1.1.5.3", "1.3.6.1.6.3.1.1.5.4"
 POE_CHANGE = "1.3.6.1.2.1.105.0.1"                  # pethPsePortOnOffNotification
@@ -136,7 +137,8 @@ class Monitor:
         self.engines: dict[str, str] = {}                        # switch -> engine id in use (hex)
         self.tried: dict[str, float] = {}
         self.rate: dict[str, list[float]] = {}                   # address -> [window start, packets]
-        self.counters = {"received": 0, "weak": 0, "rejected": 0, "unknown_source": 0, "limited": 0}
+        self.counters = {"received": 0, "weak": 0, "rejected": 0, "unknown_source": 0, "outside": 0, "limited": 0}
+        self.networks: list[netaccess.Network] = []             # empty: every configured switch
         self.unknown = self.error = ""
         self.last_trap = 0.0
         self.task: asyncio.Task | None = None
@@ -384,10 +386,13 @@ class Monitor:
 
     # --- receiver -------------------------------------------------------------------
     def allow(self, address: str) -> bool:
-        """Before a packet is decoded: from a switch, and not too many."""
+        """Before a packet is decoded: from a switch, inside the allowed networks, and not too many."""
         if address not in self.hosts:
             self.counters["unknown_source"] += 1
             self.unknown = address
+            return False
+        if not self.permitted(address):
+            self.counters["outside"] += 1
             return False
         now = self.clock()
         window = self.rate.get(address)
@@ -398,6 +403,14 @@ class Monitor:
             self.counters["limited"] += 1
             return False
         return True
+
+    def permitted(self, address: str) -> bool:
+        return not self.networks or netaccess.allowed(ipaddress.ip_address(address), self.networks)
+
+    def shut_out(self) -> list[str]:
+        """Switches whose address is not inside the allowed networks."""
+        found = {sid for address, sid in self.hosts.items() if not self.permitted(address)}
+        return [s.id for s in self.cfg.all_switches() if s.id in found]
 
     def _open(self) -> None:
         values = self.values
@@ -520,6 +533,7 @@ class Monitor:
         """Settings changed: listen anew (or not at all)."""
         async with self.lock:
             self.values = load(await asyncio.to_thread(self.state["store"].settings_get))
+            self.networks = netaccess.parse_networks(self.values["allowed"], "allowed")
             self._close()
             if not self.enabled:
                 self.ports.clear()
@@ -574,6 +588,7 @@ class TrapSettings(BaseModel):
     down_seconds: int = Field(30, ge=0, le=3600)
     flap_count: int = Field(3, ge=2, le=50)
     flap_minutes: int = Field(10, ge=1, le=1440)
+    allowed: list[str] = Field(default_factory=list, max_length=100)     # [] = every configured switch
     own_password: str = Field("", max_length=authmod.MAX_PASSWORD)
 
 
@@ -640,7 +655,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, require_us
                 "choices": {"auth": AUTH, "priv": PRIV},
                 "status": {"listening": bool(m.engine), "error": m.error, "counters": dict(m.counters),
                            "unknown": m.unknown, "last_trap": m.last_trap, "switches": len(m.engines),
-                           "missing": [names[i] for i in m.missing()] if m.engine else []}}
+                           "missing": [names[i] for i in m.missing()] if m.engine else [],
+                           "shut_out": [names[i] for i in m.shut_out()] if m.engine else []}}
 
     @app.get("/api/traps")
     async def traps_shown(user=Depends(admin)):
@@ -653,6 +669,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, require_us
         old = load(await run(store.settings_get))
         if body.auth not in AUTH or body.priv not in PRIV:
             raise HTTPException(422, "unknown protocol")
+        try:
+            networks = netaccess.parse_networks([a for a in body.allowed if a.strip()], "allowed addresses")
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        if any(n.version != 4 or n.prefixlen == 0 for n in networks):
+            raise HTTPException(422, "allowed addresses are IPv4 addresses or networks, not everything")
         name = body.user.strip()
         if not name.isprintable():
             raise HTTPException(422, "the user name has characters a switch cannot take")
@@ -664,7 +686,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, require_us
         if body.enabled and not (name and auth_key and priv_key):
             raise HTTPException(422, "a user name and both passwords are needed")
         sealed = settings.seal(cfg.database, {"auth_key": auth_key, "priv_key": priv_key}) if auth_key or priv_key else ""
-        values = {**{k: getattr(body, k) for k in DEFAULTS if k != "sealed"}, "user": name, "sealed": sealed}
+        values = {**{k: getattr(body, k) for k in DEFAULTS if k != "sealed"}, "user": name, "sealed": sealed,
+                  "allowed": [str(n) for n in networks]}
         await run(store.settings_set, {KEY: json.dumps(values)})
         await monitor().apply()
         task = monitor()._spawn(monitor().sync())       # many silent switches: do not keep the page waiting

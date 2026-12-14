@@ -19,7 +19,8 @@ Only the latest release gets fixes.
 
 - It reads switches over SNMP and never writes to them.
 - Optional SNMP traps (off by default): the one port open to the network besides the web UI. Only SNMPv3 with
-  authentication and encryption, only from the addresses of configured switches, rate limited.
+  authentication and encryption, only from the addresses of configured switches (optionally narrowed to
+  listed networks), rate limited.
 - A login is required; viewers see only the sites selected for them.
 - SNMP credentials and other secrets stay on the server (config file, and encrypted in its database) and are
   not sent to browsers.

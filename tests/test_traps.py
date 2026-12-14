@@ -151,6 +151,21 @@ class TrapTest(unittest.TestCase):
         self.assertEqual(self.monitor.counters["unknown_source"], 1)
         self.assertEqual(self.events(self.admin), [("one", 2, "down")])
 
+    def test_allowed_networks_narrow_it_further(self):
+        shown = self.enable(allowed=["192.0.2.0/24"])            # the switch at 127.0.0.1 is outside
+        self.assertEqual(shown["allowed"], ["192.0.2.0/24"])
+        self.assertEqual(shown["status"]["shut_out"], ["one"])
+        self.send(shown["port"])
+        self.assertEqual((self.events(self.admin), self.monitor.counters["outside"]), ([], 1))
+        shown = self.enable(allowed=["127.0.0.1"], auth_key="", priv_key="")
+        self.assertEqual(shown["status"]["shut_out"], ["two"])
+        self.send(shown["port"])
+        self.assertEqual(self.events(self.admin), [("one", 2, "down")])
+        self.monitor.hosts = {}                                  # allowed, but no switch: still refused
+        self.assertFalse(self.monitor.allow("127.0.0.1"))
+        for wrong in (["nonsense"], ["0.0.0.0/0"], ["2001:db8::/32"]):
+            self.post(self.admin, "/api/traps", {"enabled": False, "allowed": wrong, "own_password": PASSWORD}, 422)
+
     def test_a_flood_is_cut_off_before_decoding(self):
         self.monitor.hosts = {"192.0.2.11": "one"}
         passed = sum(self.monitor.allow("192.0.2.11") for _ in range(500))

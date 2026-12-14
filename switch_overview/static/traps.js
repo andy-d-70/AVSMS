@@ -15,6 +15,8 @@ function trapStatus(data) {
   const lines_ = [s.listening ? `Listening on UDP ${data.port}. Switches ready: ${s.switches}.` : `Not listening: ${s.error}`,
     `Traps: ${c.received}. Refused: ${c.weak} not encrypted, ${c.rejected} with a wrong login, ${c.unknown_source} from unknown addresses, ${c.limited} too many.`];
   if (s.missing.length) lines_.push(`Not ready, the switch does not answer: ${s.missing.join(", ")}`);
+  if (s.shut_out.length) lines_.push(`Outside the allowed addresses, their traps are refused: ${s.shut_out.join(", ")}`);
+  if (c.outside) lines_.push(`Refused from switches outside the allowed addresses: ${c.outside}`);
   if (s.unknown) lines_.push(`Last unknown address: ${s.unknown}`);
   return el("div", {}, ...lines_.map((t) => el("p", { class: "muted" }, t)));
 }
@@ -23,6 +25,7 @@ function trapsCard(initial) {
   let data = initial;
   const msg = trapNote(), status = el("div", { class: "card-row" });
   const on = el("input", { type: "checkbox" });
+  const allowed = el("input", { type: "text", maxlength: "2000", placeholder: "192.0.2.0/24, 198.51.100.7", autocomplete: "off", spellcheck: "false" });
   const number = (min, max) => el("input", { type: "number", min: String(min), max: String(max), required: "" });
   const port = number(1, 65535), down = number(0, 3600), flaps = number(2, 50), minutes = number(1, 1440);
   const user = el("input", { type: "text", maxlength: "32", autocomplete: "off", spellcheck: "false" });
@@ -34,6 +37,7 @@ function trapsCard(initial) {
     on.checked = data.enabled;
     port.value = data.port; user.value = data.user; auth.value = data.auth; priv.value = data.priv;
     down.value = data.down_seconds; flaps.value = data.flap_count; minutes.value = data.flap_minutes;
+    allowed.value = data.allowed.join(", ");
     for (const i of [authKey, privKey, own]) i.value = "";
     for (const i of [authKey, privKey]) i.placeholder = data.has_keys ? "stored (empty = keep)" : "";
     status.replaceChildren(trapStatus(data));
@@ -45,6 +49,7 @@ function trapsCard(initial) {
     el("label", {}, "Encryption (v3)", priv), el("label", {}, "Encryption password", privKey),
     el("label", {}, "Alert after a port is down (seconds)", down),
     el("label", {}, "Unstable after this many drops", flaps), el("label", {}, "within (minutes)", minutes),
+    el("label", { class: "wide-field" }, "Only from these addresses or networks (empty = every configured switch)", allowed),
     me.sso ? null : el("label", {}, "Your own password", own),
     el("button", { class: "btn primary", type: "submit" }, "Save"))));
   form.addEventListener("submit", async (e) => {
@@ -54,7 +59,7 @@ function trapsCard(initial) {
       data = await api("/api/traps", { method: "POST", body: JSON.stringify({ enabled: on.checked, port: Number(port.value),
         user: user.value, auth: auth.value, priv: priv.value, auth_key: authKey.value, priv_key: privKey.value,
         down_seconds: Number(down.value), flap_count: Number(flaps.value), flap_minutes: Number(minutes.value),
-        own_password: own.value }) });
+        allowed: allowed.value.split(/[,;\s]+/).filter(Boolean), own_password: own.value }) });
       markSaved(form);
       show();
       msg.textContent = "Saved.";

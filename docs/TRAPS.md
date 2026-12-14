@@ -8,6 +8,10 @@ Tried with an M4250 (web UI).
 *Settings > SNMP traps*: tick *Receive traps*, enter a user name and two passwords
 (8 characters or more), keep SHA512 and AES, save.
 
+Traps are accepted only from the addresses of the switches in the app. To narrow this further, list
+allowed addresses or networks on the card (e.g. the switches' management network); empty = no
+further limit.
+
 ## 2. On each switch
 
 Web UI, *System > SNMP*, SNMPv3:
@@ -42,6 +46,7 @@ Nothing there? The *SNMP traps* card says why:
 |---|---|
 | Not ready: a switch | the app cannot reach it with its polling login |
 | from unknown addresses | the trap comes from another IP than the switch's in the app |
+| outside the allowed addresses | the switch is not in the list on the card |
 | with a wrong login | name, password or protocol differ |
 | not encrypted | the receiver on the switch is not set to *auth priv* |
 | nothing is counted | firewall (UDP 162), or the receiver is missing on the switch |
