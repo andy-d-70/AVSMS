@@ -5,7 +5,7 @@ Tried with an M4250 (web UI).
 
 ## 1. In the app (once)
 
-*Settings > SNMP traps*: tick *Receive traps*, enter a user name and two passwords
+*Settings > Switches > SNMP traps*: tick *Receive traps*, enter a user name and two passwords
 (8 characters or more), keep SHA512 and AES, save.
 
 Traps are accepted only from the addresses of the switches in the app. To narrow this further, list

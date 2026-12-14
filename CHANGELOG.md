@@ -23,6 +23,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + Port groups decide who is told: uplinks and trunks, ports marked important, a user's own ports
 + Teams of users, for uplink alerts per site or switch and for port restrictions
 + A restarted switch is reported (from the next poll)
+~ Settings page grouped into collapsible sections; only "Switches" is open at first
 ~ The service may listen below port 1024 (CAP_NET_BIND_SERVICE), for traps on UDP 162
 - A user limited to some sites can rename one without "there is already a site with this name"
 - The installer counts switches added in the web UI, and its closing text points to the Settings page

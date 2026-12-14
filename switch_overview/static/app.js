@@ -2978,10 +2978,27 @@ function sizesCard() {
 }
 
 // what is set for the whole installation and is neither about users nor about security
+const openGroups = new Set(["switches"]);      // stays as left while the page lives, also when drawn again
+
+function settingsGroup(key, title, cards) {
+  const node = el("details", { class: "folder" }, el("summary", {}, el("h2", {}, title)), ...cards);
+  node.open = openGroups.has(key);
+  node.addEventListener("toggle", () => { if (node.open) openGroups.add(key); else openGroups.delete(key); });
+  return node;
+}
+
 function renderSettings(users, vgroups, server, retention, routing, traps, teams, sites) {
+  const managed = serverSettingsCards(server);          // empty while config.yaml still holds these
+  const part = (...names) => names.map((name) => managed.find((c) => (c.dataset.section || c.id) === name)).filter(Boolean);
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Settings"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
-    ...serverSettingsCards(server), ...(server.managed ? [backupSettingsCard(server.values)] : []), trapsCard(traps), teamsCard(users.users, teams.teams),
-    uplinkAlertsCard(users.users, sites.sites), routingCard(routing), retentionCard(retention), tagsCard(users), vlanGroupsCard(vgroups), optionsCard(), sourcesCard(), mailCard(), loginTextCard(), sizesCard());
+    el("div", { class: "settings" },
+      settingsGroup("switches", "Switches", [...part("set-sites", "general", "snmp"), trapsCard(traps), ...part("discovery"), sourcesCard()]),
+      settingsGroup("alerts", "Alerts and messages", [routingCard(routing), uplinkAlertsCard(users.users, sites.sites),
+        teamsCard(users.users, teams.teams), mailCard()]),
+      settingsGroup("signin", "Sign-in", [...part("login", "ldap", "sso"), loginTextCard()]),
+      settingsGroup("looks", "Appearance", [optionsCard(), tagsCard(users), vlanGroupsCard(vgroups)]),
+      settingsGroup("data", "Server and data", [...(server.managed ? [backupSettingsCard(server.values)] : []), retentionCard(retention)]),
+      settingsGroup("debug", "Debug options", [sizesCard()])));
 }
 
 // --- navigation ------------------------------------------------------------------
