@@ -1366,7 +1366,7 @@ else
 fi
 ((${SO_PERM_WARNINGS:-0} == 0)) || echo "WARNING: ${SO_PERM_WARNINGS} permission warning(s) at the start of this run (see above or the log)."
 ((has_clients)) || echo "WARNING: web.allowed_clients is empty, so NOBODY can open the page. Edit $CONFIG."
-echo "Config: $CONFIG (more switches, VLAN colors)"
+echo "Config: $CONFIG (how the app is reached; all other settings are on the Settings page)"
 echo "Logs:   $LOG_DIR/app.log (app), $INSTALL_LOG (installer)"
-echo "In the web page, as administrator: add switches (Autodiscover), users and roles,"
-echo "mail for password reset (Users > Mail), VLAN colours."
+echo "In the web page, as administrator: add switches (Autodiscover), users and roles, VLAN colours;"
+echo "mail for password reset is on the Settings page."

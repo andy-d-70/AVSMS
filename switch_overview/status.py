@@ -283,7 +283,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
         found = figures()
         store, auth, now = state["store"], state["auth"], time.time()
         status = store.status_all()
-        names = {site.id: site.name for site in cfg.sites}
+        names = {site.id: site.title for site in cfg.sites}
         switches = [{"id": s.id, "name": s.name, "site": names.get(s.site_id, ""), "seconds": found["took"].get(s.id),
                      "last_poll": (status.get(s.id) or {}).get("last_poll"),
                      "error": (status.get(s.id) or {}).get("error")} for s in found["switches"]]

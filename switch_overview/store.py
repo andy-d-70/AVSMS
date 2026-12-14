@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS sites (           -- created in the web UI, or put in
     id    TEXT PRIMARY KEY,
     name  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS site_floors (     -- optional label in front of a site's name
+    site_id    TEXT PRIMARY KEY,
+    floor      TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS site_parents (    -- subsites
     site_id    TEXT PRIMARY KEY,
     parent_id  TEXT NOT NULL
@@ -397,6 +401,15 @@ _SEAL = "enc:"
 
 
 class Store:
+    @classmethod
+    def reader(cls, path: str) -> "Store":
+        """Read only: no file, table or column is created or changed."""
+        store = cls.__new__(cls)
+        store.path, store._keys, store._lock, store._gen = path, None, threading.Lock(), 0
+        store._db = sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True, timeout=10,
+                                    check_same_thread=False, isolation_level=None)
+        return store
+
     def __init__(self, path: str):
         self.path = path
         if path != ":memory:":
@@ -1095,6 +1108,17 @@ class Store:
                 self._db.execute("UPDATE switch_sites SET site_name=? WHERE site_id=?", (name, site_id))
                 self._db.execute("UPDATE sites SET name=? WHERE id=?", (name, site_id))
 
+    def site_floors(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._db.execute("SELECT site_id, floor FROM site_floors"))
+
+    def site_floor_set(self, site_id: str, floor: str) -> None:
+        with self._lock:
+            if floor:
+                self._db.execute("INSERT OR REPLACE INTO site_floors VALUES (?, ?)", (site_id, floor))
+            else:
+                self._db.execute("DELETE FROM site_floors WHERE site_id=?", (site_id,))
+
     def sites_created(self) -> list[tuple[str, str]]:
         with self._lock:
             return list(self._db.execute("SELECT id, name FROM sites ORDER BY rowid"))
@@ -1117,6 +1141,7 @@ class Store:
     def _site_unstructure(self, site_id: str) -> None:
         """Caller holds the lock. Its subsites become top-level sites."""
         self._db.execute("DELETE FROM sites WHERE id=?", (site_id,))
+        self._db.execute("DELETE FROM site_floors WHERE site_id=?", (site_id,))
         self._db.execute("DELETE FROM site_parents WHERE site_id=? OR parent_id=?", (site_id, site_id))
 
     def site_delete(self, site_id: str, switch_ids: list[str]) -> None:

@@ -277,7 +277,7 @@ function reportDialog(m, extra) {
   const title = el("input", { type: "text", value: m.meta.title, maxlength: "120" });
   const text = el("textarea", { rows: "6", maxlength: "4000" });
   text.value = m.text;
-  const names = [...extra.users.map((u) => u.username), ...extra.sites.map((s) => s.name), ...extra.switches];
+  const names = [...extra.users.map((u) => u.username), ...extra.sites.map((s) => s.plain || s.name), ...extra.switches];
   const warn = el("p", { class: "alert" });
   const checked = el("input", { type: "checkbox" });
   const link = el("input", { type: "text", maxlength: "300", placeholder: `${PROJECT}issues/…`, autocomplete: "off" });

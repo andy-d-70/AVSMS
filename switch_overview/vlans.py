@@ -120,7 +120,7 @@ def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
                     cell["ports"] += len(members[vid])
                 else:                           # known to the switch, but on no port
                     cell["defined"] += 1
-        sites.append({"id": site.id, "name": site.name, "switches": len(shown), "nodata": nodata})
+        sites.append({"id": site.id, "name": site.title, "switches": len(shown), "nodata": nodata})
     return {"sites": sites, "vlans": [
         {"id": vid, "name": names[vid].most_common(1)[0][0] if names[vid] else "",
          "other_names": [n for n, _ in names[vid].most_common()[1:]], "sites": vlans[vid]}
@@ -163,7 +163,7 @@ def trace(cfg: AppCfg, rows: dict[str, dict[str, Any]], vid: int,
                 known = str(vid) in (snap.get("vlans") or {})
                 entry["state"] = "ports" if entry["ports"] else "defined" if known else "absent"
             switches.append(entry)
-        sites.append({"id": site.id, "name": site.name, "switches": switches})
+        sites.append({"id": site.id, "name": site.title, "switches": switches})
     return {"id": vid, "name": name.most_common(1)[0][0] if name else "", "sites": sites}
 
 

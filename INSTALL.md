@@ -404,6 +404,8 @@ brings it back. Its SNMP settings stay in use for switches added with them.
   *admin* or *viewer*. These users are stored in the database. Users in the `htpasswd`
   file stay there (your way in if the database is lost); LDAP users only get a role.
 - **Arrange** (Sites page): drag sites and switches into order, for all users.
+- **Sort sites** (left pane, administrators): the ⇅ button, then drag or "Sort by floor" and save; same
+  order as Arrange. A site's optional floor label ("Rename site" in its ☰) is shown in front of its name.
 - Import VLAN colours and use discovery (see below; discovery still needs `networks`).
 - **Mail** (Settings page): lets users created here reset a forgotten password by mail, via
   SMTP or Microsoft 365: [docs/MAIL.md](docs/MAIL.md).

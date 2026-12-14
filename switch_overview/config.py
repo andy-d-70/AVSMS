@@ -104,6 +104,11 @@ class SiteCfg:
     switches: list[SwitchCfg] = field(default_factory=list)
     added: bool = False                   # site created in the web UI
     parent: str = ""                      # id of the site this is a subsite of (subsites.py)
+    floor: str = ""                       # optional, shown in front of the name (set in the web UI)
+
+    @property
+    def title(self) -> str:
+        return f"{self.floor} \u00b7 {self.name}" if self.floor else self.name
 
 
 @dataclass
@@ -148,7 +153,9 @@ class AppCfg:
 
     def label(self, site: SiteCfg) -> str:
         parent = self.site(site.parent) if site.parent else None
-        return f"{parent.name} \u203a {site.name}" if parent else site.name
+        if not parent:
+            return site.title
+        return f"{parent.title} \u203a {site.name if site.floor == parent.floor else site.title}"
 
     def allowed_networks(self) -> tuple[str, ...]:
         """Where SNMP credentials may be sent. No discovery.networks: discovery is off."""

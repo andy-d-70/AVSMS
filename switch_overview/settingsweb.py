@@ -308,3 +308,4 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
             if sid not in there:
                 store.restore("site", sid)
                 store.site_name_forget(sid)
+                store.site_floor_set(sid, "")

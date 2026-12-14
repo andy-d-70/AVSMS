@@ -17,6 +17,10 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + Settings: shortest new password (12 or more) and password expiry for users created in the app
 + Every update warns when files with secrets are more open than expected
 - Mail password and client secret are encrypted in the database (an existing one at the next start)
++ Sites can have a floor label, shown in front of the name
++ Administrators sort the sites in the left pane, by hand or by floor
+- A user limited to some sites can rename one without "there is already a site with this name"
+- The installer counts switches added in the web UI, and its closing text points to the Settings page
 ~ Backup schedule and destinations are set in the web UI; the timer only wakes the program every 15 minutes (run install.sh once, as every update does)
 ```
 

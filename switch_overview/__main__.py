@@ -16,6 +16,7 @@ import asyncio
 import logging
 import logging.handlers
 import os
+import sqlite3
 import ssl
 import sys
 import time
@@ -63,6 +64,7 @@ def cmd_check_config(cfg: config.AppCfg, args) -> int:
     bcfg = backup.parse(cfg.backup)
     print(f"     backup: {bcfg.schedule if bcfg.destinations else 'off'}"
           f"{''.join(f'; {d.label}' for d in bcfg.destinations)}")
+    _add_from_web(cfg)
     n = len(cfg.all_switches())
     print(f"OK: {len(cfg.sites)} site(s), {n} switch(es), "
           f"poll every {cfg.poll_interval_s / 60:g} min, demo={cfg.demo}")
@@ -71,6 +73,21 @@ def cmd_check_config(cfg: config.AppCfg, args) -> int:
         for sw in site.switches:
             print(f"    {sw.id}: {sw.name} [{sw.host}] SNMP {sw.snmp.level}")
     return 0
+
+
+def _add_from_web(cfg: config.AppCfg) -> None:
+    """Adds the sites and switches made in the web UI, without creating or changing the database."""
+    if cfg.database == ":memory:" or not os.path.exists(cfg.database):
+        return
+    try:
+        store = Store.reader(cfg.database)
+        try:
+            inventory.apply(cfg, store.discovered_all(), store.moves_all(), store.removed_all(),
+                            store.sites_created(), store.site_parents(), store.also_all())
+        finally:
+            store.close()
+    except sqlite3.Error as exc:         # e.g. from an older version: serve brings it up to date
+        print(f"(switches added in the web UI are not counted: {exc})")
 
 
 def _open_store(cfg: config.AppCfg) -> Store:

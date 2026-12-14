@@ -19,7 +19,7 @@ def index(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     for site in cfg.sites:
         for sw in site.switches:
             snap = (rows.get(sw.id) or {}).get("snapshot") or {}
-            where = {"switch": sw.id, "switch_name": sw.name, "site": site.name}
+            where = {"switch": sw.id, "switch_name": sw.name, "site": site.title}
             items.append({**where, "port": None, "name": sw.name,
                           "words": [sw.host, snap.get("model") or "", (snap.get("sys") or {}).get("name") or ""]})
             for port in [] if sw.id in cfg.disabled else snap.get("ports") or []:

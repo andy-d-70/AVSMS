@@ -867,3 +867,8 @@ table.routing tr { cursor:default; }
 ul.checks { list-style:none; margin:0; padding:12px 20px; display:flex; flex-direction:column; gap:8px; }
 a.btn.approve { text-decoration:none; }
 a.btn.off { opacity:.5; }
+
+/* sorting the sites in the left pane */
+.side-sort { display:flex; flex-wrap:wrap; gap:6px; margin:0 14px 10px; }
+.sside .handle { cursor:grab; color:var(--accent); font-size:18px; padding:4px 6px; touch-action:none; user-select:none; }
+.sgroup.dragging, .ssub.dragging { opacity:.55; outline:2px solid var(--accent); }

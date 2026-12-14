@@ -248,6 +248,18 @@ const alsoMark = (sw, here, short = false) => {
   return others.length ? el("span", { class: "also", title: `Also in ${others.join(", ")}` }, short ? "⇄" : `⇄ also in ${others.join(", ")}`) : null;
 };
 const hardware = (problems) => (problems?.length ? el("span", { class: "hw", title: problems.join("\n") }, "⚠ hardware") : null);
+let sortingSide = false;          // administrators: the sites in the left pane are being sorted
+// basements, ground floor, upper floors, attic; then other labels, then sites without one
+function floorRank(floor = "") {
+  const f = floor.trim().toLowerCase(), n = Number((f.match(/\d+/) || [])[0]);
+  if (!f) return 2000;
+  if (/^-\s*\d/.test(f)) return -n;
+  if (/(^|[\d. ])(ug|kg|u|b)($|[\d. ])|untergeschoss|keller|basement/.test(f)) return -(n || 1);
+  if (/(^|[\d. ])eg($|[\d. ])|erdgeschoss|ground/.test(f)) return 0;
+  if (/(^|[\d. ])dg($|[\d. ])|dachgeschoss|attic|roof/.test(f)) return 500;
+  if (/^\d+\.?$|(^|[\d. ])(og|stock|floor|level|etage|l)($|[\d. ])|obergeschoss/.test(f)) return Number.isNaN(n) ? 1 : n;
+  return 1000;
+}
 const asTree = (sites) => sites.filter((s) => !s.parent).flatMap((s) => family(sites, s));
 // an open subsite means its parent is open too
 const reveal = (sites) => { for (const s of sites) if (s.parent && openSites.has(s.id)) openSites.add(s.parent); };
@@ -356,7 +368,7 @@ async function saveOrder(sites) {
   try {
     await api("/api/order", { method: "POST", body: JSON.stringify({ sites: sites.map((s) => s.id),
       switches: [...new Set(sites.flatMap((s) => s.switches.map((w) => w.id)))] }) });
-    forgetUnsaved(); arranging = false; await render();
+    forgetUnsaved(); arranging = sortingSide = false; await render();
   } catch (e) { window.alert(e.message); }
 }
 async function resetOrder() {
@@ -970,12 +982,12 @@ function siteMenu(site, sites, discovered) {
 
 // sites and subsites (administrators)
 function newSite(parent = null) {
-  askName(parent ? `New subsite of ${parent.name}` : "New site", "Create", "", async (name) => {
-    const r = await api("/api/sites", { method: "POST", body: JSON.stringify({ name, parent: parent ? parent.id : "" }) });
+  askName(parent ? `New subsite of ${parent.name}` : "New site", "Create", "", async (name, floor) => {
+    const r = await api("/api/sites", { method: "POST", body: JSON.stringify({ name, floor, parent: parent ? parent.id : "" }) });
     openSites.add(r.site_id);
     if (parent) openSites.add(parent.id);
     $("#rename").close(); await render();
-  });
+  }, parent ? parent.floor : "");
 }
 async function putUnder(site, parent) {
   if (!window.confirm(parent ? `Move ${site.name} under ${parent.name}? Everyone with access to ${parent.name} then sees ${site.name} too.`
@@ -989,21 +1001,23 @@ async function putUnder(site, parent) {
 
 // one dialog for a site name: renaming, or naming a new site
 let naming = null;
-function askName(title, ok, value, action) {
+function askName(title, ok, value, action, floor) {       // floor: undefined = no such field
   naming = action;
+  $("#rename-floor-row").hidden = floor === undefined;
+  $("#rename-floor").value = floor || "";
   $("#rename h2").textContent = title;
   $("#rename-ok").textContent = ok;
   $("#rename-name").value = value;
   $("#rename-msg").textContent = "";
   $("#rename").showModal();
 }
-const openRename = (site) => askName("Rename site", "Rename", site.name, async (name) => {
-  await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "POST", body: JSON.stringify({ name }) });
+const openRename = (site) => askName("Rename site", "Rename", site.plain, async (name, floor) => {
+  await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "POST", body: JSON.stringify({ name, floor }) });
   $("#rename").close(); await render();
-});
+}, site.floor);
 $("#rename form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  try { await naming($("#rename-name").value); }
+  try { await naming($("#rename-name").value, $("#rename-floor").value); }
   catch (e) { $("#rename-msg").textContent = e.message; }
 });
 $("#rename-cancel").addEventListener("click", () => $("#rename").close());
@@ -1623,8 +1637,38 @@ function sidebar(data, activeId, on) {
   reveal(data.sites);
   const expandAll = () => { for (const s of data.sites) openSites.add(s.id); on.toggled(); };
   const collapseAll = () => { openSites.clear(); on.toggled(); };
-  const draw = () => list.replaceChildren(
-    el("div", { class: "side-head" }, el("h3", {}, "Sites"),
+  const head = (...actions) => el("div", { class: "side-head" }, el("h3", {}, "Sites"), ...actions);
+  const sorter = () => {
+    const changed = () => {
+      markUnsaved(list);
+      sortLike(data.sites, [...list.querySelectorAll("[data-id]")].map((n) => n.dataset.id));
+    };
+    const item = (site, cls) => {
+      const handle = el("span", { class: "handle", title: "Drag to move this site" }, "⠿");
+      const node = el("div", { class: cls, "data-id": site.id },
+        el("div", { class: site.parent ? "sside sub" : "sside" }, handle, el("span", { class: "goto", translate: "no" }, site.name)));
+      draggable(node, handle, `.${cls}`, changed);
+      return node;
+    };
+    const groups = data.sites.filter((s) => !s.parent).map((site) => {
+      const node = item(site, "sgroup");
+      node.append(el("div", {}, ...family(data.sites, site).slice(1).map((s) => item(s, "ssub"))));
+      return node;
+    });
+    const button = (label, onclick, primary) => el("button", { type: "button", class: primary ? "btn primary" : "btn light", onclick }, label);
+    const byFloor = () => {
+      data.sites.sort((a, b) => floorRank(a.floor) - floorRank(b.floor));
+      markUnsaved(list);
+      draw();
+    };
+    return [head(),
+      el("div", { class: "side-sort" }, button("Sort by floor", byFloor), button("Save order", () => saveOrder(data.sites), true),
+        button("Cancel", () => { forgetUnsaved(); sortingSide = false; render(); })),
+      el("div", {}, ...groups)];
+  };
+  const draw = () => list.replaceChildren(...(sortingSide ? sorter() : [
+    head(...(me.admin && !arranging && data.sites.length > 1
+      ? [el("button", { type: "button", class: "side-action", title: "Sort sites", "aria-label": "Sort sites", onclick: () => { sortingSide = true; draw(); } }, "⇅")] : []),
       el("button", { type: "button", class: "side-action", title: "Expand all", onclick: expandAll }, "▼▼"),
       el("button", { type: "button", class: "side-action", title: "Collapse all", onclick: collapseAll }, "▶▶")),
     ...asTree(data.sites).flatMap((site) => {
@@ -1639,7 +1683,7 @@ function sidebar(data, activeId, on) {
       dot(state(sw)), el("span", { translate: "no", class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name), tagDots(sw),
       alsoMark(sw, site.id, true), sw.summary?.problems?.length ? el("span", { class: "hw", title: sw.summary.problems.join("\n") }, "⚠") : null,
       el("span", { class: "ip" }, sw.host)))];
-  }));
+  })]));
   draw();
   return { node: el("aside", { class: "sidebar" }, list), draw };
 }
@@ -3259,7 +3303,7 @@ $("#reset").addEventListener("submit", async (ev) => {
 wireTracer();
 $("#logout").addEventListener("click", async () => {
   await api("/api/logout", { method: "POST" }).catch(() => {});
-  openSites.clear(); sitesInitialised = false; filterText = ""; arranging = false;
+  openSites.clear(); sitesInitialised = false; filterText = ""; arranging = sortingSide = false;
   history.replaceState(null, "", "#/");
   showLogin();
 });
@@ -3336,7 +3380,7 @@ async function showTroubles() {
 // not on pages where settings are edited, and never under the hands of the user
 function mayRedraw() {
   if (/^#\/(users|settings|setup|security|journal|status|network|reset|welcome|look)/.test(location.hash)) return false;
-  if (pointerHeld || arranging || sortingTags || hasUnsaved() || dragSw || discChosen.size || (liveSeconds && location.hash.startsWith("#/switch/"))) return false;
+  if (pointerHeld || arranging || sortingSide || sortingTags || hasUnsaved() || dragSw || discChosen.size || (liveSeconds && location.hash.startsWith("#/switch/"))) return false;
   if (document.querySelector("dialog[open], :popover-open, body > .menu, .snap")) return false;
   return !document.activeElement?.matches("input, select, textarea");
 }
@@ -3404,8 +3448,8 @@ $("#news").addEventListener("click", async () => {
 });
 for (const id of ["#news-close", "#news-close-top"]) $(id).addEventListener("click", () => $("#news-box").close());
 $(".brand").addEventListener("dblclick", () => {     // back to the default view: all sites folded
-  openSites.clear(); sitesInitialised = true; filterText = ""; tagFilter.clear(); discFilter = ""; discChosen.clear(); arranging = false;
+  openSites.clear(); sitesInitialised = true; filterText = ""; tagFilter.clear(); discFilter = ""; discChosen.clear(); arranging = sortingSide = false;
   if (location.hash === "#/" || !location.hash) render(); else location.hash = "#/";
 });
-window.addEventListener("hashchange", () => { arranging = sortingTags = false; window.scrollTo(0, 0); render(); });
+window.addEventListener("hashchange", () => { arranging = sortingSide = sortingTags = false; window.scrollTo(0, 0); render(); });
 render();

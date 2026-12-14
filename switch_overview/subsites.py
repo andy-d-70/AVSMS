@@ -23,13 +23,14 @@ MAX_SITES = 500
 class NewSite(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     parent: str = Field("", max_length=255)
+    floor: str = Field("", max_length=12)
 
     model_config = {"extra": "forbid"}
 
-    @field_validator("name")
+    @field_validator("name", "floor")
     @classmethod
     def _clean(cls, v):
-        return snmp.text(v)
+        return snmp.text(v).strip()
 
 
 class Parent(BaseModel):
@@ -73,6 +74,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
             store = state["store"]
             await asyncio.to_thread(store.site_forget_grants, site_id)     # nothing from an earlier one
             await asyncio.to_thread(store.site_create, site_id, body.name)
+            await asyncio.to_thread(store.site_floor_set, site_id, body.floor)
             if parent:
                 await keep(parent)
                 await asyncio.to_thread(store.parent_set, site_id, parent.id)

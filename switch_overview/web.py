@@ -254,13 +254,14 @@ class Move(BaseModel):
 
 class SiteName(BaseModel):
     name: str = Field(min_length=1, max_length=64)
+    floor: str | None = Field(None, max_length=12)          # not sent: unchanged; empty: none
 
     model_config = {"extra": "forbid"}
 
-    @field_validator("name")
+    @field_validator("name", "floor")
     @classmethod
     def _clean(cls, v):
-        return snmp.text(v)
+        return None if v is None else snmp.text(v).strip()
 
 
 class Check(BaseModel):
@@ -355,6 +356,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         names_set = state["store"].site_names()
         for site, _switches in of.file_layout:
             site.name = names_set.get(site.id, site.name)
+        floors = state["store"].site_floors()
+        for site in of.sites:
+            site.floor = floors.get(site.id, "")
 
     def check_settings(new: config.AppCfg) -> None:
         """What config.parse leaves to the modules that use it: refuse before anything is stored."""
@@ -390,6 +394,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                         await asyncio.to_thread(store.moves_all), await asyncio.to_thread(store.removed_all),
                         await asyncio.to_thread(store.sites_created), await asyncio.to_thread(store.site_parents),
                         await asyncio.to_thread(store.also_all))
+        set_names()
 
     async def reverse_checked(address: str) -> tuple[str, bool]:
         """PTR name, and whether its A record points back to the address."""
@@ -818,7 +823,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         origin = inventory.home(cfg, sw.id)
         moved = origin and origin.id != sw.site_id and seen.site(origin.id)
         shown = [seen.site(i) for i in (sw.site_id, *sw.also)]
-        return {"added": bool(sw.snmp_from), "home": {"id": origin.id, "name": origin.name} if moved else None,
+        return {"added": bool(sw.snmp_from), "home": {"id": origin.id, "name": seen.site(origin.id).title} if moved else None,
                 "in_sites": [{"id": s.id, "name": seen.label(s)} for s in shown if s]}
 
     # --- data (read-only) ----------------------------------------------------
@@ -857,7 +862,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             "poll_interval_s": cfg.poll_interval_s,
             "vlan_colors": await vlan_colors("", user), "vlan_types": await vlan_types("", user),
             "sites": [{
-                "id": site.id, "name": site.name, "description": site.description,
+                "id": site.id, "name": site.title, "plain": site.name, "floor": site.floor,
+                "description": site.description,
                 "added": site.added,                       # only these can be deleted
                 "parent": site.parent if seen.site(site.parent) else "", "label": seen.label(site),
                 "can": can(site.id), "tags": marks.get(("site", site.id), []),
@@ -915,7 +921,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             changes = vlanrules.limit_changes(changes, user["vlans"])
         changes = access.port_changes(seen, sw.id, snapshot, changes)
         return {"id": sw.id, "name": sw.name, "host": sw.host,
-                "site": {"id": site.id, "name": site.name},
+                "site": {"id": site.id, "name": site.title},
                 **placed(sw, seen),
                 "vlan_colors": await vlan_colors(site.id, user), "vlan_types": await vlan_types(site.id, user),
                 "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
@@ -1026,10 +1032,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                     row, (polled.get(seen.id) or {}).get("snapshot") if seen else None)}
                            if row["seen_on"] not in ("", SCANNED) else None,
                 "scanned": row["seen_on"] == SCANNED and not row["via"],
-                "this_site": {"id": site.id, "name": site.name} if site else None,
+                "this_site": {"id": site.id, "name": site.title} if site else None,
                 "via": {"host": row["via"], "port": row["via_port"]} if row["via"] else None,
                 "switch_id": current.id if current else None,    # shown and polled now
-                "site": {"id": current.site_id, "name": cfg.site(current.site_id).name} if current else None,
+                "site": {"id": current.site_id, "name": cfg.site(current.site_id).title} if current else None,
                 "added": bool(row["site_id"])}                   # added in the web UI
 
     async def entry(host: str, user: dict[str, Any]) -> dict[str, Any]:
@@ -1224,10 +1230,15 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 raise HTTPException(404, "unknown site")
             if not body.name:
                 raise HTTPException(422, "a site name is needed")
-            if any(s is not site and s.name.casefold() == body.name.casefold() for s in cfg.sites):
+            if any(s.id != site_id and s.name.casefold() == body.name.casefold() for s in cfg.sites):
                 raise HTTPException(409, "there is already a site with this name")
-            await asyncio.to_thread(state["store"].site_rename, site_id, body.name, not site.added)
-            site.name = body.name
+            real = cfg.site(site_id)                  # the user's view may hold a copy
+            if body.name != real.name:
+                await asyncio.to_thread(state["store"].site_rename, site_id, body.name, not real.added)
+                real.name = body.name
+            if body.floor is not None and body.floor != real.floor:
+                await asyncio.to_thread(state["store"].site_floor_set, site_id, body.floor)
+                real.floor = body.floor
             log.warning("user %s renamed site %s", user["username"], site_id)
         return {"ok": True}
 
