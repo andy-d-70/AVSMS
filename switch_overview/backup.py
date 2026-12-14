@@ -667,7 +667,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
 
-    from . import config
+    from . import settings
     ap = argparse.ArgumentParser(prog="switch_overview.backup")
     ap.add_argument("action", choices=["run", "check-password"])
     ap.add_argument("--config", default="/etc/switch-overview/config.yaml")

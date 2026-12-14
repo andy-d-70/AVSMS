@@ -303,5 +303,16 @@ class CliTest(Base):
             self.assertEqual(backup.main(["check-password"]), 0)
 
 
+    def test_backup_run_as_the_installer_calls_it(self):
+        with open(self.conf, "w") as fh:
+            fh.write(f"database: {self.db}\nauth: {{htpasswd: /x}}\nbackup: {{password_file: {self.pwfile}}}\n")
+        dest = os.path.join(self.d, "pre")
+        quick = lambda cfg, path, bcfg, pre: run(cfg, path, bcfg, pre, FAST)
+        run = backup.run
+        with mock.patch("os.geteuid", lambda: 1000), mock.patch.object(backup, "run", quick):
+            self.assertEqual(backup.main(["run", "--config", self.conf, "--pre-upgrade-dir", dest]), 0)
+        self.assertEqual(len(os.listdir(dest)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
