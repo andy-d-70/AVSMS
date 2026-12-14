@@ -19,6 +19,11 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 - Mail password and client secret are encrypted in the database (an existing one at the next start)
 + Sites can have a floor label, shown in front of the name
 + Administrators sort the sites in the left pane, by hand or by floor
++ SNMP traps (SNMPv3, encrypted only): link and PoE changes at once; alerts after 30 s down or for a flapping port; event log
++ Port groups decide who is told: uplinks and trunks, ports marked important, a user's own ports
++ Teams of users, for uplink alerts per site or switch and for port restrictions
++ A restarted switch is reported (from the next poll)
+~ The service may listen below port 1024 (CAP_NET_BIND_SERVICE), for traps on UDP 162
 - A user limited to some sites can rename one without "there is already a site with this name"
 - The installer counts switches added in the web UI, and its closing text points to the Settings page
 ~ Backup schedule and destinations are set in the web UI; the timer only wakes the program every 15 minutes (run install.sh once, as every update does)

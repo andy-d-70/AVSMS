@@ -928,6 +928,7 @@ function navGroup(host, label, items) {
   host.replaceChildren(button, menu);
 }
 function topNav() {
+  $("#events-nav").hidden = !me.events;
   navGroup($("#assets-nav"), "Inventory", [["inventory", "Inventory", "#/inventory"], ["vendors", "Vendors", "#/devices"]]
     .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
   navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], "hr", ["Users", "#/users"],
@@ -2018,7 +2019,11 @@ function renderSwitch(sites, sw, peek = null) {
       table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null)));
   if (sw.changes?.length) content.append(changesCard(sw.changes));
   content.append(detailsCard(sw));
-  if (me.admin && !sw.preview && !me.simulated_by) content.append(portLimitsCard(sw));
+  if (me.admin && !sw.preview && !me.simulated_by) {
+    content.append(portLimitsCard(sw), importantPortsCard(sw));
+    api("/api/users").then((u) => content.append(uplinkAlertsCard(u.users, [{ id: sw.id, name: sw.name, switches: [] }], ["switch", sw.id])))
+      .catch(() => {});
+  }
   drawBulk();
   firstPort();
   // ports that differ from what was shown a moment ago light up
@@ -2973,9 +2978,10 @@ function sizesCard() {
 }
 
 // what is set for the whole installation and is neither about users nor about security
-function renderSettings(users, vgroups, server, retention, routing) {
+function renderSettings(users, vgroups, server, retention, routing, traps, teams, sites) {
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Settings"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
-    ...serverSettingsCards(server), ...(server.managed ? [backupSettingsCard(server.values)] : []), routingCard(routing), retentionCard(retention), tagsCard(users), vlanGroupsCard(vgroups), optionsCard(), sourcesCard(), mailCard(), loginTextCard(), sizesCard());
+    ...serverSettingsCards(server), ...(server.managed ? [backupSettingsCard(server.values)] : []), trapsCard(traps), teamsCard(users.users, teams.teams),
+    uplinkAlertsCard(users.users, sites.sites), routingCard(routing), retentionCard(retention), tagsCard(users), vlanGroupsCard(vgroups), optionsCard(), sourcesCard(), mailCard(), loginTextCard(), sizesCard());
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -3082,6 +3088,11 @@ async function render() {
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSetup(setup, server, routing); }
       return;
     }
+    if (location.hash === "#/events" && me.events) {
+      const data = await api("/api/events");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderEvents(data); }
+      return;
+    }
     if (location.hash === "#/intercom") {
       const [data, sites, users, roles] = await Promise.all([api("/api/intercom"), api("/api/sites"),
         me.admin ? api("/api/users") : null, me.admin ? api("/api/roles") : null]);
@@ -3093,8 +3104,8 @@ async function render() {
       return;
     }
     if (location.hash === "#/settings" && me.admin) {
-      const [users, vgroups, server, retention, routing] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })), api("/api/settings"), api("/api/retention"), api("/api/routing")]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups, server, retention, routing); }
+      const [users, vgroups, server, retention, routing, traps, teams, sites] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })), api("/api/settings"), api("/api/retention"), api("/api/routing"), api("/api/traps"), api("/api/teams"), api("/api/sites")]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups, server, retention, routing, traps, teams, sites); }
       return;
     }
     if (location.hash === "#/users" && me.admin) {

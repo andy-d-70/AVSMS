@@ -568,6 +568,16 @@ async def arp_table(sw: SwitchCfg) -> list[tuple[str, str]]:
     return pairs
 
 
+async def engine_id(sw: SwitchCfg) -> bytes:
+    """The switch's SNMP engine id (snmpEngineID.0): its traps are keyed with it."""
+    s = Session(sw)
+    await s.open()
+    found = (await s.get(["1.3.6.1.6.3.10.2.1.1.0"])).get("1.3.6.1.6.3.10.2.1.1.0")
+    if not isinstance(found, bytes):
+        raise ConnectionError("the switch does not tell its SNMP engine id")
+    return found
+
+
 async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     t0 = time.monotonic()
     s = Session(sw)

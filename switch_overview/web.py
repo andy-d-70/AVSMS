@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
-from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, update, vlanrules, vlans, wizard
+from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -294,7 +294,7 @@ def listed(user: dict[str, Any], names: tuple[str, ...]) -> bool:
 
 
 def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dns=None, releases_fn=None,
-               sso=None, mail_fn=None) -> FastAPI:
+               sso=None, mail_fn=None, engine_fn=None) -> FastAPI:
     web = WebCfg(**cfg.web)
     auth_cfg = authmod.parse(cfg.auth)
     cookie = "__Host-session" if web.secure else "session"
@@ -326,6 +326,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         wizard.first_start(store)          # before anything is polled or recorded
         forwarder = state["syslog"] = syslogout.Forwarder(store)
         forwarder.start()
+        state["engine_id"] = worker.wrap(engine_fn or snmp.engine_id)
+        state["traps"] = app.state.traps = monitor = traps.Monitor(state, cfg)
+        poller.on_poll, poller.on_forget = monitor.on_poll, monitor.forget
+        await monitor.start()              # before the polls: it learns from the stored ones first
         await poller.start()
         state["alerts"] = routing.Sender(state, cfg, listed)
         await state["alerts"].start()
@@ -347,6 +351,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             await state["status_stop"]()
             await state["alerts"].stop()
             await state["clients_stop"]()
+            await state["traps"].stop()
             await poller.stop()
             await asyncio.to_thread(worker.stop)
             await asyncio.to_thread(forwarder.stop)
@@ -509,6 +514,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             except ValueError:                    # a damaged entry: see nothing rather than everything
                 s["vlans"] = frozenset()
         if not s["admin"]:                       # port restrictions of single switches
+            s["teams"] = await asyncio.to_thread(
+                state["store"].teams_of, s["source"], authmod.name_key(s["source"], s["username"]))
             limits = await asyncio.to_thread(state["store"].port_limits_all)
             if limits:
                 by_name = {g["name"].lower(): frozenset(g["vlan_ids"])
@@ -762,6 +769,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "setup_pending": user["admin"] and (await asyncio.to_thread(state["store"].settings_get)).get(wizard.NAME) == "pending",
                 "user": user["username"], "title": await headline(), "demo": cfg.demo, "version": __version__,
                 "idle_minutes": state["auth"].idle_limit(user) / 60,
+                "events": user["admin"] or bool(user.get("ports")),
                 "admin": user["admin"], "can_change_password": user["source"] == "local",
                 "sso": user["source"] == "oidc",
                 "otp": None if user.get("simulated_by") else await state["auth"].otp_status(user["source"], user["username"]),

@@ -284,6 +284,52 @@ CREATE TABLE IF NOT EXISTS admin_journal (  -- sign-ins and changes (journal.py)
     detail  TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS admin_journal_ts ON admin_journal (ts DESC);
+CREATE TABLE IF NOT EXISTS events (         -- port changes from traps, restarts (traps.py); port 0 = the switch
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    switch_id TEXT NOT NULL,
+    port      INTEGER NOT NULL,
+    kind      TEXT NOT NULL,
+    detail    TEXT NOT NULL,
+    at        REAL NOT NULL,                  -- first time
+    last_at   REAL NOT NULL,                  -- of repeats, which are counted, not stored
+    n         INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_switch ON events (switch_id, last_at);
+CREATE INDEX IF NOT EXISTS events_time ON events (last_at);
+CREATE TABLE IF NOT EXISTS uplink_ports (   -- learnt while the port was up; link = to a known switch, else a trunk
+    switch_id TEXT NOT NULL,
+    port      INTEGER NOT NULL,
+    link      INTEGER NOT NULL,
+    PRIMARY KEY (switch_id, port)
+);
+CREATE TABLE IF NOT EXISTS port_marks (     -- ports an administrator marked important
+    switch_id TEXT NOT NULL,
+    port      INTEGER NOT NULL,
+    PRIMARY KEY (switch_id, port)
+);
+CREATE TABLE IF NOT EXISTS teams (          -- named sets of users, for alerts and port restrictions
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,  -- never used again: restrictions point to it
+    name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team_members (
+    team_id  INTEGER NOT NULL,
+    source   TEXT NOT NULL,
+    username TEXT NOT NULL,
+    PRIMARY KEY (team_id, source, username)
+);
+CREATE TABLE IF NOT EXISTS uplink_alerts (  -- who besides the administrators hears about uplinks
+    scope  TEXT NOT NULL,                    -- 'site' or 'switch'
+    ident  TEXT NOT NULL,
+    kind   TEXT NOT NULL,                    -- 'all', 'team', 'user'
+    source TEXT NOT NULL,
+    name   TEXT NOT NULL,
+    PRIMARY KEY (scope, ident, kind, source, name)
+);
+CREATE TABLE IF NOT EXISTS trap_engines (   -- each switch's SNMP engine id, needed to read its traps
+    switch_id TEXT PRIMARY KEY,
+    host      TEXT NOT NULL,
+    engine    TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS removed (       -- config.yaml sites and switches removed in the web UI
     kind  TEXT NOT NULL,                   -- 'site' or 'switch'
     id    TEXT NOT NULL,
@@ -385,6 +431,11 @@ def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
                        0 if p.get("admin") == "down" else 2 if p.get("oper") == "up" else 1,
                        (p.get("untagged") or [None])[0], (p.get("tagged") or [])[:8]]
                       for p in ports]}
+
+
+_CAP_SYSTEM = ("DELETE FROM messages WHERE kind='system' AND id NOT IN "
+               "(SELECT id FROM messages WHERE kind='system' ORDER BY id DESC LIMIT 1000)")
+EVENTS_PER_SWITCH = 500
 
 
 SCANNED = "(scan)"        # discovered.seen_on of what a network scan found
@@ -500,7 +551,13 @@ class Store:
             before = self._db.execute("SELECT snapshot FROM switch_state WHERE switch_id=?", (switch_id,)).fetchone()
             last = json.loads(before[0]) if before and before[0] else None
             history.bpdu_rises(last, snapshot, when)
-            self._news(switch_id, when, snapshot)
+            was, up = (((x or {}).get("sys") or {}).get("uptime_s") for x in (last, snapshot))
+            # the counter also starts again after 497 days: that is not a restart
+            restarted = was is not None and up is not None and up < was - 60 and was < 400 * 86400
+            self._news(switch_id, when, snapshot, restarted)
+            if restarted:
+                self._db.execute("INSERT INTO events (switch_id, port, kind, detail, at, last_at, n) "
+                                 "VALUES (?, 0, 'restart', '', ?, ?, 1)", (switch_id, when, when))
             data = json.dumps(snapshot, separators=(",", ":"))
             found = history.changes(last, snapshot) if last and before[0] != data else []
             if found:
@@ -517,7 +574,7 @@ class Store:
                 (switch_id, when, when, data, summary, took))
             self._gen += 1
 
-    def _news(self, switch_id: str, when: float, snapshot: dict[str, Any] | None) -> None:
+    def _news(self, switch_id: str, when: float, snapshot: dict[str, Any] | None, restarted: bool = False) -> None:
         """Before a poll is saved (lock held): a system message when a switch stops or starts
         answering, or reports a new hardware problem. snapshot None: the poll failed."""
         row = self._db.execute("SELECT error, last_ok, summary FROM switch_state WHERE switch_id=?",
@@ -531,6 +588,8 @@ class Store:
         else:
             if row[0] is not None:
                 found.append(("online", ""))
+            if restarted:
+                found.append(("restart", ""))
             if "health" in snapshot and row[2]:
                 before = set(json.loads(row[2]).get("problems") or [])
                 found += [("hardware", p) for p in (snapshot["health"] or {}).get("problems") or [] if p not in before][:5]
@@ -538,8 +597,7 @@ class Store:
             self._db.execute("INSERT INTO messages (at, changed, kind, topic, switch_id, text) VALUES (?, ?, 'system', ?, ?, ?)",
                              (when, when, topic, switch_id, text[:300]))
         if found:
-            self._db.execute("DELETE FROM messages WHERE kind='system' AND id NOT IN "
-                             "(SELECT id FROM messages WHERE kind='system' ORDER BY id DESC LIMIT 1000)")
+            self._db.execute(_CAP_SYSTEM)
 
     def _history_days(self) -> int:
         row = self._db.execute("SELECT value FROM settings WHERE key='history_days'").fetchone()
@@ -563,6 +621,8 @@ class Store:
         with self._lock:
             self._db.execute(f"INSERT INTO messages (at, changed, {', '.join(keys)}) VALUES (?, ?, {', '.join('?' * len(keys))})",
                              (now, now, *(values[k] for k in keys)))
+            if values.get("kind") == "system":
+                self._db.execute(_CAP_SYSTEM)
 
     def messages_all(self) -> list[dict[str, Any]]:
         """Newest change first."""
@@ -839,6 +899,10 @@ class Store:
             self._db.executemany("DELETE FROM changes WHERE switch_id = ?",
                                  [(r[0],) for r in self._db.execute("SELECT DISTINCT switch_id FROM changes").fetchall()
                                   if r[0] not in keep_ids])
+            for table in ("events", "uplink_ports", "trap_engines"):      # what was learnt, not what was chosen
+                self._db.executemany(f"DELETE FROM {table} WHERE switch_id = ?",
+                                     [(r[0],) for r in self._db.execute(f"SELECT DISTINCT switch_id FROM {table}").fetchall()
+                                      if r[0] not in keep_ids])
         return len(gone)
 
     # --- imported VLAN colours ('' = for all sites) ------------------------------
@@ -941,6 +1005,115 @@ class Store:
                     self._db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
                 else:
                     self._db.execute("DELETE FROM settings WHERE key=?", (key,))
+
+    # --- traps, events, teams (traps.py) -----------------------------------------
+    def events_add(self, rows: list[tuple], merge_s: float) -> None:
+        """rows: (switch, port, kind, detail, first, last, count). One write for all of them."""
+        with self._transaction():
+            days = self._history_days()
+            for switch_id, port, kind, detail, first, last, count in rows:
+                done = self._db.execute(
+                    "UPDATE events SET last_at=?, n=n+? WHERE id=(SELECT id FROM events WHERE switch_id=? AND port=? "
+                    "AND kind=? AND detail=? AND last_at>=? ORDER BY last_at DESC LIMIT 1)",
+                    (last, count, switch_id, port, kind, detail, first - merge_s))
+                if not done.rowcount:
+                    self._db.execute("INSERT INTO events (switch_id, port, kind, detail, at, last_at, n) "
+                                     "VALUES (?, ?, ?, ?, ?, ?, ?)", (switch_id, port, kind, detail, first, last, count))
+            for switch_id in {r[0] for r in rows}:
+                self._db.execute("DELETE FROM events WHERE switch_id=? AND (last_at < ? OR id NOT IN "
+                                 "(SELECT id FROM events WHERE switch_id=? ORDER BY last_at DESC, id DESC LIMIT ?))",
+                                 (switch_id, time.time() - days * 86400, switch_id, EVENTS_PER_SWITCH))
+
+    def events_list(self, allowed: dict[str, set[int] | None], limit: int) -> list[dict[str, Any]]:
+        """Newest first; allowed: {switch: ports that may be shown, None = everything}."""
+        if not allowed:
+            return []
+        keys = ("switch_id", "port", "kind", "detail", "at", "last_at", "n")
+        found: list[dict[str, Any]] = []
+        with self._lock:
+            since = time.time() - self._history_days() * 86400
+            for row in self._db.execute(f"SELECT {', '.join(keys)} FROM events WHERE last_at >= ? "
+                                        "ORDER BY last_at DESC, id DESC", (since,)):
+                if row[0] in allowed and (allowed[row[0]] is None or row[1] in allowed[row[0]]):
+                    found.append(dict(zip(keys, row)))
+                    if len(found) >= limit:
+                        break
+        return found
+
+    def uplink_ports_all(self) -> dict[str, dict[int, bool]]:
+        found: dict[str, dict[int, bool]] = {}
+        with self._lock:
+            for switch_id, port, link in self._db.execute("SELECT switch_id, port, link FROM uplink_ports"):
+                found.setdefault(switch_id, {})[port] = bool(link)
+        return found
+
+    def uplink_ports_set(self, switch_id: str, ports: dict[int, bool]) -> None:
+        with self._transaction():
+            self._db.execute("DELETE FROM uplink_ports WHERE switch_id=?", (switch_id,))
+            self._db.executemany("INSERT INTO uplink_ports VALUES (?, ?, ?)",
+                                 [(switch_id, p, int(link)) for p, link in ports.items()])
+
+    def port_marks_all(self) -> dict[str, set[int]]:
+        found: dict[str, set[int]] = {}
+        with self._lock:
+            for switch_id, port in self._db.execute("SELECT switch_id, port FROM port_marks"):
+                found.setdefault(switch_id, set()).add(port)
+        return found
+
+    def port_marks_set(self, switch_id: str, ports: set[int]) -> None:
+        with self._transaction():
+            self._db.execute("DELETE FROM port_marks WHERE switch_id=?", (switch_id,))
+            self._db.executemany("INSERT INTO port_marks VALUES (?, ?)", [(switch_id, p) for p in sorted(ports)])
+
+    def teams_all(self) -> list[dict[str, Any]]:
+        with self._lock:
+            teams = self._db.execute("SELECT id, name FROM teams ORDER BY name COLLATE NOCASE").fetchall()
+            members = self._db.execute("SELECT team_id, source, username FROM team_members "
+                                       "ORDER BY source, username").fetchall()
+        return [{"id": i, "name": n, "members": [f"{s}:{u}" for t, s, u in members if t == i]} for i, n in teams]
+
+    def teams_of(self, source: str, username: str) -> frozenset[str]:
+        with self._lock:
+            rows = self._db.execute("SELECT team_id FROM team_members WHERE source=? AND username=?",
+                                    (source, username)).fetchall()
+        return frozenset(str(r[0]) for r in rows)
+
+    def team_save(self, team_id: int | None, name: str, members: list[tuple[str, str]]) -> None:
+        with self._transaction():
+            if team_id is None:
+                team_id = self._db.execute("INSERT INTO teams (name) VALUES (?)", (name,)).lastrowid
+            else:
+                self._db.execute("UPDATE teams SET name=? WHERE id=?", (name, team_id))
+            self._db.execute("DELETE FROM team_members WHERE team_id=?", (team_id,))
+            self._db.executemany("INSERT OR IGNORE INTO team_members VALUES (?, ?, ?)",
+                                 [(team_id, s, u) for s, u in members])
+
+    def team_delete(self, team_id: int) -> None:
+        with self._transaction():
+            self._db.execute("DELETE FROM teams WHERE id=?", (team_id,))
+            self._db.execute("DELETE FROM team_members WHERE team_id=?", (team_id,))
+            self._db.execute("DELETE FROM port_limits WHERE source='team' AND subject=?", (str(team_id),))
+            self._db.execute("DELETE FROM uplink_alerts WHERE kind='team' AND name=?", (str(team_id),))
+
+    def uplink_alerts_all(self) -> list[dict[str, str]]:
+        keys = ("scope", "ident", "kind", "source", "name")
+        with self._lock:
+            rows = self._db.execute(f"SELECT {', '.join(keys)} FROM uplink_alerts ORDER BY scope, ident, kind, name").fetchall()
+        return [dict(zip(keys, row)) for row in rows]
+
+    def uplink_alerts_set(self, scope: str, ident: str, targets: list[tuple[str, str, str]]) -> None:
+        with self._transaction():
+            self._db.execute("DELETE FROM uplink_alerts WHERE scope=? AND ident=?", (scope, ident))
+            self._db.executemany("INSERT INTO uplink_alerts VALUES (?, ?, ?, ?, ?)",
+                                 [(scope, ident, *t) for t in targets])
+
+    def trap_engines_all(self) -> dict[str, tuple[str, str]]:
+        with self._lock:
+            return {r[0]: (r[1], r[2]) for r in self._db.execute("SELECT switch_id, host, engine FROM trap_engines")}
+
+    def trap_engine_set(self, switch_id: str, host: str, engine: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO trap_engines VALUES (?, ?, ?)", (switch_id, host, engine))
 
     def port_limits_all(self) -> list[dict[str, Any]]:
         keys = ("switch_id", "source", "subject", "grp", "ports", "vlans")
@@ -1155,6 +1328,10 @@ class Store:
             self._db.executemany("DELETE FROM changes WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM switch_also WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM disabled WHERE switch_id=?", [(i,) for i in switch_ids])
+            for table in ("events", "uplink_ports", "trap_engines", "port_marks"):
+                self._db.executemany(f"DELETE FROM {table} WHERE switch_id=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM uplink_alerts WHERE scope='switch' AND ident=?", [(i,) for i in switch_ids])
+            self._db.execute("DELETE FROM uplink_alerts WHERE scope='site' AND ident=?", (site_id,))
             self._db.execute("DELETE FROM switch_sites WHERE site_id=?", (site_id,))   # config ones go home
             self._db.execute("DELETE FROM switch_also WHERE site_id=?", (site_id,))
             self._db.execute("DELETE FROM layouts WHERE site=?", (site_id,))
@@ -1222,6 +1399,8 @@ class Store:
             if source == "local":
                 self._db.execute("DELETE FROM resets WHERE username=?", (username,))
             self._db.execute("DELETE FROM user_sites WHERE source=? AND username=?", (source, username))
+            self._db.execute("DELETE FROM team_members WHERE source=? AND username=?", (source, username))
+            self._db.execute("DELETE FROM uplink_alerts WHERE kind='user' AND source=? AND name=?", (source, username))
             self._db.execute("DELETE FROM port_limits WHERE source=? AND subject=? AND grp=0", (source, username))
             self._db.execute("DELETE FROM messages WHERE (source=? AND username=? AND kind != 'system') "
                              "OR (to_kind='user' AND to_name=?)", (source, username, f"{source}:{username}"))

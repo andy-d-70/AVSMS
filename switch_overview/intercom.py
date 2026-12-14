@@ -12,7 +12,7 @@ from typing import Any, Literal
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import __version__, access, auth as authmod, config, features, journal, portlimits, routing, vlanrules
+from . import __version__, access, auth as authmod, config, features, journal, portlimits, routing, traps, vlanrules
 
 log = logging.getLogger("switch_overview.intercom")
 
@@ -50,6 +50,7 @@ def visible(store, cfg, user: dict[str, Any], alerted=None) -> tuple[list[dict[s
     sites = {s.id for s in seen.sites}
     groups = {g.casefold() for g in user.get("groups") or ()}
     found = []
+    targets = None if user["admin"] else store.uplink_alerts_all()
     for m in store.messages_all():
         mine = m["source"] == source and m["username"] == name
         sw = seen.switch(m["switch_id"]) if m["switch_id"] else None
@@ -58,7 +59,20 @@ def visible(store, cfg, user: dict[str, Any], alerted=None) -> tuple[list[dict[s
             if m["topic"] == "server":
                 if not (user["admin"] and (ours or prefs["system"])):
                     continue
-            elif not sw or not (ours or prefs["system"]):
+            elif not sw:
+                continue
+            elif m["topic"] == "port":
+                if user["admin"]:
+                    if m["meta"].get("cls") == "user" or not (ours or prefs["system"]):    # user ports: in the log
+                        continue
+                elif not traps.may_get(m, cfg, sw, user, targets, prefs["system"]):
+                    continue
+                elif (sw.id in (user.get("ports") or {}) and m["meta"].get("port") not in user["ports"][sw.id]
+                      and m["meta"].get("alias")):            # a chosen uplink, but not a port they may read
+                    m["text"] = m["text"].replace(f" ({m['meta']['alias']})", "", 1)
+            elif m["topic"] == "restart" and not user["admin"]:
+                continue
+            elif not (ours or prefs["system"]):
                 continue
         elif m["kind"] in ("request", "report"):
             if not (mine or user["admin"]) or m["status"] == "withdrawn":
@@ -201,7 +215,7 @@ def apply(store, cfg, asked: dict[str, Any], give: Grant) -> str:
             raise HTTPException(422, "ports are numbers from 1, e.g. 1-12, 14")
         check_vlans(give.vlans)
         rows = store.port_limits_all()
-        user = {"source": source, "username": name, "groups": asked["groups"]}
+        user = {"source": source, "username": name, "groups": asked["groups"], "teams": store.teams_of(source, name)}
         # without a restriction they see every port: adding one would take away, not give
         if give.switch_id not in portlimits.compile_for(rows, user, None, groups_by_name):
             raise HTTPException(409, "this user has no port restriction on this switch: they see all its ports")

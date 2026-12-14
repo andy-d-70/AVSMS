@@ -77,7 +77,8 @@ Small footprint: it runs fine and smoothly on a VM with 1 CPU and 1 GB of memory
 > hardware messages are tested with demo and made-up data only. Seen on an M4250-8G2XF-PoE+: a
 > healthy fan reporting a code NETGEAR's definition does not list (shown as normal); that model also
 > lists more fans than it has. PoE class, router interface details and the NetBox export are tested
-> with made-up data only (no import into a real NetBox yet).
+> with made-up data only (no import into a real NetBox yet). Traps: link and PoE traps of an M4250
+> were captured and decoded; the alerts, log and teams are tested with local test traps only.
 
 ## Install and update
 
@@ -193,6 +194,14 @@ to a Microsoft Teams webhook (Teams not yet tried against a real tenant). Users 
 missing features; an administrator filters them and may open a pre-filled GitHub issue with their
 own account.
 
+**SNMP traps** (Settings page, off by default): switches report link and PoE changes at once, and each
+trap makes the switch be polled again, so restarts and fan or power supply faults show without waiting.
+Only SNMPv3 with authentication and encryption, only from configured switches. Uplinks and trunks alert
+the administrators (and the users or **teams** chosen per site or switch), ports marked important also
+their users; other ports alert only their users, who must switch events on. An alert needs 30 seconds
+down; a flapping port is reported once. **Events** shows the log: everything for administrators, their
+own ports and the uplinks for users with assigned ports.
+
 See [`config.example.yaml`](config.example.yaml). The first start copies it into the database; after
 that almost everything is changed on the Settings page, and the file only says how to reach the app,
 the first administrator and their networks. Keep the real config outside the repository
@@ -212,6 +221,7 @@ the first administrator and their networks. Keep the real config outside the rep
 | Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemChassisId`, `lldpRemManAddrTable` |
 | Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15`: `.11.1.1` and `.9.1.5` (port state), `.9.1.12` (path cost), `.9.1.1` and `.9.1.4` (edge port operating, configured), `.9.1.17` Root Guard, `.9.1.18` TCN Guard, `.7.1.2`, `.7.1.4`, `.7.1.6` (MSTP, RSTP, STP BPDUs received, added up), `.9.1.13` BPDU Guard, `.9.1.14` BPDU Filter, `.9.1.16` Auto Edge, `.9.1.19` Loop Guard, `.9.1.9` designated bridge (with `.10.1.3.0`, the own bridge id: inferred root port), `.10.1` (bridge priority). Decoded on an M4250 against its configuration; the places and meanings are the same in the M4250, M4350 and M4300 MIBs; not yet seen live on an M4350 |
 | IGMP snooping | NETGEAR `1.3.6.1.4.1.4526.10.1.2.8` (places from the published M4250, M4350 and M4300 MIBs, identical on all three): `.6.1.1.2` global, `.7.1.1.7` router port per interface, `.8.1.1.1` per VLAN, `.20.1.1.1` and `.20.2.1.2` querier; protocol 2 of the same tables is MLD; learnt groups from Q-BRIDGE `dot1qTpGroupEgressPorts` (capped at 4000), standard `dot1qForwardAllPorts`. Router ports learnt from queries have no NETGEAR table. Not yet checked live |
+| Traps (received) | `linkDown`, `linkUp` (`ifIndex`, `ifAdminStatus`), `pethPsePortOnOffNotification` (`pethPsePortDetectionStatus`), seen from an M4250; `snmpEngineID` is read for the keys. Other traps only cause a poll |
 | Health | NETGEAR box services `1.3.6.1.4.1.4526.10.43.1`: fans, power supplies, temperature, SFP diagnostics (codes as in NETGEAR-BOXSERVICES-PRIVATE-MIB) |
 
 ## Tests

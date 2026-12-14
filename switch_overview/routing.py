@@ -63,6 +63,8 @@ def columns_of(cfg, m: dict[str, Any], seen=None) -> list[str]:
         return []
     if m["topic"] == "server":
         return ["server"]
+    if m["topic"] == "port" and m["meta"].get("cls") == "user":
+        return []                # a user's own port: administrators have it in the event log
     sw = (seen or cfg).switch(m["switch_id"])
     site = cfg.site(sw.site_id) if sw else None
     if not site:
@@ -115,6 +117,8 @@ def line(cfg, m: dict[str, Any]) -> str:
         return f"{where} stopped answering"
     if m["topic"] == "online":
         return f"{where} answers again"
+    if m["topic"] == "restart":
+        return f"{where} restarted"
     return f"{where}: {text}" if where else text
 
 
@@ -176,7 +180,7 @@ class Sender:
             if everybody:                           # nobody chosen: the Intercom only
                 continue
             for key in found:
-                if m["kind"] == "system":
+                if m["kind"] == "system" and m["topic"] != "port":      # ports: the delay and "unstable" limit them
                     what = (key, m["switch_id"], m["topic"], m["text"])
                     if what in self.sent:
                         continue

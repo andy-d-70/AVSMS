@@ -571,6 +571,16 @@ On each M4250/M4350 (or M4300) enable SNMP **read-only** access for the server's
 (web UI: *System > SNMP*): a v2c community, or better an SNMPv3 user with
 authentication and encryption (e.g. SHA + AES). Enter the same values in the config.
 
+### SNMP traps (optional)
+
+Switch and app settings, test and fault finding: [docs/TRAPS.md](docs/TRAPS.md). In short:
+*Settings > SNMP traps* in the app, then an SNMPv3 user and a trap receiver on each switch.
+
+- Firewall on the server, if one is active: `sudo ufw allow from <switch network> to any port 162 proto udp`
+- The switches must reach the server directly (no NAT: traps are accepted only from their addresses).
+- With pm2 the app may not open port 162: choose a port from 1024 on the card and set the same on the
+  switch (CLI `snmp-server v3-host ... udpport N`, not yet tried).
+
 ## Routers and firewalls (MikroTik, pfSense)
 
 On the map they stand in a row above the cores (tick box **Routers**). A cable is drawn when a switch

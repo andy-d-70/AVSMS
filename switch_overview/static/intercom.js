@@ -19,7 +19,7 @@ $("#report").addEventListener("click", () => {
   if (location.hash === "#/intercom") render();
   else location.hash = "#/intercom";
 });
-const NEWS = { offline: "Switch stopped answering", online: "Switch answers again", hardware: "Hardware problem" };
+const NEWS = { offline: "Switch stopped answering", online: "Switch answers again", hardware: "Hardware problem", port: "Port", restart: "Switch restarted" };
 const APPLIES = ["site", "vlan", "ports", "right", "feature", "otp"];
 
 // the badge at the envelope in the top bar

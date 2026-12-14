@@ -20,6 +20,11 @@ FAILED = "login_failed"
 ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/login-page"): "login_page",
     ("POST", "/api/port-limits"): "port_limit",
+    ("POST", "/api/traps"): "trap_settings",
+    ("POST", "/api/teams"): "team_save",
+    ("POST", "/api/teams/{team_id}/delete"): "team_delete",
+    ("POST", "/api/uplink-alerts"): "uplink_alerts",
+    ("POST", "/api/port-marks"): "port_marks",
     ("POST", "/api/intercom/requests"): "request",
     ("POST", "/api/intercom/announce"): "announcement",
     ("POST", "/api/intercom/{message_id}/approve"): "request_approved",

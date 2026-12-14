@@ -36,6 +36,8 @@ class Poller:
         self.failing: set[str] = set()       # switches whose last poll failed (the quick retry is used up)
         self._task: asyncio.Task | None = None
         self._running: set[asyncio.Task] = set()
+        self.on_forget: Callable[[str], None] | None = None
+        self.on_poll: Callable[[str, dict[str, Any], float], Awaitable[None]] | None = None    # traps.Monitor
 
     # --- one poll ------------------------------------------------------------
     async def poll(self, sw: SwitchCfg) -> bool:
@@ -62,6 +64,11 @@ class Poller:
             else:
                 seen = snap.pop("seen", None)           # client devices have their own, short-lived tables
                 await self.store.asave_ok(sw.id, when, snap, time.monotonic() - begun)
+                if self.on_poll:
+                    try:
+                        await self.on_poll(sw.id, snap, when)
+                    except Exception:            # the poll itself succeeded
+                        log.exception("poll %s: looking for changes failed", sw.id)
                 if seen and self.cfg.client_search_days:
                     await asyncio.to_thread(self.store.clients_save, sw.id, seen, when)
                 log.debug("poll %s ok in %s ms", sw.id, snap.get("poll_ms"))
@@ -95,6 +102,8 @@ class Poller:
         self.next_due.pop(switch_id, None)
         self.failing.discard(switch_id)
         self.cfg.disabled.pop(switch_id, None)
+        if self.on_forget:
+            self.on_forget(switch_id)
 
     # --- on view -------------------------------------------------------------
     def _age(self, max_age: float | None) -> float:

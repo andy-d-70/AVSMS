@@ -26,8 +26,9 @@ LogsDirectoryMode=0750
 UMask=0077
 # Hardening
 NoNewPrivileges=true
-CapabilityBoundingSet=
-AmbientCapabilities=
+# one privilege only: listening on ports below 1024, for SNMP traps (UDP 162)
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true

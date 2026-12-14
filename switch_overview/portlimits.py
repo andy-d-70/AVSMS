@@ -31,10 +31,14 @@ def compile_for(rows: list[dict[str, Any]], user: dict[str, Any], own_vlans: fro
     source, name = user["source"], authmod.name_key(user["source"], user["username"])
     groups = {g.casefold() for g in user.get("groups") or ()}
     found: dict[str, dict[int, frozenset[int] | None]] = {}
+    teams = user.get("teams") or ()
     for row in rows:
-        if row["source"] != source:
+        if row["source"] == "team":
+            if row["subject"] not in teams:
+                continue
+        elif row["source"] != source:
             continue
-        if (row["subject"].casefold() not in groups) if row["grp"] else (row["subject"] != name):
+        elif (row["subject"].casefold() not in groups) if row["grp"] else (row["subject"] != name):
             continue
         ports = found.setdefault(row["switch_id"], {})      # even a damaged entry restricts
         try:
@@ -55,7 +59,7 @@ def compile_for(rows: list[dict[str, Any]], user: dict[str, Any], own_vlans: fro
 class Entry(BaseModel):
     model_config = {"extra": "forbid"}
     switch_id: str = Field(min_length=1, max_length=255)
-    source: Literal["htpasswd", "local", "ldap", "oidc"]
+    source: Literal["htpasswd", "local", "ldap", "oidc", "team"]
     subject: str = Field(min_length=1, max_length=512)      # a user name, or a group (may be a long LDAP DN)
     group: bool = False
     ports: str = Field("", max_length=MAX_PORTS_SPEC)       # "" removes the entry
@@ -76,7 +80,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
     async def save(body: Entry, request: Request, user=Depends(admin)):
         if not cfg.switch(body.switch_id):
             raise HTTPException(404, "unknown switch")
-        if body.group and body.source not in ("ldap", "oidc"):
+        if body.source == "team":
+            if not body.group:
+                raise HTTPException(422, "a team is a group")
+            if body.ports and body.subject not in [str(t["id"]) for t in await asyncio.to_thread(state["store"].teams_all)]:
+                raise HTTPException(422, "unknown team")
+        elif body.group and body.source not in ("ldap", "oidc"):
             raise HTTPException(422, "groups come from the directory or single sign-on")
         subject = body.subject.strip() if body.group else authmod.name_key(body.source, body.subject.strip())
         if not subject or not subject.isprintable():
