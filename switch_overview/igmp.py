@@ -52,7 +52,7 @@ def advise(switches: list[dict[str, Any]]) -> list[dict[str, Any]]:
             out.append({"level": level, "title": title, "text": text, "switches": [{"id": s["id"], "name": s["name"]} for s in chosen][:50]})
 
     add("info", "IGMP snooping is off", "Snooping is switched off on these switches: multicast is flooded to every port of the VLAN.",
-        [s for s in switches if not s["on"]])
+        [s for s in switches if s["on"] is False])
     live = [s for s in switches if s["on"]]
     if live and not any(s["queriers"] for s in switches):
         add("warn", "No IGMP querier found", "Snooping is on, but no switch acts as querier in any VLAN. Without a querier (here or on a multicast router) "

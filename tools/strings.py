@@ -149,6 +149,44 @@ def server_messages():
                     yield "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in arg.values)
 
 
+def shown(node) -> list[str]:
+    """Every form a text expression can take; {} stands for a value."""
+    if isinstance(node, ast.Constant):
+        return [str(node.value)]
+    if isinstance(node, ast.JoinedStr):
+        forms = [""]
+        for part in node.values:
+            value = getattr(part, "value", None)
+            choices = shown(part) if isinstance(part, ast.Constant) else \
+                [c for side in (value.body, value.orelse) for c in shown(side)] if isinstance(value, ast.IfExp) else ["{}"]
+            forms = [f + c for f in forms for c in choices][:8]
+        return forms
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return [a + b for a in shown(node.left) for b in shown(node.right)][:8]
+    if isinstance(node, ast.IfExp):
+        return shown(node.body) + shown(node.orelse)
+    return ["{}"]
+
+
+def advice_texts():
+    """Titles, texts and notes of the spanning tree and IGMP advice, and the server warnings. Line by line: the
+    page shows (and translates) each line by itself."""
+    for name in ("stpadvice.py", "igmp.py", "status.py"):
+        for node in ast.walk(ast.parse((ROOT / name).read_text(encoding="utf-8"))):
+            found = []
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "NOTE":
+                found = shown(node.value)
+            elif isinstance(node, ast.Call) and name != "status.py" and getattr(node.func, "id", "") == "add" and len(node.args) > 2:
+                found = shown(node.args[1]) + shown(node.args[2])
+            elif isinstance(node, ast.Call) and name == "status.py" and getattr(node.func, "attr", "") == "append" \
+                    and node.args and isinstance(node.args[0], ast.Tuple) and len(node.args[0].elts) == 2:
+                found = shown(node.args[0].elts[1])
+            elif isinstance(node, ast.Return) and name == "status.py" and isinstance(node.value, ast.List):
+                found = [t for e in node.value.elts if isinstance(e, ast.Tuple) and len(e.elts) == 2 for t in shown(e.elts[1])]
+            for text in found:
+                yield from (line for line in text.split("\n") if re.search(r"[A-Za-z]{2}", line.replace("{}", "")))
+
+
 def collect() -> list[str]:
     texts: set[str] = set()
     for path in sorted((ROOT / "static").glob("*.js")):
@@ -160,6 +198,7 @@ def collect() -> list[str]:
         page.feed(path.read_text(encoding="utf-8"))
         texts.update(t for t in page.found if is_text(t))
     texts.update(t for t in server_messages() if is_text(t))
+    texts.update(advice_texts())
     return sorted({" ".join(t.split()) for t in texts}, key=lambda t: (t.casefold(), t))
 
 

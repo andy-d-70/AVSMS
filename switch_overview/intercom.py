@@ -141,7 +141,6 @@ class Approve(BaseModel):
     model_config = {"extra": "forbid"}
     give: Grant = Field(default_factory=Grant)
     answer: str = Field("", max_length=MAX_TEXT)
-    own_password: str = Field("", max_length=authmod.MAX_PASSWORD)
 
 
 class Report(BaseModel):
@@ -344,7 +343,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
         asked = await pending(message_id, "open", "accepted")
         if asked["kind"] != "request":
             raise HTTPException(422, "there is nothing to apply: accept it, and mark it done when it is")
-        await confirm(user, body.own_password)
         answer = text_of(body.answer, False)
         # claim it first: two administrators must not apply it twice
         await settle(message_id, (asked["status"],), "approved", user, answer)

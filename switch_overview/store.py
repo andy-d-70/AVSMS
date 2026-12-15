@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS sites (           -- created in the web UI, or put in
     id    TEXT PRIMARY KEY,
     name  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS switch_racks (    -- optional rack label of a switch
+    switch_id TEXT PRIMARY KEY,
+    rack      TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS site_floors (     -- optional label in front of a site's name
     site_id    TEXT PRIMARY KEY,
     floor      TEXT NOT NULL
@@ -759,18 +763,23 @@ class Store:
             return {r[0] for r in self._db.execute("SELECT switch_id FROM switch_state")}
 
     # --- device search -------------------------------------------------------------
-    def clients_save(self, switch_id: str, seen: dict[str, list], when: float) -> None:
+    def clients_save(self, switch_id: str, seen: dict[str, list], when: float, fresh_s: float = 0) -> None:
+        """fresh_s: an unchanged row seen less than this long ago stays as it is (live view, SSD)."""
         peers: dict[int, int] = {}
         for _vlan, _mac, port in seen.get("macs") or []:
             peers[port] = peers.get(port, 0) + 1
         with self._transaction():
-            self._db.executemany("INSERT OR REPLACE INTO clients VALUES (?, ?, ?, ?, ?, ?)",
-                                 [(mac, switch_id, vlan, port, peers[port], when) for vlan, mac, port in seen.get("macs") or []])
-            self._addresses(seen.get("arp") or [], when)
+            self._db.executemany(
+                "INSERT INTO clients VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(mac, switch_id, vlan) DO UPDATE SET "
+                "port=excluded.port, peers=excluded.peers, seen=excluded.seen "
+                "WHERE port != excluded.port OR peers != excluded.peers OR excluded.seen - seen >= ?",
+                [(mac, switch_id, vlan, port, peers[port], when, fresh_s) for vlan, mac, port in seen.get("macs") or []])
+            self._addresses(seen.get("arp") or [], when, fresh_s)
 
-    def _addresses(self, pairs: list, when: float) -> None:
+    def _addresses(self, pairs: list, when: float, fresh_s: float = 0) -> None:
         self._db.executemany("INSERT INTO client_addresses VALUES (?, ?, NULL, ?) ON CONFLICT(mac, ip) "
-                             "DO UPDATE SET seen=excluded.seen", [(mac, ip, when) for mac, ip in pairs])
+                             "DO UPDATE SET seen=excluded.seen WHERE excluded.seen - seen >= ?",
+                             [(mac, ip, when, fresh_s) for mac, ip in pairs])
 
     def addresses_save(self, pairs: list, when: float) -> None:
         with self._transaction():
@@ -1280,6 +1289,17 @@ class Store:
                 self._db.execute("UPDATE discovered SET site_name=? WHERE site_id=?", (name, site_id))
                 self._db.execute("UPDATE switch_sites SET site_name=? WHERE site_id=?", (name, site_id))
                 self._db.execute("UPDATE sites SET name=? WHERE id=?", (name, site_id))
+
+    def racks(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._db.execute("SELECT switch_id, rack FROM switch_racks"))
+
+    def rack_set(self, switch_id: str, rack: str) -> None:
+        with self._lock:
+            if rack:
+                self._db.execute("INSERT OR REPLACE INTO switch_racks VALUES (?, ?)", (switch_id, rack))
+            else:
+                self._db.execute("DELETE FROM switch_racks WHERE switch_id=?", (switch_id,))
 
     def site_floors(self) -> dict[str, str]:
         with self._lock:

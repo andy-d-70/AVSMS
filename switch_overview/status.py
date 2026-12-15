@@ -227,9 +227,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
         default = [s.name for s in factory]
         if default:
             which = hashlib.sha256("\n".join(sorted(s.id for s in factory)).encode()).hexdigest()[:16]
-            out.append((f"{OF_SWITCHES}{which}", f"{len(default)} switch{'es' if len(default) > 1 else ''} use{'' if len(default) > 1 else 's'} "
-                       f"the factory SNMP community (public/private): {', '.join(default[:5])}"
-                       + (" …" if len(default) > 5 else "")))
+            names = ", ".join(default[:5]) + (" …" if len(default) > 5 else "")
+            out.append((f"{OF_SWITCHES}{which}", f"{len(default)} switches use the factory SNMP community (public/private): {names}"
+                        if len(default) > 1 else f"1 switch uses the factory SNMP community (public/private): {names}"))
         out += backup_warnings()
         return out
 

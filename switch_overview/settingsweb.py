@@ -37,7 +37,7 @@ class Change(BaseModel):
     model_config = {"extra": "forbid"}
     values: dict[str, Any] = Field(max_length=40)
     confirm_self: bool = False
-    own_password: str = Field("", max_length=authmod.MAX_PASSWORD)    # backup: asked again
+    own_password: str = Field("", max_length=authmod.MAX_PASSWORD)    # backup, ldap, sso: asked again
     code: str = Field("", max_length=64)
 
 
@@ -223,8 +223,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         text = state["store"].config_get(settings.NAME)
         return None if text is None else settings.unseal(cfg.database, text)
 
-    async def confirm(user: dict[str, Any], password: str, code: str) -> None:
-        """Password again, and a one-time code where one is set up (SSO: a fresh sign-in)."""
+    async def confirm(user: dict[str, Any], password: str, code: str | None) -> None:
+        """Password again, and a one-time code where one is set up (SSO: a fresh sign-in).
+        code None: the password is enough."""
         auth = state["auth"]
         if user["source"] == "oidc":
             if user["confirmed"] < time.time():
@@ -233,7 +234,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         try:
             if not await auth.reauth(user, password):
                 raise HTTPException(403, "your own password is not correct")
-            if (await auth.otp_status(user["source"], user["username"])).get("enrolled") \
+            if code is not None and (await auth.otp_status(user["source"], user["username"])).get("enrolled") \
                     and not await auth.check_code(user, code):
                 raise HTTPException(403, "the one-time password is not correct")
         except PermissionError as exc:
@@ -258,6 +259,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         request.state.journal_detail = f"section {section[:20]}"      # never the values: they hold secrets
         if section == "backup":                    # it decides where copies of everything go
             await confirm(user, body.own_password, body.code)
+        elif section in ("ldap", "sso"):           # they decide who gets in
+            await confirm(user, body.own_password, None)
         async with lock:
             ui = await need()
             store = state["store"]

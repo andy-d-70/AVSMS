@@ -282,6 +282,8 @@ const tagDots = (item) => (item.tags || []).length ? el("span", { class: "tagdot
   return d;
 })) : null;
 
+const rackMark = (sw) => (sw.rack ? el("span", { class: "muted", title: "Rack", translate: "no" }, sw.rack) : null);
+
 function tile(sw, here, mayAck = false) {
   const sum = sw.summary || {};
   const ports = (sum.panel || []).map(([port, fiber, s, vid, tagged]) =>
@@ -295,7 +297,7 @@ function tile(sw, here, mayAck = false) {
     picture,
     el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname", translate: "no" }, sw.name), tagDots(sw)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
-    otherSites(sw, here).length || sum.problems?.length ? el("div", { class: "t4" }, hardware(sum.problems), alsoMark(sw, here)) : null,
+    otherSites(sw, here).length || sum.problems?.length || sw.rack ? el("div", { class: "t4" }, rackMark(sw), hardware(sum.problems), alsoMark(sw, here)) : null,
     sw.error && !sw.disabled ? (sw.offline_ack ? el("div", { class: "t4 ackline" }, `✓ acknowledged by ${sw.offline_ack.by}`)
       : mayAck ? el("button", { type: "button", class: "ack tile-ack", title: "Known, for example planned: stop the red pulse until it answers again",
         onclick: (e) => { e.preventDefault(); e.stopPropagation(); acknowledgeOffline(sw.id).then(render); } }, "Acknowledge until it answers") : null) : null,
@@ -312,6 +314,7 @@ function routerTile(rw) {
     el("div", { class: "router-icon" }, "⬡"),
     el("div", { class: "t1", title: rw.name }, dot(state(rw)), el("span", { class: "tname", translate: "no" }, rw.name)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, rw.host), el("span", {}, sum.model || "")),
+    rw.rack ? el("div", { class: "t4" }, rackMark(rw)) : null,
     el("div", { class: "t3" }, el("span", {}, note)));
 }
 
@@ -813,6 +816,7 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   if (canOn(site, "switches")) {
     menu.append(item(sw.disabled ? "Enable (poll again)" : "Disable (stop polling)", () => setEnabled(sw, !!sw.disabled)));
   }
+  if (me.admin || canOn(site, "discover")) menu.append(item("Rack label …", () => openRack(sw)));
   const removing = me.admin && !sw.added ? [item("Remove from overview", () => removeSwitch(sw))] : [];
   if (!me.can_discover || !canOn(site, "discover")) {
     showIn();
@@ -1002,8 +1006,11 @@ async function putUnder(site, parent) {
 
 // one dialog for a site name: renaming, or naming a new site
 let naming = null;
-function askName(title, ok, value, action, floor) {       // floor: undefined = no such field
+function askName(title, ok, value, action, floor, { label = "Name", max = 64, empty = false } = {}) {       // floor: undefined = no such field
   naming = action;
+  $("#rename-label").textContent = label;
+  $("#rename-name").maxLength = max;
+  $("#rename-name").required = !empty;
   $("#rename-floor-row").hidden = floor === undefined;
   $("#rename-floor").value = floor || "";
   $("#rename h2").textContent = title;
@@ -1012,6 +1019,10 @@ function askName(title, ok, value, action, floor) {       // floor: undefined = 
   $("#rename-msg").textContent = "";
   $("#rename").showModal();
 }
+const openRack = (sw) => askName("Rack label", "Save", sw.rack || "", async (rack) => {
+  await api(`/api/switches/${encodeURIComponent(sw.id)}/rack`, { method: "POST", body: JSON.stringify({ rack }) });
+  $("#rename").close(); await render();
+}, undefined, { label: "Rack (empty: none)", max: 32, empty: true });
 const openRename = (site) => askName("Rename site", "Rename", site.plain, async (name, floor) => {
   await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "POST", body: JSON.stringify({ name, floor }) });
   $("#rename").close(); await render();
@@ -1735,6 +1746,7 @@ function renderSwitch(sites, sw, peek = null) {
   if (!peek) {
   $("#crumb").replaceChildren(el("a", { href: "#/" }, sw.preview ? "Not added" : sw.site.name), el("span", { class: "sep" }, "›"),
     el("b", { translate: "no" }, sw.name), el("span", { class: "ip" }, sw.host), el("span", { class: "model" }, d ? d.model || "" : ""));
+  if (sw.rack) $("#crumb").append(rackMark(sw));
   $("#fresh").replaceChildren(dot(sw.disabled ? "none" : sw.error ? "bad" : "ok"),
     sw.preview ? (sw.error ? "no answer" : `read ${age(sw.last_ok)}`) : sw.disabled ? "disabled" : sw.error ? (sw.last_ok ? `last poll failed ${age(sw.last_poll || sw.last_ok)} · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
     sw.refreshing ? " · updating …" : "");

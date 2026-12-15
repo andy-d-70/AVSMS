@@ -56,6 +56,15 @@ def cfg(*names):
     return config.parse({"sites": [{"name": "A", "switches": [{"name": n, "host": f"192.0.2.{i + 1}"} for i, n in enumerate(names)]}]})
 
 
+class UnreadTest(unittest.TestCase):
+    def test_an_unread_global_value_is_unknown_not_off(self):
+        out = snmp.build_snapshot(config.parse(BASE).switch("sw-1"), {}, tables(**{snmp.SNOOP_VLAN: {"10.1": 1}}), 1)
+        self.assertEqual((out["igmp"]["on"], out["igmp"]["querier_on"]), (None, None))
+        titles = lambda on: [a["title"] for a in igmp.overview(cfg("one"), {"one": row("one", on=on)})["advice"]]
+        self.assertNotIn("IGMP snooping is off", titles(None))
+        self.assertIn("IGMP snooping is off", titles(False))
+
+
 class OverviewTest(unittest.TestCase):
     def test_advice(self):
         result = igmp.overview(cfg("one", "two"), {"one": row("one", vlans_off=[20, 30]), "two": row("two", on=False)})

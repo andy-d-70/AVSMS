@@ -115,6 +115,19 @@ function timeChart(title, note, rows, column, history) {
   return card;
 }
 
+// one advice: title, text, then either the switches, or per switch the ports with a link to each.
+// Title and lines are text nodes of their own, so that each can be translated.
+function adviceBody(a) {
+  const to = (w, port) => el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(w.id)}`,
+    onclick: () => { if (port !== undefined) wantPort = { id: w.id, port }; } }, port === undefined ? w.name : String(port));
+  return [el("b", {}, a.level === "warn" ? "⚠ " : "ℹ ", a.title),
+    el("p", {}, ...a.text.split("\n").flatMap((line, i) => [i ? "\n" : "", line])),
+    ...(a.ports || []).map((w) => el("p", { class: "stp-switches" }, to(w), " · ",
+      el("span", {}, `${w.ports.length} port${w.ports.length === 1 ? "" : "s"}`), ": ",
+      ...w.ports.flatMap((port, i) => [i ? ", " : "", to(w, port)]))),
+    a.switches.length ? el("p", { class: "stp-switches" }, ...a.switches.flatMap((w, i) => [i ? " · " : "", to(w)])) : null];
+}
+
 // what concerns the switches: their warnings, spanning tree, IGMP and how each answers
 function renderNetwork(data) {
   const { polling, switch_warnings: warnings = [] } = data;
@@ -136,9 +149,7 @@ function renderNetwork(data) {
     advice.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice"),
       el("span", { class: "muted" }, `${d.checked} switches read, ${d.networks} linked network${d.networks === 1 ? "" : "s"}`)),
       el("div", { class: "stp-list" }, ...(d.advice.length ? warnFirst(d.advice).map((a) => el("div", { class: `stp-item ${a.level}` },
-        el("b", {}, `${a.level === "warn" ? "⚠ " : "ℹ "}${a.title}`), el("p", {}, a.text),
-        a.switches.length ? el("p", { class: "stp-switches" }, ...a.switches.flatMap((w, i) => [i ? " · " : "",
-          el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(w.id)}` }, w.name)])) : null))
+        ...adviceBody(a)))
         : [el("p", { class: "pad" }, d.networks === 0 ? "No linked switches found (links come from LLDP), so there is no spanning tree to judge." : "Nothing to improve in what is read: the root is the best connected switch, there is a backup, and no faster link is blocked.")])),
       el("p", { class: "muted pad" }, d.note));
   }).catch((e) => { advice.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice")), el("p", { class: "muted pad" }, e instanceof LoginRequired ? "" : e.message)); });
@@ -148,13 +159,11 @@ function renderNetwork(data) {
   igmpFolder.append(igmp);
   api("/api/igmp").then((d) => {
     flag(igmpFolder, d.advice);
-    const yes = (v) => (v ? "on" : "off");
+    const yes = (v) => (v === null ? "unknown" : v ? "on" : "off");
     const ports = (n) => (n.length ? n.slice(0, 8).join(", ") + (n.length > 8 ? ` +${n.length - 8}` : "") : "–");
     igmp.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "IGMP snooping"), el("span", { class: "muted" }, `${d.switches.length} switches read`)),
       el("div", { class: "stp-list" }, ...warnFirst(d.advice).map((a) => el("div", { class: `stp-item ${a.level}` },
-        el("b", {}, `${a.level === "warn" ? "⚠ " : "ℹ "}${a.title}`), el("p", {}, a.text),
-        a.switches.length ? el("p", { class: "stp-switches" }, ...a.switches.flatMap((w, i) => [i ? " · " : "",
-          el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(w.id)}` }, w.name)])) : null))),
+        ...adviceBody(a)))),
       el("div", { class: "tables" }, d.switches.length ? el("table", { class: "ports" },
         el("thead", {}, el("tr", {}, ...["Switch", "IGMP", "MLD", "VLANs on / off", "Querier VLANs", "Router ports", "Groups"].map((h) => el("th", {}, h)))),
         el("tbody", {}, ...d.switches.map((s) => el("tr", {}, el("td", {}, el("a", { href: `#/switch/${encodeURIComponent(s.id)}` }, s.name)),
@@ -167,7 +176,7 @@ function renderNetwork(data) {
     el("span", { class: "muted" }, "not answering first, then the slowest")), switches));
   if (failed) perSwitch.hint("bad", `${failed} not answering`);
 
-  const switchWarnings = warnings.length ? folder("warnings", "Switch warnings", el("div", { class: "card warnings", role: "alert" }, ...warnings.map((w) => el("p", {}, `⚠ ${w}`)))) : null;
+  const switchWarnings = warnings.length ? folder("warnings", "Switch warnings", el("div", { class: "card warnings", role: "alert" }, ...warnings.map((w) => el("p", {}, "⚠ ", w)))) : null;
   if (switchWarnings) switchWarnings.hint("warn", `${warnings.length} warning${warnings.length === 1 ? "" : "s"}`);
 
   $("#sites").replaceChildren(el("div", { class: "status" },
@@ -181,7 +190,7 @@ function renderStatus(data) {
   const certText = cert.expires ? `${new Date(cert.expires * 1000).toLocaleDateString()} (${cert.mode})`
     : cert.mode === "off" ? "none here: the reverse proxy has it" : "cannot be read";
   const failed = polling.switches.filter((s) => s.error).length;
-  const serverWarnings = warnings.length ? el("div", { class: "card warnings", role: "alert" }, ...warnings.map((w) => el("p", {}, `⚠ ${w}`))) : null;
+  const serverWarnings = warnings.length ? el("div", { class: "card warnings", role: "alert" }, ...warnings.map((w) => el("p", {}, "⚠ ", w))) : null;
   const server = folder("server", "Server", ...[serverWarnings,
     el("div", { class: "grid-cards" },
       facts("Polling", [

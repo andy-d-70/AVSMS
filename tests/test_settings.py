@@ -158,12 +158,15 @@ class ApiTest(Base):
     def test_a_stored_secret_is_never_sent_to_another_server(self):
         ldap = {"url": "ldaps://dc.example.org", "bind_dn": "cn=a", "bind_password": "directory-secret",
                 "user_base": "dc=example"}
-        self.assertEqual(self.change("ldap", ldap).status_code, 200)
+        mine = {"own_password": PASSWORD}
+        self.assertEqual(self.change("ldap", ldap).status_code, 403)       # who gets in: asked again
+        self.assertEqual(self.change("sso", {}, own_password="wrong").status_code, 403)
+        self.assertEqual(self.change("ldap", ldap, **mine).status_code, 200)
         kept = self.values()["auth"]["ldap"]
         self.assertEqual(kept["bind_password"], "__keep__")
-        self.assertEqual(self.change("ldap", kept).status_code, 200)
-        self.assertEqual(self.change("ldap", {**kept, "url": "ldaps://elsewhere.example.org"}).status_code, 422)
-        self.assertEqual(self.change("ldap", {}).status_code, 200)
+        self.assertEqual(self.change("ldap", kept, **mine).status_code, 200)
+        self.assertEqual(self.change("ldap", {**kept, "url": "ldaps://elsewhere.example.org"}, **mine).status_code, 422)
+        self.assertEqual(self.change("ldap", {}, **mine).status_code, 200)
 
     def test_administrators_only_and_nothing_secret_in_the_journal(self):
         other = TestClient(self.app, client=("192.0.2.51", 5000))

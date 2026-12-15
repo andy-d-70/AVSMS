@@ -75,10 +75,9 @@ class IntercomTest(unittest.TestCase):
     def test_approval_gives_the_site_at_once_and_tells_the_user(self):
         self.ask()
         number = self.items(self.admin)[0]["id"]
-        body = {"give": {"sites": ["yard"]}, "answer": "there you go", "own_password": "wrong"}
-        self.post(self.admin, f"/api/intercom/{number}/approve", body, 403)
+        body = {"give": {"sites": ["yard"]}, "answer": "there you go"}
         self.post(self.audio, f"/api/intercom/{number}/approve", body, 403)
-        self.post(self.admin, f"/api/intercom/{number}/approve", {**body, "own_password": PASSWORD})
+        self.post(self.admin, f"/api/intercom/{number}/approve", body)
         self.assertEqual({s["id"] for s in self.audio.get("/api/sites").json()["sites"]}, {"hall", "yard"})
         self.assertEqual(self.inbox(self.audio), 1)
         item = self.items(self.audio)[0]
@@ -86,18 +85,18 @@ class IntercomTest(unittest.TestCase):
         self.post(self.audio, "/api/intercom/read")
         self.assertEqual(self.inbox(self.audio), 0)
         self.assertEqual(self.inbox(self.admin), 0)
-        self.post(self.admin, f"/api/intercom/{number}/approve", {**body, "own_password": PASSWORD}, 409)
+        self.post(self.admin, f"/api/intercom/{number}/approve", body, 409)
 
     def test_a_failed_approval_leaves_the_request_open(self):
         self.ask()
         number = self.items(self.admin)[0]["id"]
-        self.post(self.admin, f"/api/intercom/{number}/approve", {"own_password": PASSWORD}, 422)
+        self.post(self.admin, f"/api/intercom/{number}/approve", {}, 422)
         self.assertEqual(self.items(self.admin)[0]["status"], "open")
 
     def test_work_is_accepted_and_later_done(self):
         self.ask("other")
         number = self.items(self.admin)[0]["id"]
-        self.post(self.admin, f"/api/intercom/{number}/approve", {"own_password": PASSWORD}, 422)
+        self.post(self.admin, f"/api/intercom/{number}/approve", {}, 422)
         self.post(self.admin, f"/api/intercom/{number}/answer", {"action": "accept"})
         self.store.messages_prune(time.time() + 10)
         self.assertEqual(self.items(self.audio)[0]["status"], "accepted")     # never expires while waiting
@@ -109,7 +108,7 @@ class IntercomTest(unittest.TestCase):
         def approve(topic, give, code=200):
             self.ask(topic)
             number = next(m["id"] for m in self.items(self.admin) if m["status"] == "open")
-            self.post(self.admin, f"/api/intercom/{number}/approve", {"give": give, "own_password": PASSWORD}, code)
+            self.post(self.admin, f"/api/intercom/{number}/approve", {"give": give}, code)
             if code != 200:
                 self.post(self.admin, f"/api/intercom/{number}/answer", {"action": "deny"})
 

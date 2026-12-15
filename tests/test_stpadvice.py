@@ -101,7 +101,9 @@ class ClientPortTest(unittest.TestCase):
     def advice(self, *ports):
         rows = {"one": {"snapshot": {"sys": {"name": "one"}, "ports": list(ports), "rstp": {"priority": 32768, "root": True}}}}
         cfg = config.parse({"sites": [{"name": "A", "switches": [{"name": "one", "host": "192.0.2.1"}, {"name": "two", "host": "192.0.2.2"}]}]})
-        return {a["title"]: a["text"] for a in stpadvice.advise(cfg, rows)["advice"]}
+        # "switch: ports" per advice, as the page shows them
+        return {a["title"]: " ".join(f"{w['name']}: {', '.join(map(str, w['ports']))}" for w in a.get("ports", []))
+                for a in stpadvice.advise(cfg, rows)["advice"]}
 
     def test_good_client_ports_say_nothing(self):
         self.assertEqual(self.advice(client(1, **GOOD), client(2, **GOOD)), {})
@@ -110,7 +112,7 @@ class ClientPortTest(unittest.TestCase):
         found = self.advice(client(1, **{**GOOD, "edge": False}), client(2, **{**GOOD, "bpdu": 42}),
                             client(3, **{**GOOD, "root_guard": False}), client(4, **{**GOOD, "tcn_guard": False}))
         self.assertEqual(len(found), 4)
-        self.assertIn("Ports:\none: 1", found["Client ports that are not acting as edge ports"])
+        self.assertIn("one: 1", found["Client ports that are not acting as edge ports"])
         self.assertIn("one: 2", found["Client ports that received spanning tree messages"])
         self.assertIn("one: 3", found["Client ports without Root Guard"])
         self.assertIn("one: 4", found["Client ports without TCN Guard"])
@@ -168,7 +170,7 @@ class RootPortTest(unittest.TestCase):
         rows["two"]["snapshot"]["rstp"]["priority"] = 8192
         rows["two"]["snapshot"]["ports"][0]["stpx"] = {"root_port": True, "root_guard": True}
         found = [a for a in stpadvice.advise(ring(), rows)["advice"] if a["title"] == "Root Guard on the root port"]
-        self.assertEqual([s["name"] for s in found[0]["switches"]], ["two"])
+        self.assertEqual([(w["name"], w["ports"]) for w in found[0]["ports"]], [("two", [1])])
         rows["two"]["snapshot"]["ports"][0]["stpx"]["root_guard"] = False
         self.assertEqual([a for a in stpadvice.advise(ring(), rows)["advice"] if a["title"] == "Root Guard on the root port"], [])
 

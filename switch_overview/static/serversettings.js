@@ -39,8 +39,8 @@ function setField(spec, current, keep) {
 }
 const setValues = (fields) => Object.fromEntries(fields.map((f) => [f.key, f.value()]).filter(([, v]) => v !== undefined));
 
-async function setSend(section, values, msg) {
-  const post = (confirm_self) => api(`/api/settings/${section}`, { method: "POST", body: JSON.stringify({ values, confirm_self }) });
+async function setSend(section, values, msg, own_password = "") {
+  const post = (confirm_self) => api(`/api/settings/${section}`, { method: "POST", body: JSON.stringify({ values, confirm_self, own_password }) });
   msg.textContent = "…";
   try {
     try { await post(false); } catch (e) {
@@ -60,11 +60,15 @@ const setCard = (title, about, ...body) => el("div", { class: "card" },
 function plainCard(title, about, section, specs, current, keep, wrap = (v) => v) {
   const msg = el("p", { class: "muted trace-note", role: "status" });
   const fields = specs.map((s) => setField(s, current[s.key], keep));
+  // who gets in: the administrator's password again (SSO accounts sign in again instead)
+  const password = ["ldap", "sso"].includes(section) && !me.sso ? el("input", { type: "password", autocomplete: "current-password" }) : null;
   const form = watchEdits(el("form", {}, el("div", { class: "admin-form" }, ...fields.map((f) => f.row),
+    password ? el("label", {}, "Your own password", password) : null,
     el("button", { class: "btn primary", type: "submit" }, "Save"))));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!(await setSend(section, wrap(setValues(fields)), msg))) return;
+    if (!(await setSend(section, wrap(setValues(fields)), msg, password?.value))) return;
+    if (password) password.value = "";
     markSaved(form);
     for (const f of fields) if (f.input.type === "password" && f.input.value) { f.input.value = ""; f.input.placeholder = "stored (empty = keep)"; f.value = () => keep; }
   });

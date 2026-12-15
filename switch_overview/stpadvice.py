@@ -50,6 +50,12 @@ def _ports(numbers: list[int]) -> str:
     return shown + (f" and {len(numbers) - LISTED_PORTS} more" if len(numbers) > LISTED_PORTS else "")
 
 
+def _listed(found: dict[str, list[int]], names: dict[str, str]) -> list[dict[str, Any]]:
+    """Per switch: the ports an advice is about; the page counts them and links each."""
+    return [{"id": i, "name": names.get(i, i), "ports": sorted(v)}
+            for i, v in sorted(found.items(), key=lambda x: names.get(x[0], x[0]))[:50]]
+
+
 def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, str]) -> tuple[list[dict[str, Any]], int]:
     """Advice on the ports that devices are plugged into (not a link to another switch, not part of an aggregation).
     Uses the per port values of the NETGEAR table (snmp.stp_port); a switch that gave none is left out."""
@@ -96,26 +102,25 @@ def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, 
 
     def add(level: str, title: str, text: str, kind: str) -> None:
         if found[kind]:
-            lines = "\n".join(f"{names.get(i, i)}: {_ports(v[0][1])}" for i, v in sorted(found[kind].items(), key=lambda x: names.get(x[0], x[0]))[:20])
-            out.append({"level": level, "title": title, "text": f"{text}\n{lines}",
-                        "switches": [{"id": i, "name": names.get(i, i)} for i in sorted(found[kind])][:50]})
+            out.append({"level": level, "title": title, "text": text, "switches": [],
+                        "ports": _listed({i: v[0][1] for i, v in found[kind].items()}, names)})
 
     add("warn", "Client ports that are not acting as edge ports", "A device is plugged in, but spanning tree does not treat the port as an edge "
         "port: it waits before forwarding and a topology change follows when the device starts. Auto Edge may be off, or the device sends spanning tree "
-        "messages (a small switch). Ports:", "edge")
+        "messages (a small switch).", "edge")
     add("warn", "Spanning tree messages keep arriving on client ports", "The BPDU counter of these ports rose within the last week: something behind them "
-        "(a small switch, or a device with its own spanning tree) is sending BPDUs. Without BPDU Guard it can join the tree. Ports:", "bpdu_now")
+        "(a small switch, or a device with its own spanning tree) is sending BPDUs. Without BPDU Guard it can join the tree.", "bpdu_now")
     add("info", "Client ports that received spanning tree messages", "These ports counted BPDUs (MSTP, RSTP or STP), but none was seen to arrive since this "
-        "server has watched: a device that sent some when its link came up, or before. Ports:", "bpdu")
+        "server has watched: a device that sent some when its link came up, or before.", "bpdu")
     add("info", "Edge client ports without BPDU Guard", "These ports are edge ports, but BPDU Guard is not in effect: a switch plugged in here would join the "
-        "spanning tree instead of being shut down. Ports:", "guard")
-    add("info", "Client ports with Auto Edge off", "Auto Edge is off and the port is not set as an edge port by hand, so it never becomes one by itself. Ports:", "autoedge")
+        "spanning tree instead of being shut down.", "guard")
+    add("info", "Client ports with Auto Edge off", "Auto Edge is off and the port is not set as an edge port by hand, so it never becomes one by itself.", "autoedge")
     add("warn", "Client ports with BPDU Filter on", "The port neither sends nor accepts BPDUs, so a loop made behind it is never seen by spanning tree. "
-        "Use it only where you really need it. Ports:", "filter")
-    add("info", "Client ports without Root Guard", "Your baseline has Root Guard on every client port, so a device behind it can never become the root. Ports:", "root")
+        "Use it only where you really need it.", "filter")
+    add("info", "Client ports without Root Guard", "Your baseline has Root Guard on every client port, so a device behind it can never become the root.", "root")
     add("info", "Client ports without TCN Guard", "Your baseline has TCN Guard on every client port, so a device that comes and goes does not "
-        "flush the address tables of the network. Ports:", "tcn")
-    add("info", "Unused ports that are not shut down", "Your baseline shuts unused ports down. These are enabled with no link and no neighbour. Ports:", "unused")
+        "flush the address tables of the network.", "tcn")
+    add("info", "Unused ports that are not shut down", "Your baseline shuts unused ports down. These are enabled with no link and no neighbour.", "unused")
     return out, read
 
 
@@ -193,8 +198,8 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
     if root_guarded:
         add("warn", "Root Guard on the root port", "Root Guard belongs on ports that face away from the root. On the port that leads to the root it can put the "
             "uplink into the discarding state as soon as the root bridge sends better information, and cut the switch off. "
-            "(The root port is inferred: a forwarding port whose segment is led by another bridge.) Ports:\n" + "\n".join(
-                f"{names.get(i, i)}: {_ports(v)}" for i, v in sorted(root_guarded.items(), key=lambda x: names.get(x[0], x[0]))[:20]), sorted(root_guarded))
+            "(The root port is inferred: a forwarding port whose segment is led by another bridge.)", [])
+        advice[-1]["ports"] = _listed(root_guarded, names)
     advice += client_ports(cfg, rows, names)[0]
     order = {"warn": 0, "info": 1}
     advice.sort(key=lambda a: order[a["level"]])

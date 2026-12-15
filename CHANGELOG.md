@@ -26,6 +26,12 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ~ Settings page grouped into collapsible sections; only "Switches" is open at first
 ~ The service may listen below port 1024 (CAP_NET_BIND_SERVICE), for traps on UDP 162
 - A user limited to some sites can rename one without "there is already a site with this name"
++ Rack label per switch (menu of the switch), shown on its tile and page
++ Spanning tree advice: client ports counted per switch, each port a link to it
+~ Spanning tree and IGMP advice and the server warnings are translated to German
+~ Quick re-polls no longer rewrite every known client device (fewer disk writes)
+~ Changing LDAP or single sign-on settings asks for your password; approving a request no longer does
+- An IGMP snooping setting that could not be read was shown as "off"
 - The installer counts switches added in the web UI, and its closing text points to the Settings page
 ~ Backup schedule and destinations are set in the web UI; the timer only wakes the program every 15 minutes (run install.sh once, as every update does)
 ```

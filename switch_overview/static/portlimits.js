@@ -8,12 +8,12 @@ function portLimitsCard(sw) {
   const who = el("select", {}), group = el("input", { type: "text", maxlength: "512", autocomplete: "off", spellcheck: "false" });
   const source = el("select", {}, el("option", { value: "ldap" }, "Directory group"), el("option", { value: "oidc" }, "Single sign-on group"));
   const ports = el("input", { type: "text", maxlength: "200", required: "", placeholder: "1-12, 14", autocomplete: "off" });
-  const vlans = el("input", { type: "text", maxlength: "500", placeholder: "15-18", autocomplete: "off" });
+  const vlans = el("input", { type: "text", maxlength: "500", placeholder: "15-18, group name", autocomplete: "off" });
   const whoRow = el("label", {}, "User", who), sourceRow = el("label", {}, "Group from", source), groupRow = el("label", {}, "Group", group);
   const toggle = () => { const g = who.value === ""; sourceRow.hidden = !g; groupRow.hidden = !g; };
   who.addEventListener("change", toggle);
   const form = watchEdits(el("form", {}, el("div", { class: "admin-form" }, whoRow, sourceRow, groupRow,
-    el("label", {}, "Ports", ports), el("label", {}, "VLANs (empty = their VLAN list)", vlans),
+    el("label", {}, "Ports", ports), el("label", {}, "VLANs or group names (empty = their VLAN list)", vlans),
     el("button", { class: "btn primary", type: "submit" }, "Save restriction"))));
   const send = async (entry) => {
     try {

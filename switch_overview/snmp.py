@@ -701,7 +701,7 @@ def igmp_switch(w: dict[str, dict[str, Any]], vids: list[int], to_if) -> dict[st
     oper = {int(k.split(".")[0]): v for k, v in w.get(SNOOP_QUERIER_VLAN, {}).items() if k.endswith(".1") and k.split(".")[0].isdigit()}
     on6, per6 = w.get(SNOOP_ON, {}).get("2"), {int(k.split(".")[0]): v for k, v in w.get(SNOOP_VLAN, {}).items()
                                                    if k.endswith(".2") and k.split(".")[0].isdigit()}
-    return {"on": on == 1, "querier_on": querier == 1,
+    return {"on": None if on is None else on == 1, "querier_on": None if querier is None else querier == 1,
             **({"mld": {"on": on6 == 1, "vlans_on": sum(1 for v in vids if per6.get(v) == 1)}} if on6 is not None or per6 else {}),
             "vlans_on": sorted(v for v in vids if per_vlan.get(v) == 1),
             "vlans_off": sorted(v for v in vids if per_vlan.get(v) == 0),

@@ -57,6 +57,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/switches/{switch_id}/sites"): "switch_sites",
     ("POST", "/api/switches/{switch_id}/enabled"): "switch_enabled",
     ("POST", "/api/switches/{switch_id}/offline"): "ack_offline",
+    ("POST", "/api/switches/{switch_id}/rack"): "switch_rack",
     ("POST", "/api/switches/{switch_id}/problems"): "ack_problem",
     ("POST", "/api/switches/{switch_id}/remove"): "switch_remove",
     ("POST", "/api/health/server"): "ack_server",

@@ -204,7 +204,6 @@ function answerDialog(m, sites, extra) {
     give.push(el("p", { class: "muted" }, "Nothing to set here: accept it, do the work, then mark it done."));
   }
   const answer = el("textarea", { rows: "2", maxlength: "1000" });
-  const password = el("input", { type: "password", autocomplete: "current-password" });
   const send = async (path, body) => {
     try { await sendTo(`/${m.id}/${path}`, body); dialog.close(); await render(); }
     catch (e) { adminError(msg, e); }
@@ -214,11 +213,10 @@ function answerDialog(m, sites, extra) {
   dialog.append(el("h3", {}, TOPICS[m.topic]),
     el("p", {}, el("b", { translate: "no" }, m.username), " ", el("span", { class: "muted", translate: "no" }, about(m))),
     el("p", {}, words(m.text)),
-    el("div", { class: "answer-fields" }, ...give, field("Answer (the user reads it)", answer),
-      applies && !me.sso ? field("Your own password, to approve", password) : null),
+    el("div", { class: "answer-fields" }, ...give, field("Answer (the user reads it)", answer)),
     msg,
     el("div", { class: "buttons" },
-      applies ? button("Approve", "approve", () => send("approve", { give: collect(), answer: answer.value, own_password: password.value })) : null,
+      applies ? button("Approve", "approve", () => send("approve", { give: collect(), answer: answer.value })) : null,
       !applies && m.status === "open" ? button("Accept", "approve", reply("accept")) : null,
       m.status === "accepted" ? button("Mark as done", applies ? "light" : "approve", reply("done")) : null,
       applies && m.status === "open" ? button("Accept, work first", "light", reply("accept")) : null,

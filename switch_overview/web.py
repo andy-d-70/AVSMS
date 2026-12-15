@@ -225,6 +225,12 @@ class Enabled(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class Rack(BaseModel):
+    rack: str = Field(max_length=32)          # empty: none
+
+    model_config = {"extra": "forbid"}
+
+
 class Place(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     site: Literal["this", "existing", "new"]
@@ -861,6 +867,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                              {i: (st.get("summary") or {}).get("sys_name") for i, st in status.items()})
                 status[sid] = {**status[sid], "summary": summarize(snapshot)}
 
+        racks = await asyncio.to_thread(state["store"].racks)
+
         def can(site_id: str) -> list[str]:          # for the menus; every action checks again
             return [r for r in roles.RIGHTS if user["admin"] or site_id in user["rights"][r]]
 
@@ -877,7 +885,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "can": can(site.id), "tags": marks.get(("site", site.id), []),
                 **colored.get(site.id, {}),
                 **by_kind([{"id": sw.id, "name": sw.name, "kind": sw.kind, "host": sw.host, **placed(sw, seen), "guest": cfg.switch(sw.id).site_id != site.id,
-                              "tags": marks.get(("switch", sw.id), []),
+                              "tags": marks.get(("switch", sw.id), []), "rack": racks.get(sw.id, ""),
                               **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id),
                               "offline_ack": (acks.get(sw.id) or {}).get(OFFLINE_ACK)}
                              for sw in ordered("switch", site.switches + [s for s in seen.all_switches() if site.id in s.also])]),
@@ -929,6 +937,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             changes = vlanrules.limit_changes(changes, user["vlans"])
         changes = access.port_changes(seen, sw.id, snapshot, changes)
         return {"id": sw.id, "name": sw.name, "host": sw.host,
+                "rack": (await asyncio.to_thread(state["store"].racks)).get(sw.id, ""),
                 "site": {"id": site.id, "name": site.title},
                 **placed(sw, seen),
                 "vlan_colors": await vlan_colors(site.id, user), "vlan_types": await vlan_types(site.id, user),
@@ -1341,6 +1350,22 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 cfg.disabled[sw.id] = since
             log.warning("user %s %s switch %s", user["username"], "enabled" if body.enabled else "disabled", sw.id)
         return {"disabled": since}
+
+    @app.post("/api/switches/{switch_id}/rack", dependencies=[Depends(same_origin)])
+    async def set_rack(switch_id: str, body: Rack, request: Request, user=Depends(require_user)):
+        """Where the switch is built in. Administrators, and the discover right for its home site."""
+        if not (roles.may(user, "discover") or listed(user, cfg.discovery_users)):
+            raise HTTPException(403, "you may not change the rack label")
+        sw = access.view(cfg, roles.narrowed(user, "discover")).switch(switch_id)
+        if not sw:
+            raise HTTPException(404, "unknown switch")
+        rack = " ".join(body.rack.split())
+        if rack and not rack.isprintable():
+            raise HTTPException(422, "a rack label: printable characters only")
+        await asyncio.to_thread(state["store"].rack_set, sw.id, rack)
+        request.state.journal_detail = f"{sw.id}: {rack or 'removed'}"
+        log.warning("user %s set the rack of switch %s", user["username"], sw.id)
+        return {"ok": True, "rack": rack}
 
     @app.post("/api/switches/{switch_id}/offline", dependencies=[Depends(same_origin)])
     async def acknowledge_offline(switch_id: str, body: Offline, user=Depends(operator)):

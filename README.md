@@ -18,7 +18,7 @@ Small footprint: it runs fine and smoothly on a VM with 1 CPU and 1 GB of memory
 - Data stored in SQLite, polled every 15 minutes and refreshed when a switch is opened
 - No Docker, never runs as root
 - Update check on click only (asks GitHub for the release list)
-- Site list on the left; move any switch to another site from its ☰ menu
+- Site list on the left; move any switch to another site from its ☰ menu; a rack label per switch (same menu)
 - HTTPS via reverse proxy or built in (self-signed or own certificate)
 - Topology map from LLDP, for all sites or any selection of them, with VLAN highlighting
 - VLAN list and tracer: pick a VLAN and see every switch, port and trunk it is on, untagged or

@@ -20,6 +20,7 @@ log = logging.getLogger("switch_overview.poller")
 
 POLL_TIMEOUT_S = 60      # hard limit for one switch poll
 RETRY_S = 120            # a switch that has just stopped answering is asked again after this, once
+CLIENT_FRESH_S = 300     # quick re-polls rewrite an unchanged client device at most this often
 TICK_S = 10              # how often the scheduler checks for due switches
 
 PollFn = Callable[[SwitchCfg], Awaitable[dict[str, Any]]]
@@ -70,7 +71,8 @@ class Poller:
                     except Exception:            # the poll itself succeeded
                         log.exception("poll %s: looking for changes failed", sw.id)
                 if seen and self.cfg.client_search_days:
-                    await asyncio.to_thread(self.store.clients_save, sw.id, seen, when)
+                    await asyncio.to_thread(self.store.clients_save, sw.id, seen, when,
+                                            min(self.cfg.poll_interval_s / 2, CLIENT_FRESH_S))
                 log.debug("poll %s ok in %s ms", sw.id, snap.get("poll_ms"))
                 ok = True
                 self.failing.discard(sw.id)
