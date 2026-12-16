@@ -39,7 +39,7 @@ class PatternTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2)
         self.assertTrue(makers.matcher("*a*b*c")("xxaxxbxxc"))
         self.assertFalse(makers.matcher("*a*b*c")("xxaxxcxxb"))
-        self.assertTrue(makers.matcher("g?de*")("ACME Systems"))
+        self.assertTrue(makers.matcher("a?me*")("ACME Systems"))
         self.assertTrue(makers.matcher("**")("x"))
 
 

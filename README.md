@@ -6,7 +6,7 @@ The interface is available in English and German.
 The control desk for NETGEAR AV Line switches (M4250, M4350; M4300 partly): every site,
 switch and port at hand, and which VLAN is patched where.
 
-Small footprint: it runs fine and smoothly on a VM with 1 CPU and 1 GB of memory.
+Small footprint: a modest VM is enough.
 
 - Basic configuration in one YAML text file; in the UI admins manage users and sites,
   arrange them by drag and drop, import VLAN colours (per site or for all) and set the login

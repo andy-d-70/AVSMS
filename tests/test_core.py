@@ -112,11 +112,11 @@ class SnmpParseTest(unittest.TestCase):
         self.assertEqual(ports[1]["media"], "copper")
 
     def test_m4300_48x(self):
-        """Names and types as read from an M4300-48X."""
+        """Ports, a CPU interface, a LAG and a VLAN interface (made-up numbers)."""
         sw = config.parse({"sites": [{"name": "S", "switches": [{"host": "192.0.2.9"}]}]}).sites[0].switches[0]
         w = {c: {} for c in snmp.COLUMNS}
-        indexes = [*range(1, 49), 769, 770, 898]
-        w[snmp.IF_TYPE] = {str(i): 6 if i <= 48 else {769: 1, 770: 161, 898: 135}[i] for i in indexes}
+        indexes = [*range(1, 49), 901, 902, 903]
+        w[snmp.IF_TYPE] = {str(i): 6 if i <= 48 else {901: 1, 902: 161, 903: 135}[i] for i in indexes}
         w[snmp.IF_NAME] = {str(i): f"1/0/{i}".encode() for i in range(1, 49)}
         w[snmp.ENT_MODEL] = {"1": b"", "2": b"M4300-48X", "3": b"M4300-48X"}
         snap = snmp.build_snapshot(sw, {}, w, 5)

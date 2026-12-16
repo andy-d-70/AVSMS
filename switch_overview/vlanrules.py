@@ -26,7 +26,7 @@ PART = re.compile(r"^(\d{1,4})(?:-(\d{1,4}))?$")
 
 @lru_cache(maxsize=512)          # read again on every request of a limited user; the sets are immutable
 def parse(spec: str) -> frozenset[int] | None:
-    """'1, 10-20' -> {1, 2000..2022}; empty -> None (no limit). ValueError says what is wrong."""
+    """'1, 10-20' -> {1, 10..20}; empty -> None (no limit). ValueError says what is wrong."""
     spec = (spec or "").strip()
     if not spec:
         return None

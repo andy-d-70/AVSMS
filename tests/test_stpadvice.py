@@ -109,7 +109,7 @@ class ClientPortTest(unittest.TestCase):
         self.assertEqual(self.advice(client(1, **GOOD), client(2, **GOOD)), {})
 
     def test_each_rule(self):
-        found = self.advice(client(1, **{**GOOD, "edge": False}), client(2, **{**GOOD, "bpdu": 42}),
+        found = self.advice(client(1, **{**GOOD, "edge": False}), client(2, **{**GOOD, "bpdu": 7}),
                             client(3, **{**GOOD, "root_guard": False}), client(4, **{**GOOD, "tcn_guard": False}))
         self.assertEqual(len(found), 4)
         self.assertIn("one: 1", found["Client ports that are not acting as edge ports"])
@@ -145,10 +145,10 @@ class StpColumnsTest(unittest.TestCase):
     def test_per_port_values(self):
         from switch_overview import snmp
         w = {snmp.STP_OPER_EDGE: {"7": 1}, snmp.STP_ADMIN_EDGE: {"7": 2}, snmp.STP_COST: {"7": 20000, "8": 0},
-             snmp.STP_ROOT_GUARD: {"7": 1}, snmp.STP_TCN_GUARD: {"7": 2}, snmp.STP_BPDU_COLUMNS[1]: {"7": 30}, snmp.STP_BPDU_COLUMNS[0]: {"7": 3},
+             snmp.STP_ROOT_GUARD: {"7": 1}, snmp.STP_TCN_GUARD: {"7": 2}, snmp.STP_BPDU_COLUMNS[1]: {"7": 6}, snmp.STP_BPDU_COLUMNS[0]: {"7": 3},
              snmp.STP_BPDU_GUARD: {"7": 2}, snmp.STP_BPDU_FILTER: {"7": 1}, snmp.STP_AUTO_EDGE: {"7": 2}, snmp.STP_LOOP_GUARD: {"7": 2}}
         self.assertEqual(snmp.stp_port(w, 7), {"edge": True, "admin_edge": False, "root_guard": True, "tcn_guard": False,
-                                               "cost": 20000, "bpdu": 33, "bpdu_guard": False, "bpdu_filter": True,
+                                               "cost": 20000, "bpdu": 9, "bpdu_guard": False, "bpdu_filter": True,
                                                "auto_edge": False, "loop_guard": False})
         self.assertIsNone(snmp.stp_port(w, 9))
         self.assertIsNone(snmp.stp_port(w, 8))

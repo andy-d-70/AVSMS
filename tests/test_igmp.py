@@ -86,8 +86,8 @@ class OverviewTest(unittest.TestCase):
 
 class DiagTest(unittest.TestCase):
     def test_static_router_ports_list_only_enabled_rows(self):
-        table = {f"1.1.1.{p}.{v}.1": (1 if p == 45 and v in (10, 20) else 0) for p in (44, 45) for v in (10, 20, 30)}
-        text = "\n".join(diag.static_router_report(table, {45: "1/0/45"}))
+        table = {f"1.1.1.{p}.{v}.1": (1 if p == 17 and v in (10, 20) else 0) for p in (16, 17) for v in (10, 20, 30)}
+        text = "\n".join(diag.static_router_report(table, {17: "1/0/17"}))
         self.assertIn("6 row(s) read, 2 enabled", text)
-        self.assertIn("port 1/0/45: 2 VLAN(s): 10, 20", text)
-        self.assertNotIn("port 44", text)
+        self.assertIn("port 1/0/17: 2 VLAN(s): 10, 20", text)
+        self.assertNotIn("port 16", text)

@@ -29,7 +29,7 @@ class ParseTest(unittest.TestCase):
         self.assertIsNone(vlanrules.parse(""))
         self.assertIsNone(vlanrules.parse("  "))
         found = vlanrules.parse("1, 10-20, 100 - 120;4094")
-        self.assertEqual((len(found), 1 in found, 2022 in found, 2023 in found, 3025 in found, 4094 in found), (1 + 23 + 51 + 1, True, True, False, True, True))
+        self.assertEqual((len(found), 1 in found, 20 in found, 21 in found, 110 in found, 4094 in found), (1 + 11 + 21 + 1, True, True, False, True, True))
         self.assertEqual(vlanrules.spec_of(found), "1, 10-20, 100-120, 4094")
         for bad in ("0", "4095", "5-3", "a", "1,,x", "1-2-3", "-5", "1" * 201):
             with self.assertRaises(ValueError, msg=bad):

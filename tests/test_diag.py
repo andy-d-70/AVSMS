@@ -50,22 +50,22 @@ class DiagTest(unittest.TestCase):
         self.assertEqual(diag.column_report(table)[1:], ["  column 7.1.5  ->  2: ports [11] | 5: 39 ports"])
 
     def test_private_columns_find_a_setting_on_one_port(self):
-        table = {f"1.2.30.1.4.{p}": (1 if p == 45 else 2) for p in range(1, 49)}
+        table = {f"1.2.30.1.4.{p}": (1 if p == 17 else 2) for p in range(1, 49)}
         table.update({f"1.2.30.1.5.{p}": 7 for p in range(1, 49)})                 # alike: left out
         table.update({f"1.2.31.1.1.{p}": (p % 2) for p in range(1, 41)})           # half and half: no port stands out
-        self.assertEqual(diag.private_columns_report(table)[1:], ["  column 1.2.30.1.4  ->  1: ports [45] | 2: 47 ports"])
+        self.assertEqual(diag.private_columns_report(table)[1:], ["  column 1.2.30.1.4  ->  1: ports [17] | 2: 47 ports"])
 
     def test_port_list_columns(self):
-        table = {"13.4.1.1.1": b"\x00\x00\x00\x00\x00\x08", "13.4.1.1.2": b"\x00\x00\x00\x00\x00\x08",    # port 45 set twice
+        table = {"13.4.1.1.1": b"\x00\x00\x80\x00\x00\x00", "13.4.1.1.2": b"\x00\x00\x80\x00\x00\x00",    # port 17 set twice
                  "13.5.1.1.1": b"\xff\xff\xff\xff\xff\xff", "14.1.1.1.1": b"192.0.2.9"[:0] or 5}             # all set / not bytes
         text = "\n".join(diag.bitmap_columns_report(table))
-        self.assertIn("column 13.4.1.1  ->  2 row(s), ports set: 45 x2", text)
+        self.assertIn("column 13.4.1.1  ->  2 row(s), ports set: 17 x2", text)
         self.assertNotIn("13.5.1", text)
 
     def test_snooping_table_names_the_router_port(self):
-        table = {f"1.1.1.{port}.101.1": (1 if port == 45 else 0) for port in range(1, 49)}
+        table = {f"1.1.1.{port}.101.1": (1 if port == 17 else 0) for port in range(1, 49)}
         text = "\n".join(diag.snooping_report("static router ports", table))
-        self.assertIn("column 1.1.1  ->  0: 47 entries | 1: [45]", text)
+        self.assertIn("column 1.1.1  ->  0: 47 entries | 1: [17]", text)
 
     def test_multicast_groups_per_vlan_and_port(self):
         group = {"1.3.101.1.0.94.0.1.1": b"\xff",                              # column 3 (learnt ports) is not counted
@@ -89,7 +89,7 @@ class DiagnoseTest(unittest.TestCase):
             async def get(self, oids): return {oids[0]: b"M4250-26G4XF-PoE+ 24x1G, 1.2.3.4 host=core.example 192.0.2.5"}
             async def walk(self, base, limit=None):
                 if base == diag.NETGEAR_PRIVATE + ".1.2.30":
-                    return {f"1.4.{p}": (1 if p == 45 else 2) for p in range(1, 49)}
+                    return {f"1.4.{p}": (1 if p == 17 else 2) for p in range(1, 49)}
                 if base == diag.Q_TP_GROUP:
                     return {"1.2.101.1.0.94.0.1.1": b"\x80"}
                 return {}
@@ -106,7 +106,7 @@ class DiagnoseTest(unittest.TestCase):
         self.assertNotIn("=", text.splitlines()[0])
         self.assertIn("NETGEAR enterprise 4526: branches present: 10", text)
         self.assertIn("1 group(s) in 1 VLAN(s)", text)
-        self.assertIn("column 1.2.30.1.4  ->  1: ports [45] | 2: 47 ports", text)
+        self.assertIn("column 1.2.30.1.4  ->  1: ports [17] | 2: 47 ports", text)
 
 
 class SwitchesCommandTest(unittest.TestCase):

@@ -33,8 +33,7 @@ proxy (`install.sh --setup proxy`). The reason is in `app.log` (`update check fa
 
 ## Before you start
 
-**Server:** Debian 13 (tested); Debian 12 or Ubuntu Server 24.04+ should work (untested). Python 3.11+, NTP on. **Size:** 1 vCPU, 1 GB RAM and 20 GB disk run an
-installation with 60 switches (a virtual machine).
+**Server:** Debian 13 (tested); Debian 12 or Ubuntu Server 24.04+ should work (untested). Python 3.11+, NTP on. **Size:** small; a modest VM is enough.
 
 **Network:** server -> switches UDP 161; clients -> server TCP 8443; during install and
 update, internet access to the package mirrors, github.com and PyPI, directly or through an
