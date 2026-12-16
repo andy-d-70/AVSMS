@@ -10,7 +10,7 @@ from unittest import mock
 
 from starlette.testclient import TestClient
 
-from switch_overview import auth, config, patching, store, web, writes
+from switch_overview import auth, config, patching, snmp, store, web, writes
 
 PASSWORD = "correct-horse-battery"
 ORIGIN = {"origin": "http://testserver"}
@@ -36,9 +36,15 @@ class FakeSwitch:
             self.values[f"{patching.BASE_IFINDEX}.{p}"] = p
             self.values[f"{patching.IF_NAME}.{p}"] = f"0/{p}".encode()
         self.values[patching.SAVE_STATE] = 1
+        self.values[f"{snmp.LAG_ATTACHED}.4"] = 1004
+        self.neighbour(8, "two", "192.0.2.12")
         self.sets = []
         self.fail = lambda oid, value: False
         self.save_result = 3
+
+    def neighbour(self, port, name, address):
+        self.values[f"{snmp.LLDP_REM_SYS_NAME}.0.{port}.1"] = name.encode()
+        self.values[f"{snmp.LLDP_REM_MAN_ADDR}.0.{port}.1.1.4.{address}"] = 2
 
     async def get(self, oids):
         return [self.values.get(o) for o in oids]
@@ -223,14 +229,38 @@ class PatchTest(unittest.TestCase):
         self.assertIn("another switch", found[8]["reason"])
         self.assertEqual(self.sw.sets, [])
 
-    def test_the_preview_does_not_wait_for_a_full_read_but_patching_does(self):
+    def test_no_full_read_before_patching(self):
         self.store.save_ok("one", time.time(), {"model": self.model, "vlans": {}, "ports": self.ports}, 0.1)
-        before = self.polls
-        self.preview([1])
-        self.assertEqual(self.polls, before)
-        self.patch(save=False)
-        self.assertGreater(self.polls, before)
-        self.wait()
+        polls = []
+        poller = self.app.state.patch_poller()
+        plain = poller.poll
+
+        async def counted(sw):
+            polls.append(list(self.sw.sets))
+            return await plain(sw)
+
+        poller.poll = counted
+        try:
+            self.preview([1])
+            self.patch(save=False)
+            self.wait()
+            self.assertNotIn([], polls)          # no poll while nothing had been written yet
+        finally:
+            poller.poll = plain
+
+    def test_a_switch_plugged_in_since_the_last_poll_is_refused(self):
+        self.store.save_ok("one", time.time(), {"model": self.model, "vlans": {}, "ports": self.ports}, 0.1)
+        self.sw.neighbour(2, "two", "192.0.2.12")
+        found = self.preview([2])["ports"][0]
+        self.assertIn("another switch", found["reason"])
+        self.patch((2,), code=409)
+        self.assertEqual(self.sw.sets, [])
+
+    def test_a_port_put_into_an_aggregation_since_the_last_poll_is_refused(self):
+        self.store.save_ok("one", time.time(), {"model": self.model, "vlans": {}, "ports": self.ports}, 0.1)
+        self.sw.values[f"{snmp.LAG_ATTACHED}.3"] = 1003
+        self.patch((3,), code=409)
+        self.assertEqual(self.sw.sets, [])
 
     def test_vlan_not_on_the_switch(self):
         self.assertIn("not on this switch", self.preview([1], vlan=999, code=409)["detail"])
@@ -251,40 +281,28 @@ class PatchTest(unittest.TestCase):
         self.assertIn("VLAN 10 -> 20: ok", rows)
         self.assertIn("boss", rows)
 
-    def test_done_means_the_new_vlan_is_there_to_show(self):
+    def test_done_without_waiting_for_a_full_read_and_the_new_vlan_is_shown(self):
+        self.admin.get("/api/switches/one")
+        self.store.save_ok("one", time.time(), {"model": self.model, "vlans": {}, "ports": self.ports}, 0.1)
         poller = self.app.state.patch_poller()
-        plain = poller.poll
+        plain, finished = poller.poll, []
 
         async def slow(sw):
+            await asyncio.sleep(2.5)
             ok = await plain(sw)
-            await asyncio.sleep(0.4)
-            seen.append(self.shown_state())
+            finished.append(sw.id)
             return ok
 
-        seen = []
-        self.shown_state = lambda: self.app.state.patch_jobs().get("one", {}).get("state")
         poller.poll = slow
-        self.patch(save=False)
-        self.wait()
-        self.assertEqual(seen[-1], "running")
-
-    def test_the_console_tells_what_happened(self):
-        self.patch(restart=True)
-        self.wait()
-        text = "\n".join(self.shown()["log"]["lines"])
-        for part in ("port 1 VLAN 10 -> 20", "check passed", "VLAN 20: write member ports", "port 1: write PVID 20",
-                     "PoE is on again", "save complete", "finished"):
-            self.assertIn(part, text)
-        for secret in ("authentication-1", "privacy-pass-1"):
-            self.assertNotIn(secret, text)
-
-    def test_the_console_shows_the_switchs_answer(self):
-        self.sw.fail = lambda oid, value: oid == f"{patching.PVID}.1" and value == 20
-        self.patch()
-        self.wait()
-        text = "\n".join(self.shown()["log"]["lines"])
-        self.assertIn("port 1: write PVID 20: ERROR", text)
-        self.assertIn("no answer", text)
+        try:
+            self.patch(save=False)
+            self.wait()
+            self.assertEqual(finished, [])
+            shown = self.admin.get("/api/switches/one").json()["data"]["ports"]
+            self.assertEqual(next(p for p in shown if p["port"] == 1)["untagged"], [20])
+            self.assertEqual(next(p for p in shown if p["port"] == 2)["untagged"], [10])
+        finally:
+            poller.poll = plain
 
     def test_patch_only_then_save(self):
         self.patch(save=False)

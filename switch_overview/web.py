@@ -979,6 +979,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         site = cfg.site(sw.site_id)
         snapshot = row.get("snapshot")
         if snapshot:
+            state["patch"].overlay(sw.id, snapshot)
             await decorate(sw.id, snapshot, seen)
             if not user["admin"] and snapshot.get("kind") == "router":
                 snapshot["interfaces"] = []

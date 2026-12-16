@@ -43,7 +43,7 @@ WRITABLE = re.compile(rf"(?:{re.escape(EGRESS)}|{re.escape(UNTAGGED)}|{re.escape
 MAX_PORTS = 64
 GET_MAX = 20            # objects per request: a switch may refuse a big one
 SAVE_POLL_S, SAVE_FOR_S = 0.5, 30
-RECENT_S = 120          # the preview uses a read of the switch this old; patching itself reads it again
+LLDP = (snmp.LLDP_REM_CHASSIS_ID, snmp.LLDP_REM_SYS_NAME, snmp.LLDP_REM_MAN_ADDR)
 
 
 # --- the switch ----------------------------------------------------------------------------
@@ -265,6 +265,50 @@ class Patcher:
         self.tasks: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()
         self.traces: dict[str, Trace] = {}
+        self.fresh: dict[str, dict[int, dict[str, Any]]] = {}    # VLANs of just patched ports, until the next full poll is in
+
+    def overlay(self, sid: str, snapshot: dict[str, Any]) -> None:
+        if now := self.fresh.get(sid):
+            for p in snapshot.get("ports") or []:
+                if p.get("port") in now:
+                    p.update(now[p["port"]])
+
+    async def _show(self, sw, creds, ports: list[int]) -> None:
+        """What the page shows next: the VLANs of these ports, read now. The full poll follows on its own."""
+        poller = self.state.get("poller")
+        if not poller:
+            return
+        self._say(sw.id, "reading the new VLANs for the page")
+
+        async def read(dev):
+            egress, untagged = await tables(dev)
+            pvids = await get_many(dev, [f"{PVID}.{p}" for p in ports])
+            found = {}
+            for port, pvid in zip(ports, pvids):
+                u, t = of_port(egress, untagged, port)
+                found[port] = {"untagged": u, "tagged": t, "pvid": pvid}
+            return found
+
+        try:
+            now = await self._run(sw, creds, read)
+        except Exception as exc:
+            self._say(sw.id, f"that did not work ({exc}): full read instead")
+            now = None
+        if now is None:
+            await poller.poll(sw)
+            return
+        self.fresh[sw.id] = now
+
+        async def catch_up() -> None:
+            try:
+                await poller.poll(sw)        # waits for a poll that is running, so this one has begun after the patch
+            except Exception:
+                log.exception("%s: poll after a patch", sw.id)
+            finally:
+                if self.fresh.get(sw.id) is now:
+                    del self.fresh[sw.id]
+
+        self._spawn(catch_up())
 
     def _say(self, sid: str, text: str) -> None:
         if trace := self.traces.get(sid):
@@ -345,13 +389,15 @@ class Patcher:
         log.warning("user %s: %s %s: %s", user["username"], action, target, what)
         await asyncio.to_thread(journal.record, self.state["store"], user, action, target, f"from {origin}: {what}")
 
-    async def look(self, sid: str, sw, creds, ports: list[int], vlan: int | None, recent: bool = False) -> dict[str, Any]:
+    async def look(self, sid: str, sw, creds, ports: list[int], vlan: int | None) -> dict[str, Any]:
         """What the switch says now about these ports, and why one may not be patched."""
         store = self.state["store"]
         row = (await store.aget(sid)) or {}
-        fresh_enough = (recent and row.get("snapshot") and not row.get("error")
-                        and time.time() - (row.get("last_ok") or 0) < RECENT_S)
-        if not fresh_enough:
+        # The last poll says what the switch is and where its uplinks are. What can change under a port that is
+        # about to be patched (VLANs, a neighbour, an aggregation) is read now, for these ports.
+        usable = (row.get("snapshot") and not row.get("error")
+                  and time.time() - (row.get("last_ok") or 0) < 2 * self.cfg.poll_interval_s)
+        if not usable:
             if not await self.state["poller"].poll(sw):
                 raise Refused(502, "the switch does not answer")
             row = (await store.aget(sid)) or {}
@@ -363,11 +409,16 @@ class Patcher:
             egress, untagged = await tables(dev)
             scalars = await get_many(dev, [f"{o}.{p}" for p in ports for o in (PVID, BASE_IFINDEX)])
             indexes = scalars[1::2]
-            names = await get_many(dev, [f"{IF_NAME}.{i}" for i in indexes]) if all(isinstance(i, int) for i in indexes) else [None] * len(ports)
-            return egress, untagged, scalars[0::2], names
+            if not all(isinstance(i, int) for i in indexes):
+                return egress, untagged, scalars[0::2], [None] * len(ports), [None] * len(ports), {}
+            names = await get_many(dev, [f"{IF_NAME}.{i}" for i in indexes])
+            attached = await get_many(dev, [f"{snmp.LAG_ATTACHED}.{i}" for i in indexes])
+            lldp = snmp.lldp_neighbors({column: await dev.walk(column) for column in LLDP})
+            now = [(lldp.get(i, []), a not in (None, 0, i) and isinstance(a, int)) for i, a in zip(indexes, attached)]
+            return egress, untagged, scalars[0::2], names, now, lldp
 
         try:
-            egress, untagged, pvids, ifnames = await self.run(sw, creds, read)
+            egress, untagged, pvids, ifnames, live, _ = await self._run(sw, creds, read)
         except ConnectionError as exc:
             raise Refused(502, f"the write user could not read the ports: {exc}")
         if vlan is not None and (vlan not in egress or vlan not in untagged):
@@ -376,6 +427,13 @@ class Patcher:
         known = neighbors.names_of(await asyncio.to_thread(store.snapshots_all))
         remembered = (await asyncio.to_thread(store.uplink_ports_all)).get(sid, {})
         by_port = {p.get("port"): p for p in snap.get("ports") or []}
+        for port, now in zip(ports, live):
+            if now is not None and port in by_port:
+                seen_now, in_lag = now
+                before = by_port[port]
+                # what is read now can only add a reason to refuse: an empty answer does not clear a known neighbour
+                by_port[port] = {**before, "neighbors": [*seen_now, *neighbors.of(before)],
+                                 **({"lag": before.get("lag") or "lag"} if in_lag else {})}
         links = {n for n, p in by_port.items()
                  if remembered.get(n) or any(neighbors.known_switch(self.cfg, sid, x, known) for x in neighbors.of(p))}
         warning = ""
@@ -404,7 +462,7 @@ class Patcher:
                 reason = "has tagged VLANs"
             elif len(u) != 1 or u[0] != pvid:
                 reason = "not a plain access port (PVID and untagged VLAN differ)"
-            seen = [x.get("sys_name") or x.get("address") or "" for x in neighbors.of(p or {})]
+            seen = dict.fromkeys(x.get("sys_name") or x.get("address") or "" for x in neighbors.of(p or {}))
             found.append({"port": port, "alias": (p or {}).get("alias") or "", "now": u[0] if len(u) == 1 else None,
                           "ok": not reason, "reason": reason, "poe": (p or {}).get("poe") == "delivering",
                           "neighbor": ", ".join(x for x in seen if x)[:120]})
@@ -412,7 +470,7 @@ class Patcher:
 
     async def preview(self, sid: str, ports: list[int], vlan: int) -> dict[str, Any]:
         sw, creds = await self.cycler.ready(sid)
-        found = await self.look(sid, sw, creds, ports, vlan, recent=True)
+        found = await self.look(sid, sw, creds, ports, vlan)
         return {**found, "unsaved": self.unsaved.get(sid, [])}
 
     async def begin(self, sid: str, items: list[dict[str, Any]], want_save: bool, user, origin: str, undo: bool = False) -> None:
@@ -423,7 +481,7 @@ class Patcher:
         self.traces[sid] = Trace(f"{word}: " + ", ".join(f"port {i['port']} VLAN {i['from']} -> {i['to']}" for i in items))
         try:
             sw, creds = await self.cycler.ready(sid)
-            self._say(sid, "checking the switch (full read, ports, VLANs)")
+            self._say(sid, "checking the ports, their neighbours and the VLANs")
             ports = [i["port"] for i in items]
             targets = {i["to"] for i in items}
             found = await self.look(sid, sw, creds, ports, targets.pop() if len(targets) == 1 and not undo else None)
@@ -507,12 +565,10 @@ class Patcher:
             final = "failed"
             job["error"] = "internal error, see the server log"
         finally:
-            if (poller := self.state.get("poller")):
-                try:
-                    self._say(sid, "reading the switch again for the page")
-                    await poller.poll(sw)         # the page shows what the switch says now
-                except Exception:
-                    log.exception("%s: poll after a patch", sid)
+            try:
+                await self._show(sw, creds, [i["port"] for i in items])
+            except Exception:
+                log.exception("%s: reading the switch after a patch", sid)
             current = asyncio.current_task()
             if sid in self.pending:               # a port is not as it should be: the switch stays locked
                 if not (current and current.cancelling()):
