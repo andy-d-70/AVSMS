@@ -1799,5 +1799,22 @@
  "✓ Acknowledged · undo": "✓ Bestätigt · rückgängig",
  "✓ undo": "✓ rückgängig",
  "✓ {} · acknowledged by {}": "✓ {} · bestätigt von {}",
- "⤓ Handout": "⤓ Ausdruck"
+ "⤓ Handout": "⤓ Ausdruck",
+ "Administrators can switch PoE off and on at a port of this switch.": "Administratoren können PoE an einem Port dieses Switches aus- und wieder einschalten.",
+ "Checking the port …": "Port wird geprüft …",
+ "Lets administrators switch PoE off and on at a port, to restart the device on it. Nothing else is written to a switch.": "Administratoren können PoE an einem Port aus- und wieder einschalten, um das Gerät daran neu zu starten. Sonst wird nichts auf einen Switch geschrieben.",
+ "Not switched on for any switch yet: that is done on the page of the switch.": "Noch für keinen Switch eingeschaltet: das geschieht auf der Seite des Switches.",
+ "Off. First enter the write user under Settings > Switches.": "Aus. Zuerst den Schreibbenutzer unter Einstellungen > Switches eintragen.",
+ "Off: there is no write user.": "Aus: es gibt keinen Schreibbenutzer.",
+ "On each switch, under System > SNMP: create an SNMPv3 user of its own with access mode \"read/write\", this name, both protocols and passwords. Then switch it on at the page of the switch.": "Auf jedem Switch unter System > SNMP: einen eigenen SNMPv3-Benutzer mit Zugriff „read/write“, diesem Namen, beiden Protokollen und Passwörtern anlegen. Danach auf der Seite des Switches einschalten.",
+ "PoE is off …": "PoE ist aus …",
+ "Restart PoE": "PoE neu starten",
+ "Restart PoE on port {}{}? Power is off for 5 seconds and the device on it restarts.": "PoE an Port {}{} neu starten? Der Strom ist 5 Sekunden aus und das Gerät daran startet neu.",
+ "Switch off": "Ausschalten",
+ "Switch on for this switch": "Für diesen Switch einschalten",
+ "Switched on for this switch. The button is in the details of a PoE port.": "Für diesen Switch eingeschaltet. Der Knopf ist in den Details eines PoE-Ports.",
+ "Switched on for: {}": "Eingeschaltet für: {}",
+ "there is no write user: enter it in the settings": "es gibt keinen Schreibbenutzer: in den Einstellungen eintragen",
+ "This port carries several tagged VLANs. Make sure that it does not feed a switch.": "Dieser Port führt mehrere getaggte VLANs. Bitte prüfen, dass er keinen Switch versorgt.",
+ "Write user (SNMPv3)": "Schreibbenutzer (SNMPv3)"
 }

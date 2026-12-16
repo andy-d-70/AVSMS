@@ -1835,9 +1835,10 @@ function renderSwitch(sites, sw, peek = null) {
         line("Link aggregation", p.lag),
         line("Errors", p.errors ? `${p.errors[0]} in · ${p.errors[1]} out` : "", "Counted by the switch since it started"),
         line("Description", p.alias),
-        line("PoE", p.poe_class === undefined ? p.poe : `${p.poe} · class ${p.poe_class} (${POE_CLASS[p.poe_class]})`), line("ifName", p.name), ...(hasSfp ? opticLines(p.optic) : [])), vlanList(p),
+        line("PoE", p.poe_class === undefined ? p.poe : `${p.poe} · class ${p.poe_class} (${POE_CLASS[p.poe_class]})`), line("ifName", p.name), ...(hasSfp ? opticLines(p.optic) : [])), poe ? poe.line(p) : "", vlanList(p),
       several ? neighborList(p) : (only && actions(sw, p, only, found, discover)) || "");
   };
+  const poe = me.admin && !peek && !sw.preview && !me.simulated_by && !sw.disabled ? poeRestart(sw, () => viewed.redetail()) : null;
   const line = (k, v, hover) => el("div", { class: "row", title: hover || v || "" }, el("span", {}, k), el("span", {}, v || "–"));
   // The neighbour of the port: always the same eight lines, so that the panel does not jump from port to port.
   // An LLDP neighbour is first; else the one device the address table has seen there; what is unknown stays blank.
@@ -2033,6 +2034,7 @@ function renderSwitch(sites, sw, peek = null) {
   content.append(detailsCard(sw));
   if (me.admin && !sw.preview && !me.simulated_by) {
     content.append(portLimitsCard(sw), importantPortsCard(sw));
+    if (poe) content.append(poe.card);
     api("/api/users").then((u) => content.append(uplinkAlertsCard(u.users, [{ id: sw.id, name: sw.name, switches: [] }], ["switch", sw.id])))
       .catch(() => {});
   }
@@ -2999,12 +3001,12 @@ function settingsGroup(key, title, cards) {
   return node;
 }
 
-function renderSettings(users, vgroups, server, retention, routing, traps, teams, sites) {
+function renderSettings(users, vgroups, server, retention, routing, traps, writes, teams, sites) {
   const managed = serverSettingsCards(server);          // empty while config.yaml still holds these
   const part = (...names) => names.map((name) => managed.find((c) => (c.dataset.section || c.id) === name)).filter(Boolean);
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Settings"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
     el("div", { class: "settings" },
-      settingsGroup("switches", "Switches", [...part("set-sites", "general", "snmp"), trapsCard(traps), ...part("discovery"), sourcesCard()]),
+      settingsGroup("switches", "Switches", [...part("set-sites", "general", "snmp"), trapsCard(traps), writesCard(writes), ...part("discovery"), sourcesCard()]),
       settingsGroup("alerts", "Alerts and messages", [routingCard(routing), uplinkAlertsCard(users.users, sites.sites),
         teamsCard(users.users, teams.teams), mailCard()]),
       settingsGroup("signin", "Sign-in", [...part("login", "ldap", "sso"), loginTextCard()]),
@@ -3133,8 +3135,8 @@ async function render() {
       return;
     }
     if (location.hash === "#/settings" && me.admin) {
-      const [users, vgroups, server, retention, routing, traps, teams, sites] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })), api("/api/settings"), api("/api/retention"), api("/api/routing"), api("/api/traps"), api("/api/teams"), api("/api/sites")]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups, server, retention, routing, traps, teams, sites); }
+      const [users, vgroups, server, retention, routing, traps, writes, teams, sites] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })), api("/api/settings"), api("/api/retention"), api("/api/routing"), api("/api/traps"), api("/api/writes"), api("/api/teams"), api("/api/sites")]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups, server, retention, routing, traps, writes, teams, sites); }
       return;
     }
     if (location.hash === "#/users" && me.admin) {

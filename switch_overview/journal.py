@@ -25,6 +25,8 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/teams/{team_id}/delete"): "team_delete",
     ("POST", "/api/uplink-alerts"): "uplink_alerts",
     ("POST", "/api/port-marks"): "port_marks",
+    ("POST", "/api/writes"): "write_user",
+    ("POST", "/api/writes/switch"): "switch_writes",
     ("POST", "/api/intercom/requests"): "request",
     ("POST", "/api/intercom/announce"): "announcement",
     ("POST", "/api/intercom/{message_id}/approve"): "request_approved",
@@ -100,6 +102,7 @@ OWN = {
     ("POST", "/api/security/unlock"), ("POST", "/api/security/sessions/{session_id}/end"),
     ("POST", "/api/security/syslog"), ("POST", "/api/security/syslog/test"),
     ("POST", "/api/journal/retention"),
+    ("POST", "/api/switches/{switch_id}/ports/{port}/poe-restart"),
 }
 # looking, signing in (recorded in auth.py) and view settings
 NOT_A_CHANGE = {

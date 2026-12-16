@@ -15,6 +15,8 @@ Small footprint: a modest VM is enough.
   host name, can be added to a site in the UI (restricted to listed users and networks)
 - SNMP v2c or v3 (per switch, with or without auth/encryption), read-only; standard MIBs, plus one
   NETGEAR table for spanning tree
+- Optional, off by default: administrators restart the device on a PoE port (PoE off and on, M4250, SNMPv3 with a
+  write user of its own, switched on per switch): [docs/POE.md](docs/POE.md). Nothing else is written to a switch
 - Data stored in SQLite, polled every 15 minutes and refreshed when a switch is opened
 - No Docker, never runs as root
 - Update check on click only (asks GitHub for the release list)

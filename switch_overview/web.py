@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
-from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard
+from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mail, makers, neighbors, netaccess, netbox, news, otpweb, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -300,7 +300,7 @@ def listed(user: dict[str, Any], names: tuple[str, ...]) -> bool:
 
 
 def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dns=None, releases_fn=None,
-               sso=None, mail_fn=None, engine_fn=None) -> FastAPI:
+               sso=None, mail_fn=None, engine_fn=None, poe_fn=None) -> FastAPI:
     web = WebCfg(**cfg.web)
     auth_cfg = authmod.parse(cfg.auth)
     cookie = "__Host-session" if web.secure else "session"
@@ -337,6 +337,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         poller.on_poll, poller.on_forget = monitor.on_poll, monitor.forget
         await monitor.start()              # before the polls: it learns from the stored ones first
         await poller.start()
+        state["poe"] = writes.Cycler(state, cfg, worker.wrap(poe_fn or writes.poe_port))
+        await state["poe"].start()         # switches on again what a crash left off
         state["alerts"] = routing.Sender(state, cfg, listed)
         await state["alerts"].start()
         await state["status_start"]()
@@ -357,6 +359,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             await state["status_stop"]()
             await state["alerts"].stop()
             await state["clients_stop"]()
+            await state["poe"].stop()          # before the worker: it may still have to switch power on
             await state["traps"].stop()
             await poller.stop()
             await asyncio.to_thread(worker.stop)
