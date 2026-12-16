@@ -2,7 +2,7 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.2.0-beta (2026-12-16)
 
 ```
 ~ Settings move into the web UI: config.yaml is copied into the database (encrypted) at the first start and then only says how to reach the app, the first administrator and their networks

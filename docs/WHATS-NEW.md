@@ -6,6 +6,27 @@ explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading o
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
+## 0.2.0-beta
+Released: 2026-12-16
+
+### Patch ports
+Administrators put ports into another VLAN: **Patch ports** above the front panel of a switch, click the ports, pick the VLAN, **Next**, **Patch and save**. You see before and after first, devices on PoE ports are restarted so they come up quickly, and **Undo** puts it back. Beta, M4250 only, and off until it is set up: *Settings > Switches > Switch actions*, then switch it on per switch.
+
+### Restart a device over PoE
+A camera or access point hangs? Click its port, **Restart PoE**. Same setup as patching.
+
+### Blink some lights
+**Locate** blinks the LEDs of a switch for 5 seconds so you find it in the rack, **Dark mode** switches them off. Needs a firmware with LED control. New, and not yet tried on many switches.
+
+### Switches tell you at once
+With SNMP traps a lost link or PoE change arrives in seconds instead of at the next poll. You can be alerted about uplinks that stay down, ports that flap, or your own ports.
+
+### Intercom
+The envelope in the top bar: users ask the administrators for access or report a problem, administrators answer or announce something to everybody.
+
+### Settings are in the browser
+Sites, switches, SNMP, LDAP, single sign-on, backups and more are on the **Settings** page. `config.yaml` is copied over once at the first start.
+
 ## 0.1.12-beta
 Released: 2026-12-11
 

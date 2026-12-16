@@ -71,10 +71,11 @@ Small footprint: a modest VM is enough.
 - Users only look, and only at their sites. Admins can define roles and assign them per site
   to users or directory groups
 
-> **Status: BETA 0.1.12. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
-> port, VLAN and neighbor data, SNMP v2c) and an M4350. M4300-48X: model and ports checked from
+> **Status: BETA 0.2.0. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
+> port, VLAN and neighbor data with SNMP v2c; traps, Restart PoE and patching an access port with saving over SNMPv3)
+> and an M4350. Locate and Dark mode are not yet verified on hardware. M4300-48X: model and ports checked from
 > its SNMP answers; VLANs, neighbours and spanning tree not yet. Not yet
-> verified: other models, SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,
+> verified: other models, polling with SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,
 > spanning tree state and several neighbours per port, single sign-on (tested against a
 > made-up provider only), roles, disabled switches, the installer's release choice and log
 > rotation (not yet run on a real server), password reset with a real mail server, network scan,
