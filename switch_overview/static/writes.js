@@ -52,7 +52,7 @@ function switchActions(sw, redraw) {
     const before = JSON.stringify(data);
     try { data = await api(path); } catch (e) { msg.textContent = e.message; return; }
     if (JSON.stringify(data) !== before) { draw(); redraw(); }
-    if (running() && body.isConnected) timer = setTimeout(load, 2000);
+    if (running() && body.isConnected) timer = setTimeout(load, 1000);
   };
   const set = async (enabled, password) => {
     msg.textContent = "…";

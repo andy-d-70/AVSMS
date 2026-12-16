@@ -3,9 +3,48 @@
 // The work runs on the server; this page only asks and shows. Uses el(), api() of app.js. No innerHTML.
 
 const patchPicked = new Map();      // switch id -> Set of ports while selecting; survives the page drawing itself again
+const patchSending = new Set();     // switches whose "Patch" click is being checked by the server
 const patchVlan = new Map();        // switch id -> the VLAN chosen in the list, for the same reason
 
-function patchUi(sw, d) {
+const patchConsoleOn = async () => (await api("/api/options").catch(() => ({}))).patch_console !== "off";
+
+// The popup as progress window: what the server is doing, line by line. Closing it stops nothing.
+function patchConsole(box, sw, before) {
+  const out = el("pre", { class: "patch-log", translate: "no", role: "log" }, "…");
+  const copy = el("button", { class: "btn light", type: "button" }, "Copy");
+  copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(out.textContent); }
+    catch {                                  // no clipboard API without https
+      const range = document.createRange();
+      range.selectNodeContents(out);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+      if (!document.execCommand("copy")) return;
+    }
+    copy.textContent = "Copied";
+    setTimeout(() => { copy.textContent = "Copy"; }, 1500);
+  });
+  box.replaceChildren(el("h2", {}, "Patch ports"),
+    el("p", { class: "muted" }, "You can close this at any time, the switch is patched by the server."), out,
+    el("div", { class: "buttons" }, copy, el("span", { class: "spacer" }),
+      el("button", { class: "btn light", type: "button", onclick: () => box.close() }, "Close")));
+  (async () => {
+    while (box.open) {
+      const sending = patchSending.has(sw.id);
+      let now = null;
+      try { now = await api(`/api/patch/switch/${encodeURIComponent(sw.id)}`); } catch { /* try again */ }
+      if (now?.log && now.log.id !== before) {
+        const atEnd = out.scrollTop + out.clientHeight >= out.scrollHeight - 8;
+        out.textContent = now.log.lines.join("\n");
+        if (atEnd) out.scrollTop = out.scrollHeight;
+      }
+      if (now && !sending && now.job?.state !== "running") return;
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  })();
+}
+
+function patchUi(sw, d, changed) {
   let data = { enabled: false, available: false, job: null, unsaved: [] }, timer = 0, root = null, ports = [], last = null, shift = false, note = "";
   const base = `/api/switches/${encodeURIComponent(sw.id)}`;
   const tools = el("span", {}), bar = el("div", {});
@@ -15,7 +54,9 @@ function patchUi(sw, d) {
 
   const load = async () => {
     clearTimeout(timer);
+    const was = running();
     try { data = await api(`/api/patch/switch/${encodeURIComponent(sw.id)}`); } catch (e) { note = e.message; }
+    if (was && !running() && tools.isConnected) { changed(); return; }     // the ports have new colours: the page draws itself again
     draw();
     if (running() && tools.isConnected) timer = setTimeout(load, 1500);
   };
@@ -42,44 +83,58 @@ function patchUi(sw, d) {
   const undo = async () => {
     if (!window.confirm("Put the ports of the last patch back into the VLAN they had?")) return;
     note = "";
-    try { await api(`${base}/patch/undo`, { method: "POST" }); } catch (e) { note = e.message; }
+    const before = data.log?.id, show = await patchConsoleOn();
+    patchSending.add(sw.id);
+    draw();
+    if (show) {
+      const box = el("dialog", { class: "dialog patch", "aria-label": "Patch ports" });
+      box.addEventListener("close", () => box.remove());
+      document.body.append(box);
+      box.showModal();
+      patchConsole(box, sw, before);
+    }
+    try { await api(`${base}/patch/undo`, { method: "POST" }); data.job = { state: "running", step: "patching", ports: {} }; }
+    catch (e) { note = e.message; }
+    patchSending.delete(sw.id);
     load();
   };
 
   // what will happen, before it does
-  const preview = (found, vlan) => {
-    const box = el("dialog", { class: "dialog", "aria-label": "Patch ports" });
+  const preview = (found, vlan, show) => {
+    const box = el("dialog", { class: "dialog patch", "aria-label": "Patch ports" });
     const todo = found.ports.filter((p) => p.ok && p.now !== vlan), refused = found.ports.filter((p) => !p.ok);
     const restart = new Map(todo.filter((p) => p.poe).map((p) => [p.port, el("input", { type: "checkbox", "aria-label": `Restart the device on port ${p.port}` })]));
     for (const c of restart.values()) c.checked = true;
-    const later = el("input", { type: "checkbox" }), msg = el("p", { class: "error" });
+    const later = el("input", { type: "checkbox" });
     const go = el("button", { class: "btn primary", type: "button" }, "Patch and save");
     later.addEventListener("change", () => { go.textContent = later.checked ? "Patch" : "Patch and save"; });
     go.disabled = !todo.length || !!refused.length;
     go.addEventListener("click", async () => {
-      go.disabled = true;
-      msg.textContent = "";
+      patchSending.add(sw.id);            // the check takes seconds: never a popup that just sits there
+      note = "";
+      draw();
+      if (show) patchConsole(box, sw, data.log?.id); else box.close();
       try {
         await api(`${base}/patch`, { method: "POST", body: JSON.stringify({ vlan, save: !later.checked,
           ports: todo.map((p) => ({ port: p.port, was: p.now, restart: !!restart.get(p.port)?.checked })) }) });
         patchPicked.delete(sw.id);
-        note = "";
-        box.close();
         data.job = { state: "running", step: "patching", ports: {} };
-        load();
-      } catch (e) { msg.textContent = e.message; go.disabled = false; }
+      } catch (e) { note = e.message; }
+      patchSending.delete(sw.id);
+      load();
     });
     const seen = todo.filter((p) => p.neighbor);
     const others = found.unsaved.filter((e) => !todo.some((p) => p.port === e.port));
     box.append(...[el("h2", {}, "Patch ports"),
       el("table", { class: "ports" },
-        el("thead", {}, el("tr", {}, ...["Port", "Description", "Now", "After", "Restart device"].map((t) => el("th", {}, t)))),
+        el("thead", {}, el("tr", {}, ...["Port", "Restart device", "Now", "After", "Description"].map((t) => el("th", {}, t)))),
         el("tbody", {}, ...found.ports.map((p) => el("tr", {},
           el("td", { class: "num" }, String(p.port)),
-          el("td", { translate: "no" }, p.alias || p.neighbor || ""),
-          el("td", { translate: "no" }, vlanText(p.now, found.names)),
-          el("td", {}, !p.ok ? el("b", {}, p.reason) : p.now === vlan ? "no change" : el("b", { translate: "no" }, vlanText(vlan, found.names))),
-          el("td", {}, restart.get(p.port) || (p.ok && p.now !== vlan ? "no PoE" : "")))))),
+          el("td", { class: "restart" }, ...(restart.has(p.port) ? [restart.get(p.port), el("span", { class: "phone" }, " Restart device")]
+            : [p.ok && p.now !== vlan ? "no PoE" : ""])),
+          el("td", { class: "now", translate: "no" }, vlanText(p.now, found.names)),
+          el("td", { class: "after" }, !p.ok ? el("b", {}, p.reason) : p.now === vlan ? "no change" : el("b", { translate: "no" }, vlanText(vlan, found.names))),
+          el("td", { class: "what", translate: "no" }, p.alias || p.neighbor || ""))))),
       refused.length ? el("p", { class: "error" }, "Some of the ports cannot be patched. Take them out of the selection.") : null,
       seen.length ? el("p", { class: "patch-unsaved" }, "Something that introduces itself on the network is connected here, check that it is not a switch or a router: ",
         el("span", { translate: "no" }, seen.map((p) => `${p.port}: ${p.neighbor}`).join(", "))) : null,
@@ -87,7 +142,7 @@ function patchUi(sw, d) {
       others.length ? el("p", { class: "muted" }, "Saving also saves what is not saved yet on this switch: ",
         el("span", { translate: "no" }, others.map((e) => `${e.port} (${e.by})`).join(", "))) : null,
       el("p", { class: "muted" }, "Saving stores the whole configuration of the switch, also changes made in Engage or in its web UI."),
-      el("label", { class: "pick-row" }, later, " Patch only, I'll save later"), msg,
+      el("label", { class: "pick-row" }, later, " Patch only, I'll save later"),
       el("div", { class: "buttons" }, el("span", { class: "spacer" }),
         el("button", { class: "btn light", type: "button", onclick: () => box.close() }, "Back"), go)].filter(Boolean));
     box.addEventListener("close", () => box.remove());
@@ -104,9 +159,10 @@ function patchUi(sw, d) {
     draw();
     const vlan = Number(select.value);
     try {
-      const found = await api(`${base}/patch/preview`, { method: "POST", body: JSON.stringify({ ports: [...picked()], vlan }) });
+      const [found, show] = await Promise.all([
+        api(`${base}/patch/preview`, { method: "POST", body: JSON.stringify({ ports: [...picked()], vlan }) }), patchConsoleOn()]);
       note = "";
-      preview(found, vlan);
+      preview(found, vlan, show);
     } catch (e) { note = e.message; }
     draw();
   };
@@ -119,11 +175,13 @@ function patchUi(sw, d) {
       if (picked()) patchPicked.delete(sw.id); else patchPicked.set(sw.id, new Set());
       last = null; note = ""; draw();
     } }, picked() ? "Cancel patching" : "Patch ports");
-    start.disabled = running();
+    start.disabled = running() || patchSending.has(sw.id);
     tools.replaceChildren(start);
     const lines_ = [], job = data.job;
     const row = (...parts) => lines_.push(el("div", { class: "card-row" }, ...parts));
-    if (picked()) {
+    if (patchSending.has(sw.id)) {
+      row(el("b", { role: "status" }, "Checking the switch, then patching …"));
+    } else if (picked()) {
       const go = el("button", { class: "btn primary", type: "button", onclick: next }, "Next");
       go.disabled = !picked().size;
       row(el("span", {}, picked().size ? `Ports ${[...picked()].sort((a, b) => a - b).join(", ")}` : "Click the ports to patch. Shift-click takes a range."),

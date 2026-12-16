@@ -35,7 +35,7 @@ window.addEventListener("beforeunload", (e) => {
 });
 // these act without a change of address
 document.addEventListener("click", (e) => {
-  if (!e.target.closest?.("#logout, #refresh, #language, .topbar .brand") || mayLeave()) return;
+  if (!e.target.closest?.("#logout, #refresh, .panel-refresh, #language, .topbar .brand") || mayLeave()) return;
   e.preventDefault();
   e.stopImmediatePropagation();
 }, true);

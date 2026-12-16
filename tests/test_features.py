@@ -311,14 +311,14 @@ class ApiTest(unittest.TestCase):
         client = self.start(admin=True)
         self.assertEqual(client.get("/api/options").status_code, 401)
         self.login(client)
-        self.assertEqual(client.get("/api/options").json(), {"handout_format": "pdf", "handout_paper": "a4", "handout_colors": "colour", "client_dns": "on"})
+        self.assertEqual(client.get("/api/options").json(), {"handout_format": "pdf", "handout_paper": "a4", "handout_colors": "colour", "client_dns": "on", "patch_console": "on"})
         self.assertEqual(client.post("/api/options", json={"handout_format": "png", "handout_paper": "letter"},
                                      headers={"Origin": "https://evil.example"}).status_code, 403)
         for bad in ({"handout_format": "doc"}, {"handout_paper": "a0"}, {"other": "x"}):
             self.assertEqual(client.post("/api/options", json=bad).status_code, 422, bad)
         self.assertEqual(client.post("/api/options", json={"handout_format": "png", "handout_paper": "letter",
                                                                   "handout_colors": "mono", "client_dns": "off"}).json(),
-                         {"handout_format": "png", "handout_paper": "letter", "handout_colors": "mono", "client_dns": "off"})
+                         {"handout_format": "png", "handout_paper": "letter", "handout_colors": "mono", "client_dns": "off", "patch_console": "on"})
         self.assertEqual(client.get("/api/options").json()["handout_paper"], "letter")
 
     def test_general_options_admins_only(self):

@@ -37,6 +37,9 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + Restart the device on a PoE port (M4250; administrators, SNMPv3 write user, off until switched on per switch)
 + Locate a switch by blinking its LEDs, and Dark mode to switch them off (firmware with LED control; not yet verified on hardware)
 + Boot code version per switch, in the inventory and the switch details
+~ On a switch page, Refresh is next to the Live list
++ Port details show the vendor and the DNS name of an LLDP neighbour
+- An SFP without a temperature reading was shown as 4294967.2 °C
 + Patch ports (beta, M4250, administrators): put one or more access ports into another VLAN with a preview, restart their PoE devices and save the switch configuration; undo, and a reminder while patches are not saved
 ```
 

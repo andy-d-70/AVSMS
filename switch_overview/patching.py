@@ -43,6 +43,7 @@ WRITABLE = re.compile(rf"(?:{re.escape(EGRESS)}|{re.escape(UNTAGGED)}|{re.escape
 MAX_PORTS = 64
 GET_MAX = 20            # objects per request: a switch may refuse a big one
 SAVE_POLL_S, SAVE_FOR_S = 0.5, 30
+RECENT_S = 120          # the preview uses a read of the switch this old; patching itself reads it again
 
 
 # --- the switch ----------------------------------------------------------------------------
@@ -198,6 +199,59 @@ async def on_device(sw: config.SwitchCfg, creds: dict[str, str], work):
         dev.close()
 
 
+# --- what happened, for the debug console ----------------------------------------------------
+class Trace:
+    """Timed lines about one patch job, in memory only. Never credentials."""
+
+    def __init__(self, what: str):
+        self.id, self.begun, self.lines = str(time.time_ns()), time.monotonic(), []
+        self.add(what)
+
+    def add(self, text: str) -> None:
+        if len(self.lines) < 1000:
+            self.lines.append(f"{time.monotonic() - self.begun:6.1f}  {text}")
+
+
+def describe(oid: str, value: Any) -> str:
+    for base, what in ((EGRESS, "member ports"), (UNTAGGED, "untagged ports")):
+        if oid.startswith(base + "."):
+            return f"VLAN {oid.rsplit('.', 1)[1]}: write {what}"
+    if oid.startswith(PVID + "."):
+        return f"port {oid.rsplit('.', 1)[1]}: write PVID {value}"
+    return "tell the switch to save" if oid == SAVE else oid
+
+
+class Traced:
+    """A device that writes down what is set on it, how long it took and what came back."""
+
+    def __init__(self, dev, trace: Trace):
+        self.dev, self.trace = dev, trace
+
+    async def _timed(self, what: str, call, quiet: bool):
+        begun = time.monotonic()
+        try:
+            result = await call
+        except ConnectionError as exc:
+            self.trace.add(f"  {what}: ERROR after {time.monotonic() - begun:.1f} s: {exc}")
+            raise
+        if not quiet:
+            self.trace.add(f"  {what}: ok ({time.monotonic() - begun:.1f} s)")
+        return result
+
+    async def get(self, oids: list[str]) -> list[Any]:
+        result = await self._timed("read", self.dev.get(oids), quiet=True)
+        if oids == [SAVE_STATE]:
+            words = {1: "not started", 2: "saving", 3: "complete", 4: "failed"}
+            self.trace.add(f"  switch says: save {words.get(result[0], result[0])}")
+        return result
+
+    async def walk(self, base: str) -> dict[str, Any]:
+        return await self._timed("read VLAN table", self.dev.walk(base), quiet=True)
+
+    async def set(self, values: list[tuple[str, Any]]) -> None:
+        await self._timed(" + ".join(describe(o, v) for o, v in values), self.dev.set(values), quiet=False)
+
+
 # --- jobs ----------------------------------------------------------------------------------
 class Patcher:
     def __init__(self, state: dict[str, Any], cfg: config.AppCfg, cycler: writes.Cycler, run):
@@ -210,6 +264,15 @@ class Patcher:
         self.pending: dict[str, dict[str, Any]] = {}
         self.tasks: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()
+        self.traces: dict[str, Trace] = {}
+
+    def _say(self, sid: str, text: str) -> None:
+        if trace := self.traces.get(sid):
+            trace.add(text)
+
+    async def _run(self, sw, creds, work):
+        trace = self.traces.get(sw.id)
+        return await self.run(sw, creds, (lambda dev: work(Traced(dev, trace))) if trace else work)
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -282,12 +345,17 @@ class Patcher:
         log.warning("user %s: %s %s: %s", user["username"], action, target, what)
         await asyncio.to_thread(journal.record, self.state["store"], user, action, target, f"from {origin}: {what}")
 
-    async def look(self, sid: str, sw, creds, ports: list[int], vlan: int | None) -> dict[str, Any]:
+    async def look(self, sid: str, sw, creds, ports: list[int], vlan: int | None, recent: bool = False) -> dict[str, Any]:
         """What the switch says now about these ports, and why one may not be patched."""
         store = self.state["store"]
-        if not await self.state["poller"].poll(sw):
-            raise Refused(502, "the switch does not answer")
-        snap = ((await store.aget(sid)) or {}).get("snapshot") or {}
+        row = (await store.aget(sid)) or {}
+        fresh_enough = (recent and row.get("snapshot") and not row.get("error")
+                        and time.time() - (row.get("last_ok") or 0) < RECENT_S)
+        if not fresh_enough:
+            if not await self.state["poller"].poll(sw):
+                raise Refused(502, "the switch does not answer")
+            row = (await store.aget(sid)) or {}
+        snap = row.get("snapshot") or {}
         if not str(snap.get("model") or "").upper().startswith(writes.MODELS):
             raise Refused(409, "patching has only been tried on the M4250 so far")
 
@@ -344,15 +412,18 @@ class Patcher:
 
     async def preview(self, sid: str, ports: list[int], vlan: int) -> dict[str, Any]:
         sw, creds = await self.cycler.ready(sid)
-        found = await self.look(sid, sw, creds, ports, vlan)
+        found = await self.look(sid, sw, creds, ports, vlan, recent=True)
         return {**found, "unsaved": self.unsaved.get(sid, [])}
 
     async def begin(self, sid: str, items: list[dict[str, Any]], want_save: bool, user, origin: str, undo: bool = False) -> None:
         if sid in self.busy:
             raise Refused(409, "something else is running on this switch: wait for it")
         self.busy.add(sid)
+        word = "undo" if undo else "patch"
+        self.traces[sid] = Trace(f"{word}: " + ", ".join(f"port {i['port']} VLAN {i['from']} -> {i['to']}" for i in items))
         try:
             sw, creds = await self.cycler.ready(sid)
+            self._say(sid, "checking the switch (full read, ports, VLANs)")
             ports = [i["port"] for i in items]
             targets = {i["to"] for i in items}
             found = await self.look(sid, sw, creds, ports, targets.pop() if len(targets) == 1 and not undo else None)
@@ -362,8 +433,10 @@ class Patcher:
                     raise Refused(409, f"port {item['port']}: {now['reason']}")
                 if now["now"] != item["from"]:
                     raise Refused(409, f"port {item['port']} was changed by somebody else meanwhile: look again")
+            self._say(sid, "check passed")
             await self._note(sid, {"host": sw.host, "ports": {str(i["port"]): {"from": i["from"], "to": i["to"]} for i in items}})
-        except BaseException:
+        except BaseException as exc:
+            self._say(sid, f"not started: {exc.text if isinstance(exc, Refused) else type(exc).__name__}")
             self.busy.discard(sid)
             raise
         self.undoable.pop(sid, None)
@@ -376,19 +449,23 @@ class Patcher:
         sid, job = sw.id, self.jobs[sw.id]
         done: list[dict[str, Any]] = []
         word = "undo" if undo else "patch"
+        final = "failed"                  # told to the page last: by then the switch has been read again
         try:
             for item in items:
                 port, was, to = item["port"], item["from"], item["to"]
                 job["ports"][port]["state"] = "patching"
+                self._say(sid, f"port {port}: VLAN {was} -> {to}")
                 if was == to:
                     job["ports"][port]["state"] = "ok"
                     continue
                 try:
-                    await self.run(sw, creds, lambda dev, p=port, v=to: move(dev, p, v))
+                    await self._run(sw, creds, lambda dev, p=port, v=to: move(dev, p, v))
                 except ConnectionError as exc:
                     job["error"] = f"port {port}: {exc}"
+                    self._say(sid, f"port {port}: FAILED: {exc}")
+                    self._say(sid, f"port {port}: putting it back into VLAN {was}")
                     try:
-                        await self.run(sw, creds, lambda dev, p=port, v=was: move(dev, p, v))
+                        await self._run(sw, creds, lambda dev, p=port, v=was: move(dev, p, v))
                         job["ports"][port]["state"] = "failed"
                         await self._record(user, origin, word, f"{sid} {port}", f"VLAN {was} -> {to}: failed, put back: {exc}")
                     except ConnectionError as again:
@@ -397,6 +474,7 @@ class Patcher:
                         await self._record(user, origin, word, f"{sid} {port}", f"VLAN {was} -> {to}: failed, NOT put back: {again}")
                     break
                 job["ports"][port]["state"] = "ok"
+                self._say(sid, f"port {port}: ok, read back, nothing else changed")
                 done.append(item)
                 await self._record(user, origin, word, f"{sid} {port}", f"VLAN {was} -> {to}: ok")
             for row in job["ports"].values():
@@ -410,11 +488,14 @@ class Patcher:
             restart = [i["port"] for i in done if i.get("restart")]
             if restart:
                 job["step"] = "restarting"
+                self._say(sid, f"PoE off and on: port {', '.join(map(str, restart))}")
                 power_ok = await self._power(sw, creds, restart, user, origin, job)
+                self._say(sid, "PoE is on again" if power_ok else "PoE: NOT confirmed on")
             if want_save and not job["error"] and power_ok:
                 job["step"] = "saving"
+                self._say(sid, "saving")
                 await self._save(sw, creds, user, origin, job)
-            job["state"] = "failed" if job["error"] else "done"
+            final = "failed" if job["error"] else "done"
             if done:
                 self.undoable[sid] = {"items": [{"port": i["port"], "from": i["to"], "to": i["from"], "restart": bool(i.get("restart"))}
                                                 for i in done], "save": job["saved"]}
@@ -423,10 +504,12 @@ class Patcher:
             raise
         except Exception:
             log.exception("%s: patch job failed", sid)
-            job.update(state="failed", error="internal error, see the server log")
+            final = "failed"
+            job["error"] = "internal error, see the server log"
         finally:
             if (poller := self.state.get("poller")):
                 try:
+                    self._say(sid, "reading the switch again for the page")
                     await poller.poll(sw)         # the page shows what the switch says now
                 except Exception:
                     log.exception("%s: poll after a patch", sid)
@@ -436,6 +519,8 @@ class Patcher:
                     self._spawn(self._recover(sid))
             elif not self.cycler.unsettled(sid):  # PoE still recovering: that unlocks the switch when it is done
                 self.busy.discard(sid)
+            self._say(sid, "finished" if final == "done" else f"stopped: {job['error']}")
+            job["state"] = final
 
     async def _power(self, sw, creds, ports: list[int], user, origin: str, job) -> bool:
         """PoE off and on at the ports that deliver power. False if "on" is not confirmed for one."""
@@ -474,7 +559,7 @@ class Patcher:
             job["error"] = "not saved: PoE or the LEDs of this switch are not back to normal yet"
             return
         try:
-            await self.run(sw, creds, save)
+            await self._run(sw, creds, save)
         except ConnectionError as exc:
             job["error"] = f"NOT saved: {exc}"
             await self._record(user, origin, "switch_save", sw.id, f"failed: {exc}")
@@ -591,7 +676,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         values = writes.load(await asyncio.to_thread(state["store"].settings_get))
         return {"enabled": values["switches"].get(switch_id) == cfg.switch(switch_id).host,
                 "available": str(snap.get("model") or "").upper().startswith(writes.MODELS),
-                "job": p.jobs.get(switch_id), "unsaved": p.unsaved.get(switch_id, [])}
+                "job": p.jobs.get(switch_id), "unsaved": p.unsaved.get(switch_id, []),
+                "log": {"id": t.id, "lines": t.lines} if (t := p.traces.get(switch_id)) else None}
 
     @app.post("/api/switches/{switch_id}/patch/preview", dependencies=[Depends(same_origin)])
     async def preview(switch_id: str, body: PreviewBody, user=Depends(admin)):

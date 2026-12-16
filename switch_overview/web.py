@@ -162,7 +162,8 @@ LOGIN_DEFAULTS = {"heading": "AV Switch Management System", "subtitle": "Read-on
 
 # General options for everybody; a user may override them in the browser. key: (default, allowed values)
 OPTIONS = {"handout_format": ("pdf", ("pdf", "png")), "handout_paper": ("a4", ("a4", "a3", "letter", "legal")),
-           "handout_colors": ("colour", ("colour", "mono")), "client_dns": ("on", ("on", "off"))}
+           "handout_colors": ("colour", ("colour", "mono")), "client_dns": ("on", ("on", "off")),
+           "patch_console": ("on", ("on", "off"))}
 
 
 class Options(BaseModel):
@@ -170,6 +171,7 @@ class Options(BaseModel):
     handout_paper: Literal["a4", "a3", "letter", "legal"] = "a4"
     handout_colors: Literal["colour", "mono"] = "colour"
     client_dns: Literal["on", "off"] = "on"
+    patch_console: Literal["on", "off"] = "on"
 
     model_config = {"extra": "forbid"}
 
@@ -309,6 +311,41 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     identify = identify_fn or (demo.identify if cfg.demo else snmp.identify)
     dns = dns or dnslib                   # needs resolve() and reverse()
     probe_lock = asyncio.Lock()           # one probe at a time
+    neighbour_names: dict[str, tuple[float, str]] = {}    # LLDP address -> (ask again after, PTR name)
+    lookups: set[asyncio.Task] = set()                    # running lookups, so that they are not dropped half way
+
+    async def name_neighbours(snapshot: dict[str, Any]) -> None:
+        """DNS names for the addresses that neighbours announce. Kept in memory; the page waits a second at most."""
+        found = [n for p in snapshot.get("ports") or [] for n in p["neighbors"] if n.get("address")]
+        if not found or not await asyncio.to_thread(clients.dns_enabled, state["store"]):
+            return
+        now = time.monotonic()
+
+        async def ask(address: str) -> None:
+            try:
+                ip = ipaddress.ip_address(address)
+            except ValueError:
+                return
+            # private addresses only: what a device announces must not make us ask the world about an address
+            if not ip.is_private or ip.is_unspecified or ip.is_loopback or ip.is_link_local or ip.is_multicast:
+                return
+            name = snmp.text(await dns.reverse(address))
+            neighbour_names[address] = (now + (3600 if name else 600), name)
+
+        due = [x for x in dict.fromkeys(n["address"] for n in found) if neighbour_names.get(x, (0, ""))[0] <= now][:16]
+        if due:
+            if len(neighbour_names) > 4096:
+                neighbour_names.clear()
+            tasks = [asyncio.create_task(ask(x)) for x in due]
+            for task in tasks:
+                lookups.add(task)
+                task.add_done_callback(lookups.discard)
+            for x in due:                               # not asked twice while the answer is on its way
+                neighbour_names[x] = (now + 30, neighbour_names.get(x, (0, ""))[1])
+            await asyncio.wait(tasks, timeout=1)        # a slow answer is there at the next look
+        for n in found:
+            if name := neighbour_names.get(n["address"], (0, ""))[1]:
+                n["dns"] = name
     probed: dict[str, float] = {}
     inventory_lock = asyncio.Lock()       # one change to the added switches at a time
 
@@ -341,9 +378,12 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         state["poe"] = writes.Cycler(state, cfg, worker.wrap(poe_fn or writes.poe_port),
                                       worker.wrap(led_fn or writes.led_modes))
         await state["poe"].start()         # switches on again what a crash left off
+        app.state.writes_poller = lambda: state["poller"]   # for the tests
         state["patch"] = patching.Patcher(state, cfg, state["poe"], worker.wrap(patch_fn or patching.on_device))
         await state["patch"].start()
         app.state.patch_busy = lambda: state["poe"].busy    # for the tests
+        app.state.patch_jobs = lambda: state["patch"].jobs
+        app.state.patch_poller = lambda: state["poller"]
         state["alerts"] = routing.Sender(state, cfg, listed)
         await state["alerts"].start()
         await state["status_start"]()
@@ -923,6 +963,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 other = seen.switch(other_id) if other_id else None
                 if other and other.snmp_from:           # added in the UI: can be taken out again
                     lldp["added"] = {"host": other.host, "site": seen.site(other.site_id).name}
+        await name_neighbours(snapshot)
 
     async def watcher(request: Request, live: bool = False) -> dict[str, Any]:
         return await user_of(request, active=not live and request.headers.get("x-background") != "1")      # auto-refresh alone must not keep a login alive

@@ -122,6 +122,7 @@ class Cycler:
         self.state, self.cfg, self.io, self.led_io = state, cfg, io, led_io
         self.jobs: dict[tuple[str, int | str], dict[str, Any]] = {}      # what the page is told
         self.busy: set[str] = set()                                # switch ids
+        self.leds_now: dict[str, list[int]] = {}                   # just set by us, until the switch has been read again
         self.tasks: set[asyncio.Task] = set()
         self.pending: dict[str, dict[str, Any]] = {}               # "switch|port" -> {host, at}
         self.lock = asyncio.Lock()                                 # writes of the pending list
@@ -281,13 +282,27 @@ class Cycler:
             return
         try:
             await self._note(f"{sw.id}|{LEDS}", None)
-            if poller := self.state.get("poller"):      # a poll during the blinking has stored the wrong LEDs
-                await poller.poll(sw)
+            self._leds_are(sw, list(before))             # a poll during the blinking has stored the wrong LEDs
             job.update(state="failed" if problem else "done",
                        text=f"Stopped, the LEDs are as before: {problem}" if problem else "Done, the LEDs are as before.")
             await self._record(user, origin, sw, "locate", "", f"failed: {problem}" if problem else "blinked")
         finally:
             self.busy.discard(sw.id)
+
+    async def _reread(self, sw: config.SwitchCfg, values: list[int]) -> None:
+        """After LEDs were set: what is stored catches up, without anybody waiting for a full read of the switch."""
+        try:
+            if poller := self.state.get("poller"):
+                await poller.poll(sw)
+        except Exception:
+            log.exception("%s: poll after setting the LEDs", sw.id)
+        finally:
+            if self.leds_now.get(sw.id) is values:
+                del self.leds_now[sw.id]
+
+    def _leds_are(self, sw: config.SwitchCfg, values: list[int]) -> None:
+        self.leds_now[sw.id] = values
+        self._spawn(self._reread(sw, values))
 
     async def dark(self, sid: str, on: bool, user: dict[str, Any], origin: str) -> None:
         if sid in self.busy:
@@ -303,8 +318,8 @@ class Cycler:
                 await self._record(user, origin, sw, "dark_mode", "", f"{'on' if on else 'off'} failed: {exc}")
                 raise Refused(502, str(exc))
             self.jobs.pop((sid, LEDS), None)
+            self._leds_are(sw, want)
             await self._record(user, origin, sw, "dark_mode", "", "on" if on else "off")
-            await self.state["poller"].poll(sw)          # the page shows what the switch says now
         finally:
             self.busy.discard(sid)
 
@@ -488,7 +503,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, con
             raise HTTPException(404, "unknown switch")
         values = await current()
         jobs = {port: job for (sid, port), job in state["poe"].jobs.items() if sid == switch_id}
-        leds = ((await state["store"].aget(sw.id) or {}).get("snapshot") or {}).get("leds")
+        leds = state["poe"].leds_now.get(sw.id) or ((await state["store"].aget(sw.id) or {}).get("snapshot") or {}).get("leds")
         return {"enabled": values["switches"].get(sw.id) == sw.host, "ready": bool(values["sealed"]), "jobs": jobs,
                 "leds": leds}
 

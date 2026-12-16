@@ -880,3 +880,23 @@ g.port.patch-picked .mark { fill:rgba(124,92,230,.28); stroke:#a78bfa; stroke-wi
 .patch-unsaved { color:#9a5b00; }
 :root[data-theme="dark"] .patch-ok { color:#5fd38a; }
 :root[data-theme="dark"] .patch-unsaved { color:#e8b15a; }
+.dialog.patch { width:min(1100px, 96vw); }
+.dialog.patch td.restart .phone { display:none; }
+@media (max-width:640px) {
+  .dialog.patch thead { display:none; }
+  .dialog.patch table.ports, .dialog.patch tbody { display:block; width:100%; }
+  .dialog.patch tr { display:grid; grid-template-columns:auto auto 1fr; grid-template-areas:"num restart restart" "now after after" "what what what";
+    gap:4px 10px; padding:10px 0; border-bottom:1px solid var(--line); }
+  .dialog.patch table.ports td { display:block; padding:0; border:0; white-space:normal; min-width:0; }
+  .dialog.patch td.num { grid-area:num; }
+  .dialog.patch td.restart { grid-area:restart; text-align:right; }
+  .dialog.patch td.restart .phone { display:inline; }
+  .dialog.patch td.now { grid-area:now; }
+  .dialog.patch td.after { grid-area:after; }
+  .dialog.patch td.after::before { content:"\2192\00a0"; }
+  .dialog.patch td.what { grid-area:what; color:var(--muted); }
+}
+/* on a switch page Refresh sits next to the Live list */
+body:has(#switch:not([hidden]) .panel-refresh) #refresh { display:none; }
+.dialog.patch .patch-log { margin:0 0 14px; padding:10px 12px; min-height:160px; max-height:50vh; overflow:auto; border-radius:6px;
+  background:#111827; color:#d1d5db; font:12px/1.5 ui-monospace, monospace; white-space:pre-wrap; user-select:text; -webkit-user-select:text; }

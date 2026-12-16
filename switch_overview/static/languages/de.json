@@ -1863,5 +1863,11 @@
  "Saving, don't unplug the switch …": "Wird gespeichert, den Switch nicht ausstecken …",
  "Some of the ports cannot be patched. Take them out of the selection.": "Einige der Ports können nicht gepatcht werden. Nimm sie aus der Auswahl.",
  "The patches are gone if the switch loses power.": "Die Patches sind weg, wenn der Switch keinen Strom hat.",
- "Something that introduces itself on the network is connected here, check that it is not a switch or a router:": "Hier hängt etwas, das sich im Netz meldet. Prüfe, dass es kein Switch oder Router ist:"
+ "Something that introduces itself on the network is connected here, check that it is not a switch or a router:": "Hier hängt etwas, das sich im Netz meldet. Prüfe, dass es kein Switch oder Router ist:",
+ "#logout, #refresh, .panel-refresh, #language, .topbar .brand": "#logout, #refresh, .panel-refresh, #language, .topbar .brand",
+ "↻ Refresh": "↻ Aktualisieren",
+ "Checking the switch, then patching …": "Switch wird geprüft, dann wird gepatcht …",
+ "Copied": "Kopiert",
+ "Debug console when patching": "Debug-Konsole beim Patchen",
+ "You can close this at any time, the switch is patched by the server.": "Du kannst das jederzeit schließen, gepatcht wird vom Server."
 }

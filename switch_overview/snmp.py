@@ -662,6 +662,8 @@ def optics(w: dict[str, dict[str, Any]]) -> dict[int, dict[str, Any]]:
     for key, (column, divide) in scaled.items():
         for ifindex, v in _num(w.get(column) or {}).items():
             if isinstance(v, int):
+                if key == "temp" and not -40 <= v / divide <= 150:      # "no reading" comes as -1, unsigned
+                    continue
                 out.setdefault(ifindex, {})[key] = None if key in ("tx", "rx") and v <= NO_LIGHT else v / divide
     los, fault = _num(w.get(SFP_LOS) or {}), _num(w.get(SFP_FAULT) or {})
     for ifindex, values in out.items():

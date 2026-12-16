@@ -155,6 +155,7 @@ class PatchTest(unittest.TestCase):
         })
         self.sw = FakeSwitch()
         self.model = "M4250-10G2XF-PoE+"
+        self.polls = 0
         self.ports = [port(1, alias="stage box"), port(2), port(3), port(4, lag="lag 1"), port(5), port(6), port(7, poe=None),
                       port(8, neighbors=[{"address": "192.0.2.12"}], tagged=[20])]
         self.poe: list[tuple[int, int]] = []
@@ -162,6 +163,7 @@ class PatchTest(unittest.TestCase):
         admin_state = {}
 
         async def poll(sw):
+            self.polls += sw.id == "one"
             return {"sys": {"name": sw.id}, "model": self.model, "vlans": {"10": "audio", "20": "video"},
                     "ports": copy.deepcopy(self.ports) if sw.id == "one" else []}
 
@@ -208,7 +210,6 @@ class PatchTest(unittest.TestCase):
         for _ in range(100):
             job = self.shown()["job"]
             if job and job["state"] != "running":
-                time.sleep(0.05)                 # the poll after the job
                 return job
             time.sleep(0.05)
         self.fail("the job never ended")
@@ -221,6 +222,15 @@ class PatchTest(unittest.TestCase):
         self.assertTrue(found[7]["ok"] and found[7]["now"] == 20)
         self.assertIn("another switch", found[8]["reason"])
         self.assertEqual(self.sw.sets, [])
+
+    def test_the_preview_does_not_wait_for_a_full_read_but_patching_does(self):
+        self.store.save_ok("one", time.time(), {"model": self.model, "vlans": {}, "ports": self.ports}, 0.1)
+        before = self.polls
+        self.preview([1])
+        self.assertEqual(self.polls, before)
+        self.patch(save=False)
+        self.assertGreater(self.polls, before)
+        self.wait()
 
     def test_vlan_not_on_the_switch(self):
         self.assertIn("not on this switch", self.preview([1], vlan=999, code=409)["detail"])
@@ -240,6 +250,41 @@ class PatchTest(unittest.TestCase):
         rows = str([tuple(r) for r in self.store._db.execute("SELECT * FROM admin_journal").fetchall()])
         self.assertIn("VLAN 10 -> 20: ok", rows)
         self.assertIn("boss", rows)
+
+    def test_done_means_the_new_vlan_is_there_to_show(self):
+        poller = self.app.state.patch_poller()
+        plain = poller.poll
+
+        async def slow(sw):
+            ok = await plain(sw)
+            await asyncio.sleep(0.4)
+            seen.append(self.shown_state())
+            return ok
+
+        seen = []
+        self.shown_state = lambda: self.app.state.patch_jobs().get("one", {}).get("state")
+        poller.poll = slow
+        self.patch(save=False)
+        self.wait()
+        self.assertEqual(seen[-1], "running")
+
+    def test_the_console_tells_what_happened(self):
+        self.patch(restart=True)
+        self.wait()
+        text = "\n".join(self.shown()["log"]["lines"])
+        for part in ("port 1 VLAN 10 -> 20", "check passed", "VLAN 20: write member ports", "port 1: write PVID 20",
+                     "PoE is on again", "save complete", "finished"):
+            self.assertIn(part, text)
+        for secret in ("authentication-1", "privacy-pass-1"):
+            self.assertNotIn(secret, text)
+
+    def test_the_console_shows_the_switchs_answer(self):
+        self.sw.fail = lambda oid, value: oid == f"{patching.PVID}.1" and value == 20
+        self.patch()
+        self.wait()
+        text = "\n".join(self.shown()["log"]["lines"])
+        self.assertIn("port 1: write PVID 20: ERROR", text)
+        self.assertIn("no answer", text)
 
     def test_patch_only_then_save(self):
         self.patch(save=False)
@@ -357,6 +402,7 @@ class PatchTest(unittest.TestCase):
 
     def test_other_models(self):
         self.model = "M4350-24G4XF"
+        self.store.save_ok("one", time.time(), {"model": self.model, "vlans": {}, "ports": []}, 0.1)
         self.patch(code=409)
         self.assertEqual(self.sw.sets, [])
 

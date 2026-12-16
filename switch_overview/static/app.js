@@ -1809,7 +1809,15 @@ function renderSwitch(sites, sw, peek = null) {
   const rows = new Map();
   let front;
   const poe = me.admin && !peek && !sw.preview && !me.simulated_by && !sw.disabled ? switchActions(sw, () => { viewed.redetail(); patch?.reload(); }) : null;
-  const patch = poe ? patchUi(sw, d) : null;
+  const patch = poe ? patchUi(sw, d, async () => {
+    const nav = navigation, next = await api(`/api/switches/${encodeURIComponent(sw.id)}`).catch(() => null);
+    if (!next || nav !== navigation) return;
+    const before = new Map(d.ports.map((p) => [p.port, portState(p)]));
+    viewed.changed = (next.data?.ports || []).filter((p) => before.has(p.port) && before.get(p.port) !== portState(p)).map((p) => p.port);
+    const y = window.scrollY;
+    renderSwitch(sites, { ...next, refreshing: false });
+    window.scrollTo(0, y);
+  }) : null;
   const hasSfp = !!d && d.ports.some((p) => p.optic || p.media === "fiber" || p.media === "combo");
   if (viewed.id !== sw.id) viewed = newView(sw.id);
   viewed.host = sw.host;
@@ -1860,13 +1868,13 @@ function renderSwitch(sites, sw, peek = null) {
     if (c) address = address || c.ips.join(", ");
     const chassis = only && /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(only.chassis || "") ? only.chassis : "";
     const mac = c ? c.mac.replace(/(..)(?=.)/g, "$1:") : chassis;
-    const maker = c ? c.vendor : "";
+    const maker = (c && c.vendor) || (only && only.vendor) || "";
     const vlans = new Set([...p.untagged, ...p.tagged]).size;
     const trunk = p.neighbors.some((x) => x.switch_id) || p.tagged.length > 1 ? `Trunk · ${vlans} VLAN${vlans === 1 ? "" : "s"}` : "";
     const cell = (k, v, title) => el("div", { class: "row", title: title || v || "" }, el("span", {}, k), el("span", {}, v || ""));
     return el("div", { class: "nbr fixed" }, cell("Neighbour", name, hover), cell("Its port", theirs, hover), cell("Address", address),
       cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Vendor"), el("span", {}, maker ? vendorLink(maker, "All devices of this vendor") : "")),
-      cell("DNS name", c ? c.dns || "" : ""), cell("Its description", desc), cell("Connection", trunk));
+      cell("DNS name", (c && c.dns) || (only && only.dns) || ""), cell("Its description", desc), cell("Connection", trunk));
   };
   // the devices of the address table arrive after the panel: draw the shown port again, without making it the chosen one
   viewed.redetail = () => { if (viewed.shown !== null && d.ports.some((q) => q.port === viewed.shown)) select(viewed.shown, false, true); };
@@ -1965,7 +1973,8 @@ function renderSwitch(sites, sw, peek = null) {
   }
   content.append(el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN"),
-      el("span", { class: "spacer" }), patch ? patch.tools : null, poe ? poe.tools : null, liveChoice, handoutPick, inkPick, handout),
+      el("span", { class: "spacer" }), patch ? patch.tools : null, poe ? poe.tools : null,
+      liveChoice ? el("button", { class: "btn light panel-refresh", type: "button", title: "Refresh", onclick: render }, "↻ Refresh") : null, liveChoice, handoutPick, inkPick, handout),
     patch ? patch.bar : null,
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
   patch?.attach(front.node, d.ports);
@@ -2519,16 +2528,17 @@ function optionsCard() {
   const paper = el("select", { "aria-label": "Paper size of the PDF" }, ...[["a4", "A4"], ["a3", "A3"], ["letter", "Letter"], ["legal", "Legal"]].map(([v, t]) => el("option", { value: v }, t)));
   const ink = el("select", { "aria-label": "Handout colours" }, el("option", { value: "colour" }, "Colour"), el("option", { value: "mono" }, "Black and white"));
   const dns = el("select", { "aria-label": "DNS names of client devices" }, el("option", { value: "on" }, "Look up and show"), el("option", { value: "off" }, "Off"));
+  const debug = el("select", { "aria-label": "Debug console when patching" }, el("option", { value: "on" }, "Show"), el("option", { value: "off" }, "Hide"));
   const msg = el("span", { class: "muted", role: "status" });
-  const show = (o) => { format.value = o.handout_format; paper.value = o.handout_paper; ink.value = o.handout_colors; dns.value = o.client_dns; };
+  const show = (o) => { format.value = o.handout_format; paper.value = o.handout_paper; ink.value = o.handout_colors; dns.value = o.client_dns; debug.value = o.patch_console; };
   api("/api/options").then(show).catch((e) => { msg.textContent = e.message; });
   const form = el("form", { class: "login-text" }, el("label", {}, "Handout format", format), el("label", {}, "Paper size (PDF)", paper),
-    el("label", {}, "Handout colours", ink), el("label", {}, "DNS names of client devices", dns),
+    el("label", {}, "Handout colours", ink), el("label", {}, "DNS names of client devices", dns), el("label", {}, "Debug console when patching", debug),
     el("button", { class: "btn primary", type: "submit" }, "Save"), msg);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     try {
-      show(await api("/api/options", { method: "POST", body: JSON.stringify({ handout_format: format.value, handout_paper: paper.value, handout_colors: ink.value, client_dns: dns.value }) }));
+      show(await api("/api/options", { method: "POST", body: JSON.stringify({ handout_format: format.value, handout_paper: paper.value, handout_colors: ink.value, client_dns: dns.value, patch_console: debug.value }) }));
       markSaved(form); msg.textContent = "Saved.";
     } catch (e) { msg.textContent = e.message; }
   });

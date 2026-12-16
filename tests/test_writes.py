@@ -289,6 +289,24 @@ class WritesTest(unittest.TestCase):
             self.wait("done", "leds")
         self.assertEqual(self.admin.get("/api/writes/switch/one").json()["leds"], [1, 1, 1])
 
+    def test_locate_is_done_without_waiting_for_a_full_read(self):
+        self.enable()
+        poller, plain = self.app.state.writes_poller(), None
+        plain = poller.poll
+        read = []
+
+        async def slow(sw):
+            await asyncio.sleep(3)
+            read.append(sw.id)
+            return await plain(sw)
+
+        with mock.patch.object(writes, "LOCATE_S", 0.2), mock.patch.object(writes, "BLINK_S", 0.05):
+            self.locate()
+            poller.poll = slow
+            self.wait("done", "leds")
+        self.assertEqual(read, [])
+        poller.poll = plain
+
     def test_locate_a_dark_switch_starts_with_light(self):
         self.enable()
         self.leds = [0, 0, 0]
