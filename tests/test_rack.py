@@ -29,10 +29,10 @@ class RackTest(test_roles.Base):
 
     def test_only_with_the_discover_right_of_that_site(self):
         self.view_both()
-        self.assertEqual(self.andy.post("/api/switches/one/rack", json={"rack": "a"}).status_code, 403)
+        self.assertEqual(self.walt.post("/api/switches/one/rack", json={"rack": "a"}).status_code, 403)
         self.role("finder", ["discover"], ["hall"])
-        self.assertEqual(self.andy.post("/api/switches/one/rack", json={"rack": "a"}).status_code, 200)
-        self.assertEqual(self.andy.post("/api/switches/two/rack", json={"rack": "a"}).status_code, 404)
+        self.assertEqual(self.walt.post("/api/switches/one/rack", json={"rack": "a"}).status_code, 200)
+        self.assertEqual(self.walt.post("/api/switches/two/rack", json={"rack": "a"}).status_code, 404)
 
 
 class ClientWriteTest(unittest.TestCase):
