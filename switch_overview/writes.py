@@ -410,7 +410,11 @@ class Cycler:
                     return
                 await asyncio.sleep(RECOVER_EVERY_S)
         finally:
-            self.busy.discard(sid)
+            if not self.unsettled(sid):          # another port of the switch may still be recovering
+                self.busy.discard(sid)
+
+    def unsettled(self, sid: str) -> bool:
+        return any(k.startswith(f"{sid}|") for k in self.pending)
 
 
 # --- API -----------------------------------------------------------------------------------

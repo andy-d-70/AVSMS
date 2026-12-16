@@ -574,6 +574,10 @@ authentication and encryption (e.g. SHA + AES). Enter the same values in the con
 
 Needs an SNMPv3 read/write user of its own on the switch: [docs/POE.md](docs/POE.md).
 
+### Patching ports (optional, off by default)
+
+Same write user as above: [docs/PATCHING.md](docs/PATCHING.md).
+
 ### SNMP traps (optional)
 
 Switch and app settings, test and fault finding: [docs/TRAPS.md](docs/TRAPS.md). In short:

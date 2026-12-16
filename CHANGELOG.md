@@ -34,6 +34,10 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 - An IGMP snooping setting that could not be read was shown as "off"
 - The installer counts switches added in the web UI, and its closing text points to the Settings page
 ~ Backup schedule and destinations are set in the web UI; the timer only wakes the program every 15 minutes (run install.sh once, as every update does)
++ Restart the device on a PoE port (M4250; administrators, SNMPv3 write user, off until switched on per switch)
++ Locate a switch by blinking its LEDs, and Dark mode to switch them off (firmware with LED control; not yet verified on hardware)
++ Boot code version per switch, in the inventory and the switch details
++ Patch ports (beta, M4250, administrators): put one or more access ports into another VLAN with a preview, restart their PoE devices and save the switch configuration; undo, and a reminder while patches are not saved
 ```
 
 ## 0.1.12-beta (2026-12-11)

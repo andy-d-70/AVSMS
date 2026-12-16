@@ -104,6 +104,8 @@ OWN = {
     ("POST", "/api/journal/retention"),
     ("POST", "/api/switches/{switch_id}/ports/{port}/poe-restart"),
     ("POST", "/api/switches/{switch_id}/locate"), ("POST", "/api/switches/{switch_id}/dark-mode"),
+    ("POST", "/api/switches/{switch_id}/patch"), ("POST", "/api/switches/{switch_id}/patch/undo"),
+    ("POST", "/api/switches/{switch_id}/save"),
 }
 # looking, signing in (recorded in auth.py) and view settings
 NOT_A_CHANGE = {
@@ -111,6 +113,7 @@ NOT_A_CHANGE = {
     ("POST", "/api/me/otp/setup"), ("POST", "/api/reset/request"), ("POST", "/api/update-check"),
     ("POST", "/api/layout"), ("DELETE", "/api/layout"), ("POST", "/api/discovered/{host}/dns"),
     ("POST", "/api/discovered/{host}/look"), ("POST", "/api/explore/targets"), ("POST", "/api/explore/probe"),
+    ("POST", "/api/switches/{switch_id}/patch/preview"),
     ("POST", "/api/client-size"), ("POST", "/api/me/language"), ("POST", "/api/inventory/hidden"),
     ("POST", "/api/intercom/read"), ("POST", "/api/intercom/prefs"), ("POST", "/api/setup/done"),
 }

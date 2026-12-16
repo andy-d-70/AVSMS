@@ -4,7 +4,9 @@ Formerly *Switch Overview*; folders, the service and the commands keep the name 
 The interface is available in English and German.
 
 The control desk for NETGEAR AV Line switches (M4250, M4350; M4300 partly): every site,
-switch and port at hand, and which VLAN is patched where.
+switch and port at hand, and which VLAN is patched where. Switches report a lost link at once
+(SNMP traps), and if you allow it you can patch a port, restart a camera over PoE, or blink a
+switch's LEDs to find it in the rack.
 
 Small footprint: a modest VM is enough.
 
@@ -17,7 +19,11 @@ Small footprint: a modest VM is enough.
   NETGEAR table for spanning tree
 - Optional, off by default (SNMPv3 with a write user of its own, switched on per switch): administrators restart the
   device on a PoE port (M4250), and on firmware with LED control blink a switch's LEDs to find it or switch them off
-  (dark mode, not yet seen on hardware): [docs/POE.md](docs/POE.md). Nothing else is written to a switch
+  (dark mode, not yet seen on hardware): [docs/POE.md](docs/POE.md). They can also patch access ports into another
+  untagged VLAN and save the switch configuration (M4250, beta): [docs/PATCHING.md](docs/PATCHING.md). Nothing else is
+  written to a switch
+- Optional SNMP traps (SNMPv3, encrypted): link and PoE changes at once, alerts for an uplink that stays down or a
+  port that flaps, event log
 - Data stored in SQLite, polled every 15 minutes and refreshed when a switch is opened
 - No Docker, never runs as root
 - Update check on click only (asks GitHub for the release list)

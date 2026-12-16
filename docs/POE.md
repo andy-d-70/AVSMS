@@ -8,7 +8,7 @@ Administrators can
 Locate and Dark mode appear on switches whose firmware has LED control (M4250: 13.0.7.6 or newer); the app asks
 the switch at every poll. They have not been watched on real hardware yet.
 
-These are the only things the app writes to a switch, and they are off until you set them up.
+They are off until you set them up. The same setup also allows [patching ports](PATCHING.md).
 
 ## 1. On the switch
 

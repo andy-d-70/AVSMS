@@ -873,3 +873,10 @@ a.btn.off { opacity:.5; }
 .side-sort { display:flex; flex-wrap:wrap; gap:6px; margin:0 14px 10px; }
 .sside .handle { cursor:grab; color:var(--accent); font-size:18px; padding:4px 6px; touch-action:none; user-select:none; }
 .sgroup.dragging, .ssub.dragging { opacity:.55; outline:2px solid var(--accent); }
+
+/* patching: chosen ports on the front panel, and its two messages */
+g.port.patch-picked .mark { fill:rgba(124,92,230,.28); stroke:#a78bfa; stroke-width:2.5; }
+.patch-ok { color:#1f7a3d; }
+.patch-unsaved { color:#9a5b00; }
+:root[data-theme="dark"] .patch-ok { color:#5fd38a; }
+:root[data-theme="dark"] .patch-unsaved { color:#e8b15a; }

@@ -1808,7 +1808,8 @@ function renderSwitch(sites, sw, peek = null) {
   const detail = el("div", { class: "detail" });
   const rows = new Map();
   let front;
-  const poe = me.admin && !peek && !sw.preview && !me.simulated_by && !sw.disabled ? switchActions(sw, () => viewed.redetail()) : null;
+  const poe = me.admin && !peek && !sw.preview && !me.simulated_by && !sw.disabled ? switchActions(sw, () => { viewed.redetail(); patch?.reload(); }) : null;
+  const patch = poe ? patchUi(sw, d) : null;
   const hasSfp = !!d && d.ports.some((p) => p.optic || p.media === "fiber" || p.media === "combo");
   if (viewed.id !== sw.id) viewed = newView(sw.id);
   viewed.host = sw.host;
@@ -1818,6 +1819,7 @@ function renderSwitch(sites, sw, peek = null) {
   const select = (n, click, again) => {
     const p = d.ports.find((q) => q.port === n);
     if (!p || (viewed.pinned !== null && !click && !again)) return;   // hovering must not replace a clicked port
+    if (click && patch?.selecting()) patch.toggle(n);
     if (click) viewed.pinned = n;
     if (viewed.arrow !== null && viewed.arrow !== viewed.pinned) viewed.arrow = null;
     front.select(n);
@@ -1963,8 +1965,10 @@ function renderSwitch(sites, sw, peek = null) {
   }
   content.append(el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN"),
-      el("span", { class: "spacer" }), poe ? poe.tools : null, liveChoice, handoutPick, inkPick, handout),
+      el("span", { class: "spacer" }), patch ? patch.tools : null, poe ? poe.tools : null, liveChoice, handoutPick, inkPick, handout),
+    patch ? patch.bar : null,
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
+  patch?.attach(front.node, d.ports);
   // as high as the fullest port needs: no scrolling inside, and nothing below jumps from port to port
   const fit = () => {
     detail.style.height = "auto";
@@ -3345,6 +3349,10 @@ $("#reset").addEventListener("submit", async (ev) => {
 });
 wireTracer();
 $("#logout").addEventListener("click", async () => {
+  if (me?.admin) {
+    const open_ = await api("/api/patch/unsaved").catch(() => null);
+    if (open_?.switches.length && !window.confirm(`Not saved yet: ${open_.switches.map((s) => s.name).join(", ")}. The patches are gone if the switch loses power. Log out anyway?`)) return;
+  }
   await api("/api/logout", { method: "POST" }).catch(() => {});
   openSites.clear(); sitesInitialised = false; filterText = ""; arranging = sortingSide = false;
   history.replaceState(null, "", "#/");
