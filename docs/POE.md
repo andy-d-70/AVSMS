@@ -1,7 +1,14 @@
-# How to: restart a device by its PoE port
+# How to: restart a device by its PoE port, find a switch by its LEDs
 
-Administrators can switch PoE off for 5 seconds and on again at one port. It is the only thing the app
-writes to a switch, and it is off until you set it up. So far for the **M4250** only.
+Administrators can
+- **Restart PoE**: switch PoE off for 5 seconds and on again at one port. So far for the **M4250** only.
+- **Locate**: blink the LEDs of a switch for 5 seconds. Afterwards they are as before.
+- **Dark mode**: switch the system, port and PoE LEDs off, and on again.
+
+Locate and Dark mode appear on switches whose firmware has LED control (M4250: 13.0.7.6 or newer); the app asks
+the switch at every poll. They have not been watched on real hardware yet.
+
+These are the only things the app writes to a switch, and they are off until you set them up.
 
 ## 1. On the switch
 
@@ -17,14 +24,14 @@ Then **save the switch configuration**, or the user is gone after a restart.
 
 ## 2. In the app
 
-1. *Settings > Switches > Restart PoE*: enter that user and both passwords, save.
-2. On the page of the switch, card *Restart PoE*: **Switch on for this switch**. Repeat per switch.
+1. *Settings > Switches > Switch actions*: enter that user and both passwords, save.
+2. On the page of the switch, card *Switch actions*: **Switch on for this switch**. Repeat per switch.
 
 If the switch's address changes later, switch it on again.
 
 ## 3. Use
 
-Click a PoE port and press **Restart PoE**. The app asks first, then shows when the port delivers power again.
+**Locate** and **Dark mode** are above the front panel. For a restart, click a PoE port and press **Restart PoE**. The app asks first, then shows when the port delivers power again.
 
 - Refused on links to known switches and on link aggregations. A switch the app does not know is not
   recognised: check what the port feeds.

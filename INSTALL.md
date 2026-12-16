@@ -570,7 +570,7 @@ On each M4250/M4350 (or M4300) enable SNMP **read-only** access for the server's
 (web UI: *System > SNMP*): a v2c community, or better an SNMPv3 user with
 authentication and encryption (e.g. SHA + AES). Enter the same values in the config.
 
-### Restart PoE (optional, off by default)
+### Restart PoE, Locate, Dark mode (optional, off by default)
 
 Needs an SNMPv3 read/write user of its own on the switch: [docs/POE.md](docs/POE.md).
 

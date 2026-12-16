@@ -300,7 +300,8 @@ def listed(user: dict[str, Any], names: tuple[str, ...]) -> bool:
 
 
 def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dns=None, releases_fn=None,
-               sso=None, mail_fn=None, engine_fn=None, poe_fn=None) -> FastAPI:
+               sso=None, mail_fn=None, engine_fn=None, poe_fn=None,
+               led_fn=None) -> FastAPI:
     web = WebCfg(**cfg.web)
     auth_cfg = authmod.parse(cfg.auth)
     cookie = "__Host-session" if web.secure else "session"
@@ -337,7 +338,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         poller.on_poll, poller.on_forget = monitor.on_poll, monitor.forget
         await monitor.start()              # before the polls: it learns from the stored ones first
         await poller.start()
-        state["poe"] = writes.Cycler(state, cfg, worker.wrap(poe_fn or writes.poe_port))
+        state["poe"] = writes.Cycler(state, cfg, worker.wrap(poe_fn or writes.poe_port),
+                                      worker.wrap(led_fn or writes.led_modes))
         await state["poe"].start()         # switches on again what a crash left off
         state["alerts"] = routing.Sender(state, cfg, listed)
         await state["alerts"].start()

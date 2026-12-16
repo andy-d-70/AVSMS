@@ -1,13 +1,15 @@
-"""Writes to a switch. There is one: PoE off and on again at one port, to restart what hangs on it.
+"""Writes to a switch: PoE off and on again at one port (to restart what hangs on it), and the LEDs
+(blink them to find the switch; dark mode), where the firmware has them.
 
 Security: off until an administrator enters a write user and switches it on for single switches
 (both ask for the own password). Administrators only. SNMPv3 with authentication AND encryption,
-with a user of its own. The only object ever set is pethPsePortAdminEnable. A switch is bound to
-the address it had when writes were switched on. Links to known switches and link aggregations are
-refused.
+with a user of its own. The only objects ever set are pethPsePortAdminEnable and the three LED modes.
+A switch is bound to the address it had when writes were switched on. PoE is refused on links to known
+switches and on link aggregations.
 
-A port must not stay dark: before power goes off the port is noted as pending, "on" is retried and
-read back, and what is still pending after a crash or restart is switched on again.
+Nothing must stay off by accident: before power goes off or LEDs start to blink, that is noted as
+pending, "on" (for LEDs: what was set before) is retried and read back, and what is still pending
+after a crash or restart is put back.
 """
 from __future__ import annotations
 
@@ -40,6 +42,8 @@ OFF_S = 5
 ON_TRIES, ON_WAIT_S = 5, 2
 WATCH_S, WATCH_EVERY_S = 40, 2
 RECOVER_EVERY_S, RECOVER_FOR_S = 30, 600
+LOCATE_S, BLINK_S = 5, 0.6
+LEDS = "leds"           # what a job or a pending entry is about, instead of a port number
 
 
 def load(values: dict[str, str]) -> dict[str, Any]:
@@ -63,10 +67,8 @@ def credentials(database: str, values: dict[str, Any]) -> dict[str, str] | None:
     return {"user": values["user"], "auth": values["auth"], "priv": values["priv"], **found}
 
 
-async def poe_port(sw: config.SwitchCfg, creds: dict[str, str], port: int, value: int | None) -> tuple[int, int]:
-    """Sets PoE of one port on or off (value None: only reads). -> (admin state, detection status)"""
-    if value not in (None, ON, OFF) or not 1 <= port <= 1024:
-        raise ValueError("not a PoE request")
+async def _exchange(sw: config.SwitchCfg, creds: dict[str, str], oids: list[str], values: list[int] | None) -> list[Any]:
+    """Sets the objects if values are given, then reads them."""
     user = hl.UsmUserData(creds["user"], creds["auth_key"], creds["priv_key"],
                           authProtocol=snmp._AUTH[creds["auth"]], privProtocol=snmp._PRIV[creds["priv"]])
     engine = hl.SnmpEngine()        # its own: never shares keys or caches with the polling user
@@ -79,18 +81,33 @@ async def poe_port(sw: config.SwitchCfg, creds: dict[str, str], port: int, value
                 raise ConnectionError(snmp.explain(Exception(str(err or status.prettyPrint()))))
             return out
 
-        def what(oid, *v):
-            return hl.ObjectType(hl.ObjectIdentity(f"{oid}{port}"), *v)
-
-        if value is not None:
-            await ask(hl.set_cmd, what(ADMIN_OID, v2c.Integer(value)))
-        out = await ask(hl.get_cmd, what(ADMIN_OID), what(STATUS_OID))
-        found = [snmp._val(v) for _, v in out]
-        if len(found) != 2 or not all(isinstance(v, int) for v in found):
-            raise ConnectionError("the switch has no PoE values for this port")
-        return found[0], found[1]
+        if values is not None:
+            await ask(hl.set_cmd, *[hl.ObjectType(hl.ObjectIdentity(o), v2c.Integer(v)) for o, v in zip(oids, values)])
+        out = await ask(hl.get_cmd, *[hl.ObjectType(hl.ObjectIdentity(o)) for o in oids])
+        return [snmp._val(v) for _, v in out]
     finally:
         engine.close_dispatcher()
+
+
+async def poe_port(sw: config.SwitchCfg, creds: dict[str, str], port: int, value: int | None) -> tuple[int, int]:
+    """Sets PoE of one port on or off (value None: only reads). -> (admin state, detection status)"""
+    if value not in (None, ON, OFF) or not 1 <= port <= 1024:
+        raise ValueError("not a PoE request")
+    oids = [f"{ADMIN_OID}{port}", f"{STATUS_OID}{port}"]
+    found = await _exchange(sw, creds, oids, None if value is None else [value])
+    if len(found) != 2 or not all(isinstance(v, int) for v in found):
+        raise ConnectionError("the switch has no PoE values for this port")
+    return found[0], found[1]
+
+
+async def led_modes(sw: config.SwitchCfg, creds: dict[str, str], values: list[int] | None) -> list[int]:
+    """Sets system, port and PoE LEDs on (1) or off (0); values None: only reads. -> the three modes"""
+    if values is not None and (len(values) != 3 or any(v not in (0, 1) for v in values)):
+        raise ValueError("not an LED request")
+    found = await _exchange(sw, creds, list(snmp.LED_OIDS), values)
+    if len(found) != 3 or not all(v in (0, 1) for v in found):
+        raise ConnectionError("this switch has no LED control: it needs a newer firmware")
+    return found
 
 
 class Refused(Exception):
@@ -99,11 +116,11 @@ class Refused(Exception):
 
 
 class Cycler:
-    """Runs the PoE restarts, one per switch at a time, and looks after ports that are still off."""
+    """Runs the writes, one per switch at a time, and looks after what has to be put back."""
 
-    def __init__(self, state: dict[str, Any], cfg: config.AppCfg, io):
-        self.state, self.cfg, self.io = state, cfg, io
-        self.jobs: dict[tuple[str, int], dict[str, Any]] = {}      # what the page is told
+    def __init__(self, state: dict[str, Any], cfg: config.AppCfg, io, led_io=None):
+        self.state, self.cfg, self.io, self.led_io = state, cfg, io, led_io
+        self.jobs: dict[tuple[str, int | str], dict[str, Any]] = {}      # what the page is told
         self.busy: set[str] = set()                                # switch ids
         self.tasks: set[asyncio.Task] = set()
         self.pending: dict[str, dict[str, Any]] = {}               # "switch|port" -> {host, at}
@@ -121,10 +138,17 @@ class Cycler:
             self.pending = dict(json.loads(values.get(PENDING) or "{}"))
         except ValueError:
             self.pending = {}
-        for key in self.pending:
-            sid, _, port = key.rpartition("|")
+        for key, entry in list(self.pending.items()):
+            sid, _, what = key.rpartition("|")
+            restore = entry.get("restore") if isinstance(entry, dict) else None
+            fits = (isinstance(restore, list) and len(restore) == 3 and all(v in (0, 1) for v in restore)) if what == LEDS \
+                else what.isdigit() and isinstance(entry, dict)
+            if not fits:
+                log.error("unreadable note about an unfinished write dropped: %s", key[:100])
+                await self._note(key, None)
+                continue
             self.busy.add(sid)
-            self._spawn(self._recover(sid, int(port)))
+            self._spawn(self._recover(sid, what if what == LEDS else int(what)))
 
     async def stop(self) -> None:
         tasks = list(self.tasks)
@@ -141,8 +165,8 @@ class Cycler:
             await asyncio.to_thread(self.state["store"].settings_set,
                                     {PENDING: json.dumps(self.pending) if self.pending else ""})
 
-    async def check(self, sid: str, port: int) -> tuple[config.SwitchCfg, dict[str, str]]:
-        """Everything that has to hold before power is touched; raises Refused."""
+    async def ready(self, sid: str) -> tuple[config.SwitchCfg, dict[str, str]]:
+        """Everything that has to hold before anything is written to this switch; raises Refused."""
         store = self.state["store"]
         sw = self.cfg.switch(sid)
         if not sw or sw.kind != "switch":
@@ -157,6 +181,12 @@ class Cycler:
         creds = await asyncio.to_thread(credentials, self.cfg.database, values)
         if not creds:
             raise Refused(409, "there is no write user: enter it in the settings")
+        return sw, creds
+
+    async def check(self, sid: str, port: int) -> tuple[config.SwitchCfg, dict[str, str]]:
+        """Everything that has to hold before power is touched; raises Refused."""
+        sw, creds = await self.ready(sid)
+        store = self.state["store"]
         # asked now: what is plugged in may have changed since the last poll
         if not await self.state["poller"].poll(sw):
             raise Refused(502, "the switch does not answer")
@@ -192,6 +222,91 @@ class Cycler:
             raise
         self.jobs[sid, port] = {"state": "running", "text": "PoE is off …"}
         self._spawn(self._cycle(sw, creds, port, user, origin))
+
+    async def locate(self, sid: str, user: dict[str, Any], origin: str) -> None:
+        if sid in self.busy:
+            raise Refused(409, "something else is running on this switch: wait for it")
+        self.busy.add(sid)
+        try:
+            sw, creds = await self.ready(sid)
+            try:
+                before = await self.led_io(sw, creds, None)
+            except ConnectionError as exc:
+                raise Refused(502, f"the write user could not read the LEDs: {exc}")
+            await self._note(f"{sid}|{LEDS}", {"host": sw.host, "at": time.time(), "restore": before})
+        except BaseException:
+            self.busy.discard(sid)
+            raise
+        self.jobs[sid, LEDS] = {"state": "running", "text": "Blinking …"}
+        self._spawn(self._blink(sw, creds, before, user, origin))
+
+    async def _restore(self, sw: config.SwitchCfg, creds: dict[str, str], values: list[int]) -> bool:
+        for attempt in range(ON_TRIES):
+            if attempt:
+                await asyncio.sleep(ON_WAIT_S)
+            try:
+                if await self.led_io(sw, creds, values) == values:
+                    return True
+            except ConnectionError as exc:
+                log.warning("%s: LEDs back, attempt %d: %s", sw.id, attempt + 1, exc)
+        return False
+
+    async def _blink(self, sw: config.SwitchCfg, creds: dict[str, str], before: list[int],
+                     user: dict[str, Any], origin: str) -> None:
+        problem, back = "", False
+        try:
+            try:
+                deadline, value = time.monotonic() + LOCATE_S, 0 if any(before) else 1
+                while time.monotonic() < deadline:
+                    await self.led_io(sw, creds, [value] * 3)
+                    value = 1 - value
+                    await asyncio.sleep(BLINK_S)
+            except ConnectionError as exc:
+                problem = str(exc)
+            back = await self._restore(sw, creds, before)
+        except asyncio.CancelledError:          # the app is stopping
+            if await asyncio.shield(self._restore(sw, creds, before)):
+                await self._note(f"{sw.id}|{LEDS}", None)
+            raise
+        except Exception:
+            log.exception("%s: locate failed", sw.id)
+            problem = "internal error, see the server log"
+            back = await self._restore(sw, creds, before)
+
+        job = self.jobs[sw.id, LEDS]
+        if not back:
+            job.update(state="stuck", text="The LEDs could not be set back. The app keeps trying for 10 minutes.")
+            await self._record(user, origin, sw, "locate", "", "the LEDs could NOT be set back")
+            self._spawn(self._recover(sw.id, LEDS))
+            return
+        try:
+            await self._note(f"{sw.id}|{LEDS}", None)
+            if poller := self.state.get("poller"):      # a poll during the blinking has stored the wrong LEDs
+                await poller.poll(sw)
+            job.update(state="failed" if problem else "done",
+                       text=f"Stopped, the LEDs are as before: {problem}" if problem else "Done, the LEDs are as before.")
+            await self._record(user, origin, sw, "locate", "", f"failed: {problem}" if problem else "blinked")
+        finally:
+            self.busy.discard(sw.id)
+
+    async def dark(self, sid: str, on: bool, user: dict[str, Any], origin: str) -> None:
+        if sid in self.busy:
+            raise Refused(409, "something else is running on this switch: wait for it")
+        self.busy.add(sid)
+        try:
+            sw, creds = await self.ready(sid)
+            want = [0, 0, 0] if on else [1, 1, 1]
+            try:
+                if await self.led_io(sw, creds, want) != want:
+                    raise ConnectionError("the switch did not take the change")
+            except ConnectionError as exc:
+                await self._record(user, origin, sw, "dark_mode", "", f"{'on' if on else 'off'} failed: {exc}")
+                raise Refused(502, str(exc))
+            self.jobs.pop((sid, LEDS), None)
+            await self._record(user, origin, sw, "dark_mode", "", "on" if on else "off")
+            await self.state["poller"].poll(sw)          # the page shows what the switch says now
+        finally:
+            self.busy.discard(sid)
 
     async def _switch_on(self, sw: config.SwitchCfg, creds: dict[str, str], port: int) -> bool:
         for attempt in range(ON_TRIES):
@@ -231,16 +346,16 @@ class Cycler:
             job.update(state="stuck", text="PoE could not be switched on again. Check the port now, in the switch's web UI. "
                                            "The app keeps trying for 10 minutes.")
             log.error("%s port %d: PoE could not be switched on again", sw.id, port)
-            await self._record(user, origin, sw, port, "could NOT be switched on again")
+            await self._record(user, origin, sw, "poe_restart", f" {port}", "could NOT be switched on again")
             self._spawn(self._recover(sw.id, port))        # keeps the switch busy until it is done
             return
         try:
             await self._note(f"{sw.id}|{port}", None)
             if problem:
                 job.update(state="failed", text=f"Not restarted, PoE is on: {problem}")
-                await self._record(user, origin, sw, port, f"failed, PoE is on: {problem}")
+                await self._record(user, origin, sw, "poe_restart", f" {port}", f"failed, PoE is on: {problem}")
                 return
-            await self._record(user, origin, sw, port, "restarted")
+            await self._record(user, origin, sw, "poe_restart", f" {port}", "restarted")
             job["text"] = "PoE is on, waiting for the device to draw power …"
             deadline = time.monotonic() + WATCH_S
             while True:
@@ -257,14 +372,15 @@ class Cycler:
         finally:
             self.busy.discard(sw.id)
 
-    async def _record(self, user: dict[str, Any], origin: str, sw: config.SwitchCfg, port: int, what: str) -> None:
-        log.warning("user %s: PoE restart on %s port %d: %s", user["username"], sw.id, port, what)
-        await asyncio.to_thread(journal.record, self.state["store"], user, "poe_restart", f"{sw.id} {port}",
+    async def _record(self, user: dict[str, Any], origin: str, sw: config.SwitchCfg, action: str, where: str,
+                      what: str) -> None:
+        log.warning("user %s: %s on %s%s: %s", user["username"], action, sw.id, where, what)
+        await asyncio.to_thread(journal.record, self.state["store"], user, action, f"{sw.id}{where}",
                                 f"from {origin}: {what}")
 
-    async def _recover(self, sid: str, port: int) -> None:
-        """A port that may still be off: switch it on as soon as the switch takes it."""
-        key = f"{sid}|{port}"
+    async def _recover(self, sid: str, what: int | str) -> None:
+        """A port that may still be off, or LEDs that may still be changed: put back as soon as the switch takes it."""
+        key = f"{sid}|{what}"
         deadline = time.monotonic() + RECOVER_FOR_S
         try:
             while key in self.pending:
@@ -273,16 +389,23 @@ class Cycler:
                 creds = await asyncio.to_thread(credentials, self.cfg.database, values)
                 if sw and creds and sw.host == self.pending[key].get("host"):
                     try:
-                        if (await self.io(sw, creds, port, ON))[0] == ON:
-                            log.warning("%s port %d: PoE is on again", sid, port)
+                        if what == LEDS:
+                            values_before = self.pending[key]["restore"]
+                            back = await self.led_io(sw, creds, values_before) == values_before
+                        else:
+                            back = (await self.io(sw, creds, what, ON))[0] == ON
+                        if back:
+                            log.warning("%s %s: put back", sid, what)
                             await self._note(key, None)
-                            self.jobs[sid, port] = {"state": "quiet", "text": "PoE is on again."}
+                            if what == LEDS and (poller := self.state.get("poller")):
+                                await poller.poll(sw)
+                            self.jobs[sid, what] = {"state": "quiet", "text": "The LEDs are as before." if what == LEDS else "PoE is on again."}
                             return
                     except ConnectionError as exc:
-                        log.warning("%s port %d: PoE is still not confirmed on: %s", sid, port, exc)
+                        log.warning("%s %s: still not put back: %s", sid, what, exc)
                 if time.monotonic() >= deadline:
                     # given up: much later, "on" could undo what somebody decided by hand
-                    log.error("%s port %d: PoE was not confirmed on within %d minutes, giving up", sid, port, RECOVER_FOR_S // 60)
+                    log.error("%s %s: not put back within %d minutes, giving up", sid, what, RECOVER_FOR_S // 60)
                     await self._note(key, None)
                     return
                 await asyncio.sleep(RECOVER_EVERY_S)
@@ -299,6 +422,11 @@ class WriteSettings(BaseModel):
     auth_key: str = Field("", max_length=128)        # "" = keep the stored one
     priv_key: str = Field("", max_length=128)
     own_password: str = Field("", max_length=authmod.MAX_PASSWORD)
+
+
+class DarkMode(BaseModel):
+    model_config = {"extra": "forbid"}
+    on: bool
 
 
 class SwitchWrites(BaseModel):
@@ -356,7 +484,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, con
             raise HTTPException(404, "unknown switch")
         values = await current()
         jobs = {port: job for (sid, port), job in state["poe"].jobs.items() if sid == switch_id}
-        return {"enabled": values["switches"].get(sw.id) == sw.host, "ready": bool(values["sealed"]), "jobs": jobs}
+        leds = ((await state["store"].aget(sw.id) or {}).get("snapshot") or {}).get("leds")
+        return {"enabled": values["switches"].get(sw.id) == sw.host, "ready": bool(values["sealed"]), "jobs": jobs,
+                "leds": leds}
 
     @app.post("/api/writes/switch", dependencies=[Depends(same_origin)])
     async def switch_save(body: SwitchWrites, request: Request, user=Depends(admin)):
@@ -381,6 +511,22 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, con
     async def poe_restart(switch_id: str, port: int, request: Request, user=Depends(admin)):
         try:
             await state["poe"].begin(switch_id, port, user, request.state.client_ip)
+        except Refused as exc:
+            raise HTTPException(exc.code, exc.text)
+        return {"ok": True}
+
+    @app.post("/api/switches/{switch_id}/locate", dependencies=[Depends(same_origin)])
+    async def locate(switch_id: str, request: Request, user=Depends(admin)):
+        try:
+            await state["poe"].locate(switch_id, user, request.state.client_ip)
+        except Refused as exc:
+            raise HTTPException(exc.code, exc.text)
+        return {"ok": True}
+
+    @app.post("/api/switches/{switch_id}/dark-mode", dependencies=[Depends(same_origin)])
+    async def dark_mode(switch_id: str, body: DarkMode, request: Request, user=Depends(admin)):
+        try:
+            await state["poe"].dark(switch_id, body.on, user, request.state.client_ip)
         except Refused as exc:
             raise HTTPException(exc.code, exc.text)
         return {"ok": True}

@@ -578,6 +578,19 @@ async def engine_id(sw: SwitchCfg) -> bytes:
     return found
 
 
+LED_OIDS = tuple(f"1.3.6.1.4.1.4526.10.43.1.20.1.{n}.0" for n in (1, 2, 3))     # system, port, PoE LEDs: 0 off, 1 on
+
+
+async def led_modes(s: Session) -> list[int] | None:
+    """[system, port, PoE] on newer NETGEAR firmware; None where the switch has no such objects."""
+    try:
+        found = await s.get(list(LED_OIDS))
+    except ConnectionError:
+        return None
+    values = [found.get(oid) for oid in LED_OIDS]
+    return values if all(v in (0, 1) for v in values) else None
+
+
 async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     t0 = time.monotonic()
     s = Session(sw)
@@ -599,6 +612,8 @@ async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     except ConnectionError as exc:
         log.info("%s: multicast groups not read: %s", sw.id, exc)
     snapshot = build_snapshot(sw, sysv, w, round((time.monotonic() - t0) * 1000))
+    if (leds := await led_modes(s)) is not None:
+        snapshot["leds"] = leds
     if collect_clients:
         try:             # taken out again before the snapshot is stored (poller.py)
             snapshot["seen"] = await asyncio.wait_for(_seen(s, snapshot, w), CLIENT_TIMEOUT_S)
@@ -729,9 +744,11 @@ def hardware(sysv: dict[str, Any], w: dict[str, dict[str, Any]]) -> dict[str, st
         order = sorted(found, key=lambda k: (classes.get(k) != 3, int(k) if k.isdigit() else 0))
         return found[order[0]] if order else ""
 
-    version = re.search(r"(?<![\d.])\d+\.\d+\.\d+\.\d+(?![\d.])", text(sysv.get(SYS_DESCR)))
+    versions = re.findall(r"(?<![\d.])\d+\.\d+\.\d+\.\d+(?![\d.])", text(sysv.get(SYS_DESCR)))
     mac = sysv.get(BRIDGE_ADDRESS)
-    found = {"serial": own(ENT_SERIAL), "firmware": own(ENT_FIRMWARE) or (version.group(0) if version else ""),
+    found = {"serial": own(ENT_SERIAL), "firmware": own(ENT_FIRMWARE) or (versions[0] if versions else ""),
+             # NETGEAR has no object for it: the last of the versions in the description
+             "boot": versions[-1] if len(set(versions)) > 1 else "",
              "mac": mac.hex(":") if isinstance(mac, bytes) and len(mac) == 6 and any(mac) else ""}
     return {k: v for k, v in found.items() if v}
 

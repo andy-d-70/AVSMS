@@ -1808,6 +1808,7 @@ function renderSwitch(sites, sw, peek = null) {
   const detail = el("div", { class: "detail" });
   const rows = new Map();
   let front;
+  const poe = me.admin && !peek && !sw.preview && !me.simulated_by && !sw.disabled ? switchActions(sw, () => viewed.redetail()) : null;
   const hasSfp = !!d && d.ports.some((p) => p.optic || p.media === "fiber" || p.media === "combo");
   if (viewed.id !== sw.id) viewed = newView(sw.id);
   viewed.host = sw.host;
@@ -1838,7 +1839,7 @@ function renderSwitch(sites, sw, peek = null) {
         line("PoE", p.poe_class === undefined ? p.poe : `${p.poe} · class ${p.poe_class} (${POE_CLASS[p.poe_class]})`), line("ifName", p.name), ...(hasSfp ? opticLines(p.optic) : [])), poe ? poe.line(p) : "", vlanList(p),
       several ? neighborList(p) : (only && actions(sw, p, only, found, discover)) || "");
   };
-  const poe = me.admin && !peek && !sw.preview && !me.simulated_by && !sw.disabled ? poeRestart(sw, () => viewed.redetail()) : null;
+
   const line = (k, v, hover) => el("div", { class: "row", title: hover || v || "" }, el("span", {}, k), el("span", {}, v || "–"));
   // The neighbour of the port: always the same eight lines, so that the panel does not jump from port to port.
   // An LLDP neighbour is first; else the one device the address table has seen there; what is unknown stays blank.
@@ -1962,7 +1963,7 @@ function renderSwitch(sites, sw, peek = null) {
   }
   content.append(el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN"),
-      el("span", { class: "spacer" }), liveChoice, handoutPick, inkPick, handout),
+      el("span", { class: "spacer" }), poe ? poe.tools : null, liveChoice, handoutPick, inkPick, handout),
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
   // as high as the fullest port needs: no scrolling inside, and nothing below jumps from port to port
   const fit = () => {

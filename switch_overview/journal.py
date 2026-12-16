@@ -103,6 +103,7 @@ OWN = {
     ("POST", "/api/security/syslog"), ("POST", "/api/security/syslog/test"),
     ("POST", "/api/journal/retention"),
     ("POST", "/api/switches/{switch_id}/ports/{port}/poe-restart"),
+    ("POST", "/api/switches/{switch_id}/locate"), ("POST", "/api/switches/{switch_id}/dark-mode"),
 }
 # looking, signing in (recorded in auth.py) and view settings
 NOT_A_CHANGE = {

@@ -16,7 +16,7 @@ class HardwareTest(unittest.TestCase):
     def test_chassis_wins_and_version_from_description(self):
         w = {snmp.ENT_CLASS: {"1": 9, "2": 3}, snmp.ENT_SERIAL: {"1": b"MODULE1", "2": b"CHASSIS1"}}
         sysv = {snmp.SYS_DESCR: b"M4250 AV Line, 1.2.3.4, 1.0.0.1", snmp.BRIDGE_ADDRESS: bytes([2, 0, 0, 0, 0, 1])}
-        self.assertEqual(snmp.hardware(sysv, w), {"serial": "CHASSIS1", "firmware": "1.2.3.4", "mac": "02:00:00:00:00:01"})
+        self.assertEqual(snmp.hardware(sysv, w), {"serial": "CHASSIS1", "firmware": "1.2.3.4", "boot": "1.0.0.1", "mac": "02:00:00:00:00:01"})
 
     def test_nothing_told(self):
         self.assertEqual(snmp.hardware({snmp.BRIDGE_ADDRESS: ""}, {}), {})

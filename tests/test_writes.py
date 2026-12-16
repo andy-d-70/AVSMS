@@ -44,9 +44,23 @@ class WritesTest(unittest.TestCase):
         self.ports = [port(1), port(2, neighbors=[{"address": "192.0.2.12"}]), port(3, lag="lag 1"), port(4, poe=None)]
         self.sets: list[tuple[str, int, int]] = []
         self.admin_state, self.fail_on, self.fail_off, self.status = 1, False, False, 3
+        self.leds, self.led_sets, self.led_fail = [1, 1, 1], [], None
 
         async def poll(sw):
-            return {"sys": {"name": sw.id}, "model": self.model, "ports": copy.deepcopy(self.ports)}
+            return {"sys": {"name": sw.id}, "model": self.model, "ports": copy.deepcopy(self.ports),
+                    **({"leds": list(self.leds)} if self.leds else {})}
+
+        async def led(sw, creds, values):
+            if not self.leds:
+                raise ConnectionError("this switch has no LED control: it needs a newer firmware")
+            if values is not None:
+                self.led_sets.append(list(values))
+                if self.led_fail and self.led_fail(values):
+                    raise ConnectionError("no answer")
+                self.leds = list(values)
+            return list(self.leds)
+
+        self.led = led
 
         async def poe(sw, creds, number, value):
             if value is not None:
@@ -59,7 +73,7 @@ class WritesTest(unittest.TestCase):
             return self.admin_state, self.status
 
         self.poll, self.poe = poll, poe
-        self.app = web.create_app(self.cfg, poll_fn=poll, poe_fn=poe)
+        self.app = web.create_app(self.cfg, poll_fn=poll, poe_fn=poe, led_fn=led)
         self.admin = TestClient(self.app, headers=ORIGIN, client=("192.0.2.50", 1))
         self.admin.__enter__()
         self.addCleanup(self.admin.__exit__, None, None, None)
@@ -250,6 +264,135 @@ class WritesTest(unittest.TestCase):
         asyncio.run(run())
         self.assertEqual(self.admin_state, 1)
         self.assertEqual(self.pending(), "")
+
+    # --- LEDs ---------------------------------------------------------------------------
+    def locate(self, code=200):
+        return self.post("/api/switches/one/locate", code=code)
+
+    def test_locate_blinks_and_restores(self):
+        self.enable()
+        self.leds = [1, 0, 1]
+        with mock.patch.object(writes, "LOCATE_S", 0.3), mock.patch.object(writes, "BLINK_S", 0.05):
+            self.locate()
+            self.wait("done", "leds")
+        self.assertIn([0, 0, 0], self.led_sets)
+        self.assertIn([1, 1, 1], self.led_sets)
+        self.assertEqual(self.leds, [1, 0, 1])
+        self.assertEqual(self.pending(), "")
+
+    def test_a_poll_during_the_blinking_does_not_stay(self):
+        self.enable()
+        with mock.patch.object(writes, "LOCATE_S", 1.5), mock.patch.object(writes, "BLINK_S", 0.05):
+            self.locate()
+            time.sleep(0.5)
+            self.store.save_ok("one", time.time(), {"sys": {}, "ports": [], "leds": [0, 0, 0]}, 0.1)
+            self.wait("done", "leds")
+        self.assertEqual(self.admin.get("/api/writes/switch/one").json()["leds"], [1, 1, 1])
+
+    def test_locate_a_dark_switch_starts_with_light(self):
+        self.enable()
+        self.leds = [0, 0, 0]
+        with mock.patch.object(writes, "LOCATE_S", 0.2), mock.patch.object(writes, "BLINK_S", 0.05):
+            self.locate()
+            self.wait("done", "leds")
+        self.assertEqual(self.led_sets[0], [1, 1, 1])
+        self.assertEqual(self.leds, [0, 0, 0])
+
+    def test_leds_cannot_be_set_back_then_recover(self):
+        self.enable()
+        self.leds = [1, 0, 1]
+        self.led_fail = lambda values: values == [1, 0, 1]
+        with mock.patch.object(writes, "LOCATE_S", 0.2), mock.patch.object(writes, "BLINK_S", 0.05):
+            self.locate()
+            self.wait("stuck", "leds")
+        self.assertIn("one|leds", self.pending())
+        self.restart(code=409)
+        self.led_fail = None
+        self.wait("quiet", "leds")
+        self.assertEqual(self.leds, [1, 0, 1])
+        self.assertEqual(self.pending(), "")
+
+    def test_after_a_crash_the_leds_are_set_back(self):
+        self.enable()
+        self.leds = [0, 0, 0]
+        self.store.settings_set({writes.PENDING: json.dumps({"one|leds": {"host": "192.0.2.11", "restore": [1, 1, 0]}})})
+
+        async def run():
+            cycler = writes.Cycler({"store": self.store}, self.cfg, self.poe, self.led)
+            await cycler.start()
+            await asyncio.gather(*cycler.tasks)
+
+        asyncio.run(run())
+        self.assertEqual(self.leds, [1, 1, 0])
+        self.assertEqual(self.pending(), "")
+
+    def test_a_damaged_note_does_not_stop_the_start(self):
+        self.store.settings_set({writes.PENDING: json.dumps({"one|x": {}, "one|leds": {"host": "192.0.2.11"}, "one|2": 5})})
+
+        async def run():
+            cycler = writes.Cycler({"store": self.store}, self.cfg, self.poe, self.led)
+            await cycler.start()
+            self.assertFalse(cycler.tasks or cycler.busy)
+
+        asyncio.run(run())
+        self.assertEqual(self.pending(), "")
+
+    def test_dark_mode(self):
+        self.enable()
+        self.post("/api/switches/one/dark-mode", {"on": True})
+        self.assertEqual(self.leds, [0, 0, 0])
+        self.assertEqual(self.admin.get("/api/writes/switch/one").json()["leds"], [0, 0, 0])
+        self.post("/api/switches/one/dark-mode", {"on": False})
+        self.assertEqual(self.leds, [1, 1, 1])
+
+    def test_leds_off_by_default(self):
+        self.locate(code=403)
+        self.post("/api/switches/one/dark-mode", {"on": True}, 403)
+        self.assertEqual(self.led_sets, [])
+
+    def test_old_firmware(self):
+        self.enable()
+        self.leds = None
+        self.assertIn("newer firmware", self.locate(502)["detail"])
+        self.post("/api/switches/one/dark-mode", {"on": True}, 502)
+        self.assertEqual(self.pending(), "")
+
+    def test_leds_frozen(self):
+        self.enable()
+        self.post("/api/freeze", {"frozen": True, "secret": PASSWORD})
+        self.locate(code=423)
+        self.post("/api/switches/one/dark-mode", {"on": True}, 423)
+
+    def test_leds_viewers_may_nothing(self):
+        self.enable()
+        self.post("/api/users/htpasswd/viewer", {"role": "viewer", "sites": ["hall"], "own_password": PASSWORD})
+        viewer = TestClient(self.app, headers=ORIGIN, client=("192.0.2.51", 1))
+        self.sign_in(viewer, "viewer")
+        self.post("/api/switches/one/locate", code=403, who=viewer)
+        self.post("/api/switches/one/dark-mode", {"on": True}, 403, who=viewer)
+        self.assertEqual(self.led_sets, [])
+
+
+class DetectionTest(unittest.TestCase):
+    def test_led_capability(self):
+        from switch_overview import snmp
+
+        class Session:
+            def __init__(self, values):
+                self.values = values
+
+            async def get(self, oids):
+                return dict(zip(oids, self.values))
+
+        self.assertEqual(asyncio.run(snmp.led_modes(Session([1, 0, 1]))), [1, 0, 1])
+        self.assertIsNone(asyncio.run(snmp.led_modes(Session([None, None, None]))))
+
+    def test_boot_code(self):
+        from switch_overview import snmp
+        both = snmp.hardware({snmp.SYS_DESCR: b"M4250 Managed Switch, 1.2.3.4, U-Boot 5.6.7.8"}, {})
+        self.assertEqual((both["firmware"], both["boot"]), ("1.2.3.4", "5.6.7.8"))
+        self.assertNotIn("boot", snmp.hardware({snmp.SYS_DESCR: b"M4250 Managed Switch, 1.2.3.4"}, {}))
+        self.assertNotIn("boot", snmp.hardware({snmp.SYS_DESCR: b"M4250, 1.2.3.4, software 1.2.3.4"}, {}))
 
 
 if __name__ == "__main__":

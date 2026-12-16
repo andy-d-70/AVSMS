@@ -1,6 +1,6 @@
 "use strict";
-// The one write to a switch: restart PoE on a port. Settings card for the write user, card on the switch
-// page to allow it there, and the button in the port details. Uses el(), api(), adminError() of app.js and
+// The writes to a switch: restart PoE on a port, locate (blink the LEDs) and dark mode. Settings card for the write
+// user, card on the switch page to allow them there, and the buttons. Uses el(), api(), adminError() of app.js and
 // setCard() of serversettings.js. No innerHTML.
 
 function writesCard(initial) {
@@ -36,13 +36,14 @@ function writesCard(initial) {
     } catch (err) { adminError(msg, err); }
   });
   show();
-  return setCard("Restart PoE", "Lets administrators switch PoE off and on at a port, to restart the device on it. Nothing else is written to a switch.", status, form, msg,
+  return setCard("Switch actions", "Lets administrators restart a device by its PoE port, blink the LEDs of a switch to find it and switch its LEDs off (dark mode). Nothing else is written to a switch.", status, form, msg,
     el("p", { class: "muted" }, "On each switch, under System > SNMP: create an SNMPv3 user of its own with access mode \"read/write\", this name, both protocols and passwords. Then switch it on at the page of the switch."));
 }
 
-// -> { card: for the switch page, line(port): for the port details }
-function poeRestart(sw, redraw) {
-  let data = { enabled: false, ready: false, jobs: {} }, timer = 0, note = {};
+// -> { card: for the switch page, tools: for the head of the front panel, line(port): for the port details }
+function switchActions(sw, redraw) {
+  let data = { enabled: false, ready: false, jobs: {}, leds: null }, timer = 0, note = {};
+  const tools = el("span", {});
   const path = `/api/writes/switch/${encodeURIComponent(sw.id)}`;
   const msg = el("p", { class: "muted trace-note", role: "status" }), body = el("div", {});
   const running = () => Object.values(data.jobs).some((j) => j.state === "running");
@@ -61,9 +62,32 @@ function poeRestart(sw, redraw) {
       draw(); redraw();
     } catch (e) { adminError(msg, e); }
   };
+  const act = async (what, payload) => {
+    note = { leds: "…" };
+    drawTools();
+    try {
+      await api(`/api/switches/${encodeURIComponent(sw.id)}/${what}`, { method: "POST", body: JSON.stringify(payload) });
+      note = {};
+    } catch (e) { note = { leds: e.message }; }
+    await load();
+    drawTools();
+  };
+  const drawTools = () => {
+    if (!data.enabled || !data.leds) { tools.replaceChildren(); return; }
+    const dark = !data.leds.some((v) => v), job = data.jobs.leds, text = note.leds || (job && job.text);
+    const locate = el("button", { class: "btn light", type: "button", title: "Blink the LEDs of this switch for 5 seconds",
+      onclick: () => act("locate", {}) }, "Locate");
+    const toggle = el("button", { class: "btn light ml8", type: "button", onclick: () => {
+      if (dark || window.confirm("Switch off the system, port and PoE LEDs of this switch?")) act("dark-mode", { on: !dark });
+    } }, dark ? "LEDs on" : "Dark mode");
+    locate.disabled = toggle.disabled = running() || note.leds === "…";
+    tools.replaceChildren(text ? el("span", { class: "muted", role: "status" }, text, " ") : "", locate, toggle);
+  };
   const draw = () => {
+    drawTools();
     if (data.enabled) {
-      body.replaceChildren(el("p", {}, "Switched on for this switch. The button is in the details of a PoE port. "),
+      body.replaceChildren(el("p", {}, data.leds ? "Switched on for this switch. Restart PoE is in the details of a PoE port, Locate and Dark mode are above the front panel. "
+        : "Switched on for this switch. Restart PoE is in the details of a PoE port. Locate and Dark mode need a newer firmware on this switch. "),
         el("button", { class: "btn light", type: "button", onclick: () => set(false, "") }, "Switch off"));
     } else if (!data.ready) {
       body.replaceChildren(el("p", { class: "muted" }, "Off. First enter the write user under Settings > Switches."));
@@ -93,7 +117,8 @@ function poeRestart(sw, redraw) {
   draw();
   load();
   return {
-    card: setCard("Restart PoE", "Administrators can switch PoE off and on at a port of this switch.", body, msg),
+    tools,
+    card: setCard("Switch actions", "Restart PoE, Locate and Dark mode for administrators.", body, msg),
     line: (p) => {
       if (!data.enabled || !p.poe) return "";
       const job = data.jobs[p.port], text = note[p.port] || (job && job.text);

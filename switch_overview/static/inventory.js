@@ -13,6 +13,7 @@ const INV_COLUMNS = [
   ["model", "Model", 15, (s) => s.model],
   ["serial", "Serial number", 12, (s) => s.serial],
   ["firmware", "Firmware", 8, (s) => s.firmware],
+  ["boot", "Boot code", 7, (s) => s.boot],
   ["mac", "MAC address", 12, (s) => s.mac],
   ["uptime", "Uptime", 7, (s) => invUptime(s.uptime_s), (s) => s.uptime_s ?? -1],
   ["poe_budget", "PoE budget (W)", 7, (s) => (s.poe_budget ? String(s.poe_budget) : ""), (s) => s.poe_budget || 0],
@@ -163,6 +164,6 @@ function detailsCard(sw) {
   const state = sw.disabled ? "disabled" : sw.error ? "offline" : "online";
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Switch details")),
     ...[["Site", sw.preview ? "Not added" : sw.site.name], ["Name", sw.name], ["IP address", sw.host], ["Model", d.model], ["Serial number", hw.serial],
-      ["Firmware", hw.firmware], ["MAC address", hw.mac], ["Uptime", invUptime(d.sys?.uptime_s)], ["Status", state],
+      ["Firmware", hw.firmware], ["Boot code", hw.boot], ["MAC address", hw.mac], ["Uptime", invUptime(d.sys?.uptime_s)], ["Status", state],
       ["Last seen", invSeen(sw.last_ok)]].map(([k, v]) => el("div", { class: "card-row" }, el("span", { class: "muted" }, k), el("span", {}, v || "–"))));
 }
