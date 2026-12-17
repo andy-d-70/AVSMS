@@ -2047,6 +2047,10 @@ function renderSwitch(sites, sw, peek = null) {
     el("div", { id: "bulk" }),
     el("div", { class: half < d.ports.length ? "tables split" : "tables" },
       table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null)));
+  if (me.events && !sw.preview && !peek) content.append(switchEventsCard(sw, (port, text) => {
+    const row = rows.get(port);
+    if (row) { row.classList.add("had-event"); row.title = text; }
+  }));
   if (sw.changes?.length) content.append(changesCard(sw.changes));
   content.append(detailsCard(sw));
   if (me.admin && !sw.preview && !me.simulated_by) {
@@ -3158,9 +3162,12 @@ async function render() {
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSetup(setup, server, routing); }
       return;
     }
-    if (location.hash === "#/events" && me.events) {
-      const data = await api("/api/events");
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderEvents(data); }
+    const eventsOf = /^#\/events(?:\/([^/]+))?$/.exec(location.hash);
+    if (eventsOf && me.events) {
+      const id = eventsOf[1] ? decodeURIComponent(eventsOf[1]) : "";
+      const data = await api(id ? `/api/events?switch_id=${encodeURIComponent(id)}` : "/api/events");
+      const name = id ? data.events[0]?.switch_name || id : "";
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderEvents(data, name); }
       return;
     }
     if (location.hash === "#/intercom") {

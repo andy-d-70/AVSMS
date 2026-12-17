@@ -5,6 +5,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ Switch page: the events of this switch (last 24 hours, 20 at most, link to all of them), and a mark on ports with an event in the last 10 minutes
 + VLAN list: a colour changed by hand can go back to the imported colour (the arrow button next to the default one)
 ~ Administrators are no longer asked for their own password (switch actions, traps, retention, messages, backup, LDAP, SSO); only changing one's own password still asks
 + Devices: its own page in the Inventory menu (Switches, Vendors, Devices); the FreeRADIUS export is always visible there (ticked devices, or all listed)

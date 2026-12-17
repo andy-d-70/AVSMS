@@ -182,7 +182,30 @@ function importantPortsCard(sw) {
   return setCard("Important ports", "When one goes down, the administrators and the users of the port are told.", form, msg);
 }
 
-function renderEvents(data) {
+// On the page of a switch: what happened to it in the last 24 hours (20 at most; the Events page has the rest), and a mark
+// on the ports that had an event in the last 10 minutes (mark(port, text)). Nothing at all when nothing happened.
+function switchEventsCard(sw, mark) {
+  const card = el("div", { class: "card", hidden: "" });
+  api(`/api/events?switch_id=${encodeURIComponent(sw.id)}&limit=100`).then((data) => {
+    const now = Date.now() / 1000, day = data.events.filter((e) => now - e.last_at < 86400);
+    for (const e of day) if (e.port && now - e.last_at < 600) mark(e.port, EVENT_KINDS[e.kind] || e.kind);
+    if (!day.length) return;
+    const when = (t) => new Date(t * 1000).toLocaleString(document.documentElement.lang || undefined);
+    card.append(el("div", { class: "card-head" }, el("h2", {}, "Events of this switch"), el("span", { class: "muted" }, "last 24 hours")),
+      el("table", { class: "ports" },
+        el("thead", {}, el("tr", {}, ...["Time", "Port", "What", "Times"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...day.slice(0, 20).map((e) => el("tr", {},
+          el("td", { translate: "no" }, when(e.last_at)),
+          el("td", {}, e.port ? el("span", { translate: "no" }, e.alias ? `${e.port} (${e.alias})` : String(e.port)) : "–"),
+          el("td", {}, EVENT_KINDS[e.kind] || e.kind),
+          el("td", {}, e.n > 1 ? `${e.n} ×` : ""))))),
+      el("p", {}, el("a", { class: "nlink", href: `#/events/${encodeURIComponent(sw.id)}` }, day.length > 20 ? `Show all events of this switch (${day.length} today) →` : "All events of this switch →")));
+    card.hidden = false;
+  }).catch(() => {});
+  return card;
+}
+
+function renderEvents(data, switchName = "") {
   const when = (t) => new Date(t * 1000).toLocaleString(document.documentElement.lang || undefined);
   const table = data.events.length ? el("table", { class: "ports" },
     el("thead", {}, el("tr", {}, ...["Time", "Switch", "Port", "What", "Times"].map((h) => el("th", {}, h)))),
@@ -193,6 +216,7 @@ function renderEvents(data) {
       el("td", {}, EVENT_KINDS[e.kind] || e.kind, e.detail === "disabled" ? el("span", { class: "muted" }, " (switched off)") : null),
       el("td", {}, e.n > 1 ? `${e.n} ×` : "")))))
     : el("p", { class: "muted empty" }, "Nothing has happened.");
-  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Events"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
+  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, switchName ? `Events: ${switchName}` : "Events"),
+    switchName ? el("a", { class: "nlink", href: "#/events" }, "All events") : null, el("a", { class: "nlink", href: "#/" }, "← Sites")),
     el("div", { class: "card discovered" }, table));
 }
