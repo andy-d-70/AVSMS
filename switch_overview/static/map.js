@@ -345,10 +345,20 @@ function renderMap(full, chosen, extra) {
 
   // drag one node or several together; a click without movement runs onClick.
   // Shift or the middle button is left to the background, which moves the whole map.
-  const movable = (g, ids, onClick) => g.addEventListener("pointerdown", (ev) => {
+  // several chosen with the lasso (or Ctrl/Cmd-click) move together
+  const sel = new Set();
+  let selectMode = false;
+  const group = (id) => {
+    if (!sel.has(id)) return [id];
+    const out = new Set();
+    for (const picked of sel) { out.add(picked); for (const d of devices()) if (d.switch === picked) out.add(d.id); }
+    return [...out].filter((i) => st.pos[i]);
+  };
+  const movable = (g, ids, onClick, pick) => g.addEventListener("pointerdown", (ev) => {
     if (ev.button || ev.shiftKey) return;
     ev.preventDefault(); ev.stopPropagation();
     unpin();
+    if (pick && (ev.ctrlKey || ev.metaKey)) { if (sel.has(pick)) sel.delete(pick); else sel.add(pick); later(draw); return; }
     const list = ids(), start = point(ev), from = list.map((id) => [...st.pos[id]]);
     let moved = false;
     const move = (e) => {
@@ -778,7 +788,8 @@ function renderMap(full, chosen, extra) {
         g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`,
           n.state === "disabled" ? "disabled: not polled" : n.model || "no data yet"));
         g.addEventListener("pointerleave", hide);
-        movable(g, () => [n.id], () => { location.hash = `#/switch/${encodeURIComponent(n.id)}`; });
+        if (sel.has(n.id)) g.classList.add("picked");
+        movable(g, () => group(n.id), () => { location.hash = `#/switch/${encodeURIComponent(n.id)}`; }, n.id);
         if (!n.bare) burgerAt(g, x + rw - 26, y - rh + 14, n.name, n.found ? foundItems(n) : switchItems(n));
         continue;
       }
@@ -800,14 +811,15 @@ function renderMap(full, chosen, extra) {
       if (n.bare) {
         g.addEventListener("pointerenter", () => show(n.name, BARE_NOTE));
         g.addEventListener("pointerleave", hide);
-        movable(g, () => [n.id], null);
+        movable(g, () => group(n.id), null, n.id);
         continue;
       }
       g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`, n.found ? (n.other ? "discovered, not a switch" : "discovered, not added to a site")
         : n.state === "disabled" ? "disabled: not polled" : n.model || "no data yet", ...(n.found ? [] : [vlanText(n.vlans)]),
         ...(n.also?.length ? [`⇄ also in ${n.also.join(", ")}`] : []), ...(n.problems || []).map((p) => `⚠ ${p}`)));
       g.addEventListener("pointerleave", hide);
-      movable(g, () => [n.id], () => openSwitch(n));
+      if (sel.has(n.id)) outer.classList.add("picked");
+      movable(g, () => group(n.id), () => openSwitch(n), n.id);
       burgerAt(g, x + MAP.w / 2 - 16, y - 9, n.name, n.found ? foundItems(n) : switchItems(n));
     }
     const walk = walking();
@@ -818,11 +830,44 @@ function renderMap(full, chosen, extra) {
   root.style.touchAction = "none";
   const touches = new Map();
   let pinch = null;
+  // a rectangle on the background chooses the devices inside it
+  const lasso = (ev) => {
+    const from = point(ev), box = svg("rect", { class: "lasso", x: from.x, y: from.y, width: 0, height: 0 }, root);
+    const move = (e) => {
+      const now = point(e);
+      box.setAttribute("x", Math.min(from.x, now.x)); box.setAttribute("y", Math.min(from.y, now.y));
+      box.setAttribute("width", Math.abs(now.x - from.x)); box.setAttribute("height", Math.abs(now.y - from.y));
+    };
+    const end = (e) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      const now = point(e), lo = [Math.min(from.x, now.x), Math.min(from.y, now.y)], hi = [Math.max(from.x, now.x), Math.max(from.y, now.y)];
+      box.remove();
+      sel.clear();
+      for (const n of front()) {
+        const at = st.pos[n.id];
+        if (at && at[0] >= lo[0] && at[0] <= hi[0] && at[1] >= lo[1] && at[1] <= hi[1]) sel.add(n.id);
+      }
+      msg.textContent = sel.size ? `${sel.size} chosen: drag one of them to move all. Esc clears.` : "";
+      draw();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
+  const clearChoice = (e) => {
+    if (!wrap.isConnected) { window.removeEventListener("keydown", clearChoice); return; }
+    if (e.key === "Escape" && sel.size) { sel.clear(); msg.textContent = ""; draw(); }
+  };
+  window.addEventListener("keydown", clearChoice);
   root.addEventListener("pointerdown", (ev) => {
     if (ev.button > 1) return;
     ev.preventDefault();
     if (walking()) { leave(); return; }
     unpin();
+    if ((ev.altKey || selectMode)) { lasso(ev); return; }
+    if (sel.size) { sel.clear(); later(draw); }
     touches.set(ev.pointerId, [ev.clientX, ev.clientY]);
     if (touches.size > 1) return;                            // the first finger already pans: the second turns it into a pinch
     const scale = 1 / root.getScreenCTM().a, from = [...st.view];
@@ -870,7 +915,7 @@ function renderMap(full, chosen, extra) {
   root.addEventListener("wheel", (ev) => { ev.preventDefault(); zoom(ev.deltaY > 0 ? 1.12 : 1 / 1.12, point(ev)); }, { passive: false });
 
   const msg = el("span", { class: "muted" });
-  const button = (label, onclick, primary) => el("button", { class: primary ? "btn primary" : "btn light", type: "button", onclick }, label);
+  const button = (label, onclick, primary, title) => el("button", { class: primary ? "btn primary" : "btn light", type: "button", onclick, ...(title ? { title } : {}) }, label);
   // centred on a switch only a part is shown: the list says so, and "All sites" leads back
   const toSites = (ids) => {
     mapCentre = null; mapWalk = null;
@@ -997,9 +1042,15 @@ function renderMap(full, chosen, extra) {
     : explore(`Discover neighbours: ${shownNames || "all sites"}`, { site }));
   // Two rows that never rearrange: what does not apply is greyed out, not taken away
   coreCheck.disabled = !(site && spine.size);
-  const saving = [button("Reset", reset), button("Save view", save, true)];
+  const selectButton = button("Select", () => {
+    selectMode = !selectMode;
+    selectButton.classList.toggle("primary", selectMode); selectButton.classList.toggle("light", !selectMode);
+    root.style.cursor = selectMode ? "crosshair" : "";
+  }, false, "Draw a rectangle round several devices to move them together (also: hold Alt and drag; Ctrl-click adds one)");
+  const saving = [button("Forget layout", reset, false, "Delete your saved layout of this map (asks first); the map then shows the default arrangement"),
+    button("Save view", save, true, "Keep the current positions and zoom as your layout of this map")];
   for (const b of saving) b.disabled = !!mapCentre;
-  const help = `${data.links.length ? "." : ""} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to look at it, or walk the cables with the arrow keys.`;
+  const help = `${data.links.length ? "." : ""} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to look at it, or walk the cables with the arrow keys. To move several at once, hold Alt and drag a rectangle round them (or use Select); drag one of them to move all.`;
   const about = el("p", { class: "muted map-about" }, notes, help);
   about.title = `${notes.textContent}${help}`;
   $("#sites").replaceChildren(
@@ -1012,9 +1063,13 @@ function renderMap(full, chosen, extra) {
       el("label", { class: "check" }, check, " End devices"), me.admin ? fadeOthersCheck() : null, el("label", { class: "check" }, speedCheck, " Link speed"),
       el("label", { class: "check", title: "Mark links whose two ends have different VLAN settings" }, warnCheck, " ⚠ VLAN mismatches")),
     el("div", { class: "toolbar map-bar" }, me.can_discover ? button("Discover neighbours", discoverShown) : null,
-      button("−", () => zoom(1.25)), button("+", () => zoom(0.8)), button("Fit", () => redraw(() => { mapWalk = null; hide(); fit(); })),
-      button("Tidy up", tidy), button("Snapshot", () => snapMap(wrap, root, `map-${mapCentre ? nameOf(mapCentre.id) : shownNames || "all sites"}`)),
-      button("Full screen", fullScreen), ...saving, viewsControl(
+      button("−", () => zoom(1.25), false, "Zoom out"), button("+", () => zoom(0.8), false, "Zoom in"),
+      button("Fit", () => redraw(() => { mapWalk = null; hide(); fit(); }), false, "Zoom so that everything is in the window; nothing moves"),
+      button("All sites", () => { if (mapCentre || chosen.length) toSites([]); else tidy(); }, false, "Back to the map of all sites you may see, in the default arrangement, fitted to the window"),
+      selectButton,
+      button("Tidy up", tidy, false, "Back to the default arrangement: devices you moved and the chosen centre are dropped; saved layouts stay"),
+      button("Snapshot", () => snapMap(wrap, root, `map-${mapCentre ? nameOf(mapCentre.id) : shownNames || "all sites"}`), false, "Save the map as a picture"),
+      button("Full screen", fullScreen, false, "Show the map on the whole screen"), ...saving, viewsControl(
         () => ({ hash: /^#\/map(\/|$)/.test(location.hash) ? location.hash : "#/map", centre: mapCentre ? { id: mapCentre.id, hops: mapCentre.hops } : null,
           vlan: st.vlan ? Number(st.vlan) : null, core: !!st.core, routers: !!st.routers, devices: !!st.devices, speed: !!st.speed, warn: !!st.warn,
           box: st.view ? st.view.map(Number) : null }),

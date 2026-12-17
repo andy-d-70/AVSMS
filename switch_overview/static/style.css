@@ -943,3 +943,5 @@ table.ports tr.had-event td:first-child { box-shadow:inset 3px 0 0 #d9822b; }
 .rack-dev { grid-column:2; display:flex; flex-direction:column; justify-content:center; padding:0 8px; border-radius:3px; background:var(--accent); color:#fff; text-decoration:none; overflow:hidden; line-height:1.2; z-index:1; }
 .rack-dev .muted { color:#fff; opacity:.8; font-size:11px; }
 .rack-dev:hover { filter:brightness(1.12); }
+.map-wrap .lasso { fill:rgba(110,70,220,.12); stroke:var(--accent); stroke-width:2; stroke-dasharray:6 4; pointer-events:none; }
+.switch-node.picked .body, g.picked .body { stroke:var(--accent); stroke-width:4; }

@@ -3228,7 +3228,7 @@ async function render() {
       if (chosen.length) mapCentre = null;            // hops are counted across all sites
       const [data, sites, found] = await Promise.all([api(`/api/topology?${siteQuery(chosen)}`),
         api("/api/sites"), me.can_discover ? api("/api/discovered") : null]);
-      if (welcome && !data.nodes.length) { closeWelcome(); return; }          // nothing to show yet
+      if (welcome && !data.nodes.some((n) => !n.found && !n.bare)) { closeWelcome(); return; }          // no switch or router added yet: the map would be empty
       if (nav === navigation) {
         $("#crumb").replaceChildren(); $("#fresh").replaceChildren();
         renderMap(data, chosen, { sites: sites.sites, entries: found ? found.entries : [] });

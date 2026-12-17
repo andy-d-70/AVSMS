@@ -4,7 +4,7 @@
 
 // a column leaves room on its left for the line that runs down it
 // wall: switches linked to both cores, side by side; their rows are shifted by half a box, so the lines pass between
-const TIER = { gap: 40, level: 150, row: 74, lane: 76, dualLevel: 250, near: 24, siteGap: 90, wallRow: 120, wallPer: 8 };
+const TIER = { gap: 40, level: 150, row: 88, lane: 76, dualLevel: 250, near: 24, siteGap: 90, wallRow: 120, wallPer: 8 };
 
 function neighbourSets(ids, links) {
   const near = new Map(ids.map((id) => [id, new Set()]));
@@ -75,8 +75,8 @@ function boxOf(tree, perSwitch, sortKey, columns, siteOf) {
 
   const deviceBox = (list) => {
     const pos = {};
-    list.forEach((d, i) => { pos[d.id] = [60 + (i % 2) * 116, 20 + Math.floor(i / 2) * 36]; });
-    return { w: 236, h: Math.ceil(list.length / 2) * 36 + 8, pos };
+    list.forEach((d, i) => { pos[d.id] = [60 + (i % 2) * 116, 20 + Math.floor(i / 2) * 44]; });
+    return { w: 236, h: Math.ceil(list.length / 2) * 44 + 8, pos };
   };
   // switches with nothing behind them: filled column by column
   const stack = (ids, above) => {

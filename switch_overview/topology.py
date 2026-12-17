@@ -225,9 +225,21 @@ def add_found(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, Any]]
     nodes = {n["id"]: n for n in data["nodes"]}
     added: dict[str, dict[str, Any]] = {}
     links: dict[tuple[str, str], dict[str, Any]] = {}
+    # an address of a router or switch of the map (its own, or a shared one such as VRRP): the device is on the map already
+    owned = {ip: sid for sid, row in rows.items() if sid in nodes and not nodes[sid]["external"]
+             for ifc in ((row.get("snapshot") or {}).get("interfaces") or []) for ip in ifc.get("ips") or []}
 
     def link(parent: str, host: str, port: int, about: dict[str, Any]) -> None:
         node = nodes[parent]
+        if host in owned and owned[host] != parent:
+            if any({l["a"], l["b"]} == {parent, owned[host]} for l in data["links"]):
+                return                                  # the link is drawn already
+            links.setdefault((parent, host), {
+                "a": parent, "b": owned[host], "a_port": port or None, "b_port": None,
+                "speed": about.get("speed") or 0, "up": about.get("oper", "up") == "up",
+                "vlans": sorted(_vlans(about)), "blocked": about.get("stp") == "blocked",
+                "off": parent in cfg.disabled, "mismatch": False})
+            return
         if host not in added:
             e = waiting[host]
             added[host] = nodes[f"found:{host}"] = {
