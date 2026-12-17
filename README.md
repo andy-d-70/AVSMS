@@ -54,7 +54,7 @@ NETGEAR M4250 (M4250-10G2XF-PoE+) and an M4350:
 - Spanning tree and IGMP snooping advice, switch warnings and polling status on the Network page (administrators)
 
 **Inventory and export**
-- Inventory (administrators): switches of all or chosen sites with IP, model, serial number, firmware, MAC, uptime, status; sortable; PDF handout and CSV
+- Inventory menu: *Switches* (administrators): switches of all or chosen sites with vendor, IP, model, serial number, firmware, MAC, uptime, status; sortable, filter by vendor; PDF handout and CSV. *Vendors*: client devices by vendor. *Devices*: all client devices with comments, sort, PDF, CSV and the FreeRADIUS export for MAC authentication
 - NetBox export: CSV files for the bulk import (sites, devices, VLANs, interfaces, cables between known switches); no IP addresses, nothing is sent to NetBox
 
 **Users, rights and security**
