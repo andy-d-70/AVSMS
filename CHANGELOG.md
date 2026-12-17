@@ -5,6 +5,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
+~ Switch page: folders. Front panel always open; "Ports and devices" open; events, changes, switch details and (admins) port restrictions, switch actions and alerts closed. Each folder remembers its state in this browser
+~ Switch page: the connected devices belong to the ports: a Devices column, one search box for both, and the devices of the clicked port below the table (search: every match on the switch)
 - Map, Views menu: the saved views could not be recalled (the button was disabled)
 - Single sign-on settings: the explanation of a field floats as a bubble (Esc closes it); it no longer changes the size of the field or wraps it
 ```

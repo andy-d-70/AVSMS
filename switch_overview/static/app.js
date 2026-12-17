@@ -1746,6 +1746,18 @@ function opticLines(o) {
 }
 
 // peek: only the front panel and port details, into the window over the map
+// A folder on the switch page: closed or open as the default says, until this browser has been told otherwise
+function folder(key, title, open, ...nodes) {
+  const read = () => { try { const v = JSON.parse(localStorage.getItem("folders") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
+  const summary = el("summary", {}, el("h2", {}, title));
+  const box = el("details", { class: "fold" }, summary, ...nodes);
+  box.open = key in read() ? read()[key] === true : open;
+  summary.addEventListener("click", () => setTimeout(() => {            // after the browser has toggled it
+    try { localStorage.setItem("folders", JSON.stringify({ ...read(), [key]: box.open })); } catch { /* not kept */ }
+  }));
+  return box;
+}
+
 function renderSwitch(sites, sw, peek = null) {
   colors = sw.vlan_colors || {};
   const d = sw.data;
@@ -1835,7 +1847,7 @@ function renderSwitch(sites, sw, peek = null) {
     const p = d.ports.find((q) => q.port === n);
     if (!p || (viewed.pinned !== null && !click && !again)) return;   // hovering must not replace a clicked port
     if (click && patch?.selecting()) patch.toggle(n);
-    if (click) viewed.pinned = n;
+    if (click) { viewed.pinned = n; viewed.redevices?.(); }
     if (viewed.arrow !== null && viewed.arrow !== viewed.pinned) viewed.arrow = null;
     front.select(n);
     front.point(viewed.arrow);
@@ -1870,7 +1882,7 @@ function renderSwitch(sites, sw, peek = null) {
     let name = "", theirs = "", address = "", desc = "", hover = "";
     if (several) name = `${p.neighbors.length} neighbours, listed below`;
     else if (only) { name = neighbor(only); theirs = neighborPort(only) || ""; address = only.address || ""; desc = only.port_desc || ""; hover = neighborRaw(only); }
-    else if (devs.length > 1) name = `${devs.length} devices, see Connected devices`;
+    else if (devs.length > 1) name = `${devs.length} devices, listed below the ports`;
     else if (one) name = one.dns || one.lldp || one.ips[0] || (one.vendor ? `${one.vendor.split(",")[0].slice(0, 28)} device` : "");
     if (c) address = address || c.ips.join(", ");
     const chassis = only && /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(only.chassis || "") ? only.chassis : "";
@@ -2004,7 +2016,7 @@ function renderSwitch(sites, sw, peek = null) {
     select(n, true);
     front.node.scrollIntoView({ block: "center", behavior: "smooth" });
   };
-  content.append(devicesCard(sw, showPort));
+  const devs = devicesCard(sw, showPort, rows);
 
   const neighborCell = (p) => {
     if (p.neighbors.length > 1) {
@@ -2017,7 +2029,7 @@ function renderSwitch(sites, sw, peek = null) {
   const row = (p) => {
     if (lockedKind(p)) {
       const tr = el("tr", { class: "down", onclick: () => select(p.port, true) }, el("td", { class: "num" }, String(p.port)),
-        el("td", { colspan: "6" }, LOCKED[p.access]));
+        el("td", { colspan: "7" }, LOCKED[p.access]));
       rows.set(p.port, tr);
       return tr;
     }
@@ -2034,33 +2046,40 @@ function renderSwitch(sites, sw, peek = null) {
           `+${p.tagged.length - VLANS_SHOWN}`) : null,
         p.vlans_hidden ? el("span", { class: "chip rest", title: "Other VLANs on this port are not shown to you" }, `+${p.vlans_hidden} hidden`) : null),
       el("td", { class: p.poe === "delivering" ? "poe" : "muted" }, p.poe === "delivering" ? "on" : p.poe === "fault" ? "fault" : ""),
-      neighborCell(p));
+      neighborCell(p), devs.cell(p));
     rows.set(p.port, tr);
     return tr;
   };
   const table = (part) => el("table", { class: "ports" },
-    el("thead", {}, el("tr", {}, ...["Port", "Link", "Description", "Untagged", "Tagged", "PoE", "Neighbor (LLDP)"].map((t) => el("th", {}, t)))),
+    el("thead", {}, el("tr", {}, ...["Port", "Link", "Description", "Untagged", "Tagged", "PoE", "Neighbor (LLDP)", "Devices"].map((t) => el("th", {}, t)))),
     el("tbody", {}, ...part.map(row)));
   // two tables side by side only where they fit; otherwise one table, one header
   const half = d.ports.length > 16 && window.matchMedia("(min-width:2200px)").matches ? Math.ceil(d.ports.length / 2) : d.ports.length;
-  content.append(el("div", { class: "card" },
+  content.append(folder("ports", "Ports and devices", true, el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Ports"), el("span", { class: "muted" },
       `${d.ports.length} ports · ${d.ports.filter((p) => p.oper === "up").length} up · ${d.ports.filter((p) => p.tagged.length).length} with tagged VLANs`),
-      el("span", { class: "spacer" }),
+      el("span", { class: "spacer" }), devs.search,
       discover ? el("button", { class: "btn light", type: "button", onclick: () => { if (!viewed.bulk || viewed.bulk.done) discoverAll(sw); } }, "Discover all neighbours") : null),
     el("div", { id: "bulk" }),
     el("div", { class: half < d.ports.length ? "tables split" : "tables" },
-      table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null)));
-  if (me.events && !sw.preview && !peek) content.append(switchEventsCard(sw, (port, text) => {
-    const row = rows.get(port);
-    if (row) { row.classList.add("had-event"); row.title = text; }
-  }));
-  if (sw.changes?.length) content.append(changesCard(sw.changes));
-  content.append(detailsCard(sw));
+      table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null),
+    devs.node)));
+  if (me.events && !sw.preview && !peek) {
+    const box = folder("events", "Events of this switch", false);        // shown when there is something in the last 24 hours
+    box.hidden = true;
+    box.append(switchEventsCard(sw, (port, text) => {
+      const row = rows.get(port);
+      if (row) { row.classList.add("had-event"); row.title = text; }
+    }, () => { box.hidden = false; }));
+    content.append(box);
+  }
+  if (sw.changes?.length) content.append(folder("changes", "Changes", false, changesCard(sw.changes)));
+  content.append(folder("details", "Switch details", false, detailsCard(sw)));
   if (me.admin && !sw.preview && !me.simulated_by) {
-    content.append(portLimitsCard(sw), importantPortsCard(sw));
-    if (poe) content.append(poe.card);
-    api("/api/users").then((u) => content.append(uplinkAlertsCard(u.users, [{ id: sw.id, name: sw.name, switches: [] }], ["switch", sw.id])))
+    const admin = folder("admin", "Port restrictions, switch actions and alerts", false, portLimitsCard(sw), importantPortsCard(sw), ...(poe ? [poe.card] : []));
+    admin.classList.add("multi");
+    content.append(admin);
+    api("/api/users").then((u) => admin.append(uplinkAlertsCard(u.users, [{ id: sw.id, name: sw.name, switches: [] }], ["switch", sw.id])))
       .catch(() => {});
   }
   drawBulk();
@@ -2120,9 +2139,9 @@ function vendorIcon(vendor) {
 
 // What hangs off this switch: the LLDP neighbours, and the client devices seen in its MAC table
 const DEVICES_SHOWN = 25;
-function devicesCard(sw, showPort) {
+function devicesCard(sw, showPort, portRows) {
   const d = sw.data, body = el("tbody"), count = el("span", { class: "muted" }), more = el("button", { class: "btn light", type: "button" });
-  const here = viewed;
+  const here = viewed, cells = new Map();
   const rows = () => {
     const list = d.ports.flatMap((p) => p.neighbors.map((n) => ({ port: p.port, name: neighbor(n) || n.address || "unknown", ips: n.address ? [n.address] : [],
       mac: n.vendor === undefined ? "" : n.chassis, vendor: n.vendor || "", dns: "", vlan: null, seen: null, switch_id: n.switch_id, trunk: p.tagged?.length ? p.tagged.length + (p.untagged ? 1 : 0) : 0, lldp: n.sys_name || "", raw: neighborRaw(n), theirs: neighborPort(n) || "" })));
@@ -2155,7 +2174,25 @@ function devicesCard(sw, showPort) {
   };
   const draw = () => {
     const all = rows(), words = here.deviceFilter.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = all.filter((r) => r.fold || words.every((w) => `port ${r.port} ${r.name} ${r.theirs || ""} ${r.ips.join(" ")} ${r.dns} ${r.mac} ${r.vendor} ${r.vlan ?? ""}`.toLowerCase().includes(w)));
+    const hay = (r) => `port ${r.port} ${r.name} ${r.theirs || ""} ${r.ips.join(" ")} ${r.dns} ${r.mac} ${r.vendor} ${r.vlan ?? ""}`.toLowerCase();
+    // searching: every match on the switch; else the devices of the port that was clicked
+    const found = words.length ? all.filter((r) => r.fold || words.every((w) => hay(r).includes(w)))
+      : here.pinned === null ? [] : all.filter((r) => r.port === here.pinned);
+    const byPort = new Map();                 // one pass over the devices, not one per port
+    if (words.length) for (const r of all) byPort.set(r.port, `${byPort.get(r.port) || ""} ${hay(r)}`);
+    for (const p of sw.data.ports) {          // the ports table follows the search
+      const tr = portRows.get(p.port);
+      if (!tr) continue;
+      const own = !words.length ? "" : `${p.port} ${p.alias || ""} ${p.neighbors.map((n) => `${neighbor(n)} ${n.address || ""} ${n.vendor || ""}`).join(" ")} ${byPort.get(p.port) || ""}`.toLowerCase();
+      tr.hidden = words.length > 0 && !words.every((w) => own.includes(w));
+    }
+    for (const [port, td] of cells) {         // what the address table saw there, except the neighbour that has its own column
+      const known = new Set(sw.data.ports.find((p) => p.port === port)?.neighbors.map((n) => neighbor(n)));
+      const mine = (here.devices?.items || []).filter((c) => c.port === port && !c.uplink && !(c.lldp && known.has(c.lldp)))
+        .map((c) => c.dns || c.lldp || c.ips[0] || (c.vendor || "").split(",")[0].slice(0, 28) || c.mac);
+      td.textContent = mine.length ? mine[0] + (mine.length > 1 ? ` +${mine.length - 1}` : "") : "";
+      td.title = mine.join("\n");
+    }
     body.replaceChildren(...(here.allDevices ? found : found.slice(0, DEVICES_SHOWN)).map((r) => r.fold
       ? el("tr", { class: "fold-row" }, el("td", { class: "num" }, String(r.port)),
         el("td", { colspan: "7" }, r.name, " ", el("button", { class: "btn light", type: "button", "aria-expanded": String(r.open),
@@ -2166,22 +2203,25 @@ function devicesCard(sw, showPort) {
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
         el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? vendorLink(r.vendor, "All devices of this vendor") : ""),
         el("td", {}, r.vlan !== null ? String(r.vlan) : r.trunk ? `trunk (${r.trunk} VLANs)` : ""), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
-    count.textContent = !here.devices ? "looking …" : `${all.filter((r) => !r.fold).length} seen${words.length ? ` · ${found.length} match` : ""}`
-      + (here.devices.days ? "" : " · client devices are not collected (client_search_days: 0)");
+    count.textContent = !here.devices ? "looking …" : words.length ? `${found.filter((r) => !r.fold).length} match`
+      : here.pinned === null ? "click a port, or search above" : `port ${here.pinned}: ${found.filter((r) => !r.fold).length} seen`;
+    if (here.devices && !here.devices.days) count.textContent += " · client devices are not collected (client_search_days: 0)";
     more.hidden = here.allDevices || found.length <= DEVICES_SHOWN;
     more.textContent = `Show all ${found.length}`;
   };
   more.onclick = () => { here.allDevices = true; draw(); };
-  const search = el("input", { class: "search", type: "search", placeholder: "Name, IP, MAC, vendor", value: here.deviceFilter, "aria-label": "Filter the devices",
+  const search = el("input", { class: "search", type: "search", placeholder: "Name, IP, MAC, vendor", value: here.deviceFilter, "aria-label": "Filter the ports and devices",
     oninput: (e) => { here.deviceFilter = e.target.value; draw(); } });
+  here.redevices = draw;
   draw();
   if (!sw.preview && here.devices?.at !== sw.last_poll) {
     api(`/api/switches/${encodeURIComponent(sw.id)}/devices`).then((found) => { here.devices = { ...found, at: sw.last_poll }; draw(); here.redetail?.(); })
       .catch((e) => { if (!(e instanceof LoginRequired)) count.textContent = e.message; });
   } else if (sw.preview) { here.devices = { days: 1, items: [] }; draw(); }
-  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Connected devices"), count, el("span", { class: "spacer" }), search),
+  const cell = (p) => { const td = el("td", { class: "descr" }); cells.set(p.port, td); return td; };
+  return { search, cell, node: el("div", { class: "devices-block" }, el("div", { class: "card-head" }, el("h2", {}, "Connected devices"), count),
     el("div", { class: "scroll" }, el("table", { class: "ports devices" },
-      el("thead", {}, el("tr", {}, ...["Port", "Device", "Its port", "IP address", "DNS name", "MAC address", "Vendor", "VLAN", "Seen"].map((t) => el("th", {}, t)))), body)), more);
+      el("thead", {}, el("tr", {}, ...["Port", "Device", "Its port", "IP address", "DNS name", "MAC address", "Vendor", "VLAN", "Seen"].map((t) => el("th", {}, t)))), body)), more) };
 }
 
 // settings that differ from the poll before, newest first

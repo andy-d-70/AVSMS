@@ -184,7 +184,7 @@ function importantPortsCard(sw) {
 
 // On the page of a switch: what happened to it in the last 24 hours (20 at most; the Events page has the rest), and a mark
 // on the ports that had an event in the last 10 minutes (mark(port, text)). Nothing at all when nothing happened.
-function switchEventsCard(sw, mark) {
+function switchEventsCard(sw, mark, shown = () => {}) {
   const card = el("div", { class: "card", hidden: "" });
   api(`/api/events?switch_id=${encodeURIComponent(sw.id)}&limit=100`).then((data) => {
     const now = Date.now() / 1000, day = data.events.filter((e) => now - e.last_at < 86400);
@@ -201,6 +201,7 @@ function switchEventsCard(sw, mark) {
           el("td", {}, e.n > 1 ? `${e.n} ×` : ""))))),
       el("p", {}, el("a", { class: "nlink", href: `#/events/${encodeURIComponent(sw.id)}` }, day.length > 20 ? `Show all events of this switch (${day.length} today) →` : "All events of this switch →")));
     card.hidden = false;
+    shown();
   }).catch(() => {});
   return card;
 }
