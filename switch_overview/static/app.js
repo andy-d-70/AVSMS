@@ -215,13 +215,13 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
       p.tagged.forEach((v, i) => svg("rect", { x: px + i * seg, y: sy, width: Math.max(seg - 1, 1), height: 5, fill: color(v),
         ...(isDark(color(v)) ? { stroke: "#aeb4bd", "stroke-width": 1 } : {}) }, g));
     }
-    if (p.up && !mini) {                       // the green light; a small "STP" badge opposite where spanning tree blocks the port
+    if (p.up && !mini) {                       // the green light; a small prohibition sign opposite where spanning tree blocks the port
       svg("circle", { cx: px + w - 4, cy: isTop ? y + h + 9 : y - 6, r: 2.5, fill: "#3ddc84" }, g);
       if (p.blocked) {
-        const by = isTop ? y + h + 5 : y - 10, badge = svg("g", {}, g);
-        svg("rect", { x: px, y: by, width: 17, height: 9, rx: 2.5, fill: "#2b3347", stroke: "#aeb4bd", "stroke-width": 0.8 }, badge);
-        svg("text", { x: px + 8.5, y: by + 7, "text-anchor": "middle", "font-size": 6.5, "font-weight": 700, fill: "#e6eaf2" }, badge).textContent = "STP";
-        svg("title", {}, badge).textContent = BLOCKED_NOTE;
+        const cy = isTop ? y + h + 9 : y - 6, cx = px + 6, sign = svg("g", {}, g);      // the prohibition sign, drawn: it needs no font
+        svg("circle", { cx, cy, r: 4.2, fill: "#2b3347", stroke: "#e6eaf2", "stroke-width": 1.3 }, sign);
+        svg("line", { x1: cx - 3, y1: cy + 3, x2: cx + 3, y2: cy - 3, stroke: "#e6eaf2", "stroke-width": 1.3, "stroke-linecap": "round" }, sign);
+        svg("title", {}, sign).textContent = BLOCKED_NOTE;
       }
     }
     if (onSelect) {

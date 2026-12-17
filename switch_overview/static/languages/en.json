@@ -1437,7 +1437,6 @@
  "Stopped": "Stopped",
  "Stopped simulating a user": "Stopped simulating a user",
  "stored (empty = keep)": "stored (empty = keep)",
- "STP": "STP",
  "strip = tagged VLANs · T = trunk (more than 5) · hatched = tagged only · faded = no link · ✕ = disabled": "strip = tagged VLANs · T = trunk (more than 5) · hatched = tagged only · faded = no link · ✕ = disabled",
  "Subtitle": "Subtitle",
  "sudo ./install.sh --restore FILE": "sudo ./install.sh --restore FILE",
