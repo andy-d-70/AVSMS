@@ -13,6 +13,7 @@ import os
 import sqlite3
 import threading
 import time
+import uuid
 from typing import Any
 
 from . import history, neighbors, otp
@@ -47,9 +48,20 @@ CREATE TABLE IF NOT EXISTS sites (           -- created in the web UI, or put in
     id    TEXT PRIMARY KEY,
     name  TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS switch_racks (    -- optional rack label of a switch
+CREATE TABLE IF NOT EXISTS racks (           -- Inventory > Racks (racks.py)
+    id        TEXT PRIMARY KEY,
+    name      TEXT NOT NULL,
+    site_id   TEXT NOT NULL DEFAULT '',
+    location  TEXT NOT NULL DEFAULT '',
+    height    INTEGER NOT NULL DEFAULT 42,
+    note      TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS switch_racks (    -- the rack of a switch (rack = its name, as shown), and where in it
     switch_id TEXT PRIMARY KEY,
-    rack      TEXT NOT NULL
+    rack      TEXT NOT NULL,
+    rack_id   TEXT,
+    position  INTEGER,                       -- the lowest unit it occupies
+    units     INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS site_floors (     -- optional label in front of a site's name
     site_id    TEXT PRIMARY KEY,
@@ -518,6 +530,15 @@ class Store:
             if "imported" not in cols:
                 self._db.execute("ALTER TABLE vlan_colors ADD COLUMN imported TEXT")
                 self._db.execute("UPDATE vlan_colors SET imported = color")      # what is stored so far came from the import
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(switch_racks)")}
+            if "rack_id" not in cols:          # the labels of before become racks
+                self._db.execute("ALTER TABLE switch_racks ADD COLUMN rack_id TEXT")
+                self._db.execute("ALTER TABLE switch_racks ADD COLUMN position INTEGER")
+                self._db.execute("ALTER TABLE switch_racks ADD COLUMN units INTEGER NOT NULL DEFAULT 1")
+                for (label,) in self._db.execute("SELECT DISTINCT rack FROM switch_racks").fetchall():
+                    rack_id = uuid.uuid4().hex[:12]
+                    self._db.execute("INSERT INTO racks (id, name) VALUES (?, ?)", (rack_id, label))
+                    self._db.execute("UPDATE switch_racks SET rack_id=? WHERE rack=?", (rack_id, label))
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(discovered)")}
             if "ptr" not in cols:
                 self._db.execute("ALTER TABLE discovered ADD COLUMN ptr TEXT NOT NULL DEFAULT ''")
@@ -1360,12 +1381,75 @@ class Store:
         with self._lock:
             return dict(self._db.execute("SELECT switch_id, rack FROM switch_racks"))
 
-    def rack_set(self, switch_id: str, rack: str) -> None:
+    RACK_FIELDS = ("id", "name", "site_id", "location", "height", "note")
+
+    def racks_all(self) -> list[dict[str, Any]]:
         with self._lock:
-            if rack:
-                self._db.execute("INSERT OR REPLACE INTO switch_racks VALUES (?, ?)", (switch_id, rack))
-            else:
+            rows = self._db.execute(f"SELECT {', '.join(self.RACK_FIELDS)} FROM racks").fetchall()
+        return sorted((dict(zip(self.RACK_FIELDS, r)) for r in rows), key=lambda r: (r["name"].casefold(), r["id"]))
+
+    def rack_places(self) -> dict[str, dict[str, Any]]:
+        """{switch id: {rack_id, position, units}}"""
+        with self._lock:
+            return {r[0]: {"rack_id": r[1], "position": r[2], "units": r[3]} for r in self._db.execute(
+                "SELECT switch_id, rack_id, position, units FROM switch_racks WHERE rack_id IS NOT NULL")}
+
+    def _rack_named(self, name: str) -> str | None:
+        row = self._db.execute("SELECT id FROM racks WHERE lower(name)=lower(?)", (name,)).fetchone()
+        return row[0] if row else None
+
+    def rack_add(self, name: str, site_id: str, location: str, height: int, note: str) -> str:
+        with self._lock:
+            if self._rack_named(name):
+                raise ValueError("a rack with this name exists")
+            rack_id = uuid.uuid4().hex[:12]
+            self._db.execute("INSERT INTO racks (id, name, site_id, location, height, note) VALUES (?, ?, ?, ?, ?, ?)",
+                             (rack_id, name, site_id, location, height, note))
+        return rack_id
+
+    def rack_update(self, rack_id: str, name: str, site_id: str, location: str, height: int, note: str) -> bool:
+        with self._lock:
+            other = self._rack_named(name)
+            if other and other != rack_id:
+                raise ValueError("a rack with this name exists")
+            done = self._db.execute("UPDATE racks SET name=?, site_id=?, location=?, height=?, note=? WHERE id=?",
+                                    (name, site_id, location, height, note, rack_id)).rowcount > 0
+            if done:
+                self._db.execute("UPDATE switch_racks SET rack=? WHERE rack_id=?", (name, rack_id))
+        return done
+
+    def rack_delete(self, rack_id: str) -> bool:
+        """The switches stay; they are in no rack afterwards."""
+        with self._lock:
+            self._db.execute("DELETE FROM switch_racks WHERE rack_id=?", (rack_id,))
+            return self._db.execute("DELETE FROM racks WHERE id=?", (rack_id,)).rowcount > 0
+
+    def rack_assign(self, switch_id: str, rack_id: str | None, position: int | None = None, units: int = 1) -> bool:
+        """None: out of its rack. False: no such rack."""
+        with self._lock:
+            if not rack_id:
                 self._db.execute("DELETE FROM switch_racks WHERE switch_id=?", (switch_id,))
+                return True
+            row = self._db.execute("SELECT name FROM racks WHERE id=?", (rack_id,)).fetchone()
+            if not row:
+                return False
+            self._db.execute("INSERT OR REPLACE INTO switch_racks (switch_id, rack, rack_id, position, units) VALUES (?, ?, ?, ?, ?)",
+                             (switch_id, row[0], rack_id, position, units))
+            return True
+
+    def rack_set(self, switch_id: str, rack: str) -> None:
+        """By its label: a rack of that name is used, or made (the old way of naming a rack)."""
+        with self._lock:
+            if not rack:
+                self._db.execute("DELETE FROM switch_racks WHERE switch_id=?", (switch_id,))
+                return
+            rack_id = self._rack_named(rack)
+            if not rack_id:
+                rack_id = uuid.uuid4().hex[:12]
+                self._db.execute("INSERT INTO racks (id, name) VALUES (?, ?)", (rack_id, rack))
+            name = self._db.execute("SELECT name FROM racks WHERE id=?", (rack_id,)).fetchone()[0]
+            self._db.execute("INSERT OR REPLACE INTO switch_racks (switch_id, rack, rack_id, position, units) VALUES (?, ?, ?, NULL, 1)",
+                             (switch_id, name, rack_id))
 
     def site_floors(self) -> dict[str, str]:
         with self._lock:

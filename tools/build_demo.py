@@ -101,10 +101,14 @@ def record(cfg: config.AppCfg) -> dict:
             store.discovered_save(host, name, "M4250-10G2XF-PoE+", "M4250-10G2XF-PoE+ (demo)", seen_on, port,
                                   seen_on, time.time(), f"{name}.example.org", True)
 
+        rack = store.rack_add("Rack A1", "", "Room 2, row 1", 12, "demo")
+        store.rack_add("Rack A2", "", "Room 2, row 2", 42, "")
+        for n, i in enumerate(ids[:3]):
+            store.rack_assign(i, rack, 2 + n * 3, 2 if n == 0 else 1)
         for i in ids:
             get(f"/api/switches/{i}")
             get(f"/api/switches/{i}/devices")
-        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/security/features", "/api/settings", "/api/intercom", "/api/retention", "/api/routing", "/api/traps", "/api/writes", "/api/teams", "/api/setup"):
+        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/racks", "/api/security/features", "/api/settings", "/api/intercom", "/api/retention", "/api/routing", "/api/traps", "/api/writes", "/api/teams", "/api/setup"):
             get(path)
         for path in [f"/api/port-limits/{i}" for i in ids]:
             get(path)

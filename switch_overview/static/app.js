@@ -829,7 +829,7 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   if (canOn(site, "switches")) {
     menu.append(item(sw.disabled ? "Enable (poll again)" : "Disable (stop polling)", () => setEnabled(sw, !!sw.disabled)));
   }
-  if (me.admin || canOn(site, "discover")) menu.append(item("Rack label …", () => openRack(sw)));
+  if (me.admin || canOn(site, "discover")) menu.append(item("Rack …", () => openPlace(sw)));
   const removing = me.admin && !sw.added ? [item("Remove from overview", () => removeSwitch(sw))] : [];
   if (!me.can_discover || !canOn(site, "discover")) {
     showIn();
@@ -946,7 +946,7 @@ function navGroup(host, label, items) {
 }
 function topNav() {
   $("#events-nav").hidden = !me.events;
-  navGroup($("#assets-nav"), "Inventory", [["inventory", "Switches", "#/inventory"], ["vendors", "Vendors", "#/devices"], ["inventory", "Devices", "#/clients"]]
+  navGroup($("#assets-nav"), "Inventory", [["inventory", "Switches", "#/inventory"], ["vendors", "Vendors", "#/devices"], ["inventory", "Devices", "#/clients"], ["inventory", "Racks", "#/racks"]]
     .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
   navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], "hr", ["Users", "#/users"],
     ["Alerting", "#/alerting"], ["Security", "#/security"], ["Settings", "#/settings"], ["Journal", "#/journal"], ["Setup check", "#/setup"]] : []);
@@ -1072,10 +1072,6 @@ function askName(title, ok, value, action, floor, { label = "Name", max = 64, em
   $("#rename-msg").textContent = "";
   $("#rename").showModal();
 }
-const openRack = (sw) => askName("Rack label", "Save", sw.rack || "", async (rack) => {
-  await api(`/api/switches/${encodeURIComponent(sw.id)}/rack`, { method: "POST", body: JSON.stringify({ rack }) });
-  $("#rename").close(); await render();
-}, undefined, { label: "Rack (empty: none)", max: 32, empty: true });
 const openRename = (site) => askName("Rename site", "Rename", site.plain, async (name, floor) => {
   await api(`/api/sites/${encodeURIComponent(site.id)}`, { method: "POST", body: JSON.stringify({ name, floor }) });
   $("#rename").close(); await render();
@@ -3261,6 +3257,11 @@ async function render() {
     if (location.hash === "#/inventory" && me.features.includes("inventory")) {
       const data = await api("/api/inventory");
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderInventory(data); }
+      return;
+    }
+    if (/^#\/racks(\/|$)/.test(location.hash) && me.features.includes("inventory")) {
+      const data = await api("/api/racks");
+      if (nav === navigation) renderRacks(data, decodeURIComponent(location.hash.slice(8)));
       return;
     }
     if (location.hash === "#/clients" && me.features.includes("inventory")) {

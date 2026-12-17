@@ -2,6 +2,16 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
++ Inventory > Racks: administrators define racks (name, site, location, height, note); a switch gets a rack, a place and its units; list with search and CSV, front view per rack; the old rack labels become racks
++ Sites page: "Discovered switches" is a closed folder with the count; a "N new" tag shows switches found since this browser last had it open; administrators get a line in the Intercom (20 an hour at most)
++ Spanning tree: a port that is up but blocked shows a quiet amber notice (front panel, port table, switch tile)
++ Site menu: "Refresh site" reads the site and its subsites now, with a circle until done
++ Server status: "Measure one switch" times each SNMP table of one switch
+```
+
 ## 0.2.4-beta (2026-12-17)
 
 ```

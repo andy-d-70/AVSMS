@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
-from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
+from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -236,7 +236,10 @@ class Enabled(BaseModel):
 
 
 class Rack(BaseModel):
-    rack: str = Field(max_length=32)          # empty: none
+    rack: str = Field("", max_length=32)      # the label of a rack (made if there is none of that name); empty: none
+    rack_id: str | None = Field(None, max_length=32)     # or one of the racks (Inventory > Racks), with a place in it
+    position: int | None = Field(None, ge=1, le=racks.MAX_HEIGHT)
+    units: int = Field(1, ge=1, le=racks.MAX_HEIGHT)
 
     model_config = {"extra": "forbid"}
 
@@ -1460,7 +1463,16 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         rack = " ".join(body.rack.split())
         if rack and not rack.isprintable():
             raise HTTPException(422, "a rack label: printable characters only")
-        await asyncio.to_thread(state["store"].rack_set, sw.id, rack)
+        store = state["store"]
+        if body.rack_id:
+            known = next((r for r in await asyncio.to_thread(store.racks_all) if r["id"] == body.rack_id), None)
+            if known is None or not (user["admin"] or not known["site_id"] or access.view(cfg, user).site(known["site_id"])):
+                raise HTTPException(404, "no such rack")
+            await asyncio.to_thread(racks.check_place, store, body.rack_id, sw.id, body.position, body.units)
+            await asyncio.to_thread(store.rack_assign, sw.id, body.rack_id, body.position, body.units)
+            rack = known["name"]
+        else:
+            await asyncio.to_thread(store.rack_set, sw.id, rack)
         request.state.journal_detail = f"{sw.id}: {rack or 'removed'}"
         log.warning("user %s set the rack of switch %s", user["username"], sw.id)
         return {"ok": True, "rack": rack}
@@ -1550,6 +1562,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     mapviews.register(app, state, require_user, same_origin)
     siterefresh.register(app, state, cfg, require_user, same_origin)
     measure.register(app, state, cfg, require_user, same_origin)
+    racks.register(app, state, cfg, require_user, same_origin)
     makers.register(app, state, cfg, require_user, lambda user: bool(user.get("admin")), same_origin)
     update.register(app, require_user, same_origin, releases_fn)
 

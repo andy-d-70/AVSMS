@@ -25,7 +25,7 @@ NETGEAR M4250 (M4250-10G2XF-PoE+) and an M4350:
 ## Features
 
 **Overview and search**
-- Site list; move any switch to another site from its ☰ menu; a switch can be shown in several sites; a rack label per switch
+- Site list; move any switch to another site from its ☰ menu; a switch can be shown in several sites; racks (Inventory > Racks) with a place per switch
 - Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
 - Colour tags on sites and switches; give a user or an LDAP/SSO group a tag and they see what carries it
 - Heartbeat line next to the version: green, red when a switch does not answer, amber for hardware or server problems; click it for the list and acknowledge items
