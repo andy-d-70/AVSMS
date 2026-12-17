@@ -6,89 +6,79 @@ The interface is available in English and German.
 The control desk for NETGEAR AV Line switches (M4250, M4350; M4300 partly): every site,
 switch and port at hand, and which VLAN is patched where. Switches report a lost link at once
 (SNMP traps), and if you allow it you can patch a port, restart a camera over PoE, or blink a
-switch's LEDs to find it in the rack.
+switch's LEDs to find it in the rack. Small footprint: a modest VM is enough. No Docker, never runs as root.
 
-Small footprint: a modest VM is enough.
+> **Status: BETA 0.2.0. Well tested on Debian 13.** The list below starts with what has been verified on real hardware.
 
-- Basic configuration in one YAML text file; in the UI admins manage users and sites,
-  arrange them by drag and drop, import VLAN colours (per site or for all) and set the login
-  page text
-- Optional LLDP neighbour discovery on request; found switches, or ones entered by IP or
-  host name, can be added to a site in the UI (restricted to listed users and networks)
-- SNMP v2c or v3 (per switch, with or without auth/encryption), read-only; standard MIBs, plus one
-  NETGEAR table for spanning tree
-- Optional, off by default (SNMPv3 with a write user of its own, switched on per switch): administrators restart the
-  device on a PoE port (M4250), and on firmware with LED control blink a switch's LEDs to find it or switch them off
-  (dark mode, not yet seen on hardware): [docs/POE.md](docs/POE.md). They can also patch access ports into another
-  untagged VLAN and save the switch configuration (M4250, beta): [docs/PATCHING.md](docs/PATCHING.md). Nothing else is
-  written to a switch
-- Optional SNMP traps (SNMPv3, encrypted): link and PoE changes at once, alerts for an uplink that stays down or a
-  port that flaps, event log
-- Data stored in SQLite, polled every 15 minutes and refreshed when a switch is opened
-- No Docker, never runs as root
-- Update check on click only (asks GitHub for the release list)
-- Site list on the left; move any switch to another site from its ☰ menu; a rack label per switch (same menu)
-- HTTPS via reverse proxy or built in (self-signed or own certificate)
-- Topology map from LLDP, for all sites or any selection of them, with VLAN highlighting
-- VLAN list and tracer: pick a VLAN and see every switch, port and trunk it is on, untagged or
-  tagged, and where it is missing; filter by trunk, link or text, jump there with `vlan 17` in
-  the search box or the "Trace VLAN" box in the top bar, or switch the view to "Map": all sites, the VLAN highlighted; filter by client, empty, PoE, link, description or neighbour, sort, and print the list as a PDF; administrators can pick VLAN colours there
-- Devices by maker (the vendor icon): all devices of a maker in one VLAN or all, as a list, on the map and as a PDF
-- Users who see only some sites get a connected map: the cores and aggregates that join their switches appear as bare nodes (name and links only)
-- Several LLDP neighbours per port; ports blocked by spanning tree are marked (dashed on the map)
+## Tested on real hardware
+
+NETGEAR M4250 (M4250-10G2XF-PoE+) and an M4350:
+
+- **Read:** ports, VLANs, neighbours, PoE and link state by SNMP v2c; hardware health (M4350)
+- **Traps:** link and PoE traps of an M4250 arrive over SNMPv3 and show up as events
+- **Write (optional, off by default, SNMPv3 with a write user of its own, switched on per switch):**
+  - restart the device on a PoE port (M4250): [docs/POE.md](docs/POE.md)
+  - patch an access port into another untagged VLAN and save the switch configuration (M4250, beta): [docs/PATCHING.md](docs/PATCHING.md)
+  - **Locate** (blink a switch's LEDs to find it in the rack) and **Dark mode** (LEDs off), on firmware with LED control (M4250)
+  - nothing else is written to a switch
+
+## Features
+
+**Overview and search**
+- Site list; move any switch to another site from its ☰ menu; a switch can be shown in several sites; a rack label per switch
 - Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
-- Hardware health: temperature, fans, power supplies and SFP optics (M4350; others untested)
-- A switch can be shown in several sites
-- Device search by maker pattern or neighbour, saved lists, tags that follow a maker; phone-sized layout
-- Colour tags (coloured dots) on sites and switches; give a user or an LDAP/SSO group a tag and they see what carries it, to look only; filter the Sites page by tag
-- Notes on VLANs, and a list of VLANs per user (e.g. `1, 10-20, 100`): a viewer sees only those, enforced on the server
-- Link aggregation, port error counters and the PoE budget; history of VLAN and port changes
-- Live view of a switch (read again every 10 to 60 seconds)
-- PoE budget, use and free power per site and in total; PoE class (0-4) of a powered device in the port details
-- NetBox export (administrators, Inventory page): CSV files for NetBox's bulk import with sites, devices, VLANs, interfaces and the cables between known switches; no IP addresses, nothing is sent to NetBox
-- Inventory list (administrators, Sites page): switches of all or chosen sites with IP, model, serial number, firmware, MAC, uptime, status; sortable, rows and columns can be left out; PDF handout and CSV. The same details are on every switch page for everybody who may see the switch
-- Handout of a switch as a one-page PDF (A4/A3/Letter/Legal, landscape) or PNG: front panel, VLANs, port lines; cut-out of the map to
-  copy or download
-- Disable a switch that is offline on purpose: it is not polled and shown greyed
-- Routers and firewalls (MikroTik RouterOS 7.x; pfSense prepared, untested) alongside switches in a site: shown on the Sites page and as diamond nodes in a row above the cores on the topology map (can be hidden); polled via SNMP with the same credentials as switches; their interfaces (type, link, IP and MAC address, comment; the VLAN number is guessed from the name) are shown to administrators only
-- Discover all neighbours of a site, or step by step from the map: found devices are drawn
-  around the switch that sees them, hop by hop
-- Autodiscover on click: follow neighbours hop by hop, or scan a network range
-- Look at a discovered switch without adding it; remove sites and switches of the config file
-  from the overview (and restore them) without editing the file
-- Heartbeat line next to the version: green, red when a switch does not answer, amber for
-  hardware or server problems; click it for the list, and acknowledge single items or all
-  of them. Administrators (also **Admin** in the top bar) have the Server status page (CPU,
-  memory, disk, certificate and login figures with a week of history, kept locally) and the Network
-  page: switch warnings, spanning tree and IGMP snooping advice, polling per switch (read only)
-- Light, dark or automatic colour mode (follows the device); log file with rotation set up by the installer
-- Optional password reset by mail (SMTP or Microsoft 365) for users created in the app:
-  [docs/MAIL.md](docs/MAIL.md)
-- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on; one-time passwords (TOTP, any authenticator app) for password users, required by default after 5 logins, with backup codes and reset by an administrator or on the server; login lockout (N failures → X minutes, changeable on the Security page); optional admin-login IP restriction; login networks per user (e.g. "alice only from 192.0.2.0/24"); open sessions listed and ended by administrators; failed logins and current lockouts with Unlock; warning for the factory SNMP community; administrators can simulate a local user (Users page: see what that user sees, look only); comments on devices (the MAC address is the asset) and on switches, with bulk edit and hiding of rows per user, device list on the Inventory page and export of selected devices as a FreeRADIUS users file for MAC authentication; Vendors and Inventory switched on per user on the Security or Users page (off by default); a warning before unsaved changes on a page are lost
-  (OpenID Connect, e.g. Microsoft Entra ID)
-- Encrypted backups (AES-256-GCM, operator's password), scheduled to local, NFS, scp or SMB, each one checked
-  by opening it; every update backs up first and stops if that fails; restore with `install.sh --restore`
-- Users only look, and only at their sites. Admins can define roles and assign them per site
-  to users or directory groups
+- Colour tags on sites and switches; give a user or an LDAP/SSO group a tag and they see what carries it
+- Heartbeat line next to the version: green, red when a switch does not answer, amber for hardware or server problems; click it for the list and acknowledge items
+- Light, dark or automatic colour mode; phone-sized layout
+- Disable a switch that is offline on purpose: not polled, shown greyed
 
-> **Status: BETA 0.2.0. Well tested on Debian 13.** Verified on real hardware: NETGEAR M4250 (M4250-10G2XF-PoE+,
-> port, VLAN and neighbor data with SNMP v2c; traps, Restart PoE and patching an access port with saving over SNMPv3)
-> and an M4350. Locate and Dark mode are not yet verified on hardware. M4300-48X: model and ports checked from
-> its SNMP answers; VLANs, neighbours and spanning tree not yet. Not yet
-> verified: other models, polling with SNMPv3, PoE and SFP marking, LDAP, pm2, uninstall, Safari / iPad,
-> spanning tree state and several neighbours per port, single sign-on (tested against a
-> made-up provider only), roles, disabled switches, the installer's release choice and log
-> rotation (not yet run on a real server), password reset with a real mail server, network scan,
-> autodiscover, discovery from the map and the outbound proxy (demo data and test servers only).
-> Device search, hardware health, the core from spanning tree priority and switches in several
-> sites are new: their SNMP tables were seen on M4350 answers, the functions not yet on hardware.
-> RouterOS router nodes and VLAN-group names in per-user VLAN limits: not yet tested on hardware.
-> Link aggregation, error counters, PoE budget, change history, live view and the acknowledging of
-> hardware messages are tested with demo and made-up data only. Seen on an M4250-8G2XF-PoE+: a
-> healthy fan reporting a code NETGEAR's definition does not list (shown as normal); that model also
-> lists more fans than it has. PoE class, router interface details and the NetBox export are tested
-> with made-up data only (no import into a real NetBox yet). Traps: link and PoE traps of an M4250
-> were captured and decoded; the alerts, log and teams are tested with local test traps only.
+**Switch page**
+- Front panel: port colour = untagged VLAN, strip = tagged VLANs; port details with neighbour, MAC, vendor, PoE, errors, SFP values
+- Hardware health: temperature, fans, power supplies and SFP optics (M4350; others untested)
+- Link aggregation, port error counters, PoE budget (per switch, per site, in total) and PoE class (0-4); history of VLAN and port changes
+- Live view (read again every 10 to 60 seconds); handout of a switch as a one-page PDF (A4/A3/Letter/Legal) or PNG
+
+**VLANs and devices**
+- VLAN list and tracer: pick a VLAN and see every switch, port and trunk it is on, untagged or tagged, and where it is missing; jump with `vlan 17` in the search box or "Trace VLAN" in the top bar; filter, sort, PDF; administrators pick VLAN colours; notes on VLANs
+- Devices by maker (vendor icon): all devices of a maker in one VLAN or all, as a list, on the map and as a PDF; maker patterns, neighbour search, saved lists, tags that follow a maker
+- Comments on devices (the MAC address is the asset) and on switches, bulk edit; export of selected devices as a FreeRADIUS users file for MAC authentication
+
+**Topology map and discovery**
+- Map from LLDP for all sites or any selection, with VLAN highlighting; several neighbours per port; ports blocked by spanning tree are dashed
+- Optional LLDP discovery: all neighbours of a site, step by step from the map, hop by hop, or a network range scan; add found switches (or ones entered by IP or host name) to a site; look at a discovered switch without adding it
+- Routers and firewalls (MikroTik RouterOS 7.x; pfSense prepared, untested) as diamond nodes above the cores; polled with the same credentials; their interfaces are shown to administrators only
+
+**Alerts and messages**
+- Optional SNMP traps (SNMPv3, encrypted): link and PoE changes at once, alerts for an uplink that stays down or a port that flaps, event log
+- Intercom: requests to the administrators, announcements, alerts also by mail or Microsoft Teams webhook
+- Spanning tree and IGMP snooping advice, switch warnings and polling status on the Network page (administrators)
+
+**Inventory and export**
+- Inventory (administrators): switches of all or chosen sites with IP, model, serial number, firmware, MAC, uptime, status; sortable; PDF handout and CSV
+- NetBox export: CSV files for the bulk import (sites, devices, VLANs, interfaces, cables between known switches); no IP addresses, nothing is sent to NetBox
+
+**Users, rights and security**
+- Login required: local users (bcrypt), optional LDAP / Active Directory and single sign-on (OpenID Connect, e.g. Microsoft Entra ID)
+- One-time passwords (TOTP, any authenticator app) with backup codes; login lockout; optional admin-login IP restriction; login networks per user; open sessions listed and ended; failed logins with Unlock; warning for the factory SNMP community
+- Users only look, and only at their sites. Roles per site for users or directory groups; VLANs per user (e.g. `1, 10-20, 100`) and port restrictions, enforced on the server; users who see only some sites get a connected map with bare nodes for the cores that join them
+- Administrators can simulate a local user (see what they see, look only); journal of sign-ins and every change in the web UI; optional syslog export
+
+**Operation**
+- Basic configuration in one YAML file; users, sites and VLAN colours are managed in the UI (drag and drop, login page text)
+- SNMP v2c or v3 per switch for reading; standard MIBs plus NETGEAR tables for spanning tree and health
+- Data in SQLite, polled every 15 minutes and refreshed when a switch is opened; server status page (CPU, memory, disk, certificate, logins, a week of history)
+- HTTPS via reverse proxy or built in (self-signed or own certificate); log file with rotation set up by the installer
+- Encrypted backups (AES-256-GCM, operator's password) to local, NFS, scp or SMB, each one checked by opening it; every update backs up first and stops if that fails; restore with `install.sh --restore`
+- Update check on click only; optional password reset by mail (SMTP or Microsoft 365): [docs/MAIL.md](docs/MAIL.md)
+
+## Not yet verified on hardware
+
+- **Models and SNMP:** M4300-48X (model and ports checked from its SNMP answers; VLANs, neighbours and spanning tree not yet); other models; polling with SNMPv3; PoE and SFP marking; spanning tree state and several neighbours per port
+- **Seen on M4350 answers only, functions not yet on hardware:** device search, hardware health, the core from spanning tree priority, switches in several sites
+- **Tested with demo or made-up data only:** link aggregation, error counters, PoE budget, change history, live view, acknowledging hardware messages, PoE class, router interface details, RouterOS router nodes, VLAN-group names in per-user limits, the NetBox export (no import into a real NetBox yet)
+- **Alerts:** the alerts, log and teams are tested with local test traps only; Teams not against a real tenant
+- **Login and server:** LDAP, single sign-on (made-up provider only), roles, disabled switches, pm2, uninstall, the installer's release choice and log rotation, password reset with a real mail server, network scan, autodiscover, discovery from the map, the outbound proxy, Safari / iPad
+- Seen on an M4250-8G2XF-PoE+: a healthy fan reporting a code NETGEAR's definition does not list (shown as normal); that model also lists more fans than it has
 
 ## Install and update
 
@@ -113,6 +103,18 @@ The map, with made-up data:
 | A switch with a trunk port selected | Inventory with comments and PoE |
 |---|---|
 | ![Switch page](docs/screenshots/switch-live.png) | ![Inventory page](docs/screenshots/inventory.png) |
+
+### Phone and iPad
+
+The same pages in a narrow window (demo data). The phone and iPad views are getting more attention in the next releases.
+
+| Phone: switch | Phone: map | Phone: VLANs |
+|---|---|---|
+| ![Switch on a phone](docs/screenshots/mobile-switch.png) | ![Map on a phone](docs/screenshots/mobile-map.png) | ![VLANs on a phone](docs/screenshots/mobile-vlans.png) |
+
+| iPad: switch | iPad: map |
+|---|---|
+| ![Switch on an iPad](docs/screenshots/ipad-switch.png) | ![Map on an iPad](docs/screenshots/ipad-map.png) |
 
 ### Design mockups
 

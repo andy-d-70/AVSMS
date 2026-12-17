@@ -35,7 +35,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 - The installer counts switches added in the web UI, and its closing text points to the Settings page
 ~ Backup schedule and destinations are set in the web UI; the timer only wakes the program every 15 minutes (run install.sh once, as every update does)
 + Restart the device on a PoE port (M4250; administrators, SNMPv3 write user, off until switched on per switch)
-+ Locate a switch by blinking its LEDs, and Dark mode to switch them off (firmware with LED control; not yet verified on hardware)
++ Locate a switch by blinking its LEDs, and Dark mode to switch them off (firmware with LED control; verified on an M4250)
 + Boot code version per switch, in the inventory and the switch details
 ~ On a switch page, Refresh is next to the Live list
 + Port details show the vendor and the DNS name of an LLDP neighbour
