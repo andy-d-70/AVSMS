@@ -956,7 +956,7 @@ function renderMap(full, chosen, extra) {
   $("#sites").replaceChildren(
     el("div", { class: "toolbar map-bar" }, el("h1", {}, "Map"), el("a", { class: "nlink", href: "#/" }, "← Sites"),
       mapFrom ? el("a", { class: "nlink", href: mapFrom.hash, title: "Back to the list, with its filters" }, `← ${mapFrom.text}`) : null,
-      mapMark ? el("span", { class: "mark-note", title: "Switches with devices of this maker glow; the others step back" }, `Highlighted: ${mapMark.name}`,
+      mapMark ? el("span", { class: "mark-note", title: "Switches with devices of this vendor glow; the others step back" }, `Highlighted: ${mapMark.name}`,
         el("button", { type: "button", class: "btn light", "aria-label": "Remove the highlight", onclick: () => { mapMark = null; renderMap(full, chosen, extra); } }, "✕")) : null, scopeButton, centreSelect, vlanSelect,
       el("label", { class: coreCheck.disabled ? "check off" : "check", title: "In the map of a site: show the core switches and the way to them" }, coreCheck, " Show core"),
       data.nodes.some((n) => n.kind === "router") ? el("label", { class: "check", title: "Routers and firewalls, in a row above the cores" }, routerCheck, " Routers") : null,

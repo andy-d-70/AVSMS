@@ -8,6 +8,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 - Requests are limited in size (1 MB; 8 KB for sign-in and password reset) and a request without a length is refused, so nobody can fill the server's memory before signing in
 - The Microsoft Teams webhook must be a public address: loopback, private and link-local targets are refused when it is saved and again when an alert is sent
 ~ A test fails when a new writing route lacks the origin (CSRF) check
+~ "Vendor" everywhere in texts and documents (not "maker"); the search box still accepts `maker acme` as before
 ```
 
 ## 0.2.0-beta (2026-12-16)
@@ -180,15 +181,15 @@ Features added (earlier):
 + Colour tags can be given to LDAP/SSO groups, not only to users
 + "Trace VLAN" box in the top bar: type a VLAN number, press Enter
 + Trace VLAN page: view "Map" shows all sites with the VLAN highlighted; the map links back to the trace with its filters kept
-+ Trace VLAN page: filters for link, ports with/without a client, empty ports, PoE delivered, description, neighbour; sorting; text search also finds makers and addresses
++ Trace VLAN page: filters for link, ports with/without a client, empty ports, PoE delivered, description, neighbour; sorting; text search also finds vendors and addresses
 + Trace VLAN page and device list: "Handout (PDF)" prints the list as shown (sorted, filters on the sheet, several pages)
-+ Devices by maker: list of all devices of a maker in one VLAN or all, map view (switches glow) and back link; reachable from Connected devices, the VLANs page and the search ("maker acme")
-+ Port details: neighbour block with eight fixed lines (name, port, address, MAC, maker, DNS, description, connection); unknown stays blank, no jumping
++ Devices by vendor: list of all devices of a vendor in one VLAN or all, map view (switches glow) and back link; reachable from Connected devices, the VLANs page and the search ("vendor acme")
++ Port details: neighbour block with eight fixed lines (name, port, address, MAC, vendor, DNS, description, connection); unknown stays blank, no jumping
 + A trunk shows the number of VLANs it carries
 + Map for users who see only some sites: the cores and aggregates needed to join their switches appear as bare nodes (name and links only, not clickable); nothing else of them is sent
-+ Devices by maker: a pattern (several makers, * and ? wildcards, "-" leaves out, e.g. "acme, axis*, -axis bar") and a second search by LLDP neighbour; neighbour names in the list are links
-+ Saved lists: save a maker or neighbour search (with its VLAN), recall it later (read again, not a stored result); private, administrators can share
-+ Colour tags can follow a maker pattern: matching devices get the tag's dot in the lists and in Connected devices (colour only, no rights)
++ Devices by vendor: a pattern (several vendors, * and ? wildcards, "-" leaves out, e.g. "acme, axis*, -axis bar") and a second search by LLDP neighbour; neighbour names in the list are links
++ Saved lists: save a vendor or neighbour search (with its VLAN), recall it later (read again, not a stored result); private, administrators can share
++ Colour tags can follow a vendor pattern: matching devices get the tag's dot in the lists and in Connected devices (colour only, no rights)
 + Phone view: top bar, pages, tables and dialogs fit a narrow screen; touch targets, safe areas, 16 px inputs; the map pans with one finger and zooms with two
 + Map: clicking a link opens a glowing box next to the click; it names the switch and port where spanning tree blocks the link and lists the VLANs the two ends carry differently (each VLAN opens its trace)
 + Map of one or several sites: the cores and aggregates of other sites that join the shown switches appear dimmed for everybody (as limited users already had), with "Show core" to hide them
@@ -196,7 +197,7 @@ Features added (earlier):
 + tools/diag.sh: interactive, reads LLDP, spanning tree and IGMP facts from chosen switches into one file safe to pass on (checked for addresses and names)
 + diag --tree: overview of the NETGEAR private tree (values, columns and kinds per branch, no values printed) to find tables such as IGMP snooping; asked by tools/diag.sh
 + diag --extended: also the standard BRIDGE-MIB spanning tree (roles, path cost, edge ports) and IGMP tables; new command "switches" lists the config's switches
-+ Devices by maker: click a column header to sort; Sites and switch page show when an unreachable switch was last checked
++ Devices by vendor: click a column header to sort; Sites and switch page show when an unreachable switch was last checked
 + A switch that stops answering is polled again after 2 minutes (once), not only after the full interval
 + Spanning tree advice for client ports: not acting as edge port, BPDUs received, no Root Guard or TCN Guard, unused ports not shut down (admin only, one baseline)
 + Per port spanning tree values read: path cost (link speed), edge, Root Guard, TCN Guard, a probable BPDU counter
@@ -222,10 +223,10 @@ Changes:
 ~ The heading set for the login page also replaces the title in the top bar and the browser tab
 ~ "Show on map" on the VLAN page always opens the map of all sites with that VLAN (no earlier highlight or centre)
 - Map: a highlighted VLAN was lost when another site was chosen; it now stays until cleared or until the map is left
-- Unplugged client devices stayed in the port list, VLAN trace and maker lists for 7 days; only the device search keeps them now
-- Devices by maker showed "Unknown device" when the name was a MAC address; it shows "<Maker> device"
+- Unplugged client devices stayed in the port list, VLAN trace and vendor lists for 7 days; only the device search keeps them now
+- Devices by vendor showed "Unknown device" when the name was a MAC address; it shows "<Vendor> device"
 ~ Spanning tree port states: 4 = disabled, 2 learning, 5 manual forwarding (decoded on an M4250)
-~ The demo records the lists of devices by maker
+~ The demo records the lists of devices by vendor
 ~ INSTALL.md: update hint (install.sh updates the prerequisites and asks about new features), tags, tracer, ieee-data
 ```
 
@@ -241,7 +242,7 @@ Features added:
 Changes:
 ~ Connected devices: the MAC addresses of a neighbouring switch are no longer listed as devices
 ~ Connected devices: what a link to another switch has learned is one line per link ("11 devices behind X", Show/Hide)
-~ Connected devices: a device with a known maker but no name is called "<maker> device"
+~ Connected devices: a device with a known vendor but no name is called "<vendor> device"
 ~ Handout: a port with an LLDP neighbour (uplinks to other switches) always has its own line, it is never joined with others
 ```
 

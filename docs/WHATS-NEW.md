@@ -162,11 +162,11 @@ Administrators can exempt individual users from the one-time-password requiremen
 ### Admin journal
 A new **Journal** page (top bar, admins only) shows an append-only log of admin actions: who added, changed or deleted a user, and who reset or changed the OTP exemption of a user, and when. The log cannot be edited or deleted.
 
-### Search devices by maker pattern or neighbour
-On "Devices by maker" (VLANs page, or type `maker acme` in the search box) the box takes a pattern: several makers with `,` or `|`, `*` and `?` as wildcards, and a leading `-` to leave one out, for example `acme, axis*, -axis bar`. Switch the box to "Neighbour" (or type `neighbour core*`) to list the devices behind an LLDP neighbour; neighbour names in the list are links to that search.
+### Search devices by vendor pattern or neighbour
+On "Devices by vendor" (VLANs page, or type `vendor acme` in the search box) the box takes a pattern: several vendors with `,` or `|`, `*` and `?` as wildcards, and a leading `-` to leave one out, for example `acme, axis*, -axis bar`. Switch the box to "Neighbour" (or type `neighbour core*`) to list the devices behind an LLDP neighbour; neighbour names in the list are links to that search.
 
 ### Unplugged devices leave the lists
-Devices that are no longer on a switch (about 40 minutes without a sighting) no longer show in a switch's device list, the VLAN trace or the maker lists. The device search still finds them, with where they were last seen, for the usual 7 days. In "Devices by maker" a click on a column header sorts the list, and a device without a name shows as "<Maker> device".
+Devices that are no longer on a switch (about 40 minutes without a sighting) no longer show in a switch's device list, the VLAN trace or the vendor lists. The device search still finds them, with where they were last seen, for the usual 7 days. In "Devices by vendor" a click on a column header sorts the list, and a device without a name shows as "<Vendor> device".
 
 ### IGMP snooping on the Status page
 Administrators see, per switch, whether snooping is on, in how many VLANs, which VLANs have a querier, which ports are static multicast router ports and how many groups were learnt, plus advice: no querier anywhere, snooping off, VLANs without snooping, a switch probably behind a client port. Read only.
@@ -192,8 +192,8 @@ The advice on the Status page now also looks at the ports devices are plugged in
 ### Saved lists
 "Save this search" under the list keeps the search and its VLAN under a name. Recalling it runs the search again, so the result is always current. Lists are private; administrators can share one with everybody.
 
-### Tags that follow a maker
-Next to each colour tag (Users, Colour tags) administrators can enter a maker pattern. Devices of matching makers show the tag's dot in the device lists and in Connected devices. It only colours; it gives nobody more rights.
+### Tags that follow a vendor
+Next to each colour tag (Users, Colour tags) administrators can enter a vendor pattern. Devices of matching vendors show the tag's dot in the device lists and in Connected devices. It only colours; it gives nobody more rights.
 
 ### Click a link on the map
 The box of a clicked link now stands next to the click. If spanning tree blocks the link, it says at which switch and port (click it to open the switch). If the two ends carry different VLANs (the ⚠ mark), it lists those VLANs with how each end has them: untagged, tagged or not on the port. Click a VLAN to trace it. Users with a VLAN list only see the VLANs they are allowed to.
@@ -216,17 +216,17 @@ Administrators can give a colour tag to an LDAP or SSO group (Users, Colour tags
 ### Trace a VLAN from the top bar
 Type a VLAN number into "Trace VLAN" in the top bar and press Enter. On the trace page, "Map" in the View switch shows the map of all sites with the VLAN highlighted; "← VLAN N" on the map leads back with your filters still set.
 
-### Devices by maker
-Every device the switches have seen has a maker (from its MAC address), shown as an icon. Click the maker name in "Connected devices", or type `maker acme` in the search box, or open "Devices by maker" on the VLANs page. You get a list of all devices of that maker: switch, port, VLAN, name, address. Pick one VLAN or all of them, filter by text and sort the list. "Map" shows the switches that have such devices; "← Devices: …" on the map leads back with your choices still set.
+### Devices by vendor
+Every device the switches have seen has a vendor (from its MAC address), shown as an icon. Click the vendor name in "Connected devices", or type `vendor acme` in the search box, or open "Devices by vendor" on the VLANs page. You get a list of all devices of that vendor: switch, port, VLAN, name, address. Pick one VLAN or all of them, filter by text and sort the list. "Map" shows the switches that have such devices; "← Devices: …" on the map leads back with your choices still set.
 
 ### More filters in the VLAN list
-On the page of a VLAN you can now also filter by link (up or down), ports with a client, without a client, or empty (no link, no client), ports that deliver PoE, with or without a description and with or without an LLDP neighbour. Type a maker or an address in the text field to find its ports. Sort by description, device, neighbour, link speed or number of VLANs. A trunk shows how many VLANs it carries.
+On the page of a VLAN you can now also filter by link (up or down), ports with a client, without a client, or empty (no link, no client), ports that deliver PoE, with or without a description and with or without an LLDP neighbour. Type a vendor or an address in the text field to find its ports. Sort by description, device, neighbour, link speed or number of VLANs. A trunk shows how many VLANs it carries.
 
 ### Lists as a handout
 "Handout (PDF)" on the page of a VLAN and on the device list prints exactly what you see, in the order you chose, with the filters written on the sheet. Long lists run over several pages with the column heads on each page. Paper size and colour are the ones you chose for the switch handout.
 
 ### The neighbour of a port, always in the same place
-The details next to the front panel always show the same eight lines for the neighbour: name, its port, address, MAC address, maker, DNS name, its description and the connection (trunk with the number of VLANs). What is not known stays blank, so the panel does not jump from port to port. If there is no LLDP neighbour but the address table has seen one device on the port, that device is shown.
+The details next to the front panel always show the same eight lines for the neighbour: name, its port, address, MAC address, vendor, DNS name, its description and the connection (trunk with the number of VLANs). What is not known stays blank, so the panel does not jump from port to port. If there is no LLDP neighbour but the address table has seen one device on the port, that device is shown.
 
 ### A sensible map for users who see only some sites
 If someone may not see all sites, the map still shows the core and aggregate switches that join the switches they do see, so it is not a heap of separate islands. Those switches are drawn dashed with their name and their links only: no model, address, VLANs, ports or state, and they cannot be opened. Only the cores that are really needed to join the visible switches are shown, not every neighbour. The server leaves out everything else: nothing more of them is sent to the browser.

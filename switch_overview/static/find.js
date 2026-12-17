@@ -37,9 +37,9 @@ function showFind() {
   const vlan = /^(?:vlan ?)?(\d{1,4})$/.exec(words.join(" "));
   const jump = vlan && Number(vlan[1]) >= 1 && Number(vlan[1]) <= 4094
     ? [{ vlanId: Number(vlan[1]), name: `VLAN ${Number(vlan[1])}`, port: null, site: "every switch and port with it", words: [] }] : [];
-  // "vendor acme" or "maker:acme": the devices of that maker, in one list
+  // "vendor acme" or "maker:acme": the devices of that vendor, in one list
   const maker = /^(?:vendor|maker)[: ]\s*(.+)$/.exec($("#find").value.trim().toLowerCase());
-  if (maker && me.features.includes("vendors")) jump.push({ maker: maker[1], name: `Devices of ${maker[1]}`, port: null, site: "every client device of that maker (a pattern: acme, axis*, -axis bar), in a list", words: [] });
+  if (maker && me.features.includes("vendors")) jump.push({ maker: maker[1], name: `Devices of ${maker[1]}`, port: null, site: "every client device of that vendor (a pattern: acme, axis*, -axis bar), in a list", words: [] });
   // "neighbour core" or "neighbor:core": the devices behind a neighbour of that name
   const near = /^neighbou?r[: ]\s*(.+)$/.exec($("#find").value.trim().toLowerCase());
   if (near && me.features.includes("vendors")) jump.push({ maker: `neighbour:${near[1]}`, name: `Devices behind ${near[1]}`, port: null, site: "every client device on a port with that neighbour, in a list", words: [] });

@@ -2153,7 +2153,7 @@ function devicesCard(sw, showPort) {
         el("td", { class: "num" }, String(r.port)),
         el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name,
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
-        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? vendorLink(r.vendor, "All devices of this maker") : ""),
+        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? vendorLink(r.vendor, "All devices of this vendor") : ""),
         el("td", {}, r.vlan !== null ? String(r.vlan) : r.trunk ? `trunk (${r.trunk} VLANs)` : ""), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
     count.textContent = !here.devices ? "looking …" : `${all.filter((r) => !r.fold).length} seen${words.length ? ` · ${found.length} match` : ""}`
       + (here.devices.days ? "" : " · client devices are not collected (client_search_days: 0)");
@@ -2590,7 +2590,7 @@ function tagsCard(users) {
       const color = el("input", { type: "color", value: t.color, "aria-label": `Colour of ${t.name}`, onchange: () => { t.color = color.value; draw(); } });
       const name = el("input", { maxlength: "24", value: t.name, "aria-label": "Tag name", onchange: () => { t.name = name.value.trim(); draw(); } });
       const maker = el("input", { maxlength: "320", value: t.makers || "", placeholder: "Vendor pattern, e.g. acme, axis*, -axis bar", "aria-label": `Vendors that carry ${t.name}`,
-        title: "Devices whose maker matches get this tag (colour only). Terms with , or |; * and ? are wildcards; a leading - leaves out.",
+        title: "Devices whose vendor matches get this tag (colour only). Terms with , or |; * and ? are wildcards; a leading - leaves out.",
         onchange: () => { t.makers = maker.value.trim(); } });
       return el("div", { class: "tagrow" }, color, name, maker, el("button", { class: "btn light", type: "button", onclick: () => { model.tags.splice(model.tags.indexOf(t), 1); markUnsaved(body); draw(); } }, "Remove"));
     });

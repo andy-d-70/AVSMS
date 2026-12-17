@@ -40,7 +40,7 @@ NETGEAR M4250 (M4250-10G2XF-PoE+) and an M4350:
 
 **VLANs and devices**
 - VLAN list and tracer: pick a VLAN and see every switch, port and trunk it is on, untagged or tagged, and where it is missing; jump with `vlan 17` in the search box or "Trace VLAN" in the top bar; filter, sort, PDF; administrators pick VLAN colours; notes on VLANs
-- Devices by maker (vendor icon): all devices of a maker in one VLAN or all, as a list, on the map and as a PDF; maker patterns, neighbour search, saved lists, tags that follow a maker
+- Devices by vendor: all devices of a vendor in one VLAN or all, as a list, on the map and as a PDF; vendor patterns, neighbour search, saved lists, tags that follow a vendor
 - Comments on devices (the MAC address is the asset) and on switches, bulk edit; export of selected devices as a FreeRADIUS users file for MAC authentication
 
 **Topology map and discovery**
