@@ -246,6 +246,7 @@ class Session:
         self.target = None
         self.sem = asyncio.Semaphore(WALKS_PER_SWITCH)
         self.timings: dict[str, list[int]] = {}          # table -> [milliseconds, rows]: what each one costs (not kept in the snapshot)
+        self.requests = 0                                # answers received by walks since it was last set to 0 (the measurement)
 
     async def open(self) -> None:
         self.target = await UdpTransportTarget.create(
@@ -287,6 +288,7 @@ class Session:
         async for err, status, _idx, binds in bulk_walk_cmd(
                 engine(self.engine_key), self.auth, self.target, ContextData(), 0, 50,
                 ObjectType(ObjectIdentity(base)), lexicographicMode=False):
+            self.requests += 1
             if err:
                 raise ConnectionError(str(err))
             if status:
@@ -879,6 +881,30 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
         "ports": ports,
         "poll_ms": poll_ms,
     }
+
+
+async def measure(sw: SwitchCfg) -> dict[str, Any]:
+    """Reads every table of a poll one after the other, and times each, to tell a slow switch from a slow program:
+    the time of one single request (best of three) next to the time of each table and the answers it needed."""
+    s = Session(sw)
+    await s.open()
+    trips = []
+    for _ in range(3):
+        begun = time.monotonic()
+        await s.get([SYS_UPTIME])
+        trips.append(round((time.monotonic() - begun) * 1000, 1))
+    tables, started = [], time.monotonic()
+    for column in COLUMNS:
+        s.requests = 0
+        begun = time.monotonic()
+        error = ""
+        try:
+            rows = len(await s._walk(column, None))
+        except (ConnectionError, OSError) as exc:
+            rows, error = 0, explain(exc)[:120]
+        tables.append({"table": TABLE_NAMES.get(column, column), "ms": round((time.monotonic() - begun) * 1000),
+                       "rows": rows, "requests": s.requests, "error": error})
+    return {"request_ms": min(trips), "total_ms": round((time.monotonic() - started) * 1000), "tables": tables}
 
 
 # the readable name of a table for the page that shows what each one costs

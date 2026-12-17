@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
-from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
+from . import access, admin, assets, clients, comments, config, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -375,6 +375,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         state["identify"] = worker.wrap(identify)
         snmp.collect_clients = cfg.client_search_days > 0
         state["arp"] = worker.wrap(demo.arp_table if cfg.demo else snmp.arp_table)
+        state["measure"] = worker.wrap(demo.measure if cfg.demo else snmp.measure)
         poller = Poller(cfg, store, worker.wrap(
             poll_fn or (demo.poll_switch if cfg.demo else snmp.poll_device)))
         state.update(store=store, poller=poller, frozen=freeze.load(store.settings_get()),
@@ -1546,6 +1547,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     find.register(app, state, cfg, require_user)
     mapviews.register(app, state, require_user, same_origin)
     siterefresh.register(app, state, cfg, require_user, same_origin)
+    measure.register(app, state, cfg, require_user, same_origin)
     makers.register(app, state, cfg, require_user, lambda user: bool(user.get("admin")), same_origin)
     update.register(app, require_user, same_origin, releases_fn)
 

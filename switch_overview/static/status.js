@@ -226,6 +226,30 @@ function renderStatus(data) {
     el("span", { class: "muted" }, "last poll of each switch, average over the switches; the tables are read four at a time, so the shares add up to more than the round")),
     tableNote, el("div", { class: "scroll" }, el("table", { class: "ports" },
       el("thead", {}, el("tr", {}, ...["Table", "Switches", "Rows (average)", "Time, average (ms)", "Time, slowest (ms)", "Share of all"].map((h) => el("th", {}, h)))), tableBody))));
+  // one switch, its tables one after the other: tells a slow switch from a slow program
+  const pick = el("select", { "aria-label": "Switch to measure" }, el("option", { value: "" }, "Choose a switch …"));
+  const run = el("button", { class: "btn light", type: "button" }, "Measure");
+  const result = el("div", {}), said = el("p", { class: "muted pad", role: "status" });
+  api("/api/sites").then((d) => pick.append(...d.sites.flatMap((site) => [...site.switches, ...(site.routers || [])].filter((sw) => !sw.disabled)
+    .map((sw) => el("option", { value: sw.id }, `${site.name} › ${sw.name}`))))).catch(() => {});
+  run.onclick = async () => {
+    if (!pick.value) { said.textContent = "Choose a switch first."; return; }
+    run.disabled = pick.disabled = true;
+    said.textContent = "Reading the tables one after the other … this takes about as long as a poll of that switch.";
+    result.replaceChildren();
+    try {
+      const m = await api("/api/status/measure", { method: "POST", body: JSON.stringify({ switch_id: pick.value }) });
+      said.textContent = `One single request: ${m.request_ms} ms (best of 3). All ${m.tables.length} tables one after the other: ${(m.total_ms / 1000).toFixed(1)} s.`;
+      result.replaceChildren(el("div", { class: "scroll" }, el("table", { class: "ports" },
+        el("thead", {}, el("tr", {}, ...["Table", "Time (ms)", "Rows", "Answers", "ms per answer"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...m.tables.map((t) => el("tr", {}, el("td", {}, t.table, t.error ? el("small", { class: "muted" }, ` ${t.error}`) : null),
+          el("td", { class: "num" }, String(t.ms)), el("td", { class: "num" }, String(t.rows)), el("td", { class: "num" }, String(t.requests)),
+          el("td", { class: "num" }, t.requests ? String(Math.round(t.ms / t.requests)) : "–")))))));
+    } catch (e) { said.textContent = e instanceof LoginRequired ? "" : e.message; }
+    run.disabled = pick.disabled = false;
+  };
+  perTable.append(el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Measure one switch"),
+    el("span", { class: "muted" }, "reads every table of a poll one at a time and times it; nothing is stored"), el("span", { class: "spacer" }), pick, run), said, result));
   api("/api/status/tables").then((d) => {
     tableNote.textContent = d.rows.length ? `${d.switches} switch${d.switches === 1 ? "" : "es"} polled since the program started` : "Nothing yet: it fills with the first poll.";
     tableBody.replaceChildren(...d.rows.map((r) => el("tr", {}, el("td", {}, r.table), el("td", { class: "num" }, String(r.switches)), el("td", { class: "num" }, String(r.rows_avg)),

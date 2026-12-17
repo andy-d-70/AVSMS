@@ -102,3 +102,10 @@ def _seen(sw: SwitchCfg, rnd: random.Random, ports: list[dict[str, Any]]) -> dic
 async def arp_table(sw: SwitchCfg) -> list[tuple[str, str]]:
     await asyncio.sleep(0.05)
     return [("020000000001", "198.18.0.1")]
+
+
+async def measure(sw: SwitchCfg) -> dict[str, Any]:
+    await asyncio.sleep(0.05)
+    tables = [{"table": name, "ms": ms, "rows": rows, "requests": max(1, rows // 50 + 1), "error": ""}
+              for name, ms, rows in (("if oper", 410, 64), ("if name", 380, 64), ("snoop on", 440, 2), ("q fdb port", 1250, 874))]
+    return {"request_ms": 3.2, "total_ms": sum(t["ms"] for t in tables), "tables": tables}
