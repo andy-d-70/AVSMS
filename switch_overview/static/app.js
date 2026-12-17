@@ -302,7 +302,7 @@ function tile(sw, here, mayAck = false) {
     : sw.last_ok ? `updated ${age(sw.last_ok)}` : "no data yet";
   return el("a", { class: sw.disabled ? "tile disabled" : sw.error ? `tile offline${sw.offline_ack ? " acked" : " alarm"}` : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
     picture,
-    el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname", translate: "no" }, sw.name), tagDots(sw)),
+    el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname", translate: "no" }, sw.name), tagDots(sw), spinner(`w:${sw.id}`)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
     otherSites(sw, here).length || sum.problems?.length || sw.rack ? el("div", { class: "t4" }, rackMark(sw), hardware(sum.problems), alsoMark(sw, here)) : null,
     sw.error && !sw.disabled ? (sw.offline_ack ? el("div", { class: "t4 ackline" }, `✓ acknowledged by ${sw.offline_ack.by}`)
@@ -319,7 +319,7 @@ function routerTile(rw) {
     : rw.last_ok ? `updated ${age(rw.last_ok)}` : "no data yet";
   return el("a", { class: rw.disabled ? "tile router-tile disabled" : rw.error ? `tile router-tile offline${rw.offline_ack ? " acked" : " alarm"}` : "tile router-tile", href: `#/switch/${encodeURIComponent(rw.id)}` },
     el("div", { class: "router-icon" }, "⬡"),
-    el("div", { class: "t1", title: rw.name }, dot(state(rw)), el("span", { class: "tname", translate: "no" }, rw.name)),
+    el("div", { class: "t1", title: rw.name }, dot(state(rw)), el("span", { class: "tname", translate: "no" }, rw.name), spinner(`w:${rw.id}`)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, rw.host), el("span", {}, sum.model || "")),
     rw.rack ? el("div", { class: "t4" }, rackMark(rw)) : null,
     el("div", { class: "t3" }, el("span", {}, note)));
@@ -451,7 +451,7 @@ function renderSites(data, discovered = []) {
       const head = (cls, ...content) => el("button", { class: `head ${cls}`, type: "button", "aria-expanded": String(open), onclick: toggle }, ...content);
       const section = el("section", { class: `site-row${open ? " open" : ""}${site.parent ? " sub" : ""}`, "data-id": site.id },
         handle, el("div", { class: "headline" },
-          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name", translate: "no" }, site.name), tagDots(site), spinner(site.id)),
+          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name", translate: "no" }, site.name), tagDots(site), spinner(`s:${site.id}`)),
           ...(arranging ? [] : siteMenu(site, data.sites, discovered)),
           head("rest", el("span", { class: "muted" }, site.description || ""),
             el("span", { class: "stats" }, below ? el("span", {}, `${below} subsite${below === 1 ? "" : "s"}`) : null,
@@ -985,7 +985,8 @@ async function followRefresh(started = false) {
   try {
     for (let round = 0; round < 300; round++) {                 // ten minutes at most
       const was = refreshing.size || (started && round === 0 ? 1 : 0);
-      const now = new Set((await api("/api/site-refresh")).sites);
+      const found = await api("/api/site-refresh");
+      const now = new Set([...found.sites.map((id) => `s:${id}`), ...found.switches.map((id) => `w:${id}`)]);
       refreshing.clear();
       for (const id of now) refreshing.add(id);
       paintSpinners();
@@ -1002,7 +1003,7 @@ async function refreshSite(site) {
   try {
     const r = await api(`/api/site-refresh/${encodeURIComponent(site.id)}`, { method: "POST" });
     if (!r.started && !r.running) { window.alert(`${site.name} was read a moment ago. Again in ${r.wait} seconds.`); return; }
-    refreshing.add(site.id);
+    refreshing.add(`s:${site.id}`);
     paintSpinners();
     followRefresh(true);
   } catch (e) { if (!(e instanceof LoginRequired)) window.alert(e.message); }
@@ -1734,10 +1735,10 @@ function sidebar(data, activeId, on) {
     const toggle = () => { toggleSite(data.sites, site); on.toggled(); };
     return [el("div", { class: site.parent ? "sside sub" : "sside" },
       el("button", { type: "button", class: "fold", "aria-expanded": String(open), "aria-label": `${open ? "Fold" : "Unfold"} ${site.name}`, onclick: toggle }, open ? "▼" : "▶"),
-      el("button", { type: "button", class: "goto", translate: "no", title: site.name, onclick: () => on.site(site.id) }, site.name), spinner(site.id), tagDots(site), siteHint(data.sites, site),
+      el("button", { type: "button", class: "goto", translate: "no", title: site.name, onclick: () => on.site(site.id) }, site.name), spinner(`s:${site.id}`), tagDots(site), siteHint(data.sites, site),
       el("small", {}, String(family(data.sites, site).reduce((n, s) => n + s.switches.length, 0)))),
     ...(open ? [...site.switches, ...(site.routers || [])] : []).map((sw) => el("a", { class: `sw${site.parent ? " sub" : ""}${sw.id === activeId ? " active" : ""}`, href: `#/switch/${encodeURIComponent(sw.id)}` },
-      dot(state(sw)), el("span", { translate: "no", class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name), tagDots(sw),
+      dot(state(sw)), el("span", { translate: "no", class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name), tagDots(sw), spinner(`w:${sw.id}`),
       alsoMark(sw, site.id, true), sw.summary?.problems?.length ? el("span", { class: "hw", title: sw.summary.problems.join("\n") }, "⚠") : null,
       el("span", { class: "ip" }, sw.host)))];
   })]));

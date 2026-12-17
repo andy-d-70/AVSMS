@@ -49,12 +49,14 @@ class RefreshTest(unittest.TestCase):
             first = (await client.post(f"/api/site-refresh/{hall}")).json()
             self.assertEqual((first["started"], first["switches"]), (True, 3))
             self.assertEqual(sorted((await client.get("/api/site-refresh")).json()["sites"]), sorted([hall, yard]))   # both show the sign
+            mid = (await client.get("/api/site-refresh")).json()["switches"]
+            self.assertTrue(mid and set(mid) <= {"h1", "h2", "y1"})                                  # each switch shows its own sign
             self.assertTrue((await client.post(f"/api/site-refresh/{hall}")).json()["running"])      # a second click: already on it
             for _ in range(100):
                 if not (await client.get("/api/site-refresh")).json()["sites"]:
                     break
                 await asyncio.sleep(0.1)
-            self.assertEqual((await client.get("/api/site-refresh")).json()["sites"], [])
+            self.assertEqual((await client.get("/api/site-refresh")).json(), {"sites": [], "switches": []})
             self.assertEqual(sorted(polled), ["h1", "h2", "y1"])
             again = (await client.post(f"/api/site-refresh/{hall}")).json()
             self.assertEqual(again["started"], False)

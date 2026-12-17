@@ -927,3 +927,9 @@ table.ports tr.had-event td:first-child { box-shadow:inset 3px 0 0 #d9822b; }
 .spin[hidden] { display:none; }
 @keyframes spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation:none; border-top-color:var(--accent); border-right-color:var(--accent); } }
+/* a list to choose from, where a native drop-down is not wanted */
+.pick-list { max-height:15em; overflow:auto; margin:10px 20px; border:1px solid var(--line); border-radius:6px; }
+.pick-item { display:block; width:100%; text-align:left; padding:7px 12px; border:0; border-bottom:1px solid var(--line); background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.pick-item:last-child { border-bottom:0; }
+.pick-item:hover, .pick-item:focus-visible { background:color-mix(in srgb, var(--accent) 8%, transparent); }
+.pick-item.on { background:color-mix(in srgb, var(--accent) 18%, transparent); font-weight:700; }
