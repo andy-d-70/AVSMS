@@ -2,7 +2,7 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.2.1-beta (2026-12-17)
 
 ```
 + Installer: the permission check now covers the whole installation (program files, data, backups, config dir, service and log files); warns with the fix command, changes nothing

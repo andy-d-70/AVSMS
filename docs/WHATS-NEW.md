@@ -6,6 +6,14 @@ explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading o
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
+## 0.2.1-beta
+Released: 2026-12-17
+
+- **Installer:** compares the installed release with the available ones, stable releases first, and recommends one (you decide). Handles the project's rewritten history, and checks the permissions of the whole installation.
+- **Locate:** one kept SNMPv3 session, a 10 second blink with timing in the trace.
+- **Security:** request size limits, Teams webhook only to public addresses.
+- **Large installations:** device search and full reads of the stored data are calmer; the polling warning comes earlier and says what to do.
+
 ## 0.2.0-beta
 Released: 2026-12-16
 
