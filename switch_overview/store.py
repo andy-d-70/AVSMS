@@ -74,8 +74,9 @@ CREATE TABLE IF NOT EXISTS switch_state (
 );
 CREATE TABLE IF NOT EXISTS vlan_colors (
     vlan       INTEGER PRIMARY KEY, -- imported through the UI for all sites
-    color      TEXT NOT NULL,       -- #rrggbb
-    type       TEXT NOT NULL DEFAULT ''  -- profile type from the switch export, e.g. "Audio Dante"
+    color      TEXT NOT NULL,       -- #rrggbb, what is shown
+    type       TEXT NOT NULL DEFAULT '',  -- profile type from the switch export, e.g. "Audio Dante"
+    imported   TEXT                 -- the colour of the import (colour is another one after a change by hand)
 );
 CREATE TABLE IF NOT EXISTS site_vlan_colors (  -- imported for one site; wins over vlan_colors
     site       TEXT NOT NULL,
@@ -505,6 +506,9 @@ class Store:
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(vlan_colors)")}
             if "type" not in cols:
                 self._db.execute("ALTER TABLE vlan_colors ADD COLUMN type TEXT NOT NULL DEFAULT ''")
+            if "imported" not in cols:
+                self._db.execute("ALTER TABLE vlan_colors ADD COLUMN imported TEXT")
+                self._db.execute("UPDATE vlan_colors SET imported = color")      # what is stored so far came from the import
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(discovered)")}
             if "ptr" not in cols:
                 self._db.execute("ALTER TABLE discovered ADD COLUMN ptr TEXT NOT NULL DEFAULT ''")
@@ -930,8 +934,9 @@ class Store:
         with self._lock:
             return {r[0] for r in self._db.execute("SELECT DISTINCT site FROM site_vlan_colors")}
 
-    def colors_set(self, colors: dict[int, str], types: dict[int, str] | None = None, site: str = "") -> None:
-        """Adds or updates the given VLANs; others stay."""
+    def colors_set(self, colors: dict[int, str], types: dict[int, str] | None = None, site: str = "", manual: bool = False) -> None:
+        """Adds or updates the given VLANs; others stay. manual: chosen by hand, the colour of the import is kept for
+        'back to the imported colour'."""
         rows = [(vid, color, (types or {}).get(vid, "")) for vid, color in colors.items()]
         with self._lock:
             if site:
@@ -939,10 +944,27 @@ class Store:
                     "INSERT INTO site_vlan_colors (site, vlan, color, type) VALUES (?, ?, ?, ?) "
                     "ON CONFLICT(site, vlan) DO UPDATE SET color=excluded.color, type=excluded.type",
                     [(site, *row) for row in rows])
-            else:
+            elif manual:
                 self._db.executemany(
                     "INSERT INTO vlan_colors (vlan, color, type) VALUES (?, ?, ?) "
                     "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color, type=excluded.type", rows)
+            else:
+                self._db.executemany(
+                    "INSERT INTO vlan_colors (vlan, color, type, imported) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color, type=excluded.type, imported=excluded.imported",
+                    [(*row, row[1]) for row in rows])
+
+    def colors_changed(self) -> dict[int, str]:
+        """{vlan: colour of the import} for the VLANs whose colour was changed by hand."""
+        with self._lock:
+            return {v: c for v, c in self._db.execute(
+                "SELECT vlan, imported FROM vlan_colors WHERE imported IS NOT NULL AND imported != color")}
+
+    def colors_restore(self, vlan: int) -> bool:
+        """Back to the colour of the import. False when there is none."""
+        with self._lock:
+            return self._db.execute("UPDATE vlan_colors SET color = imported WHERE vlan=? AND imported IS NOT NULL",
+                                    (vlan,)).rowcount > 0
 
     def colors_clear(self, site: str = "", vlan: int | None = None) -> None:
         with self._lock:

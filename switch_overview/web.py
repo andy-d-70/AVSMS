@@ -147,6 +147,7 @@ class Colors(BaseModel):
     colors: dict[int, str] = Field(min_length=1, max_length=4094)
     types: dict[int, str] = Field(default_factory=dict, max_length=4094)
     site: str = Field("", max_length=255)        # "" = all sites
+    manual: bool = False                         # chosen by hand in the VLAN list (the import's colour stays)
 
     model_config = {"extra": "forbid"}
 
@@ -1077,9 +1078,18 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     @app.post("/api/vlan-colors", dependencies=[Depends(same_origin)])
     async def import_colors(body: Colors, user=Depends(color_editor)):
         site = color_scope(body.site, user)
-        await asyncio.to_thread(state["store"].colors_set, body.colors, body.types, site)
+        await asyncio.to_thread(state["store"].colors_set, body.colors, body.types, site, body.manual)
         log.warning("user %s imported %d VLAN colour(s) for %s", user["username"], len(body.colors),
                     site or "all sites")
+        return {"vlan_colors": await vlan_colors(site, user)}
+
+    @app.post("/api/vlan-colors/restore", dependencies=[Depends(same_origin)])
+    async def restore_color(vlan: int = Query(ge=1, le=4094), user=Depends(color_editor)):
+        """A colour changed by hand goes back to the one of the import (all sites)."""
+        site = color_scope("", user)
+        if not await asyncio.to_thread(state["store"].colors_restore, vlan):
+            raise HTTPException(404, "this VLAN has no imported colour")
+        log.warning("user %s restored the imported colour of VLAN %d", user["username"], vlan)
         return {"vlan_colors": await vlan_colors(site, user)}
 
     @app.delete("/api/vlan-colors", dependencies=[Depends(same_origin)])

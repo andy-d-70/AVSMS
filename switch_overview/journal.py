@@ -44,6 +44,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/options"): "options",
     ("POST", "/api/vlan-colors"): "colors_set",
     ("DELETE", "/api/vlan-colors"): "colors_reset",
+    ("POST", "/api/vlan-colors/restore"): "colors_restore",
     ("POST", "/api/vlan-notes"): "vlan_note",
     ("POST", "/api/vlan-limits"): "vlan_limit",
     ("POST", "/api/vlan-groups"): "vlan_group_add",

@@ -5,6 +5,7 @@ const vlanSites = new Set();          // chosen sites; empty = all
 let vlanFilter = "";
 let mapFrom = null;                  // { text, hash }: the list page that opened the map; the map offers a way back
 let mapVlan = null;                   // VLAN to highlight when the map opens next
+let importedColors = {};             // VLAN -> the imported colour, where it was changed by hand
 let mapMark = null;                   // { name, switches: Set, ports: Set("switch:port") }: devices of a maker, highlighted on the map
 
 const vlanSwatch = (vid) => { const b = el("span", { class: "box" }); b.style.background = color(vid); return b; };
@@ -19,10 +20,14 @@ function colorPicker(vid, type) {
     try { await api(path, options); await render(); } catch (e) { window.alert(e.message); }
   };
   input.addEventListener("change", () => send("/api/vlan-colors", { method: "POST",
-    body: JSON.stringify({ site: "", colors: { [vid]: input.value }, types: { [vid]: type } }) }));
+    body: JSON.stringify({ site: "", manual: true, colors: { [vid]: input.value }, types: { [vid]: type } }) }));
   const back = colors[vid] ? el("button", { type: "button", class: "color-back", title: "Back to the default colour", "aria-label": `Default colour for VLAN ${vid}`,
     onclick: () => send(`/api/vlan-colors?vlan=${vid}`, { method: "DELETE" }) }, "↺") : null;
-  const box = el("span", { class: "color-pick" }, input, back);
+  // changed by hand over an imported colour: one click back to the imported one
+  const imported = importedColors[vid];
+  const restore = imported ? el("button", { type: "button", class: "color-back", title: "Back to the imported colour", "aria-label": `Imported colour for VLAN ${vid}`,
+    onclick: () => send(`/api/vlan-colors/restore?vlan=${vid}`, { method: "POST" }) }, "⟲") : null;
+  const box = el("span", { class: "color-pick" }, input, restore, back);
   box.addEventListener("click", (ev) => ev.stopPropagation());       // the row opens the VLAN
   return box;
 }
@@ -53,6 +58,7 @@ const chosenSites = (sites) => {
 
 function renderVlans(data) {
   colors = data.vlan_colors || {};
+  importedColors = data.vlan_imported || {};
   const types = data.vlan_types || {}, notes = data.notes || {};
   const body = el("div");
   const cell = (c) => {
