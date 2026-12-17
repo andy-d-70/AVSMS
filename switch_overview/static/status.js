@@ -195,7 +195,7 @@ function renderStatus(data) {
     el("div", { class: "grid-cards" },
       facts("Polling", [
         ["Interval", forHow(polling.interval)],
-        ["One round takes about", polling.round === null ? "–" : `${secs(polling.round)} (${percent(polling.busy)} of the interval)`],
+        ["One round takes about", polling.round === null ? "–" : `${secs(polling.round)}, which is ${percent(polling.busy)} of the ${forHow(polling.interval)} interval; the poller waits for the rest`],
         ["Switches polled", `${polling.switches.length}, ${polling.parallel} at a time`],
         ["Do not answer", String(failed)], ["Disabled", String(polling.disabled)]]),
       facts("Host", [
@@ -216,7 +216,7 @@ function renderStatus(data) {
     el("div", { class: "grid-charts" },
       timeChart("CPU load", "of all cores, 5-minute average", history.rows, 1, history),
       timeChart("Memory used", "of the whole host", history.rows, 2, history),
-      timeChart("Polling", "one round, of the interval", history.rows, 3, history))].filter(Boolean));
+      timeChart("Polling busy", "how much of the interval reading all switches takes; 100 % = a round lasts as long as the interval", history.rows, 3, history))].filter(Boolean));
   api("/api/health").then((d) => { const n = (d.server || []).filter((w) => !w.by && !w.key.startsWith("community:")).length; server.hint(n ? "warn" : null, `${n} new warning${n === 1 ? "" : "s"}`); }).catch(() => {});
   const errors = app.errors.length ? folder("errors", `Errors of the last 24 hours (${app.errors.length})`, el("div", { class: "card errors" },
     ...app.errors.slice().reverse().map((e) => el("p", {}, el("span", { class: "muted" }, `${stamp(e.when)} · ${e.source} · `), e.text)))) : null;
