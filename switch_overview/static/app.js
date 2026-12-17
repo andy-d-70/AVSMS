@@ -2951,12 +2951,13 @@ function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }, feat
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Users"),
     el("a", { class: "nlink", href: "#/" }, "← Sites"), el("span", { class: "spacer" }),
     el("button", { class: "btn primary", type: "button", onclick: () => openUser("add", null, data, data.sites) }, "Add user")),
-    el("div", { class: "card discovered" }, el("table", { class: "ports" },
-      el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", "One-time password", ""].map((t) => el("th", {}, t)))),
-      el("tbody", {}, ...data.users.map(row)))),
-    el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    el("div", { class: "settings" },            // the users above stay open; everything else is a folder, closed
-      settingsGroup("roles", "Roles", [rolesCard(roles, data)]),
+    el("div", { class: "settings" },            // the users and their roles are open; everything else is a folder, closed
+      settingsGroup("users", "Users and roles", [
+        el("div", { class: "card discovered" }, el("table", { class: "ports" },
+          el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", "One-time password", ""].map((t) => el("th", {}, t)))),
+          el("tbody", {}, ...data.users.map(row)))),
+        el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
+        rolesCard(roles, data)]),
       settingsGroup("uservlans", "VLANs per user and VLAN groups", [vlanLimitsCard(data, vgroups), vlanGroupsCard(vgroups)]),
       ...(more ? [settingsGroup("signin", "Sign-in", [...serverPart(more.server)("login", "ldap", "sso"), loginTextCard()]),
         settingsGroup("userfeatures", "Features for users", [featuresCard(data.users)]),
@@ -3063,7 +3064,7 @@ function sizesCard() {
 }
 
 // what is set for the whole installation and is neither about users nor about security
-const openGroups = new Set(["switches", "alerts", "traps"]);      // stays as left while the page lives, also when drawn again
+const openGroups = new Set(["switches", "alerts", "traps", "users"]);      // stays as left while the page lives, also when drawn again
 
 function settingsGroup(key, title, cards) {
   const node = el("details", { class: "folder" }, el("summary", {}, el("h2", {}, title)), ...cards);
