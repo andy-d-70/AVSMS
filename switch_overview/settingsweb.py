@@ -41,6 +41,11 @@ class Change(BaseModel):
     code: str = Field("", max_length=64)
 
 
+# sections that ask for the administrator's password again (and the one-time code for backup). Empty since
+# 2026-12-17: administrators know what they do. Add "backup", "ldap", "sso" here to ask again.
+ASK_AGAIN: frozenset[str] = frozenset()
+
+
 def _empty(value: Any) -> bool:
     return value is None or value == "" or value == [] or value == {}
 
@@ -257,10 +262,11 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
     @app.post("/api/settings/{section}", dependencies=[Depends(same_origin)])
     async def change(section: str, body: Change, request: Request, user=Depends(admin)):
         request.state.journal_detail = f"section {section[:20]}"      # never the values: they hold secrets
-        if section == "backup":                    # it decides where copies of everything go
-            await confirm(user, body.own_password, body.code)
-        elif section in ("ldap", "sso"):           # they decide who gets in
-            await confirm(user, body.own_password, None)
+        if section in ASK_AGAIN:
+            if section == "backup":                # it decides where copies of everything go
+                await confirm(user, body.own_password, body.code)
+            else:                                  # ldap, sso: they decide who gets in
+                await confirm(user, body.own_password, None)
         async with lock:
             ui = await need()
             store = state["store"]

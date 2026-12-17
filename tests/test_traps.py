@@ -173,9 +173,8 @@ class TrapTest(unittest.TestCase):
         self.now += traps.WINDOW_S
         self.assertTrue(self.monitor.allow("192.0.2.11"))
 
-    def test_settings_need_the_own_password_and_complete_keys(self):
+    def test_settings_need_complete_keys_and_no_password(self):
         body = {"enabled": True, "port": free_port(), "user": "trapuser", "auth_key": AKEY, "priv_key": PKEY}
-        self.post(self.admin, "/api/traps", {**body, "own_password": "wrong"}, 403)
         self.post(self.audio, "/api/traps", body, 403)
         self.post(self.admin, "/api/traps", {**body, "priv_key": "", "own_password": PASSWORD}, 422)
         self.post(self.admin, "/api/traps", {**body, "auth_key": "short", "own_password": PASSWORD}, 422)

@@ -9,8 +9,8 @@ password is at the provider).
 
 ## In the app (administrators)
 
-1. **Users > Mail**: choose *SMTP server* or *Microsoft 365*, enter the values, confirm with
-   your own password, **Save**, then **Send test mail**.
+1. **Admin > Alerting > Mail**: choose *SMTP server* or *Microsoft 365*, enter the values,
+   **Save**, then **Send test mail**.
 2. **Base URL**: the address users open, e.g. `https://switches.example.org` (with a reverse
    proxy: the proxy's address). Reset links are built from it. HTTPS, no path.
 3. Give users a mail address: **Users > Edit** (your own: *Mail address*).

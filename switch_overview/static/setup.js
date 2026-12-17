@@ -35,7 +35,6 @@ function routingCard(data) {
     el("tbody", {}, ...rows.map((r) => r.tr), el("tr", {}, el("td", {}, "Microsoft Teams"), ...teams.map((t) => el("td", {}, t.box)), el("td", {}), el("td", {}))))),
     el("div", { class: "admin-form" }, el("label", {}, "Teams webhook (a Power Automate workflow)", hook),
       data.teams.set ? el("label", { class: "check" }, forget, "Forget the webhook") : null,
-      me.sso ? null : el("label", {}, "Your own password", password),
       el("button", { class: "btn primary", type: "submit" }, "Save"), test)));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();

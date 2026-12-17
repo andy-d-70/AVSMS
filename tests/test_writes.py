@@ -117,11 +117,9 @@ class WritesTest(unittest.TestCase):
         self.restart(code=403)
         self.assertEqual(self.sets, [])
 
-    def test_setup_needs_the_password(self):
-        self.user(code=403, own_password="wrong")
-        self.user()
-        self.post("/api/writes/switch", {"switch_id": "one", "enabled": True, "own_password": "wrong"}, 403)
-        self.restart(code=403)
+    def test_setup_needs_no_password(self):
+        self.user(own_password="wrong")                 # administrators are not asked for their password (admin.confirm: dangerous only)
+        self.post("/api/writes/switch", {"switch_id": "one", "enabled": True, "own_password": "wrong"})
 
     def test_switching_off_needs_no_password(self):
         self.enable()

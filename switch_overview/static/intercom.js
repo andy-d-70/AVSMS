@@ -328,7 +328,7 @@ function retentionCard(data) {
   const check = () => { warn.hidden = ![messages, journalDays, changes].some((i) => Number(i.value) > data.warn_days); };
   const form = watchEdits(el("form", {}, el("div", { class: "admin-form" },
     el("label", {}, "Intercom messages (days)", messages), el("label", {}, "Journal (days)", journalDays),
-    el("label", {}, "Switch change history (days)", changes), me.sso ? null : el("label", {}, "Your own password", password),
+    el("label", {}, "Switch change history (days)", changes),
     el("button", { class: "btn primary", type: "submit" }, "Save"))));
   form.addEventListener("input", check);
   form.addEventListener("submit", async (e) => {

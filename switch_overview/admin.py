@@ -80,7 +80,11 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
             raise HTTPException(403, "only administrators may do this")
         return user
 
-    async def confirm(user: dict[str, Any], password: str) -> None:
+    async def confirm(user: dict[str, Any], password: str, *, dangerous: bool = False) -> None:
+        """The administrator's own password again. Asked only for what is marked dangerous: since 2026-12-17 that is
+        changing one's own password; every other administrator action goes without (administrators know what they do)."""
+        if not dangerous:
+            return
         # 403, not 401: a typo here must not log the user out
         if user["source"] == "oidc":             # no password here: a recent sign-in instead
             if user["confirmed"] < time.time():
@@ -254,7 +258,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
     async def own_password(body: OwnPassword, request: Request, user=Depends(require_user)):
         if user["source"] != "local":
             raise HTTPException(422, "this password is not managed here")
-        await confirm(user, body.own_password)
+        await confirm(user, body.own_password, dangerous=True)
         hashed = await new_hash(body.password)
         row = await run(state["store"].user_get, "local", user["username"])
         await run(state["store"].user_put, "local", user["username"], row["role"], hashed)

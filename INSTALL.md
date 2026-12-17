@@ -463,7 +463,7 @@ The *Trace VLAN* box in the top bar opens a VLAN by number; *Map* in the View sw
 
 **Switch page:** *Connected devices* lists LLDP neighbours and the client devices seen on its ports
 (`client_search_days`, see below). A search hit points at its port with an arrow.
-*Handout* downloads a one-page sheet (PDF by default, paper size and format set by administrators under Users > General options; everybody can choose differently next to the button). *Live* reads the
+*Handout* downloads a one-page sheet (PDF by default, paper size and format set by administrators under Settings > Appearance > General options; everybody can choose differently next to the button). *Live* reads the
 switch again every 10-60 s (at most every `live_min_seconds`). *Changes* lists what differed from
 the poll before (90 days).
 

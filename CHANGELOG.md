@@ -5,6 +5,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
+~ Administrators are no longer asked for their own password (switch actions, traps, retention, messages, backup, LDAP, SSO); only changing one's own password still asks
 + Devices: its own page in the Inventory menu (Switches, Vendors, Devices); the FreeRADIUS export is always visible there (ticked devices, or all listed)
 ~ Admin menu: new page Alerting (alerts and messages, SNMP traps); Users now holds Sign-in, VLAN groups, Features for users and Login networks per user; Security and Settings keep the rest
 + Inventory: a Vendor column and filter buttons (All, one per vendor with its count, Other)

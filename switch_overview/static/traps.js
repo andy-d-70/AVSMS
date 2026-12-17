@@ -50,7 +50,6 @@ function trapsCard(initial) {
     el("label", {}, "Alert after a port is down (seconds)", down),
     el("label", {}, "Unstable after this many drops", flaps), el("label", {}, "within (minutes)", minutes),
     el("label", { class: "wide-field" }, "Only from these addresses or networks (empty = every configured switch)", allowed),
-    me.sso ? null : el("label", {}, "Your own password", own),
     el("button", { class: "btn primary", type: "submit" }, "Save"))));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();

@@ -22,7 +22,6 @@ function writesCard(initial) {
     el("label", {}, "Write user (SNMPv3)", user),
     el("label", {}, "Authentication (v3)", auth), el("label", {}, "Authentication password", authKey),
     el("label", {}, "Encryption (v3)", priv), el("label", {}, "Encryption password", privKey),
-    me.sso ? null : el("label", {}, "Your own password", own),
     el("button", { class: "btn primary", type: "submit" }, "Save"))));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -117,7 +116,6 @@ function switchActions(sw, redraw) {
     } else {
       const own = el("input", { type: "password", autocomplete: "current-password" });
       const form = el("form", {}, el("div", { class: "admin-form" },
-        me.sso ? null : el("label", {}, "Your own password", own),
         el("button", { class: "btn primary", type: "submit" }, "Enable switch actions")));
       form.addEventListener("submit", (e) => { e.preventDefault(); set(true, own.value); });
       body.replaceChildren(form);

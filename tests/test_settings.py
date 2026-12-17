@@ -159,8 +159,8 @@ class ApiTest(Base):
         ldap = {"url": "ldaps://dc.example.org", "bind_dn": "cn=a", "bind_password": "directory-secret",
                 "user_base": "dc=example"}
         mine = {"own_password": PASSWORD}
-        self.assertEqual(self.change("ldap", ldap).status_code, 403)       # who gets in: asked again
-        self.assertEqual(self.change("sso", {}, own_password="wrong").status_code, 403)
+        self.assertEqual(self.change("ldap", ldap).status_code, 200)       # no password asked (settingsweb.ASK_AGAIN is empty)
+        self.assertEqual(self.change("sso", {}, own_password="wrong").status_code, 200)
         self.assertEqual(self.change("ldap", ldap, **mine).status_code, 200)
         kept = self.values()["auth"]["ldap"]
         self.assertEqual(kept["bind_password"], "__keep__")

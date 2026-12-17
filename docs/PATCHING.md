@@ -18,7 +18,7 @@ with their IGMP and QoS settings: the app never creates a VLAN.
    *Saved. You can unplug the switch.*
 
 While it works, the popup shows each step with its time and the switch's answers, with a **Copy** button for a bug
-report. It can be hidden in *Settings > General options*.
+report. It can be hidden in *Settings > Appearance > General options*.
 
 **Undo** puts the ports of the last patch back. With *Patch only, I'll save later* the switch shows *Not saved* until
 somebody presses **Save now**, and whoever patched is reminded.

@@ -60,10 +60,8 @@ const setCard = (title, about, ...body) => el("div", { class: "card" },
 function plainCard(title, about, section, specs, current, keep, wrap = (v) => v) {
   const msg = el("p", { class: "muted trace-note", role: "status" });
   const fields = specs.map((s) => setField(s, current[s.key], keep));
-  // who gets in: the administrator's password again (SSO accounts sign in again instead)
-  const password = ["ldap", "sso"].includes(section) && !me.sso ? el("input", { type: "password", autocomplete: "current-password" }) : null;
+  const password = null;      // no password prompt for administrators (see ASK_AGAIN on the server)
   const form = watchEdits(el("form", {}, el("div", { class: "admin-form" }, ...fields.map((f) => f.row),
-    password ? el("label", {}, "Your own password", password) : null,
     el("button", { class: "btn primary", type: "submit" }, "Save"))));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -275,8 +273,6 @@ function backupSettingsCard(values) {
   const form = watchEdits(el("form", {}, el("div", { class: "admin-form" }, el("label", {}, "How often", mode), dayRow, timeRow, otherRow,
     el("label", {}, "Backups to keep per destination", keep)), list,
     el("div", { class: "admin-form" }, el("button", { class: "btn light", type: "button", onclick: () => { add({}); markUnsaved(form); } }, "Add a destination"),
-      me.sso ? null : el("label", {}, "Your own password", password),
-      me.otp && me.otp.enrolled ? el("label", {}, "One-time password", code) : null,
       el("button", { class: "btn primary", type: "submit" }, "Save"))));
   (b.destinations || []).forEach(add);
   form.addEventListener("submit", async (e) => {
