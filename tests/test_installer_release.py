@@ -56,12 +56,42 @@ class ReleaseOfferTest(unittest.TestCase):
     def installed(self):
         return self.git(self.app, "describe", "--tags", "--always")
 
-    def test_nothing_newer(self):
-        self.release("unreleased work", 2)              # on main, but no release
-        out = self.offer().stdout
-        self.assertIn("no newer release", out)
+    def test_nothing_newer_stops_by_default(self):
+        out = self.offer("\n").stdout                                   # Enter
+        self.assertIn("nothing newer", out)
+        self.assertIn("Stopped, nothing was changed", out)
+        self.assertNotIn("CONTINUED", out)
+        self.assertIn("CONTINUED", self.offer("y\n").stdout)             # the installation checks on request
+        self.assertNotIn("CONTINUED", self.offer("n\n").stdout)
+        self.assertEqual(self.installed(), "v0.1.0-beta")
+
+    def test_the_development_version_is_offered_and_never_recommended(self):
+        self.release("unreleased work", 2)                              # on main, but no release
+        out = self.offer("\n").stdout                                   # Enter = the default
+        self.assertIn("d) development version: 1 newer commit(s)", out)
+        self.assertIn("0) stay on the installed one   <- recommended", out)
         self.assertIn("CONTINUED", out)
         self.assertEqual(self.installed(), "v0.1.0-beta")
+        out = self.offer("d\n").stdout                                  # chosen by hand
+        self.assertIn("switched to the development version (main)", out)
+        self.assertEqual(self.git(self.app, "log", "-1", "--format=%s"), "unreleased work")
+
+    def test_a_release_stays_the_default_when_main_is_ahead_too(self):
+        self.release("v0.2.0", 2)
+        self.release("unreleased work", 3)
+        out = self.offer("\n").stdout
+        self.assertRegex(out, r"1\) v0\.2\.0 +stable[^\n]*recommended")
+        self.assertIn("d) development version", out)
+        self.assertEqual(self.installed(), "v0.2.0")
+
+    def test_the_backup_comes_after_the_release_check(self):
+        call = INSTALL.index("pre_backup\n", INSTALL.index("# --- service account"))
+        self.assertGreater(call, INSTALL.index("|| offer_release\n"))      # nothing is written when you only look for news
+
+    def test_looking_for_news_writes_nothing(self):
+        before = self.git(self.app, "status", "--porcelain")
+        self.offer()
+        self.assertEqual(self.git(self.app, "status", "--porcelain"), before)
 
     def test_enter_takes_the_newest_and_restarts(self):
         self.release("v0.1.1-beta", 2)

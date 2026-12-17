@@ -449,8 +449,6 @@ if ((!uninstall)) && [[ -z ${SO_PERM_WARNINGS-} ]]; then      # once, also when 
     export SO_PERM_WARNINGS=$perm_warnings
 fi
 
-((uninstall)) || [[ -n ${SO_BACKUP_DONE-} ]] || pre_backup
-
 # --- newer release -----------------------------------------------------------
 # Offers the releases (git tags) that are newer than the installed code, and restarts
 # this script from the chosen one. Only forward, never to unreleased commits.
@@ -476,7 +474,7 @@ installed_tag() {   # the code says which release it is; else the tag at HEAD, e
 }
 
 offer_release() {
-    local tags=() all=() tag here choice n default=0 note label unpushed newest_stable=
+    local tags=() all=() tag here choice n default=0 note label unpushed newest_stable= dev=0 ref name
     ((interactive)) || [[ -n $want_version ]] || return 0
     step "Releases"
     if ! command -v git >/dev/null || ! repo rev-parse --verify --quiet HEAD >/dev/null; then
@@ -496,6 +494,8 @@ offer_release() {
         [[ -z $newest_stable ]] && is_stable "$tag" && newest_stable=$tag
         if [[ -z $here ]] || is_newer "$tag" "$here"; then tags+=("$tag"); fi
     done < <(repo tag --list 'v[0-9]*' | while read -r t; do echo "$(sort_key "$t") $t"; done | sort -V -r | cut -d' ' -f2)
+    # commits on the server's main branch after the installed code: the development version, never a release
+    [[ -n $want_version ]] || dev=$(repo rev-list --count HEAD..refs/remotes/origin/main 2>/dev/null || echo 0)
 
     if [[ -n $want_version ]]; then
         if [[ $want_version == "$here" ]]; then
@@ -504,8 +504,10 @@ offer_release() {
         fi
         [[ " ${tags[*]-} " == *" $want_version "* ]] \
             || die "$want_version: no such release, or not newer than the installed ${here:-code}"
-    elif ((!${#tags[@]})); then
-        echo "installed: ${here:-unknown} - there is no newer release"
+    elif ((!${#tags[@]} && !dev)); then
+        echo "installed: ${here:-unknown} - there is nothing newer"
+        ask choice "Run the installation checks anyway (y/N)" "n"
+        [[ $choice =~ ^[yYjJ] ]] || { echo "Stopped, nothing was changed."; exit 0; }
         return 0
     fi
 
@@ -516,55 +518,62 @@ offer_release() {
     tag=$want_version
     if [[ -z $tag ]]; then
         # the recommendation: the newest stable release if it is newer; with no stable release at all, the newest
-        # pre-release; otherwise staying where you are (you have the newest stable one)
+        # pre-release; otherwise staying where you are. The development version is never the recommendation
         if [[ -n $newest_stable ]] && is_newer "$newest_stable" "${here:-v0}"; then
             for n in "${!tags[@]}"; do [[ ${tags[n]} == "$newest_stable" ]] && default=$((n + 1)); done
-        elif [[ -z $newest_stable ]]; then
+        elif [[ -z $newest_stable ]] && ((${#tags[@]})); then
             default=1
         fi
         echo "installed: ${here:-unknown}"
         if [[ -z $newest_stable ]]; then echo "newest stable release: none yet (every release so far is a pre-release)"
         else echo "newest stable release: $newest_stable"; fi
-        echo "newer releases (notes: on the project's GitHub page):"
+        ((!${#tags[@]})) || echo "newer releases (notes: on the project's GitHub page):"
         for n in "${!tags[@]}"; do
             label=$(is_stable "${tags[n]}" && echo "stable" || echo "pre-release")
             note=$(repo log -1 --format=%s "refs/tags/${tags[n]}" 2>/dev/null | cut -c1-60)
             echo "  $((n + 1))) ${tags[n]}   $label${note:+ - $note}$(((n + 1 == default)) && echo "   <- recommended")"
         done
-        echo "  0) stay on the installed one$( ((default == 0)) && echo "   <- recommended: you have the newest stable release")"
+        ((!dev)) || echo "  d) development version: $dev newer commit(s) on the main branch - not a release, may be unfinished"
+        echo "  0) stay on the installed one$( ((default == 0)) && echo "   <- recommended")"
         while true; do
             ask choice "Install which one" "$default"
             [[ $choice =~ ^(0|[1-9][0-9]?)$ ]] && ((choice <= ${#tags[@]})) && break
+            ((dev)) && [[ $choice =~ ^[dD]$ ]] && break
         done
-        ((choice)) || return 0
-        tag=${tags[choice - 1]}
+        [[ $choice != 0 ]] || return 0
+        if [[ $choice =~ ^[dD]$ ]]; then tag=main; else tag=${tags[choice - 1]}; fi
     fi
-    if repo merge-base --is-ancestor HEAD "refs/tags/$tag"; then
-        if ! repo merge --ff-only --quiet "refs/tags/$tag"; then
-            keep_code "could not switch to $tag"
+    if [[ $tag == main ]]; then ref=refs/remotes/origin/main; name="the development version (main)"
+    else ref=refs/tags/$tag; name=$tag; fi
+    if repo merge-base --is-ancestor HEAD "$ref"; then
+        if ! repo merge --ff-only --quiet "$ref"; then
+            keep_code "could not switch to $name"
             return 0
         fi
     else        # the project's history was rewritten: the installed code is not an ancestor of the release
-        ((unpushed == 0)) || { keep_code "$APP_DIR has commits that are not on the server, so it is not reset to $tag"; return 0; }
+        ((unpushed == 0)) || { keep_code "$APP_DIR has commits that are not on the server, so it is not reset to $name"; return 0; }
         if [[ -n $want_version ]] && ((!interactive)); then
             die "$tag is on rewritten history: run  sudo git -C $APP_DIR reset --hard $tag  and start the installer again"
         fi
-        echo "The project's history was rewritten: $here is not an ancestor of $tag."
-        echo "The installed files will be replaced by $tag (data, settings and backups are not touched)."
+        echo "The project's history was rewritten: $here is not an ancestor of $name."
+        echo "The installed files will be replaced by $name (data, settings and backups are not touched)."
         ask choice "Continue" "y"
-        [[ $choice =~ ^[yYjJ] ]] || { keep_code "not switched to $tag"; return 0; }
-        if ! repo reset --hard --quiet "refs/tags/$tag"; then
-            keep_code "could not switch to $tag"
+        [[ $choice =~ ^[yYjJ] ]] || { keep_code "not switched to $name"; return 0; }
+        if ! repo reset --hard --quiet "$ref"; then
+            keep_code "could not switch to $name"
             return 0
         fi
     fi
-    echo "switched to $tag; starting its installer"
+    echo "switched to $name; starting its installer"
     SO_UPDATED=1 exec bash "$APP_DIR/install.sh" ${args[@]+"${args[@]}"}
 }
 
 ((uninstall)) || [[ -n ${SO_UPDATED-} ]] || offer_release
 
 # --- service account ---------------------------------------------------------
+
+# the backup comes after the release check: nothing is written when you only look for news
+((uninstall)) || [[ -n ${SO_BACKUP_DONE-} ]] || pre_backup
 # the owner of the data directory is the user of an earlier install
 prev_user=
 if [[ -d $STATE_DIR ]]; then

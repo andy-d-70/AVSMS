@@ -5,6 +5,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ Installer: the development version (commits after the last release) is offered as an extra choice, never recommended
+~ Installer: looks for news before the backup (a look writes nothing); when nothing is newer it asks whether to go on, and Enter stops
 + Map window after sign-in: a tick "Show this map at the next login" next to the close button (per browser and user)
 - Map window after sign-in: it no longer opens when you sign in again after an automatic log out (idle or expired session), only after a log out by yourself or a new visit
 + Single sign-on settings: an explanation (tooltip, or a tap on the info mark) on every field, with the Microsoft Entra ID values
