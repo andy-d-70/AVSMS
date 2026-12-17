@@ -6,6 +6,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
 ```
 - Map, Views menu: the saved views could not be recalled (the button was disabled)
+- Single sign-on settings: the explanation of a field floats as a bubble (Esc closes it); it no longer changes the size of the field or wraps it
 ```
 
 ## 0.2.2-beta (2026-12-17)

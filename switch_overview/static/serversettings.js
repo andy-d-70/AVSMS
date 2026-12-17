@@ -35,16 +35,17 @@ function setField(spec, current, keep) {
     input.value = type === "list" ? csv(current) : current ?? "";
     value = () => (type === "list" ? uncsv(input.value) : input.value.trim() === "" ? undefined : type === "number" ? Number(input.value) : input.value.trim());
   }
-  return { key, input, value, row: el("label", {}, label, tip ? tipMark(tip) : null, input, hint ? el("small", { class: "muted" }, hint) : null) };
+  return { key, input, value, row: el("label", {}, tip ? el("span", {}, label, tipMark(tip)) : label, input, hint ? el("small", { class: "muted" }, hint) : null) };
 }
 
-// "ⓘ" behind a label: the explanation as a tooltip, and by click or tap (no hover on a phone) as a line below
+// "ⓘ" behind a label: the explanation as a tooltip, and by click or tap (no hover on a phone) as a small bubble that floats
+// over what is below it, so that nothing around it moves
 function tipMark(text) {
-  const note = el("small", { class: "muted tip-note", hidden: "" }, text);
+  const note = el("small", { class: "tip-note", hidden: "" }, text);
   const mark = el("span", { class: "tip", tabindex: "0", role: "button", title: text, "aria-label": "Explanation",
     onclick: (e) => { e.preventDefault(); note.hidden = !note.hidden; },
-    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); note.hidden = !note.hidden; } } }, " ⓘ");
-  return el("span", {}, mark, note);
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); note.hidden = !note.hidden; } else if (e.key === "Escape") note.hidden = true; } }, " ⓘ");
+  return el("span", { class: "tip-wrap" }, mark, note);
 }
 const setValues = (fields) => Object.fromEntries(fields.map((f) => [f.key, f.value()]).filter(([, v]) => v !== undefined));
 
