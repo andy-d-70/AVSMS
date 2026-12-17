@@ -26,7 +26,7 @@ Only the latest release gets fixes.
 - A login is required; viewers see only the sites selected for them.
 - SNMP credentials and other secrets stay on the server (config file, and encrypted in its database) and are
   not sent to browsers.
-- Messages leave the server only where an administrator set it up: mail, and a Microsoft Teams webhook for alerts.
+- Messages leave the server only where an administrator set it up: mail, and a Microsoft Teams webhook for alerts (a public address only: the server cannot be made to call an internal one).
 - Logins are refused from outside the allowed networks: globally, for administrators, and per user.
 - Backups cannot be opened or changed unnoticed without the operator's backup password.
 - Sign-ins and changes are recorded in a journal that only administrators read. It holds user names and

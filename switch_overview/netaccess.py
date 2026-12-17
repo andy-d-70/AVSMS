@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ipaddress
+import socket
 import time
 from typing import Iterable
 
@@ -84,3 +85,16 @@ class LogThrottle:
             self._last.clear()
         self._last[key] = now
         return True
+
+
+def ensure_public(host: str) -> None:
+    """Raises ValueError unless every address of the host is a public one: no loopback, private, link-local or
+    reserved address. For addresses the server is asked to call (webhooks), so it cannot be used to reach inside."""
+    try:
+        found = {info[4][0] for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except (socket.gaierror, UnicodeError, OSError):
+        raise ValueError(f"{host} cannot be resolved") from None
+    for address in found:
+        ip = _ip(address)
+        if ip is None or not ip.is_global:
+            raise ValueError(f"{host} is not a public address (internal addresses are refused)")

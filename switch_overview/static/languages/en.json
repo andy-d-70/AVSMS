@@ -1436,6 +1436,7 @@
  "the tag {} exists twice": "the tag {} exists twice",
  "the team needs a name": "the team needs a name",
  "the Teams webhook is an https address": "the Teams webhook is an https address",
+ "the Teams webhook must be a public address that can be looked up (internal addresses are refused)": "the Teams webhook must be a public address that can be looked up (internal addresses are refused)",
  "The two new passwords differ.": "The two new passwords differ.",
  "The two passwords differ.": "The two passwords differ.",
  "the user name has characters a switch cannot take": "the user name has characters a switch cannot take",

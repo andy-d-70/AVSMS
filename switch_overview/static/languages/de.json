@@ -1371,6 +1371,7 @@
  "the tag {} exists twice": "das Etikett {} gibt es zweimal",
  "the team needs a name": "Das Team braucht einen Namen",
  "the Teams webhook is an https address": "der Teams-Webhook ist eine https-Adresse",
+ "the Teams webhook must be a public address that can be looked up (internal addresses are refused)": "der Teams-Webhook muss eine öffentliche, auflösbare Adresse sein (interne Adressen werden abgelehnt)",
  "The two new passwords differ.": "Die beiden neuen Passwörter sind verschieden.",
  "The two passwords differ.": "Die beiden Passwörter sind verschieden.",
  "the user name has characters a switch cannot take": "Der Benutzername hat Zeichen, die ein Switch nicht annimmt",

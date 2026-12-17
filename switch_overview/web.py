@@ -60,6 +60,13 @@ SECURITY_HEADERS = {
 }
 
 
+# Largest request body: nothing the app asks for is bigger. The few routes anybody may reach without a
+# session (sign-in, password reset) get a much smaller one. A body without a length is refused.
+MAX_BODY = 1_000_000
+MAX_BODY_ANONYMOUS = 8_192
+ANONYMOUS_PATHS = ("/api/login", "/api/reset")
+
+
 class TlsCfg(BaseModel):
     mode: Literal["off", "self-signed", "files"] = "off"
     cert_file: str | None = None         # mode files: own certificate (full chain, PEM)
@@ -490,6 +497,19 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             response = Response("access denied\n", status_code=403, media_type="text/plain")
             response.headers.update(SECURITY_HEADERS)
             return response
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            length = request.headers.get("content-length", "")
+            limit = MAX_BODY_ANONYMOUS if request.url.path.startswith(ANONYMOUS_PATHS) else MAX_BODY
+            if "transfer-encoding" in request.headers and not length:
+                refusal = Response("a request needs a length\n", status_code=411, media_type="text/plain")
+            elif length and (not length.isdigit() or int(length) > limit):
+                refusal = Response("request too large\n", status_code=413, media_type="text/plain")
+            else:
+                refusal = None
+            if refusal is not None:                         # refused before a byte of the body is read
+                refusal.headers.update(SECURITY_HEADERS)
+                refusal.headers["Connection"] = "close"
+                return refusal
         response = await journaled(request, call_next)
         response.headers.update(SECURITY_HEADERS)
         if request.url.path.startswith("/api/"):

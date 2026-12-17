@@ -3,6 +3,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from starlette.testclient import TestClient
 
@@ -14,8 +15,13 @@ ORIGIN = {"origin": "http://testserver"}
 
 class Base(unittest.TestCase):
     AUTH = {}
+    NO_DNS = True           # the webhook host is not looked up (no network in the tests)
 
     def setUp(self):
+        if self.NO_DNS:
+            patcher = mock.patch("switch_overview.netaccess.ensure_public")
+            patcher.start()
+            self.addCleanup(patcher.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)

@@ -2,6 +2,14 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
+- Requests are limited in size (1 MB; 8 KB for sign-in and password reset) and a request without a length is refused, so nobody can fill the server's memory before signing in
+- The Microsoft Teams webhook must be a public address: loopback, private and link-local targets are refused when it is saved and again when an alert is sent
+~ A test fails when a new writing route lacks the origin (CSRF) check
+```
+
 ## 0.2.0-beta (2026-12-16)
 
 ```

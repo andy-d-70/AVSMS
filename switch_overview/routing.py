@@ -14,7 +14,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import auth as authmod, mail, settings
+from . import auth as authmod, mail, netaccess, settings
 
 log = logging.getLogger("switch_overview.routing")
 
@@ -133,6 +133,10 @@ def card(title: str, lines: list[str]) -> bytes:
 
 
 def post_teams(url: str, title: str, lines: list[str]) -> None:
+    try:
+        netaccess.ensure_public(urllib.parse.urlsplit(url).hostname or "")      # also when it was saved long ago
+    except ValueError as exc:
+        raise mail.MailError(str(exc)) from None
     mail._post(url, card(title, lines), {"Content-Type": "application/json"})
 
 
@@ -298,6 +302,10 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
                 parsed = urllib.parse.urlsplit(url)
                 if parsed.scheme != "https" or not parsed.hostname or parsed.username or not url.isprintable() or " " in url:
                     raise HTTPException(422, "the Teams webhook is an https address")
+                try:
+                    await run(netaccess.ensure_public, parsed.hostname)
+                except ValueError:
+                    raise HTTPException(422, "the Teams webhook must be a public address that can be looked up (internal addresses are refused)") from None
                 sealed = settings.seal(cfg.database, {"url": url})
             else:
                 sealed = ""
