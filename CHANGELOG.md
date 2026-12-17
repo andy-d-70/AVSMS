@@ -5,6 +5,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ Devices: its own page in the Inventory menu (Switches, Vendors, Devices); the FreeRADIUS export is always visible there (ticked devices, or all listed)
 ~ Admin menu: new page Alerting (alerts and messages, SNMP traps); Users now holds Sign-in, VLAN groups, Features for users and Login networks per user; Security and Settings keep the rest
 + Inventory: a Vendor column and filter buttons (All, one per vendor with its count, Other)
 ~ Map: "Centre on" lists the switches grouped by site

@@ -936,7 +936,7 @@ function navGroup(host, label, items) {
 }
 function topNav() {
   $("#events-nav").hidden = !me.events;
-  navGroup($("#assets-nav"), "Inventory", [["inventory", "Inventory", "#/inventory"], ["vendors", "Vendors", "#/devices"]]
+  navGroup($("#assets-nav"), "Inventory", [["inventory", "Switches", "#/inventory"], ["vendors", "Vendors", "#/devices"], ["inventory", "Devices", "#/clients"]]
     .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
   navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], "hr", ["Users", "#/users"],
     ["Alerting", "#/alerting"], ["Security", "#/security"], ["Settings", "#/settings"], ["Journal", "#/journal"], ["Setup check", "#/setup"]] : []);
@@ -3134,8 +3134,13 @@ async function render() {
       return;
     }
     if (location.hash === "#/inventory" && me.features.includes("inventory")) {
+      const data = await api("/api/inventory");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderInventory(data); }
+      return;
+    }
+    if (location.hash === "#/clients" && me.features.includes("inventory")) {
       const [data, found] = await Promise.all([api("/api/inventory"), api("/api/inventory/devices")]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderInventory(data, found.devices); }
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); $("#sites").replaceChildren(deviceInventory(found.devices, data.hidden?.device || [])); }
       return;
     }
     if (location.hash === "#/journal" && me.admin) {

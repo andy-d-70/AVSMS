@@ -66,13 +66,13 @@ function radiusFile(rows, format, vlan) {
       + (vlan ? `\tTunnel-Type = VLAN,\n\tTunnel-Medium-Type = IEEE-802,\n\tTunnel-Private-Group-Id = "${vlan}"\n` : "");
   }).join("\n");
 }
-function radiusControls(chosen) {
+function radiusControls(chosen) {      // the rows, or a function that gives them when the button is pressed
   const format = el("select", { class: "pick", "aria-label": "MAC address format", title: "As your switches send it" }, ...RADIUS_FORMATS.map(([f]) => el("option", { value: f }, f)));
   const vlan = el("input", { type: "number", min: "1", max: "4094", class: "tracer-vlan", placeholder: "VLAN", "aria-label": "VLAN to assign (optional)" });
   const random = el("input", { type: "checkbox" });
   return el("span", { class: "radius" }, format, vlan, el("label", { class: "check" }, random, " with private addresses"),
     el("button", { type: "button", class: "btn light", onclick: () => {
-      const rows = chosen.filter((r) => random.checked || !randomMac(r.mac)), n = Number(vlan.value);
+      const rows = (typeof chosen === "function" ? chosen() : chosen).filter((r) => random.checked || !randomMac(r.mac)), n = Number(vlan.value);
       if (vlan.value && !(Number.isInteger(n) && n >= 1 && n <= 4094)) { window.alert("VLAN: 1 to 4094"); return; }
       if (!rows.length) { window.alert("Only private addresses are selected."); return; }
       download(new Blob([radiusFile(rows, format.value, vlan.value ? n : 0)], { type: "text/plain" }), "freeradius-users.txt");
@@ -126,7 +126,10 @@ function deviceInventory(devices, hiddenMacs = []) {
   const search = el("input", { class: "search", type: "search", placeholder: "Filter the devices", value: devView.text, "aria-label": "Filter the devices",
     oninput: (e) => { devView.text = e.target.value.trim(); draw(); } });
   draw();
-  return el("div", {}, el("div", { class: "toolbar" }, el("h1", {}, "Devices"), search,
+  // FreeRADIUS: the ticked devices, or all that are listed when none is ticked
+  const radius = me.admin ? radiusControls(() => { const rows = shown(), ticked = rows.filter((r) => picked.has(r.mac)); return ticked.length ? ticked : rows; }) : null;
+  return el("div", {}, el("div", { class: "toolbar" }, el("h1", {}, "Devices"), el("a", { class: "nlink", href: "#/" }, "← Sites"), search,
     el("button", { type: "button", class: "btn light", onclick: async () => { try { await downloadList(spec(), await handoutChoice()); } catch (e) { window.alert(e.message); } } }, "Handout (PDF)"),
-    el("button", { type: "button", class: "btn light", onclick: () => { try { downloadCSV(spec()); } catch (e) { window.alert(e.message); } } }, "Export CSV")), body);
+    el("button", { type: "button", class: "btn light", onclick: () => { try { downloadCSV(spec()); } catch (e) { window.alert(e.message); } } }, "Export CSV")),
+    radius ? el("div", { class: "filter-row" }, el("b", {}, "FreeRADIUS"), radius, el("span", { class: "muted" }, " ticked devices, or all listed")) : "", body);
 }

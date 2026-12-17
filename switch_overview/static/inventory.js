@@ -38,7 +38,7 @@ function invColumnsOff() {
   try { return new Set(JSON.parse(localStorage.getItem("inventoryOff") || "[]")); } catch { return new Set(); }
 }
 
-function renderInventory(data, devices = []) {
+function renderInventory(data) {
   const off = invColumnsOff(), body = el("div"), bar = el("div", { class: "filters" });
   invView.hidden = new Set(data.hidden?.switch || []);
   invView.picked.clear();
@@ -166,10 +166,9 @@ function renderInventory(data, devices = []) {
       } }, "Export CSV"),
       me.admin ? el("a", { class: "btn light", href: "/api/export/netbox", download: "netbox-import.zip",
         title: "All sites, switches, VLANs, ports and cables as CSV files for the bulk import of NetBox" }, "NetBox export (ZIP)") : null));
-  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Inventory"), el("a", { class: "nlink", href: "#/" }, "← Sites")), bar, body);
+  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Switches"), el("a", { class: "nlink", href: "#/" }, "← Sites")), bar, body);
   filters();
   draw();
-  $("#sites").append(deviceInventory(devices, data.hidden?.device || []));
 }
 
 // The same facts on the page of one switch, for everybody who may see it.
