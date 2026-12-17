@@ -425,13 +425,13 @@ check_permissions() {
         "$APP_DIR" -path "$BACKUP_DIR" -prune -o ! -type l '(' ! -user root -o -perm /022 ')'
     perm_tree "files in $STATE_DIR that others can read or change, or that belong to another account" \
         "sudo chown -R $user:$group $STATE_DIR && sudo chmod -R go-rwx $STATE_DIR" \
-        "$STATE_DIR" ! -type l '(' ! -user "$user" -o -perm /077 ')'
+        "$STATE_DIR" ! -type l ! -name cert.pem '(' ! -user "$user" -o -perm /077 ')'
     perm_tree "files in $BACKUP_DIR that others can read or change, or that belong to another account" \
         "sudo chown -R $user:$group $BACKUP_DIR && sudo chmod -R go-rwx $BACKUP_DIR" \
         "$BACKUP_DIR" ! -type l '(' ! -user "$user" -o -perm /077 ')'
     perm_tree "files in $ETC_DIR that others can read or change (only the SSH host list may be world-readable)" \
         "sudo chmod o-rwx <file>" \
-        "$ETC_DIR" ! -type l ! -name backup_known_hosts ! -name '*.pub' -perm /007
+        "$ETC_DIR" ! -type l ! -name backup_known_hosts ! -name '*.pub' ! -name .asked -perm /007
     perm_tree "files in $ETC_DIR that the service account or others could replace" \
         "sudo chown root:$group <file>   (the SSH key and SMB credentials belong to $user)" \
         "$ETC_DIR" ! -type l ! -user root ! -name backup_ssh_key ! -name backup_ssh_key.pub ! -name backup_smb_credentials

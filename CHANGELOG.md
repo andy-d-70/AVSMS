@@ -2,6 +2,12 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
+- Installer: the permission check no longer warns about the public certificate (tls/cert.pem) and the list of asked questions (.asked)
+```
+
 ## 0.2.1-beta (2026-12-17)
 
 ```

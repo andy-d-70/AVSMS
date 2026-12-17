@@ -77,9 +77,14 @@ class PermissionTest(unittest.TestCase):
         shutil.rmtree(root)
         self.assertEqual(run(), "count 0\n")
 
+    def test_the_public_certificate_and_the_asked_list_are_not_findings(self):
+        body = PART[PART.index("check_permissions() {"):]
+        self.assertIn("! -name cert.pem", body)                  # public by design (the private key is 600 in a 700 folder)
+        self.assertIn("! -name .asked", body)                    # only says which optional questions were asked
+
     def test_the_installation_checks_are_in_check_permissions(self):
         body = PART[PART.index("check_permissions() {"):]
-        for need in ('"$APP_DIR" -path "$BACKUP_DIR" -prune', '"$STATE_DIR" ! -type l', '"$BACKUP_DIR" ! -type l',
+        for need in ('"$APP_DIR" -path "$BACKUP_DIR" -prune', '"$STATE_DIR" ! -type l ! -name cert.pem', '"$BACKUP_DIR" ! -type l',
                      '"$ETC_DIR" ! -type l', "/etc/systemd/system/$UNIT.service", '"$LOGROTATE"', '"$INSTALL_LOG"'):
             self.assertIn(need, body)
 
