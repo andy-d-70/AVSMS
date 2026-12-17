@@ -102,7 +102,6 @@ code.accent { color:var(--accent); }
 table.ports { width:100%; border-collapse:collapse; font-size:13px; }
 table.ports th { text-align:left; white-space:nowrap; font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); padding:9px 10px; border-bottom:1px solid var(--line); background:#fafbfc; }
 table.ports td { padding:5px 10px; border-bottom:1px solid #f0f2f4; white-space:nowrap; }
-table.ports tr { cursor:pointer; }
 table.ports tr.down td { color:#8d949d; }
 table.ports tr.selected td { background:#efeafd; }
 td.num { font-weight:700; width:44px; }

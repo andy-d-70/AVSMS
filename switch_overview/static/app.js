@@ -8,7 +8,10 @@ function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (k === "class") e.className = v;
-    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k.startsWith("on")) {
+      e.addEventListener(k.slice(2), v);
+      if (k === "onclick" && tag === "tr") e.style.cursor = "pointer";      // a row looks clickable only when it is
+    }
     else e.setAttribute(k, v);
   }
   for (const c of children) if (c !== null && c !== undefined && c !== false) e.append(c);
