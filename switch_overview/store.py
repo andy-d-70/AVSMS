@@ -475,6 +475,7 @@ class Store:
         self._keys: otp.Vault | None = None
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._lock = threading.Lock()
+        self._full_reads = threading.BoundedSemaphore(2)      # a full read of all snapshots is big: at most two at once
         self._gen = 0          # incremented on every successful poll; clients.py cache key
         with self._lock:
             self._db.execute("PRAGMA journal_mode=WAL")
@@ -1784,14 +1785,18 @@ class Store:
 
     # --- topology map -------------------------------------------------------------
     def snapshots_all(self) -> dict[str, dict[str, Any]]:
-        with self._lock:
-            rows = self._db.execute("SELECT switch_id, error, snapshot FROM switch_state").fetchall()
-        found = {r[0]: {"error": r[1], "snapshot": json.loads(r[2]) if r[2] else None} for r in rows}
-        for switch_id, acked in self.acks_all().items():
-            box = ((found.get(switch_id) or {}).get("snapshot") or {}).get("health")
-            if box and box.get("problems"):
-                box["problems"] = [p for p in box["problems"] if p not in acked]
-        return found
+        """Every stored snapshot, parsed. Many switches make this big (memory!), so at most two run at the same time:
+        the others wait, instead of all holding a full copy together."""
+        with self._full_reads:
+            with self._lock:
+                rows = self._db.execute("SELECT switch_id, error, snapshot FROM switch_state").fetchall()
+            found = {r[0]: {"error": r[1], "snapshot": json.loads(r[2]) if r[2] else None} for r in rows}
+            del rows
+            for switch_id, acked in self.acks_all().items():
+                box = ((found.get(switch_id) or {}).get("snapshot") or {}).get("health")
+                if box and box.get("problems"):
+                    box["problems"] = [p for p in box["problems"] if p not in acked]
+            return found
 
     def layout_get(self, site: str) -> dict[str, Any] | None:
         with self._lock:

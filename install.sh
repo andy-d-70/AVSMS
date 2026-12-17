@@ -379,6 +379,19 @@ perm() {
     perm_warnings=$((perm_warnings + 1))
 }
 
+# perm_tree LABEL FIX DIR FIND-ARGS... - warns about what find lists (at most 5 shown), changes nothing
+perm_tree() {
+    local label=$1 fix=$2 dir=$3 found
+    shift 3
+    [[ -d $dir ]] || return 0
+    found=$(find "$dir" "$@" -print 2>/dev/null | head -n 6) || true
+    [[ -n $found ]] || return 0
+    echo "WARNING: $label:"
+    sed -e '6s/.*/  ... and more/' -e '1,5s/^/  /' <<<"$found"
+    echo "         Fix: $fix"
+    perm_warnings=$((perm_warnings + 1))
+}
+
 check_permissions() {
     local user group file key
     [[ -d $ETC_DIR || -d $STATE_DIR ]] || return 0      # first installation
@@ -406,6 +419,28 @@ check_permissions() {
         [[ ${file##*/} =~ ^backup-[0-9]{8}-[0-9]{6}(-pre-upgrade)?\.tar\.gz\.enc$ ]] || continue
         perm "$file" "$user" "$group" 600
     done
+    # the whole installation: nobody but root may change what runs, nothing of the data may be open to others
+    perm_tree "program files that the service account or others could change (they run with its rights)" \
+        "sudo chown -R root:root $APP_DIR && sudo chmod -R go-w $APP_DIR   (not $BACKUP_DIR)" \
+        "$APP_DIR" -path "$BACKUP_DIR" -prune -o ! -type l '(' ! -user root -o -perm /022 ')'
+    perm_tree "files in $STATE_DIR that others can read or change, or that belong to another account" \
+        "sudo chown -R $user:$group $STATE_DIR && sudo chmod -R go-rwx $STATE_DIR" \
+        "$STATE_DIR" ! -type l '(' ! -user "$user" -o -perm /077 ')'
+    perm_tree "files in $BACKUP_DIR that others can read or change, or that belong to another account" \
+        "sudo chown -R $user:$group $BACKUP_DIR && sudo chmod -R go-rwx $BACKUP_DIR" \
+        "$BACKUP_DIR" ! -type l '(' ! -user "$user" -o -perm /077 ')'
+    perm_tree "files in $ETC_DIR that others can read or change (only the SSH host list may be world-readable)" \
+        "sudo chmod o-rwx <file>" \
+        "$ETC_DIR" ! -type l ! -name backup_known_hosts ! -name '*.pub' -perm /007
+    perm_tree "files in $ETC_DIR that the service account or others could replace" \
+        "sudo chown root:$group <file>   (the SSH key and SMB credentials belong to $user)" \
+        "$ETC_DIR" ! -type l ! -user root ! -name backup_ssh_key ! -name backup_ssh_key.pub ! -name backup_smb_credentials
+    local unit
+    for unit in "/etc/systemd/system/$UNIT.service" "/etc/systemd/system/$BACKUP_UNIT.service" \
+            "/etc/systemd/system/$BACKUP_UNIT.timer" "$LOGROTATE"; do
+        perm "$unit" root root 644
+    done
+    perm "$INSTALL_LOG" root root 600
     ((perm_warnings)) || echo "as expected"
 }
 

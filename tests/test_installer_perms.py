@@ -41,6 +41,48 @@ class PermissionTest(unittest.TestCase):
             self.assertIn("is a link", out)
             self.assertNotIn("sudo", out)
 
+    def tree(self, *find):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name, "app")
+        (root / "sub").mkdir(parents=True)
+        (root / "backups").mkdir()
+        for f in (root / "a.py", root / "sub" / "b.py", root / "backups" / "x.enc"):
+            f.write_text("x")
+            f.chmod(0o644)
+        script = f'set -euo pipefail\n{PART}\nperm_tree "label" "fix it" "$1" {find[0]}\necho "count $perm_warnings"'
+
+        def run():
+            return subprocess.run(["bash", "-c", script, "-", str(root)], check=True, capture_output=True, text=True).stdout
+        return root, run
+
+    def test_tree_warns_about_open_files_and_changes_nothing(self):
+        me = getpass.getuser()
+        root, run = self.tree(f"! -type l '(' ! -user {me} -o -perm /022 ')'")
+        self.assertEqual(run(), "count 0\n")                       # owned by me, not writable by others
+        (root / "sub" / "b.py").chmod(0o666)
+        out = run()
+        self.assertIn("WARNING: label:", out)
+        self.assertIn(str(root / "sub" / "b.py"), out)
+        self.assertNotIn("a.py", out)
+        self.assertIn("Fix: fix it", out)
+        self.assertIn("count 1", out)
+        self.assertEqual((root / "sub" / "b.py").stat().st_mode & 0o777, 0o666)
+
+    def test_tree_follows_no_links_and_a_missing_dir_is_fine(self):
+        me = getpass.getuser()
+        root, run = self.tree(f"! -type l '(' ! -user {me} -o -perm /022 ')'")
+        (root / "l").symlink_to("/etc/passwd")                    # a link always shows 777: not a finding
+        self.assertEqual(run(), "count 0\n")
+        shutil.rmtree(root)
+        self.assertEqual(run(), "count 0\n")
+
+    def test_the_installation_checks_are_in_check_permissions(self):
+        body = PART[PART.index("check_permissions() {"):]
+        for need in ('"$APP_DIR" -path "$BACKUP_DIR" -prune', '"$STATE_DIR" ! -type l', '"$BACKUP_DIR" ! -type l',
+                     '"$ETC_DIR" ! -type l', "/etc/systemd/system/$UNIT.service", '"$LOGROTATE"', '"$INSTALL_LOG"'):
+            self.assertIn(need, body)
+
 
 if __name__ == "__main__":
     unittest.main()

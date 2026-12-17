@@ -1031,7 +1031,7 @@
  "PoE {} of {} W · {} W free": "PoE {} of {} W · {} W free",
  "Poll every (minutes)": "Poll every (minutes)",
  "Polling": "Polling",
- "Polling needs {} % of its interval": "Polling needs {} % of its interval",
+ "Polling needs {} % of its interval: raise \"Switches read at the same time\" or the interval in the settings": "Polling needs {} % of its interval: raise \"Switches read at the same time\" or the interval in the settings",
  "Port": "Port",
  "port colour = untagged VLAN": "port colour = untagged VLAN",
  "Port kind": "Port kind",

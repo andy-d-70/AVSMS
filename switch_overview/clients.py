@@ -133,20 +133,27 @@ def present(cfg: AppCfg, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [i for i in items if (i.get("seen") or 0) >= limit]
 
 
-_raw_cache: dict = {"gen": -1, "sightings": {}, "addresses": {}, "rows": {}}
+_raw_cache: dict = {"store": None, "gen": -1, "sightings": {}, "addresses": {}, "rows": {}, "at": 0.0, "cost": 0.0}
 _raw_lock = threading.Lock()
+RAW_STALE_FACTOR, RAW_STALE_MAX_S = 20, 30.0
 
 
 def _raw(store) -> tuple:
-    """Cached (sightings, addresses, snapshot rows): rebuilt only after a new successful poll."""
-    gen = store.generation()
+    """Cached (sightings, addresses, snapshot rows). Rebuilt after a new successful poll, but not more often than the
+    rebuild is worth: with many switches a poll comes every second, and every one would make the next search rebuild
+    everything. The data may be as old as 20 times the time a rebuild takes (at most 30 s): a few hundredths of a
+    second with a few switches, so nothing changes there; about ten seconds when a rebuild takes half a second."""
+    gen, now = store.generation(), time.monotonic()
     with _raw_lock:
-        if _raw_cache["gen"] == gen:
+        same = _raw_cache["store"] is store
+        if same and (_raw_cache["gen"] == gen or now - _raw_cache["at"] < min(RAW_STALE_MAX_S, RAW_STALE_FACTOR * _raw_cache["cost"])):
             return _raw_cache["sightings"], _raw_cache["addresses"], _raw_cache["rows"]
+    begun = time.monotonic()
     sightings, addresses = store.clients_all()
     rows = store.snapshots_all()
     with _raw_lock:
-        _raw_cache.update({"gen": gen, "sightings": sightings, "addresses": addresses, "rows": rows})
+        _raw_cache.update({"store": store, "gen": gen, "sightings": sightings, "addresses": addresses, "rows": rows,
+                           "at": time.monotonic(), "cost": time.monotonic() - begun})
     return sightings, addresses, rows
 
 
