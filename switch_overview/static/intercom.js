@@ -92,7 +92,7 @@ function renderIntercom(data, sites, extra) {
     card("Messages", null, notes.length ? el("div", {}, ...notes.map(note)) : none("No messages.")),
     me.admin && !me.simulated_by ? announceCard(sites, extra, msg) : "",
     card("System messages", "Switches you can see that stop answering, answer again or report a hardware problem.",
-      me.admin ? el("p", { class: "muted trace-note" }, "Which warnings alert you is set under Settings, “Who is alerted”.") : null,
+      me.admin ? el("p", { class: "muted trace-note" }, "Which warnings alert you is set under Alerting, “Who is alerted”.") : null,
       el("div", { class: "admin-form" }, el("label", { class: "check" }, wanted, me.admin ? "Show me the others too" : "Show them in my Intercom")),
       data.system || system.length ? (system.length ? el("div", {}, ...system.map(news)) : none("Nothing has happened.")) : ""));
   inboxBadge(me.admin ? [...requests, ...reports, ...system].filter((m) => m.new).length : 0);

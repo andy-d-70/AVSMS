@@ -5,6 +5,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
+~ Admin menu: new page Alerting (alerts and messages, SNMP traps); Users now holds Sign-in, VLAN groups, Features for users and Login networks per user; Security and Settings keep the rest
 + Inventory: a Vendor column and filter buttons (All, one per vendor with its count, Other)
 ~ Map: "Centre on" lists the switches grouped by site
 ~ Neighbour DNS names: a page never waits for them (an old name shows while a new one is asked for); the poll asks in advance; names are kept 6 hours

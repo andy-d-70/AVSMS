@@ -186,10 +186,10 @@ function featuresCard(users) {
     el("span", { class: "muted" }, "Off unless ticked. Limited to the user's sites and VLANs.")), body);
 }
 
-function renderSecurity(d, users) {
+function renderSecurity(d) {
   $("#sites").replaceChildren(
     el("div", { class: "toolbar" }, el("h1", {}, "Security"), el("a", { class: "nlink", href: "#/" }, "← Sites"),
       el("a", { class: "nlink", href: "#/journal" }, "Journal")),
     el("div", { class: "security" },
-      networkCard(d), lockoutCard(d), failuresCard(d), ipRulesCard(d, users), featuresCard(users), sessionsCard(d), syslogCard(d), backupCard(d)));
+      networkCard(d), lockoutCard(d), failuresCard(d), sessionsCard(d), syslogCard(d), backupCard(d)));
 }

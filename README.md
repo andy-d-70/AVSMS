@@ -206,7 +206,7 @@ to a Microsoft Teams webhook (Teams not yet tried against a real tenant). Users 
 missing features; an administrator filters them and may open a pre-filled GitHub issue with their
 own account.
 
-**SNMP traps** (Settings page, off by default): switches report link and PoE changes at once, and each
+**SNMP traps** (Admin > Alerting, off by default): switches report link and PoE changes at once, and each
 trap makes the switch be polled again, so restarts and fan or power supply faults show without waiting.
 Only SNMPv3 with authentication and encryption, only from configured switches (optionally also only from
 listed networks). Uplinks and trunks alert

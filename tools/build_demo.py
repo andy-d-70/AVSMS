@@ -104,7 +104,7 @@ def record(cfg: config.AppCfg) -> dict:
         for i in ids:
             get(f"/api/switches/{i}")
             get(f"/api/switches/{i}/devices")
-        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/security/features", "/api/settings", "/api/intercom", "/api/retention", "/api/routing", "/api/setup"):
+        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/security/features", "/api/settings", "/api/intercom", "/api/retention", "/api/routing", "/api/traps", "/api/writes", "/api/teams", "/api/setup"):
             get(path)
         for path in [f"/api/port-limits/{i}" for i in ids]:
             get(path)

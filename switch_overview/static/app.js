@@ -939,7 +939,7 @@ function topNav() {
   navGroup($("#assets-nav"), "Inventory", [["inventory", "Inventory", "#/inventory"], ["vendors", "Vendors", "#/devices"]]
     .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
   navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], "hr", ["Users", "#/users"],
-    ["Security", "#/security"], ["Journal", "#/journal"], ["Settings", "#/settings"], ["Setup check", "#/setup"]] : []);
+    ["Alerting", "#/alerting"], ["Security", "#/security"], ["Settings", "#/settings"], ["Journal", "#/journal"], ["Setup check", "#/setup"]] : []);
 }
 placeUnder($("#account-menu"), $("#account"));
 $("#account-menu").addEventListener("click", (e) => { if (e.target.closest("button:not(.theme)")) $("#account-menu").hidePopover(); });
@@ -2890,7 +2890,7 @@ function userMenu(u, data, features) {
   return menu.childElementCount ? burger(menu, u.username) : [];
 }
 
-function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }, features = { names: [], users: {} }) {
+function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }, features = { names: [], users: {} }, more = null) {
   const may = (u) => {
     if (u.role === "admin" || u.from_config) return "all";
     const names = data.sites.filter((s) => u.sites.includes(s.id)).map((s) => s.name);
@@ -2907,7 +2907,12 @@ function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }, feat
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", "One-time password", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    rolesCard(roles, data), vlanLimitsCard(data, vgroups));
+    rolesCard(roles, data), vlanLimitsCard(data, vgroups),
+    more ? el("div", { class: "settings" },
+      settingsGroup("signin", "Sign-in", [...serverPart(more.server)("login", "ldap", "sso"), loginTextCard()]),
+      settingsGroup("vlangroups", "VLAN groups", [vlanGroupsCard(vgroups)]),
+      settingsGroup("userfeatures", "Features for users", [featuresCard(data.users)]),
+      settingsGroup("usernets", "Login networks per user", [ipRulesCard(more.security, data.users)])) : "");
 }
 
 // the lock in the top bar: while it is closed, nobody changes the configuration
@@ -3010,7 +3015,7 @@ function sizesCard() {
 }
 
 // what is set for the whole installation and is neither about users nor about security
-const openGroups = new Set(["switches"]);      // stays as left while the page lives, also when drawn again
+const openGroups = new Set(["switches", "alerts", "traps"]);      // stays as left while the page lives, also when drawn again
 
 function settingsGroup(key, title, cards) {
   const node = el("details", { class: "folder" }, el("summary", {}, el("h2", {}, title)), ...cards);
@@ -3019,18 +3024,29 @@ function settingsGroup(key, title, cards) {
   return node;
 }
 
-function renderSettings(users, vgroups, server, retention, routing, traps, writes, teams, sites) {
+// the cards that config.yaml does not hold, picked by name
+function serverPart(server) {
   const managed = serverSettingsCards(server);          // empty while config.yaml still holds these
-  const part = (...names) => names.map((name) => managed.find((c) => (c.dataset.section || c.id) === name)).filter(Boolean);
+  return (...names) => names.map((name) => managed.find((c) => (c.dataset.section || c.id) === name)).filter(Boolean);
+}
+
+function renderSettings(users, server, retention, writes) {
+  const part = serverPart(server);
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Settings"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
     el("div", { class: "settings" },
-      settingsGroup("switches", "Switches", [...part("set-sites", "general", "snmp"), trapsCard(traps), writesCard(writes), ...part("discovery"), sourcesCard()]),
-      settingsGroup("alerts", "Alerts and messages", [routingCard(routing), uplinkAlertsCard(users.users, sites.sites),
-        teamsCard(users.users, teams.teams), mailCard()]),
-      settingsGroup("signin", "Sign-in", [...part("login", "ldap", "sso"), loginTextCard()]),
-      settingsGroup("looks", "Appearance", [optionsCard(), tagsCard(users), vlanGroupsCard(vgroups)]),
+      settingsGroup("switches", "Switches", [...part("set-sites", "general", "snmp"), writesCard(writes), ...part("discovery"), sourcesCard()]),
+      settingsGroup("looks", "Appearance", [optionsCard(), tagsCard(users)]),
       settingsGroup("data", "Server and data", [...(server.managed ? [backupSettingsCard(server.values)] : []), retentionCard(retention)]),
       settingsGroup("debug", "Debug options", [sizesCard()])));
+}
+
+// what is announced, and to whom: the alerts, the messages and the SNMP traps that cause them
+function renderAlerting(users, routing, traps, teams, sites) {
+  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Alerting"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
+    el("div", { class: "settings" },
+      settingsGroup("alerts", "Alerts and messages", [routingCard(routing), uplinkAlertsCard(users.users, sites.sites),
+        teamsCard(users.users, teams.teams), mailCard()]),
+      settingsGroup("traps", "SNMP traps", [trapsCard(traps)])));
 }
 
 // --- navigation ------------------------------------------------------------------
@@ -3153,22 +3169,28 @@ async function render() {
       return;
     }
     if (location.hash === "#/settings" && me.admin) {
-      const [users, vgroups, server, retention, routing, traps, writes, teams, sites] = await Promise.all([api("/api/users"), api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })), api("/api/settings"), api("/api/retention"), api("/api/routing"), api("/api/traps"), api("/api/writes"), api("/api/teams"), api("/api/sites")]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, vgroups, server, retention, routing, traps, writes, teams, sites); }
+      const [users, server, retention, writes] = await Promise.all([api("/api/users"), api("/api/settings"), api("/api/retention"), api("/api/writes")]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSettings(users, server, retention, writes); }
+      return;
+    }
+    if (location.hash === "#/alerting" && me.admin) {
+      const [users, routing, traps, teams, sites] = await Promise.all([api("/api/users"), api("/api/routing"), api("/api/traps"), api("/api/teams"), api("/api/sites")]);
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderAlerting(users, routing, traps, teams, sites); }
       return;
     }
     if (location.hash === "#/users" && me.admin) {
-      const [users, roles, vgroups, features] = await Promise.all([
+      const [users, roles, vgroups, features, server, security] = await Promise.all([
         api("/api/users"), api("/api/roles"),
         api("/api/vlan-groups").catch(() => ({ groups: [], vlan_names: {} })),
         api("/api/security/features").catch(() => ({ names: [], users: {} })),
+        api("/api/settings"), api("/api/security"),
       ]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles, vgroups, features); }
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderUsers(users, roles, vgroups, features, { server, security }); }
       return;
     }
     if (location.hash === "#/security" && me.admin) {
-      const [data, users] = await Promise.all([api("/api/security"), api("/api/users")]);
-      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSecurity(data, users.users); }
+      const data = await api("/api/security");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSecurity(data); }
       return;
     }
     if (look) {

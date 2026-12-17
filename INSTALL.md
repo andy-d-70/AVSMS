@@ -198,7 +198,7 @@ At the first start the app copies the file's settings into its database. From th
 Where the text below says to add one of these keys to `config.yaml` of a running install, use the
 Settings page, or edit the file and run `so settings import KEY`.
 
-**Alerts** (Settings, "Who is alerted"): mail needs Mail set up; Teams needs a webhook from the
+**Alerts** (Admin > Alerting, "Who is alerted"): mail needs Mail set up; Teams needs a webhook from the
 Power Automate template "Post to a channel when a webhook request is received".
 
 ## 2. Add switches and users
@@ -591,7 +591,7 @@ Same write user as above: [docs/PATCHING.md](docs/PATCHING.md).
 ### SNMP traps (optional)
 
 Switch and app settings, test and fault finding: [docs/TRAPS.md](docs/TRAPS.md). In short:
-*Settings > SNMP traps* in the app, then an SNMPv3 user and a trap receiver on each switch.
+*Admin > Alerting > SNMP traps* in the app, then an SNMPv3 user and a trap receiver on each switch.
 
 - Firewall on the server, if one is active: `sudo ufw allow from <switch network> to any port 162 proto udp`
 - The switches must reach the server directly (no NAT: traps are accepted only from their addresses).
