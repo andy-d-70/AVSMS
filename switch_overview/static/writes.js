@@ -63,8 +63,27 @@ function switchActions(sw, redraw) {
       draw(); redraw();
     } catch (e) { adminError(msg, e); }
   };
+  let locateBox = null;            // redraws the Locate popup while it is open
+  const showLocate = () => {
+    const box = el("dialog", { class: "dialog narrow", "aria-label": "Locate" });
+    const line = el("p", { role: "status" }), trace = el("pre", { class: "muted trace-note" });
+    box.append(el("h2", {}, `Locate: ${sw.name}`),
+      el("p", { class: "muted" }, "The LEDs of this switch blink for 10 seconds, then go back to what they were. You can close this window, it continues."),
+      line, trace, el("p", {}, el("button", { class: "btn light", type: "button", onclick: () => box.close() }, "Close")));
+    box.addEventListener("close", () => { locateBox = null; box.remove(); });
+    locateBox = () => {
+      const job = data.jobs.leds;
+      line.textContent = note.leds && note.leds !== "…" ? note.leds : (job && job.text) || "Starting …";
+      trace.textContent = consoleOn && job && job.trace ? job.trace.join("\n") : "";      // the timing: only with the console switched on
+      trace.hidden = !trace.textContent;
+    };
+    document.body.append(box);
+    box.showModal();
+    locateBox();
+  };
   const act = async (what, payload) => {
     note = { leds: "…" };
+    if (what === "locate") showLocate();
     drawTools();
     try {
       await api(`/api/switches/${encodeURIComponent(sw.id)}/${what}`, { method: "POST", body: JSON.stringify(payload) });
@@ -72,6 +91,7 @@ function switchActions(sw, redraw) {
     } catch (e) { note = { leds: e.message }; }
     await load();
     drawTools();
+    if (locateBox) locateBox();
   };
   const drawTools = () => {
     if (!data.enabled || !data.leds) { tools.replaceChildren(); return; }
@@ -82,11 +102,11 @@ function switchActions(sw, redraw) {
       if (dark || window.confirm("Turn off the LEDs (system, port and PoE) of this switch?")) act("dark-mode", { on: !dark });
     } }, dark ? "LEDs on" : "Dark mode");
     locate.disabled = toggle.disabled = running() || note.leds === "…";
-    const timing = job && job.trace && consoleOn ? el("pre", { class: "muted trace-note" }, job.trace.join("\n")) : "";
-    tools.replaceChildren(text ? el("span", { class: "muted", role: "status" }, text, " ") : "", locate, toggle, timing);
+    tools.replaceChildren(text ? el("span", { class: "muted", role: "status" }, text, " ") : "", locate, toggle);
   };
   const draw = () => {
     drawTools();
+    if (locateBox) locateBox();
     if (data.enabled) {
       body.replaceChildren(el("p", {}, data.leds ? "Switch actions are enabled for this switch. Restart PoE is in the details of a PoE port, Locate and Dark mode are above the front panel. "
         : "Switch actions are enabled for this switch. Restart PoE is in the details of a PoE port. Locate and Dark mode need a newer firmware on this switch. "),

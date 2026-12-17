@@ -5,6 +5,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
+~ Locate: progress in a popup (the per-step timing only with the console on); the result says how many times the LEDs changed
 - Installer: the permission check no longer warns about the public certificate (tls/cert.pem) and the list of asked questions (.asked)
 ```
 

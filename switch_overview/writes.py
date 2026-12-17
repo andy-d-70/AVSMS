@@ -371,7 +371,7 @@ class Cycler:
 
     async def _blink(self, sw: config.SwitchCfg, creds: dict[str, str], before: list[int],
                      user: dict[str, Any], origin: str) -> None:
-        problem, back = "", False
+        problem, back, n = "", False, 0
         try:
             trace = self.jobs[sw.id, LEDS].setdefault("trace", [])
             try:
@@ -412,7 +412,7 @@ class Cycler:
             await self._note(f"{sw.id}|{LEDS}", None)
             self._leds_are(sw, list(before))             # a poll during the blinking has stored the wrong LEDs
             job.update(state="failed" if problem else "done",
-                       text=f"Stopped, the LEDs are as before: {problem}" if problem else "Done, the LEDs are as before.")
+                       text=f"Stopped, the LEDs are as before: {problem}" if problem else f"Done: the LEDs changed {n} times in {LOCATE_S} seconds and are as before.")
             await self._record(user, origin, sw, "locate", "", f"failed: {problem}" if problem else "blinked")
         finally:
             self.busy.discard(sw.id)
