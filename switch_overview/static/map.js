@@ -20,6 +20,7 @@ const BARE_NOTE = "Joins your sites. Not part of what you may see: only its name
 let mapKept = null;            // positions and area, so that a redraw does not reshuffle
 let mapPick;                   // the VLAN highlighted in this visit (null = none chosen, undefined = not chosen yet): it stays when another site is chosen
 
+let mapPending = null;         // a saved view being recalled: { toggles, vlan, view }
 let mapWalk = null;            // arrow keys: { key, id, link, trail }
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 // where the switches are on screen now, to let them glide to their new place
@@ -134,6 +135,33 @@ function centreGroups(nodes) {
   });
 }
 
+// Up to three saved views of the map per user, each with a name: what the map shows (sites, centre, VLAN, checkboxes, zoom).
+// snapshot() gives the view of now, recall(view) shows a saved one.
+function viewsControl(snapshot, recall) {
+  const menu = el("div", { class: "menu views-menu", popover: "auto" });
+  const button = el("button", { class: "btn light", type: "button" }, "Views ▾");
+  button.popoverTargetElement = menu;
+  placeUnder(menu, button);
+  let list = [];
+  const draw = () => menu.replaceChildren(...[1, 2, 3].map((slot) => {
+    const have = list.find((v) => v.slot === slot);
+    return el("div", { class: "view-row" },
+      el("button", { type: "button", disabled: !have, title: have ? "Show this view" : "Nothing saved here yet",
+        onclick: () => { menu.hidePopover(); recall(have.view); } }, have ? have.name : `Free place ${slot}`),
+      el("button", { type: "button", title: "Save what the map shows now in this place", "aria-label": `Save the view in place ${slot}`, onclick: async () => {
+        const name = window.prompt("Name of this view", have ? have.name : "");
+        if (!name || !name.trim()) return;
+        try { list = (await api(`/api/map-views/${slot}`, { method: "PUT", body: JSON.stringify({ name: name.trim().slice(0, 40), view: snapshot() }) })).views; draw(); }
+        catch (e) { window.alert(e.message); }
+      } }, "Save here"),
+      have ? el("button", { type: "button", title: "Remove this view", "aria-label": `Remove the view in place ${slot}`, onclick: async () => {
+        try { list = (await api(`/api/map-views/${slot}`, { method: "DELETE" })).views; draw(); } catch (e) { window.alert(e.message); }
+      } }, "✕") : null);
+  }));
+  api("/api/map-views").then((d) => { list = d.views; draw(); }).catch(() => draw());
+  return el("span", {}, button, menu);
+}
+
 function renderMap(full, chosen, extra) {
   const site = chosen.join("\n");               // "" = all sites; also the key of the saved view
   const was = mapSpots();
@@ -161,6 +189,12 @@ function renderMap(full, chosen, extra) {
     Object.assign(st, kept.toggles);
     if (mapPick !== undefined) st.vlan = mapPick;           // what was chosen in this visit, also on another site
     st.view = kept.nodes === shownIds ? kept.view : null;      // something new: fit it all in
+  }
+  if (mapPending) {          // a saved view: its checkboxes, VLAN and zoom win over what was kept
+    Object.assign(st, mapPending.toggles);
+    st.vlan = mapPending.vlan;
+    st.view = mapPending.view;
+    mapPending = null;
   }
   const root = svg("svg", { class: "map", role: "img", "aria-label": "Topology map" });
   const info = el("div", { class: "map-info", hidden: "" });
@@ -979,7 +1013,17 @@ function renderMap(full, chosen, extra) {
     el("div", { class: "toolbar map-bar" }, me.can_discover ? button("Discover neighbours", discoverShown) : null,
       button("−", () => zoom(1.25)), button("+", () => zoom(0.8)), button("Fit", () => redraw(() => { mapWalk = null; hide(); fit(); })),
       button("Tidy up", tidy), button("Snapshot", () => snapMap(wrap, root, `map-${mapCentre ? nameOf(mapCentre.id) : shownNames || "all sites"}`)),
-      button("Full screen", fullScreen), ...saving, hops, msg),
+      button("Full screen", fullScreen), ...saving, viewsControl(
+        () => ({ hash: /^#\/map(\/|$)/.test(location.hash) ? location.hash : "#/map", centre: mapCentre ? { id: mapCentre.id, hops: mapCentre.hops } : null,
+          vlan: st.vlan ? Number(st.vlan) : null, core: !!st.core, routers: !!st.routers, devices: !!st.devices, speed: !!st.speed, warn: !!st.warn,
+          box: st.view ? st.view.map(Number) : null }),
+        (v) => {
+          mapCentre = v.centre ? { id: v.centre.id, hops: v.centre.hops } : null;
+          mapPick = v.vlan || null;
+          mapPending = { toggles: { core: v.core, routers: v.routers, devices: v.devices, speed: v.speed, warn: v.warn }, vlan: v.vlan || null, view: v.box || null };
+          mapKept = null;
+          if (location.hash === v.hash) renderMap(full, chosen, extra); else location.hash = v.hash;
+        }), hops, msg),
     about, wrap);
   fill_window();
   window.addEventListener("resize", fill_window);

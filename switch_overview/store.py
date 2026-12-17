@@ -312,6 +312,13 @@ CREATE TABLE IF NOT EXISTS port_marks (     -- ports an administrator marked imp
     port      INTEGER NOT NULL,
     PRIMARY KEY (switch_id, port)
 );
+CREATE TABLE IF NOT EXISTS map_views (      -- up to 3 saved views of the map per user
+    user  TEXT NOT NULL,            -- source:username
+    slot  INTEGER NOT NULL,         -- 1 to 3
+    name  TEXT NOT NULL,
+    view  TEXT NOT NULL,            -- small JSON, checked on the way in
+    PRIMARY KEY (user, slot)
+);
 CREATE TABLE IF NOT EXISTS teams (          -- named sets of users, for alerts and port restrictions
     id   INTEGER PRIMARY KEY AUTOINCREMENT,  -- never used again: restrictions point to it
     name TEXT NOT NULL
@@ -1084,6 +1091,21 @@ class Store:
             self._db.execute("DELETE FROM uplink_ports WHERE switch_id=?", (switch_id,))
             self._db.executemany("INSERT INTO uplink_ports VALUES (?, ?, ?)",
                                  [(switch_id, p, int(link)) for p, link in ports.items()])
+
+    def map_views(self, user: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT slot, name, view FROM map_views WHERE user=? ORDER BY slot", (user,)).fetchall()
+        return [{"slot": slot, "name": name, "view": json.loads(view)} for slot, name, view in rows]
+
+    def map_view_set(self, user: str, slot: int, name: str, view: dict[str, Any]) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO map_views (user, slot, name, view) VALUES (?, ?, ?, ?) "
+                             "ON CONFLICT(user, slot) DO UPDATE SET name=excluded.name, view=excluded.view",
+                             (user, slot, name, json.dumps(view, separators=(",", ":"))))
+
+    def map_view_delete(self, user: str, slot: int) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM map_views WHERE user=? AND slot=?", (user, slot))
 
     def port_marks_all(self) -> dict[str, set[int]]:
         found: dict[str, set[int]] = {}

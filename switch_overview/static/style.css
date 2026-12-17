@@ -901,3 +901,4 @@ body:has(#switch:not([hidden]) .panel-refresh) #refresh { display:none; }
   background:#111827; color:#d1d5db; font:12px/1.5 ui-monospace, monospace; white-space:pre-wrap; user-select:text; -webkit-user-select:text; }
 
 table.ports tr.had-event td:first-child { box-shadow:inset 3px 0 0 #d9822b; }
+.views-menu { padding:6px; } .views-menu .view-row { display:flex; gap:4px; } .views-menu .view-row button:first-child { flex:1; text-align:left; } .views-menu .view-row button { display:block; width:auto; }
