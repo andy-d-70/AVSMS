@@ -117,6 +117,7 @@ NOT_A_CHANGE = {
     ("POST", "/api/switches/{switch_id}/patch/preview"),
     ("POST", "/api/client-size"), ("POST", "/api/me/language"), ("POST", "/api/inventory/hidden"),
     ("POST", "/api/intercom/read"), ("POST", "/api/intercom/prefs"), ("POST", "/api/setup/done"),
+    ("PUT", "/api/map-views/{slot}"), ("DELETE", "/api/map-views/{slot}"),         # personal, like the layout
 }
 # fields of a request that may be written down; nothing else of a body ever is
 SHOWN = ("enabled", "ack", "problem", "name", "site", "site_id", "switch_id", "parent", "role", "vlan",
