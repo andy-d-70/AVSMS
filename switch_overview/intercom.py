@@ -59,6 +59,9 @@ def visible(store, cfg, user: dict[str, Any], alerted=None) -> tuple[list[dict[s
             if m["topic"] == "server":
                 if not (user["admin"] and (ours or prefs["system"])):
                     continue
+            elif m["topic"] == "discovered":
+                if not user["admin"]:
+                    continue
             elif not sw:
                 continue
             elif m["topic"] == "port":

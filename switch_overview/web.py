@@ -1137,7 +1137,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         current = next((s for s in cfg.all_switches() if s.host == row["host"]), None)
         where = seen.name if seen else row["seen_on"] if mine is cfg else "another site"
         return {"host": row["host"], "name": row["found_name"], "model": row["model"],
-                "descr": row["descr"], "found_at": row["found_at"],
+                "descr": row["descr"], "found_at": row["found_at"], "first_at": row["first_at"] or row["found_at"],
                 "switch": is_switch(row["model"], row["descr"]) or is_router(row["model"], row["descr"]),   # can be added
                 "router": is_router(row["model"], row["descr"]),
                 "ptr": row["ptr"], "ptr_ok": bool(row["ptr_ok"]),
@@ -1191,10 +1191,12 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             except (ConnectionError, OSError, TimeoutError) as exc:
                 return {"address": address, "ok": False, "error": str(exc) or "timeout"}
             ptr, ptr_ok = await reverse_checked(address)
-        await asyncio.to_thread(
+        new = await asyncio.to_thread(
             state["store"].discovered_save, address, found.get("name", ""), found.get("model", ""),
             found.get("descr", ""), seen_on, port, template.id if template.id == inventory.DEFAULTS
             else template.snmp_from or template.id, time.time(), ptr, ptr_ok, via, via_port)
+        if new and (is_switch(found.get("model"), found.get("descr")) or is_router(found.get("model"), found.get("descr"))):
+            await asyncio.to_thread(state["store"].discovered_note, address, found.get("name") or found.get("model") or "", time.time())
         try:
             return {"ok": True, "address": address, "entry": await described(address, user)}
         except HTTPException:           # kept, but not for this user: a device that is not a switch

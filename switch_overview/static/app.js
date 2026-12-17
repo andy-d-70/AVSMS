@@ -215,7 +215,11 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
       p.tagged.forEach((v, i) => svg("rect", { x: px + i * seg, y: sy, width: Math.max(seg - 1, 1), height: 5, fill: color(v),
         ...(isDark(color(v)) ? { stroke: "#aeb4bd", "stroke-width": 1 } : {}) }, g));
     }
-    if (p.up && !mini) svg("circle", { cx: px + w - 4, cy: isTop ? y + h + 9 : y - 6, r: 2.5, fill: "#3ddc84" }, g);
+    if (p.up && !mini) {                       // the green light; amber with a ring where spanning tree blocks the port
+      const led = svg("circle", { cx: px + w - 4, cy: isTop ? y + h + 9 : y - 6, r: p.blocked ? 3.5 : 2.5, fill: p.blocked ? "#e0a94a" : "#3ddc84",
+        ...(p.blocked ? { stroke: "#ffe1a8", "stroke-width": 1.2 } : {}) }, g);
+      if (p.blocked) svg("title", {}, led).textContent = BLOCKED_NOTE;
+    }
     if (onSelect) {
       marks.set(p.port, svg("rect", { x: px - 5, y: y - 13, width: w + 10, height: h + 28, rx: 5, fill: "transparent", class: "mark" }, g));
       g.addEventListener("click", () => onSelect(p.port, true));
@@ -289,6 +293,9 @@ const tagDots = (item) => (item.tags || []).length ? el("span", { class: "tagdot
   return d;
 })) : null;
 
+// a link that is up but blocked by spanning tree: normal in a ring, a notice and not an error
+const BLOCKED_NOTE = "Blocked by spanning tree: the link is up, but this port does not forward. Normal in a ring; not an error.";
+const blockedMark = (sum) => (sum.stp_blocked ? el("span", { class: "stp-note", title: BLOCKED_NOTE }, `⏸ ${sum.stp_blocked} blocked (STP)`) : null);
 const rackMark = (sw) => (sw.rack ? el("span", { class: "muted", title: "Rack", translate: "no" }, sw.rack) : null);
 
 function tile(sw, here, mayAck = false) {
@@ -304,7 +311,7 @@ function tile(sw, here, mayAck = false) {
     picture,
     el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname", translate: "no" }, sw.name), tagDots(sw), spinner(`w:${sw.id}`)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
-    otherSites(sw, here).length || sum.problems?.length || sw.rack ? el("div", { class: "t4" }, rackMark(sw), hardware(sum.problems), alsoMark(sw, here)) : null,
+    otherSites(sw, here).length || sum.problems?.length || sw.rack || sum.stp_blocked ? el("div", { class: "t4" }, rackMark(sw), hardware(sum.problems), blockedMark(sum), alsoMark(sw, here)) : null,
     sw.error && !sw.disabled ? (sw.offline_ack ? el("div", { class: "t4 ackline" }, `✓ acknowledged by ${sw.offline_ack.by}`)
       : mayAck ? el("button", { type: "button", class: "ack tile-ack", title: "Known, for example planned: stop the red pulse until it answers again",
         onclick: (e) => { e.preventDefault(); e.stopPropagation(); acknowledgeOffline(sw.id).then(render); } }, "Acknowledge until it answers") : null) : null,
@@ -548,7 +555,7 @@ function renderSites(data, discovered = []) {
     me.admin ? button("New site", () => newSite()) : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
     me.can_edit_colors && (me.admin || data.sites.some((s) => canOn(s, "colors"))) ? el("button", { class: "btn light", type: "button", onclick: () => openImport(data) }, "Import VLAN colours") : null),
-    !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", tagBar || "", list, discoveredCard(discovered, managed(data.sites)) || "",
+    !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", tagBar || "", list, discoveredFolder(discovered, managed(data.sites)) || "",
     removedCard(data.removed) || "");
   $("#sites").replaceChildren(el("div", { class: "layout dash" }, side.node, main));
   followRefresh();               // a refresh that was started before this page was drawn goes on showing its circle
@@ -1239,6 +1246,25 @@ function bulkMenu(entries, sites) {
   const menu = el("div", { class: "menu", popover: "auto" });
   bulkItems(menu, entries, sites);
   return burger(menu, "the selected switches");
+}
+
+// "Discovered switches" on the Sites page: closed until opened; a tag says how many were found since this browser last had it open
+function discoveredFolder(entries, sites) {
+  const card = discoveredCard(entries, sites);
+  if (!card) return null;
+  const fresh = entries.filter((e) => !fixedEntry(e) && !e.switch_id);
+  const newest = () => Math.max(0, ...fresh.map((e) => e.first_at || 0));
+  let mark = null;
+  try { mark = Number(localStorage.getItem("discoveredSeen:" + me.user)); } catch { /* not kept */ }
+  const remember = () => { try { localStorage.setItem("discoveredSeen:" + me.user, String(newest())); } catch { /* not kept */ } };      // the server's clock, not this browser's
+  if (!mark) { remember(); mark = newest(); }                           // the first visit: what is there counts as seen
+  const added = fresh.filter((e) => e.first_at > mark).length;
+  const title = el("span", {}, "Discovered switches", el("span", { class: "muted" }, ` (${entries.length})`),
+    added ? el("span", { class: "new-tag" }, ` ${added} new`) : null);
+  const box = switchFolder("discovered", title, false, card);
+  if (box.open) remember();
+  box.querySelector("summary").addEventListener("click", () => setTimeout(() => { if (box.open) remember(); }));
+  return box;
 }
 
 function discoveredCard(entries, sites) {
@@ -1987,7 +2013,8 @@ function renderSwitch(sites, sw, peek = null) {
       })));
   };
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber" || p.media === "combo", up: p.oper === "up",
-    disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged, locked: lockedKind(p) })), { onSelect: select });
+    disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged, locked: lockedKind(p),
+    blocked: p.oper === "up" && p.stp === "blocked" })), { onSelect: select });
 
   const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
   const LEGEND_SHOWN = 12;
@@ -2075,7 +2102,7 @@ function renderSwitch(sites, sw, peek = null) {
     const tr = el("tr", { class: p.oper === "up" ? "" : "down", onclick: () => select(p.port, true) },
       el("td", { class: "num" }, String(p.port)),
       el("td", {}, dot(p.oper === "up" ? "ok" : "none"), ` ${speed(p)}`,
-        p.stp === "blocked" ? el("span", { class: "stp", title: "Spanning tree does not forward on this port" }, "blocked (STP)") : null,
+        p.stp === "blocked" && p.oper === "up" ? el("span", { class: "stp", title: BLOCKED_NOTE }, "⏸ blocked (STP)") : null,
         p.lag ? el("span", { class: "lag", title: "Link aggregation" }, p.lag) : null,
         p.access === "uplink" ? el("span", { class: "lag", title: "A link to another switch: to look at, not to change" }, "uplink") : null),
       el("td", { class: "descr", title: p.alias || "" }, p.alias || ""),

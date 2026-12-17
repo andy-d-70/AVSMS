@@ -73,7 +73,8 @@ function renderIntercom(data, sites, extra) {
     el("span", { class: "muted" }, m.to_kind === "all" ? "to everyone" : m.to_kind === "site" ? "to a site" : m.to_kind === "group" ? "to a group" : "to one user"),
     me.admin && m.to_kind !== "all" ? el("span", { class: "muted", translate: "no" }, m.to_kind === "site" ? m.site_name : m.to_name) : null],
   [el("p", {}, words(m.text))], me.admin ? [remove(m, "Delete")] : []);
-  const news = (m) => entry(m, m.topic === "server" ? [el("b", {}, "This server")] : [el("b", {}, NEWS[m.topic] || m.topic),
+  const news = (m) => entry(m, m.topic === "server" ? [el("b", {}, "This server")] : m.topic === "discovered" ? [el("b", {}, "New switch found"),
+    el("a", { class: "nlink", href: "#/" }, "Sites")] : [el("b", {}, NEWS[m.topic] || m.topic),
     el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(m.switch_id)}`, translate: "no" }, m.switch_name),
     el("span", { class: "muted", translate: "no" }, m.site_name)], [m.text ? el("p", {}, words(m.text)) : null], []);
 

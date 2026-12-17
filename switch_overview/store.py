@@ -360,7 +360,8 @@ CREATE TABLE IF NOT EXISTS discovered (
     seen_on     TEXT NOT NULL,      -- switch id and port that reported it; '' = entered by hand
     seen_port   INTEGER NOT NULL,
     snmp_from   TEXT NOT NULL,      -- config switch id or @defaults: whose SNMP settings
-    found_at    REAL NOT NULL,
+    found_at    REAL NOT NULL,      -- the last sighting
+    first_at    REAL,               -- the first one (the "new" tag of the Sites page)
     switch_id   TEXT,               -- the next four are set once it has been added
     switch_name TEXT,
     site_id     TEXT,
@@ -437,6 +438,7 @@ def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
             **({"poe": snapshot["poe_budget"]} if snapshot.get("poe_budget") else {}),
             "ports_total": len(ports),
             "ports_up": sum(1 for p in ports if p.get("oper") == "up"),
+            **({"stp_blocked": n} if (n := sum(1 for p in ports if p.get("oper") == "up" and p.get("stp") == "blocked")) else {}),
             # compact per-port data for the small front panel in the site list:
             # [port, fiber 0/1, 2 up | 1 down | 0 disabled, untagged VLAN, tagged VLANs (max 8)]
             "panel": [[p.get("port"), int(p.get("media") in ("fiber", "combo")),
@@ -520,6 +522,9 @@ class Store:
             if "ptr" not in cols:
                 self._db.execute("ALTER TABLE discovered ADD COLUMN ptr TEXT NOT NULL DEFAULT ''")
                 self._db.execute("ALTER TABLE discovered ADD COLUMN ptr_ok INTEGER NOT NULL DEFAULT 0")
+            if "first_at" not in cols:
+                self._db.execute("ALTER TABLE discovered ADD COLUMN first_at REAL")
+                self._db.execute("UPDATE discovered SET first_at = found_at")      # what is there counts as seen
             if "via" not in {r[1] for r in self._db.execute("PRAGMA table_info(discovered)")}:
                 self._db.execute("ALTER TABLE discovered ADD COLUMN via TEXT NOT NULL DEFAULT ''")
                 self._db.execute("ALTER TABLE discovered ADD COLUMN via_port INTEGER NOT NULL DEFAULT 0")
@@ -1201,7 +1206,7 @@ class Store:
 
     # --- discovered / added switches --------------------------------------------
     _DISCOVERED = ("host", "found_name", "model", "descr", "seen_on", "seen_port", "snmp_from",
-                   "found_at", "switch_id", "switch_name", "site_id", "site_name", "ptr", "ptr_ok", "via", "via_port")
+                   "found_at", "first_at", "switch_id", "switch_name", "site_id", "site_name", "ptr", "ptr_ok", "via", "via_port")
 
     def discovered_all(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -1211,7 +1216,8 @@ class Store:
 
     def discovered_save(self, host: str, found_name: str, model: str, descr: str,
                         seen_on: str, seen_port: int, snmp_from: str, when: float,
-                        ptr: str = "", ptr_ok: bool = False, via: str = "", via_port: int = 0) -> None:
+                        ptr: str = "", ptr_ok: bool = False, via: str = "", via_port: int = 0) -> bool:
+        """True when this address was not known before."""
         # an added switch keeps the SNMP settings it was added with. Where it was seen only
         # changes with news (not by a check by hand), and a sighting by a switch of the
         # overview is not replaced by one through a device that is not added.
@@ -1223,16 +1229,31 @@ class Store:
         where = ", ".join(f"{c}=CASE WHEN {moved} THEN excluded.{c} ELSE discovered.{c} END"
                           for c in ("seen_on", "seen_port", "via", "via_port"))
         with self._lock:
+            new = self._db.execute("SELECT 1 FROM discovered WHERE host=?", (host,)).fetchone() is None
             self._db.execute(
                 "INSERT INTO discovered (host, found_name, model, descr, seen_on, seen_port, "
-                "snmp_from, found_at, ptr, ptr_ok, via, via_port) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "snmp_from, found_at, first_at, ptr, ptr_ok, via, via_port) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(host) DO UPDATE SET found_name=excluded.found_name, "
                 "model=excluded.model, descr=excluded.descr, found_at=excluded.found_at, "
                 f"ptr=excluded.ptr, ptr_ok=excluded.ptr_ok, {where}, "
                 "snmp_from=CASE WHEN discovered.site_id IS NULL THEN excluded.snmp_from "
                 "ELSE discovered.snmp_from END",
-                (host, found_name, model, descr, seen_on, seen_port, snmp_from, when, ptr, int(ptr_ok),
+                (host, found_name, model, descr, seen_on, seen_port, snmp_from, when, when, ptr, int(ptr_ok),
                  via, via_port))
+        return new
+
+    DISCOVERED_NOTES_PER_HOUR = 20           # a scan of a big network must not fill the inbox
+
+    def discovered_note(self, host: str, label: str, when: float) -> None:
+        """A line for the administrators' Intercom: a new switch was found."""
+        with self._lock:
+            recent = self._db.execute("SELECT COUNT(*) FROM messages WHERE kind='system' AND topic='discovered' AND at > ?",
+                                      (when - 3600,)).fetchone()[0]
+            if recent >= self.DISCOVERED_NOTES_PER_HOUR:
+                return
+            self._db.execute("INSERT INTO messages (at, changed, kind, topic, switch_id, text) VALUES (?, ?, 'system', 'discovered', '', ?)",
+                             (when, when, f"{label[:80]} ({host})"))
+            self._db.execute(_CAP_SYSTEM)
 
     def discovered_dns(self, host: str, ptr: str, ptr_ok: bool) -> None:
         with self._lock:

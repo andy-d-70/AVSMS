@@ -329,7 +329,9 @@ th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; te
 .name-row .note { text-align:right; }
 
 /* spanning tree, several neighbours on a port, login page text */
-.stp { margin-left:8px; color:var(--bad); font-size:12px; font-weight:700; white-space:nowrap; }
+.stp { margin-left:8px; color:#b07a12; font-size:12px; font-weight:700; white-space:nowrap; }
+.stp-note { color:#b07a12; font-size:12px; font-weight:700; white-space:nowrap; }
+:root[data-theme="dark"] .stp, :root[data-theme="dark"] .stp-note { color:#e0a94a; }
 .map .link.blocked .wire, .map .device.blocked .stub { stroke-dasharray:8 7; }
 .neighbors { margin-top:10px; }
 .neighbors .nbr { border-top:1px solid #374151; padding:6px 0; }
@@ -933,3 +935,4 @@ table.ports tr.had-event td:first-child { box-shadow:inset 3px 0 0 #d9822b; }
 .pick-item:last-child { border-bottom:0; }
 .pick-item:hover, .pick-item:focus-visible { background:color-mix(in srgb, var(--accent) 8%, transparent); }
 .pick-item.on { background:color-mix(in srgb, var(--accent) 18%, transparent); font-weight:700; }
+.new-tag { margin-left:8px; padding:1px 8px; border-radius:10px; background:var(--accent); color:#fff; font-size:12px; font-weight:700; }

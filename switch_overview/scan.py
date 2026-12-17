@@ -114,9 +114,11 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
     async def keep(template, address: str, found: dict, lookups: asyncio.Semaphore) -> None:
         async with lookups:
             ptr, ptr_ok = await reverse_checked(address)
-        await asyncio.to_thread(
+        new = await asyncio.to_thread(
             state["store"].discovered_save, address, found.get("name", ""), found.get("model", ""),
             found.get("descr", ""), SCANNED, 0, template.id, time.time(), ptr, ptr_ok)
+        if new and is_switch(found.get("model"), found.get("descr")):
+            await asyncio.to_thread(state["store"].discovered_note, address, found.get("name") or found.get("model") or "", time.time())
         job["found"].append({"host": address, "name": found.get("name", ""), "model": found.get("model", ""),
                              "switch": is_switch(found.get("model"), found.get("descr"))})
 
