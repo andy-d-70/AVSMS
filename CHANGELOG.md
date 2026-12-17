@@ -5,6 +5,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ Map window after sign-in: a tick "Show this map at the next login" next to the close button (per browser and user)
+- Map window after sign-in: it no longer opens when you sign in again after an automatic log out (idle or expired session), only after a log out by yourself or a new visit
 + Single sign-on settings: an explanation (tooltip, or a tap on the info mark) on every field, with the Microsoft Entra ID values
 + Map: three saved views per user, each with a name (Views menu): sites, centre switch and hops, VLAN, checkboxes and zoom
 + Switch page: the events of this switch (last 24 hours, 20 at most, link to all of them), and a mark on ports with an event in the last 10 minutes

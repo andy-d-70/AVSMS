@@ -811,7 +811,8 @@ table.ports td.wraps { white-space:normal; max-width:420px; min-width:160px; }
 .welcome-shade { position:fixed; inset:0; z-index:40; background:rgba(10,14,26,.55); }
 body.welcome main#sites { position:fixed; inset:10vh 10vw; z-index:41; margin:0; max-width:none; width:auto; padding:14px 18px; overflow:auto; background:var(--bg, #eef0f4); border-radius:12px; box-shadow:0 24px 70px rgba(0,0,0,.5); }
 .welcome-close { position:fixed; top:calc(10vh - 38px); right:10vw; z-index:42; }
-.welcome-shade[hidden], .welcome-close[hidden] { display:none; }
+.welcome-keep { position:fixed; top:calc(10vh - 38px); right:calc(10vw + 90px); z-index:42; display:flex; gap:6px; align-items:center; cursor:pointer; }
+.welcome-shade[hidden], .welcome-close[hidden], .welcome-keep[hidden] { display:none; }
 body.welcome .map-bar { flex-wrap:wrap; overflow:visible; row-gap:6px; }
 
 /* phones: nothing moves on its own and nothing is blurred; colours, dashes and the soft cable glow stay */

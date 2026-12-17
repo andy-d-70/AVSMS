@@ -33,7 +33,11 @@ async function api(path, opts = {}) {
   if (opts.method && opts.method !== "GET" && path !== "/api/session") seenChanges = null;     // what I change myself is drawn already
   const r = await fetch(path, { credentials: "same-origin", ...opts,
     headers: { "Content-Type": "application/json", ...(background ? { "x-background": "1" } : {}), ...(opts.headers || {}) } });
-  if (r.status === 401 && path !== "/api/login") { showLogin(); throw new LoginRequired("login required"); }
+  if (r.status === 401 && path !== "/api/login") {
+    try { sessionStorage.setItem("lostSession", "1"); } catch { /* not kept */ }       // not a log out by the user: no map window at the next login
+    showLogin();
+    throw new LoginRequired("login required");
+  }
   if (!r.ok) {
     const detail = (await r.json().catch(() => ({}))).detail;
     throw new Error(typeof detail === "string" ? detail : Array.isArray(detail) ? "Please check the entries." : r.statusText);
@@ -3070,11 +3074,13 @@ async function render() {
   const match = /^#\/switch\/(.+)$/.exec(location.hash);
   const look = /^#\/look\/([^/?]+)$/.exec(location.hash);
   const page = match || look;                     // both use the switch page
-  if (location.hash === "#/welcome" && !roomForWelcome()) history.replaceState(null, "", "#/");
+  let lost = false;
+  try { lost = sessionStorage.getItem("lostSession") === "1"; sessionStorage.removeItem("lostSession"); } catch { /* not kept */ }
+  if (location.hash === "#/welcome" && (!roomForWelcome() || lost)) history.replaceState(null, "", "#/");
   const welcome = location.hash === "#/welcome";           // the map in a window, after signing in
   const map = welcome ? [location.hash] : /^#\/map(?:\/(.+))?$/.exec(location.hash);
   document.body.classList.toggle("welcome", welcome);
-  $("#welcome-shade").hidden = $("#welcome-close").hidden = !welcome;
+  $("#welcome-shade").hidden = $("#welcome-close").hidden = $("#welcome-keep").hidden = !welcome;
   const vlan = /^#\/vlans(?:\/(\d+))?$/.exec(location.hash);
   const makers = /^#\/devices(?:\/(.*))?$/.exec(location.hash);
   if (!map) { mapWalk = null; mapFrom = null; mapMark = null; mapPick = undefined; $("#peek").close(); }
@@ -3082,6 +3088,14 @@ async function render() {
     me = await api("/api/me");
     if (nav !== navigation) return;
     watchIdle(me.idle_minutes);
+    if (welcome) {             // "Show this map at the next login": per browser and user, on unless switched off
+      let off = false;
+      try { off = localStorage.getItem("welcomeOff:" + me.user) === "1"; } catch { /* not kept */ }
+      if (off) { history.replaceState(null, "", "#/"); await render(); return; }
+      const box = $("#welcome-keep input");
+      box.checked = true;
+      box.onchange = () => { try { if (box.checked) localStorage.removeItem("welcomeOff:" + me.user); else localStorage.setItem("welcomeOff:" + me.user, "1"); } catch { /* not kept */ } };
+    }
     if (me.setup_pending && !me.simulated_by && ["", "#/"].includes(location.hash)) {     // the first installation, once
       await api("/api/setup/done", { method: "POST" }).catch(() => {});
       location.hash = "#/setup";
@@ -3401,6 +3415,7 @@ $("#logout").addEventListener("click", async () => {
     if (open_?.switches.length && !window.confirm(`Not saved yet: ${open_.switches.map((s) => s.name).join(", ")}. The patches are gone if the switch loses power. Log out anyway?`)) return;
   }
   await api("/api/logout", { method: "POST" }).catch(() => {});
+  try { sessionStorage.removeItem("lostSession"); } catch { /* not kept */ }      // a log out by the user: the map window comes at the next login
   openSites.clear(); sitesInitialised = false; filterText = ""; arranging = sortingSide = false;
   history.replaceState(null, "", "#/");
   showLogin();
