@@ -321,11 +321,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     neighbour_names: dict[str, tuple[float, str]] = {}    # LLDP address -> (ask again after, PTR name)
     lookups: set[asyncio.Task] = set()                    # running lookups, so that they are not dropped half way
 
-    async def name_neighbours(snapshot: dict[str, Any]) -> None:
-        """DNS names for the addresses that neighbours announce. Kept in memory; the page waits a second at most."""
-        found = [n for p in snapshot.get("ports") or [] for n in p["neighbors"] if n.get("address")]
-        if not found or not await asyncio.to_thread(clients.dns_enabled, state["store"]):
-            return
+    NAME_HIT_S, NAME_MISS_S, NAME_ASKED_S = 6 * 3600, 600, 30
+
+    def look_up_names(addresses) -> None:
+        """Starts the lookups that are due and returns at once: what is asked now is there at the next look."""
         now = time.monotonic()
 
         async def ask(address: str) -> None:
@@ -337,22 +336,33 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             if not ip.is_private or ip.is_unspecified or ip.is_loopback or ip.is_link_local or ip.is_multicast:
                 return
             name = snmp.text(await dns.reverse(address))
-            neighbour_names[address] = (now + (3600 if name else 600), name)
+            neighbour_names[address] = (time.monotonic() + (NAME_HIT_S if name else NAME_MISS_S), name)
 
-        due = [x for x in dict.fromkeys(n["address"] for n in found) if neighbour_names.get(x, (0, ""))[0] <= now][:16]
-        if due:
-            if len(neighbour_names) > 4096:
-                neighbour_names.clear()
-            tasks = [asyncio.create_task(ask(x)) for x in due]
-            for task in tasks:
-                lookups.add(task)
-                task.add_done_callback(lookups.discard)
-            for x in due:                               # not asked twice while the answer is on its way
-                neighbour_names[x] = (now + 30, neighbour_names.get(x, (0, ""))[1])
-            await asyncio.wait(tasks, timeout=1)        # a slow answer is there at the next look
+        due = [x for x in dict.fromkeys(addresses) if neighbour_names.get(x, (0, ""))[0] <= now][:16]
+        if len(neighbour_names) > 4096:
+            neighbour_names.clear()
+        for x in due:
+            neighbour_names[x] = (now + NAME_ASKED_S, neighbour_names.get(x, (0, ""))[1])     # not asked twice while on its way
+            task = asyncio.create_task(ask(x))
+            lookups.add(task)
+            task.add_done_callback(lookups.discard)
+
+    async def name_neighbours(snapshot: dict[str, Any]) -> None:
+        """DNS names for the addresses that neighbours announce. Kept in memory and never waited for: an old name is
+        shown while a new one is asked for; the poll asks for them in advance."""
+        found = [n for p in snapshot.get("ports") or [] for n in p["neighbors"] if n.get("address")]
+        if not found or not await asyncio.to_thread(clients.dns_enabled, state["store"]):
+            return
+        look_up_names(n["address"] for n in found)
         for n in found:
             if name := neighbour_names.get(n["address"], (0, ""))[1]:
                 n["dns"] = name
+
+    def warm_names(snap: dict[str, Any]) -> None:
+        """After every good poll: ask for the names of its neighbours, so that no page has to."""
+        if state["store"] is None or not clients.dns_enabled(state["store"]):
+            return
+        look_up_names(n["address"] for p in snap.get("ports") or [] for n in neighbors.of(p) if n.get("address"))
     probed: dict[str, float] = {}
     inventory_lock = asyncio.Lock()       # one change to the added switches at a time
 
@@ -380,6 +390,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         state["engine_id"] = worker.wrap(engine_fn or snmp.engine_id)
         state["traps"] = app.state.traps = monitor = traps.Monitor(state, cfg)
         poller.on_poll, poller.on_forget = monitor.on_poll, monitor.forget
+        poller.after_poll = warm_names
         await monitor.start()              # before the polls: it learns from the stored ones first
         await poller.start()
         real = poe_fn is None and led_fn is None            # tests give their own functions: nothing real is opened then

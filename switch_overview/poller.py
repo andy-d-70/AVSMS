@@ -38,6 +38,7 @@ class Poller:
         self._task: asyncio.Task | None = None
         self._running: set[asyncio.Task] = set()
         self.on_forget: Callable[[str], None] | None = None
+        self.after_poll: Callable[[dict[str, Any]], None] | None = None    # a quick, non-blocking look at a good snapshot (warms caches)
         self.on_poll: Callable[[str, dict[str, Any], float], Awaitable[None]] | None = None    # traps.Monitor
 
     # --- one poll ------------------------------------------------------------
@@ -70,6 +71,11 @@ class Poller:
                         await self.on_poll(sw.id, snap, when)
                     except Exception:            # the poll itself succeeded
                         log.exception("poll %s: looking for changes failed", sw.id)
+                if self.after_poll:
+                    try:
+                        self.after_poll(snap)
+                    except Exception:
+                        log.exception("poll %s: the follow-up failed", sw.id)
                 if seen and self.cfg.client_search_days:
                     await asyncio.to_thread(self.store.clients_save, sw.id, seen, when,
                                             min(self.cfg.poll_interval_s / 2, CLIENT_FRESH_S))
