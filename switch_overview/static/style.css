@@ -922,3 +922,8 @@ table.ports tr.had-event td:first-child { box-shadow:inset 3px 0 0 #d9822b; }
 .devices-block { border-top:1px solid var(--line); }
 .devices-block .card-head { border-bottom:0; padding-bottom:4px; }
 .devices-block .card-head h2 { font-size:14px; }
+/* a circle that runs while the switches of a site are read */
+.spin { display:inline-block; width:12px; height:12px; margin-left:8px; vertical-align:-1px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; }
+.spin[hidden] { display:none; }
+@keyframes spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation:none; border-top-color:var(--accent); border-right-color:var(--accent); } }

@@ -451,7 +451,7 @@ function renderSites(data, discovered = []) {
       const head = (cls, ...content) => el("button", { class: `head ${cls}`, type: "button", "aria-expanded": String(open), onclick: toggle }, ...content);
       const section = el("section", { class: `site-row${open ? " open" : ""}${site.parent ? " sub" : ""}`, "data-id": site.id },
         handle, el("div", { class: "headline" },
-          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name", translate: "no" }, site.name), tagDots(site)),
+          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name", translate: "no" }, site.name), tagDots(site), spinner(site.id)),
           ...(arranging ? [] : siteMenu(site, data.sites, discovered)),
           head("rest", el("span", { class: "muted" }, site.description || ""),
             el("span", { class: "stats" }, below ? el("span", {}, `${below} subsite${below === 1 ? "" : "s"}`) : null,
@@ -547,12 +547,11 @@ function renderSites(data, discovered = []) {
     me.admin && me.can_discover ? button("Autodiscover", openAuto) : null,
     me.admin ? button("New site", () => newSite()) : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
-    me.features.includes("vendors") ? el("a", { class: "btn light", href: "#/devices" }, "Vendors") : null,
-    me.features.includes("inventory") ? el("a", { class: "btn light", href: "#/inventory" }, "Inventory") : null,
     me.can_edit_colors && (me.admin || data.sites.some((s) => canOn(s, "colors"))) ? el("button", { class: "btn light", type: "button", onclick: () => openImport(data) }, "Import VLAN colours") : null),
     !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", tagBar || "", list, discoveredCard(discovered, managed(data.sites)) || "",
     removedCard(data.removed) || "");
   $("#sites").replaceChildren(el("div", { class: "layout dash" }, side.node, main));
+  followRefresh();               // a refresh that was started before this page was drawn goes on showing its circle
   if (wantSite) { showSite(wantSite); wantSite = null; }
 }
 // top bar: type a VLAN number, Enter traces it (the same page as VLANs -> VLAN)
@@ -970,10 +969,49 @@ function showCtxMenu(x, y, items) {
 
 // --- site menu --------------------------------------------------------------------
 const siteOnMap = (site) => { location.hash = `#/map/${encodeURIComponent(site.id)}`; };
+// "Refresh site": the switches of the site and its subsites are read now; a small circle runs after the name until they are done
+const refreshing = new Set();
+let refreshLoop = false;
+function spinner(id) {
+  const node = el("span", { class: "spin", role: "img", "aria-label": "Reading the switches", title: "Reading the switches of this site …" });
+  node.dataset.spin = id;
+  node.hidden = !refreshing.has(id);
+  return node;
+}
+const paintSpinners = () => document.querySelectorAll(".spin[data-spin]").forEach((n) => { n.hidden = !refreshing.has(n.dataset.spin); });
+async function followRefresh(started = false) {
+  if (refreshLoop) return;
+  refreshLoop = true;
+  try {
+    for (let round = 0; round < 300; round++) {                 // ten minutes at most
+      const was = refreshing.size || (started && round === 0 ? 1 : 0);
+      const now = new Set((await api("/api/site-refresh")).sites);
+      refreshing.clear();
+      for (const id of now) refreshing.add(id);
+      paintSpinners();
+      if (!refreshing.size) { if ((was || started) && !arranging) await render(); return; }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  } catch { /* signed out, or the server is away: the circles stop */ } finally {
+    refreshing.clear();
+    paintSpinners();
+    refreshLoop = false;
+  }
+}
+async function refreshSite(site) {
+  try {
+    const r = await api(`/api/site-refresh/${encodeURIComponent(site.id)}`, { method: "POST" });
+    if (!r.started && !r.running) { window.alert(`${site.name} was read a moment ago. Again in ${r.wait} seconds.`); return; }
+    refreshing.add(site.id);
+    paintSpinners();
+    followRefresh(true);
+  } catch (e) { if (!(e instanceof LoginRequired)) window.alert(e.message); }
+}
+
 function siteMenu(site, sites, discovered) {
   const menu = el("div", { class: "menu", popover: "auto" });
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
-  menu.append(item("View on map", () => siteOnMap(site)));
+  menu.append(item("View on map", () => siteOnMap(site)), item("Refresh site", () => refreshSite(site)));
   if (!(me.admin || (me.can_discover && canOn(site, "discover")))) return burger(menu, site.name);
   menu.append(el("hr"), item("Rename site …", () => openRename(site)));
   if (me.can_discover) menu.append(item("Add switches from the discovered list …", () => openPick(site, discovered)));
@@ -1696,7 +1734,7 @@ function sidebar(data, activeId, on) {
     const toggle = () => { toggleSite(data.sites, site); on.toggled(); };
     return [el("div", { class: site.parent ? "sside sub" : "sside" },
       el("button", { type: "button", class: "fold", "aria-expanded": String(open), "aria-label": `${open ? "Fold" : "Unfold"} ${site.name}`, onclick: toggle }, open ? "▼" : "▶"),
-      el("button", { type: "button", class: "goto", translate: "no", title: site.name, onclick: () => on.site(site.id) }, site.name), tagDots(site), siteHint(data.sites, site),
+      el("button", { type: "button", class: "goto", translate: "no", title: site.name, onclick: () => on.site(site.id) }, site.name), spinner(site.id), tagDots(site), siteHint(data.sites, site),
       el("small", {}, String(family(data.sites, site).reduce((n, s) => n + s.switches.length, 0)))),
     ...(open ? [...site.switches, ...(site.routers || [])] : []).map((sw) => el("a", { class: `sw${site.parent ? " sub" : ""}${sw.id === activeId ? " active" : ""}`, href: `#/switch/${encodeURIComponent(sw.id)}` },
       dot(state(sw)), el("span", { translate: "no", class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name), tagDots(sw),
