@@ -2955,12 +2955,12 @@ function renderUsers(data, roles, vgroups = { groups: [], vlan_names: {} }, feat
       el("thead", {}, el("tr", {}, ...["User", "Type", "Role", "Sites", "One-time password", ""].map((t) => el("th", {}, t)))),
       el("tbody", {}, ...data.users.map(row)))),
     el("p", { class: "muted" }, "Admins see and change everything; viewers can only look, at the sites selected for them. Users from the server file are added and removed on the server. Directory and SSO users can log in without an entry here; they see no site until you select some or assign them a role."),
-    rolesCard(roles, data), vlanLimitsCard(data, vgroups),
-    more ? el("div", { class: "settings" },
-      settingsGroup("signin", "Sign-in", [...serverPart(more.server)("login", "ldap", "sso"), loginTextCard()]),
-      settingsGroup("vlangroups", "VLAN groups", [vlanGroupsCard(vgroups)]),
-      settingsGroup("userfeatures", "Features for users", [featuresCard(data.users)]),
-      settingsGroup("usernets", "Login networks per user", [ipRulesCard(more.security, data.users)])) : "");
+    el("div", { class: "settings" },            // the users above stay open; everything else is a folder, closed
+      settingsGroup("roles", "Roles", [rolesCard(roles, data)]),
+      settingsGroup("uservlans", "VLANs per user and VLAN groups", [vlanLimitsCard(data, vgroups), vlanGroupsCard(vgroups)]),
+      ...(more ? [settingsGroup("signin", "Sign-in", [...serverPart(more.server)("login", "ldap", "sso"), loginTextCard()]),
+        settingsGroup("userfeatures", "Features for users", [featuresCard(data.users)]),
+        settingsGroup("usernets", "Login networks per user", [ipRulesCard(more.security, data.users)])] : [])));
 }
 
 // the lock in the top bar: while it is closed, nobody changes the configuration
