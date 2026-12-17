@@ -36,13 +36,14 @@ function writesCard(initial) {
     } catch (err) { adminError(msg, err); }
   });
   show();
-  return setCard("Switch actions", "Lets administrators restart a device by its PoE port, blink the LEDs of a switch to find it and switch its LEDs off (dark mode). Nothing else is written to a switch.", status, form, msg,
-    el("p", { class: "muted" }, "On each switch, under System > SNMP: create an SNMPv3 user of its own with access mode \"read/write\", this name, both protocols and passwords. Then switch it on at the page of the switch."));
+  return setCard("Switch actions", "Lets administrators restart a device by its PoE port, blink the LEDs of a switch to find it (Locate) and turn its LEDs off (Dark mode). Off by default. Nothing else is written to a switch.", status, form, msg,
+    el("p", { class: "muted" }, "On each switch, under System > SNMP: create an SNMPv3 user of its own with access mode \"read/write\", this name, both protocols and passwords. Then enable the actions at the page of the switch."));
 }
 
 // -> { card: for the switch page, tools: for the head of the front panel, line(port): for the port details }
 function switchActions(sw, redraw) {
-  let data = { enabled: false, ready: false, jobs: {}, leds: null }, timer = 0, note = {};
+  let data = { enabled: false, ready: false, jobs: {}, leds: null }, timer = 0, note = {}, consoleOn = false;
+  if (typeof patchConsoleOn === "function") patchConsoleOn().then((on) => { consoleOn = on; }).catch(() => {});      // the same switch as the patch console
   const tools = el("span", {});
   const path = `/api/writes/switch/${encodeURIComponent(sw.id)}`;
   const msg = el("p", { class: "muted trace-note", role: "status" }), body = el("div", {});
@@ -75,27 +76,29 @@ function switchActions(sw, redraw) {
   const drawTools = () => {
     if (!data.enabled || !data.leds) { tools.replaceChildren(); return; }
     const dark = !data.leds.some((v) => v), job = data.jobs.leds, text = note.leds || (job && job.text);
-    const locate = el("button", { class: "btn light", type: "button", title: "Blink the LEDs of this switch for 5 seconds",
+    const locate = el("button", { class: "btn light", type: "button", title: "Blink the LEDs of this switch for 10 seconds",
       onclick: () => act("locate", {}) }, "Locate");
     const toggle = el("button", { class: "btn light ml8", type: "button", onclick: () => {
-      if (dark || window.confirm("Switch off the system, port and PoE LEDs of this switch?")) act("dark-mode", { on: !dark });
+      if (dark || window.confirm("Turn off the LEDs (system, port and PoE) of this switch?")) act("dark-mode", { on: !dark });
     } }, dark ? "LEDs on" : "Dark mode");
     locate.disabled = toggle.disabled = running() || note.leds === "…";
-    tools.replaceChildren(text ? el("span", { class: "muted", role: "status" }, text, " ") : "", locate, toggle);
+    const timing = job && job.trace && consoleOn ? el("pre", { class: "muted trace-note" }, job.trace.join("\n")) : "";
+    tools.replaceChildren(text ? el("span", { class: "muted", role: "status" }, text, " ") : "", locate, toggle, timing);
   };
   const draw = () => {
     drawTools();
     if (data.enabled) {
-      body.replaceChildren(el("p", {}, data.leds ? "Switched on for this switch. Restart PoE is in the details of a PoE port, Locate and Dark mode are above the front panel. "
-        : "Switched on for this switch. Restart PoE is in the details of a PoE port. Locate and Dark mode need a newer firmware on this switch. "),
-        el("button", { class: "btn light", type: "button", onclick: () => set(false, "") }, "Switch off"));
+      body.replaceChildren(el("p", {}, data.leds ? "Switch actions are enabled for this switch. Restart PoE is in the details of a PoE port, Locate and Dark mode are above the front panel. "
+        : "Switch actions are enabled for this switch. Restart PoE is in the details of a PoE port. Locate and Dark mode need a newer firmware on this switch. "),
+        el("button", { class: "btn light", type: "button", onclick: () => set(false, "") }, "Disable switch actions"),
+        el("p", { class: "muted" }, "Disabling only stops this app from sending changes to this switch. The switch itself is not changed."));
     } else if (!data.ready) {
-      body.replaceChildren(el("p", { class: "muted" }, "Off. First enter the write user under Settings > Switches."));
+      body.replaceChildren(el("p", { class: "muted" }, "Switch actions are disabled. First enter the write user under Settings > Switches."));
     } else {
       const own = el("input", { type: "password", autocomplete: "current-password" });
       const form = el("form", {}, el("div", { class: "admin-form" },
         me.sso ? null : el("label", {}, "Your own password", own),
-        el("button", { class: "btn primary", type: "submit" }, "Switch on for this switch")));
+        el("button", { class: "btn primary", type: "submit" }, "Enable switch actions")));
       form.addEventListener("submit", (e) => { e.preventDefault(); set(true, own.value); });
       body.replaceChildren(form);
     }

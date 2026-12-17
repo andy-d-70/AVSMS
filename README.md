@@ -16,7 +16,7 @@ NETGEAR M4250 (M4250-10G2XF-PoE+) and an M4350:
 
 - **Read:** ports, VLANs, neighbours, PoE and link state by SNMP v2c; hardware health (M4350)
 - **Traps:** link and PoE traps of an M4250 arrive over SNMPv3 and show up as events
-- **Write (optional, off by default, SNMPv3 with a write user of its own, switched on per switch):**
+- **Write (optional, off by default, SNMPv3 with a write user of its own, enabled per switch):**
   - restart the device on a PoE port (M4250): [docs/POE.md](docs/POE.md)
   - patch an access port into another untagged VLAN and save the switch configuration (M4250, beta): [docs/PATCHING.md](docs/PATCHING.md)
   - **Locate** (blink a switch's LEDs to find it in the rack) and **Dark mode** (LEDs off), on firmware with LED control (M4250)

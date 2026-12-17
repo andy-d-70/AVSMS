@@ -6,7 +6,7 @@ off until set up.
 ## Set up
 
 The same write user and per-switch switch as for [Restart PoE](POE.md): user in *Settings > Switches > Switch actions*,
-then *Switch on for this switch* on the page of the switch. Set the VLANs up on the switch first (web UI or Engage),
+then *Enable switch actions* on the page of the switch. Set the VLANs up on the switch first (web UI or Engage),
 with their IGMP and QoS settings: the app never creates a VLAN.
 
 ## Use

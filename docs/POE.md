@@ -2,7 +2,7 @@
 
 Administrators can
 - **Restart PoE**: switch PoE off for 5 seconds and on again at one port. So far for the **M4250** only.
-- **Locate**: blink the LEDs of a switch for 5 seconds. Afterwards they are as before.
+- **Locate**: blink the LEDs of a switch for 10 seconds. Afterwards they are as before.
 - **Dark mode**: switch the system, port and PoE LEDs off, and on again.
 
 Locate and Dark mode appear on switches whose firmware has LED control (M4250: 13.0.7.6 or newer); the app asks
@@ -25,9 +25,9 @@ Then **save the switch configuration**, or the user is gone after a restart.
 ## 2. In the app
 
 1. *Settings > Switches > Switch actions*: enter that user and both passwords, save.
-2. On the page of the switch, card *Switch actions*: **Switch on for this switch**. Repeat per switch.
+2. On the page of the switch, card *Switch actions*: **Enable switch actions**. Repeat per switch. (**Disable switch actions** only stops this app from sending changes to the switch; the switch itself is not changed.)
 
-If the switch's address changes later, switch it on again.
+If the switch's address changes later, enable the actions again.
 
 ## 3. Use
 

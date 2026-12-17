@@ -16,7 +16,7 @@ Administrators put ports into another VLAN: **Patch ports** above the front pane
 A camera or access point hangs? Click its port, **Restart PoE**. Same setup as patching.
 
 ### Blink some lights
-**Locate** blinks the LEDs of a switch for 5 seconds so you find it in the rack, **Dark mode** switches them off. Needs a firmware with LED control. Tried on an M4250; other models not yet.
+**Locate** blinks the LEDs of a switch for 10 seconds so you find it in the rack, **Dark mode** switches them off. Needs a firmware with LED control. Tried on an M4250; other models not yet.
 
 ### Switches tell you at once
 With SNMP traps a lost link or PoE change arrives in seconds instead of at the next poll. You can be alerted about uplinks that stay down, ports that flap, or your own ports.

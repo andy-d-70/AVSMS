@@ -14,6 +14,7 @@ after a crash or restart is put back.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -42,7 +43,9 @@ OFF_S = 5
 ON_TRIES, ON_WAIT_S = 5, 2
 WATCH_S, WATCH_EVERY_S = 40, 2
 RECOVER_EVERY_S, RECOVER_FOR_S = 30, 600
-LOCATE_S, BLINK_S = 5, 0.6
+LOCATE_S, BLINK_S = 10, 1.0     # blinking: how long, and how long one state (timed from the start of its write)
+IDLE_S, MAX_LINKS, WARM_EVERY_S = 120, 16, 60       # a session is kept this long without use; at most this many; warm-up spacing
+MAX_TRACE = 60
 LEDS = "leds"           # what a job or a pending entry is about, instead of a port number
 
 
@@ -67,26 +70,108 @@ def credentials(database: str, values: dict[str, Any]) -> dict[str, str] | None:
     return {"user": values["user"], "auth": values["auth"], "priv": values["priv"], **found}
 
 
-async def _exchange(sw: config.SwitchCfg, creds: dict[str, str], oids: list[str], values: list[int] | None) -> list[Any]:
-    """Sets the objects if values are given, then reads them."""
-    user = hl.UsmUserData(creds["user"], creds["auth_key"], creds["priv_key"],
-                          authProtocol=snmp._AUTH[creds["auth"]], privProtocol=snmp._PRIV[creds["priv"]])
-    engine = hl.SnmpEngine()        # its own: never shares keys or caches with the polling user
-    try:
-        target = await hl.UdpTransportTarget.create((sw.host, sw.snmp.port), timeout=3, retries=1)
+def _finger(sw: config.SwitchCfg, creds: dict[str, str]) -> tuple:
+    """What a session was made for: another address or other credentials need a new one."""
+    keys = hashlib.sha256(f"{creds['auth_key']}\0{creds['priv_key']}".encode()).hexdigest()
+    return (sw.host, sw.snmp.port, creds["user"], creds["auth"], creds["priv"], keys)
 
-        async def ask(command, *binds):
-            err, status, _, out = await command(engine, user, target, hl.ContextData(), *binds)
-            if err or status:
-                raise ConnectionError(snmp.explain(Exception(str(err or status.prettyPrint()))))
-            return out
 
-        if values is not None:
-            await ask(hl.set_cmd, *[hl.ObjectType(hl.ObjectIdentity(o), v2c.Integer(v)) for o, v in zip(oids, values)])
-        out = await ask(hl.get_cmd, *[hl.ObjectType(hl.ObjectIdentity(o)) for o in oids])
-        return [snmp._val(v) for _, v in out]
-    finally:
-        engine.close_dispatcher()
+class _Link:
+    """One SNMPv3 session to one switch, kept for a little while: engine discovery, time sync and key
+    derivation are paid once, not for every set. Used only from the SNMP worker's event loop."""
+
+    def __init__(self, sw: config.SwitchCfg, creds: dict[str, str]):
+        self.finger = _finger(sw, creds)
+        self.host, self.port = sw.host, sw.snmp.port
+        self.user = hl.UsmUserData(creds["user"], creds["auth_key"], creds["priv_key"],
+                                   authProtocol=snmp._AUTH[creds["auth"]], privProtocol=snmp._PRIV[creds["priv"]])
+        self.engine = hl.SnmpEngine()        # its own: never shares keys or caches with the polling user
+        self.target = None
+        self.lock = asyncio.Lock()           # one request at a time on a session
+        self.requests = 0                    # made on it so far: a session that was used can have gone stale
+        self.used = time.monotonic()
+
+    async def open(self) -> None:
+        self.target = await hl.UdpTransportTarget.create((self.host, self.port), timeout=3, retries=1)
+
+    async def ask(self, command, *binds):
+        err, status, _, out = await command(self.engine, self.user, self.target, hl.ContextData(), *binds)
+        if err or status:
+            raise ConnectionError(snmp.explain(Exception(str(err or status.prettyPrint()))))
+        return out
+
+    def close(self) -> None:
+        try:
+            self.engine.close_dispatcher()
+        except Exception:
+            log.debug("closing a session", exc_info=True)
+
+
+_links: dict[str, _Link] = {}
+_reaper: asyncio.TimerHandle | None = None
+
+
+def _drop(sid: str) -> None:
+    link = _links.pop(sid, None)
+    if link:
+        link.close()
+
+
+def _reap() -> None:
+    global _reaper
+    _reaper = None
+    now = time.monotonic()
+    for sid, link in list(_links.items()):
+        if now - link.used > IDLE_S and not link.lock.locked():
+            _drop(sid)
+    if _links:
+        _reaper = asyncio.get_running_loop().call_later(IDLE_S / 2, _reap)
+
+
+async def _link(sw: config.SwitchCfg, creds: dict[str, str]) -> _Link:
+    global _reaper
+    link = _links.get(sw.id)
+    if link and link.finger != _finger(sw, creds):
+        _drop(sw.id)                          # another address or other credentials: a new session
+        link = None
+    if link is None:
+        while len(_links) >= MAX_LINKS:
+            _drop(min(_links, key=lambda k: _links[k].used))
+        link = _Link(sw, creds)
+        await link.open()
+        _links[sw.id] = link
+    link.used = time.monotonic()
+    if _reaper is None:
+        _reaper = asyncio.get_running_loop().call_later(IDLE_S / 2, _reap)
+    return link
+
+
+async def _exchange(sw: config.SwitchCfg, creds: dict[str, str], oids: list[str], values: list[int] | None,
+                    verify: bool = True) -> list[Any]:
+    """Sets the objects if values are given, then reads them (verify False: the answer to the set is enough).
+    A kept session can have gone stale (the switch restarted, the time window passed): then one new session is tried.
+    Setting the same value twice changes nothing, so trying again is safe."""
+    for attempt in (0, 1):
+        link = await _link(sw, creds)
+        reused = getattr(link, "requests", 0) > 0
+        try:
+            async with link.lock:
+                link.requests = getattr(link, "requests", 0) + 1
+                if values is not None:
+                    await link.ask(hl.set_cmd, *[hl.ObjectType(hl.ObjectIdentity(o), v2c.Integer(v)) for o, v in zip(oids, values)])
+                    if not verify:
+                        return list(values)
+                out = await link.ask(hl.get_cmd, *[hl.ObjectType(hl.ObjectIdentity(o)) for o in oids])
+                return [snmp._val(v) for _, v in out]
+        except ConnectionError:
+            _drop(sw.id)                      # the next request starts a clean session
+            if not (reused and attempt == 0):
+                raise
+            log.info("%s: the kept session failed, trying a new one", sw.id)
+        except BaseException:
+            _drop(sw.id)
+            raise
+    raise ConnectionError("no answer")        # not reached
 
 
 async def poe_port(sw: config.SwitchCfg, creds: dict[str, str], port: int, value: int | None) -> tuple[int, int]:
@@ -110,6 +195,19 @@ async def led_modes(sw: config.SwitchCfg, creds: dict[str, str], values: list[in
     return found
 
 
+async def led_flip(sw: config.SwitchCfg, creds: dict[str, str], values: list[int]) -> list[int]:
+    """Sets the three LEDs and does not read them back: for blinking, where the answer to the set is the proof."""
+    if len(values) != 3 or any(v not in (0, 1) for v in values):
+        raise ValueError("not an LED request")
+    await _exchange(sw, creds, list(snmp.LED_OIDS), values, verify=False)
+    return list(values)
+
+
+async def warm(sw: config.SwitchCfg, creds: dict[str, str]) -> None:
+    """Opens the session with one harmless read, so the next write does not wait for the handshake."""
+    await _exchange(sw, creds, [snmp.SYS_UPTIME], None)
+
+
 class Refused(Exception):
     def __init__(self, code: int, text: str):
         self.code, self.text = code, text
@@ -118,8 +216,11 @@ class Refused(Exception):
 class Cycler:
     """Runs the writes, one per switch at a time, and looks after what has to be put back."""
 
-    def __init__(self, state: dict[str, Any], cfg: config.AppCfg, io, led_io=None):
+    def __init__(self, state: dict[str, Any], cfg: config.AppCfg, io, led_io=None, flip_io=None, warm_io=None):
         self.state, self.cfg, self.io, self.led_io = state, cfg, io, led_io
+        self.flip_io = flip_io or led_io             # blinking sets without reading back; a stand-in does both
+        self.warm_io = warm_io                       # opens the session when an administrator opens the switch
+        self.warmed: dict[str, float] = {}
         self.jobs: dict[tuple[str, int | str], dict[str, Any]] = {}      # what the page is told
         self.busy: set[str] = set()                                # switch ids
         self.leds_now: dict[str, list[int]] = {}                   # just set by us, until the switch has been read again
@@ -224,6 +325,22 @@ class Cycler:
         self.jobs[sid, port] = {"state": "running", "text": "PoE is off …"}
         self._spawn(self._cycle(sw, creds, port, user, origin))
 
+    def warm(self, sid: str) -> None:
+        """An administrator opened a switch that has actions: open the session now, in the background."""
+        if not self.warm_io or sid in self.busy or time.monotonic() - self.warmed.get(sid, -WARM_EVERY_S) < WARM_EVERY_S:
+            return
+        self.warmed[sid] = time.monotonic()
+        self._spawn(self._warm(sid))
+
+    async def _warm(self, sid: str) -> None:
+        try:
+            sw, creds = await self.ready(sid)
+            await self.warm_io(sw, creds)
+        except (Refused, ConnectionError) as exc:
+            log.debug("%s: session not opened: %s", sid, exc)
+        except Exception:
+            log.debug("%s: session not opened", sid, exc_info=True)
+
     async def locate(self, sid: str, user: dict[str, Any], origin: str) -> None:
         if sid in self.busy:
             raise Refused(409, "something else is running on this switch: wait for it")
@@ -256,15 +373,26 @@ class Cycler:
                      user: dict[str, Any], origin: str) -> None:
         problem, back = "", False
         try:
+            trace = self.jobs[sw.id, LEDS].setdefault("trace", [])
             try:
-                deadline, value = time.monotonic() + LOCATE_S, 0 if any(before) else 1
+                begun = time.monotonic()
+                deadline, value, n = begun + LOCATE_S, 0 if any(before) else 1, 0
                 while time.monotonic() < deadline:
-                    await self.led_io(sw, creds, [value] * 3)
+                    t0 = time.monotonic()
+                    await self.flip_io(sw, creds, [value] * 3)
+                    took = time.monotonic() - t0
+                    n += 1
+                    if len(trace) < MAX_TRACE:
+                        trace.append(f"{t0 - begun:5.1f} s  LEDs {'on' if value else 'off'}: the switch answered in {took:.2f} s")
                     value = 1 - value
-                    await asyncio.sleep(BLINK_S)
+                    await asyncio.sleep(max(0.0, BLINK_S - took))        # one state lasts BLINK_S, whatever the write took
+                trace.append(f"{time.monotonic() - begun:5.1f} s  {n} changes in {LOCATE_S} s")
             except ConnectionError as exc:
                 problem = str(exc)
+                trace.append(f"       ERROR: {problem}")
+            t0 = time.monotonic()
             back = await self._restore(sw, creds, before)
+            trace.append(f"       LEDs set back: {'ok' if back else 'FAILED'} in {time.monotonic() - t0:.2f} s")
         except asyncio.CancelledError:          # the app is stopping
             if await asyncio.shield(self._restore(sw, creds, before)):
                 await self._note(f"{sw.id}|{LEDS}", None)
@@ -503,6 +631,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, con
             raise HTTPException(404, "unknown switch")
         values = await current()
         jobs = {port: job for (sid, port), job in state["poe"].jobs.items() if sid == switch_id}
+        if values["switches"].get(sw.id) == sw.host and values["sealed"]:
+            state["poe"].warm(sw.id)                   # the session is open when somebody clicks
         leds = state["poe"].leds_now.get(sw.id) or ((await state["store"].aget(sw.id) or {}).get("snapshot") or {}).get("leds")
         return {"enabled": values["switches"].get(sw.id) == sw.host, "ready": bool(values["sealed"]), "jobs": jobs,
                 "leds": leds}

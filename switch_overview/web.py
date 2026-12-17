@@ -382,8 +382,11 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         poller.on_poll, poller.on_forget = monitor.on_poll, monitor.forget
         await monitor.start()              # before the polls: it learns from the stored ones first
         await poller.start()
+        real = poe_fn is None and led_fn is None            # tests give their own functions: nothing real is opened then
         state["poe"] = writes.Cycler(state, cfg, worker.wrap(poe_fn or writes.poe_port),
-                                      worker.wrap(led_fn or writes.led_modes))
+                                      worker.wrap(led_fn or writes.led_modes),
+                                      worker.wrap(writes.led_flip) if real else None,
+                                      worker.wrap(writes.warm) if real else None)
         await state["poe"].start()         # switches on again what a crash left off
         app.state.writes_poller = lambda: state["poller"]   # for the tests
         state["patch"] = patching.Patcher(state, cfg, state["poe"], worker.wrap(patch_fn or patching.on_device))

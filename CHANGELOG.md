@@ -5,6 +5,9 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
+- Locate on a small switch changed the LEDs only once: every change opened a new SNMPv3 session; now one session is kept (2 minutes, opened when an administrator opens the switch) and the blink lasts 10 seconds, one state per second
++ Timing of every LED change in the job's details (with the patch console switched on)
+~ "Switch on / Switch off" on the Switch actions card is "Enable / Disable switch actions", with the explanation that it only stops the app from writing
 - Requests are limited in size (1 MB; 8 KB for sign-in and password reset) and a request without a length is refused, so nobody can fill the server's memory before signing in
 - The Microsoft Teams webhook must be a public address: loopback, private and link-local targets are refused when it is saved and again when an alert is sent
 ~ A test fails when a new writing route lacks the origin (CSRF) check

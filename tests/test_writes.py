@@ -279,6 +279,10 @@ class WritesTest(unittest.TestCase):
         self.assertIn([1, 1, 1], self.led_sets)
         self.assertEqual(self.leds, [1, 0, 1])
         self.assertEqual(self.pending(), "")
+        trace = self.admin.get("/api/writes/switch/one").json()["jobs"]["leds"]["trace"]       # for the debug console
+        self.assertTrue(any("the switch answered in" in line for line in trace), trace)
+        self.assertIn("LEDs set back: ok", trace[-1])
+        self.assertGreaterEqual(len(self.led_sets), 4)                 # several changes, not one off and on
 
     def test_a_poll_during_the_blinking_does_not_stay(self):
         self.enable()
