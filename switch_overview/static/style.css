@@ -329,9 +329,8 @@ th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; te
 .name-row .note { text-align:right; }
 
 /* spanning tree, several neighbours on a port, login page text */
-.stp { margin-left:8px; color:#b07a12; font-size:12px; font-weight:700; white-space:nowrap; }
-.stp-note { color:#b07a12; font-size:12px; font-weight:700; white-space:nowrap; }
-:root[data-theme="dark"] .stp, :root[data-theme="dark"] .stp-note { color:#e0a94a; }
+.stp { margin-left:8px; font-size:12px; font-weight:700; white-space:nowrap; }
+.stp-note { font-size:12px; font-weight:700; white-space:nowrap; }
 .map .link.blocked .wire, .map .device.blocked .stub { stroke-dasharray:8 7; }
 .neighbors { margin-top:10px; }
 .neighbors .nbr { border-top:1px solid #374151; padding:6px 0; }

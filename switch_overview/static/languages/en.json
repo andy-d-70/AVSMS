@@ -1437,6 +1437,7 @@
  "Stopped": "Stopped",
  "Stopped simulating a user": "Stopped simulating a user",
  "stored (empty = keep)": "stored (empty = keep)",
+ "STP": "STP",
  "strip = tagged VLANs · T = trunk (more than 5) · hatched = tagged only · faded = no link · ✕ = disabled": "strip = tagged VLANs · T = trunk (more than 5) · hatched = tagged only · faded = no link · ✕ = disabled",
  "Subtitle": "Subtitle",
  "sudo ./install.sh --restore FILE": "sudo ./install.sh --restore FILE",
@@ -1995,8 +1996,6 @@
  "← → choose a link · ↑ go there · ↓ back · Enter look · Esc leave": "← → choose a link · ↑ go there · ↓ back · Enter look · Esc leave",
  "↻ Refresh": "↻ Refresh",
  "⇄ also in {}": "⇄ also in {}",
- "⏸ blocked (STP)": "⏸ blocked (STP)",
- "⏸ {} blocked (STP)": "⏸ {} blocked (STP)",
  "⚠ = VLAN settings differ between the ends": "⚠ = VLAN settings differ between the ends",
  "⚠ hardware": "⚠ hardware",
  "⚠ The two ends do not have the same VLAN settings.": "⚠ The two ends do not have the same VLAN settings.",
@@ -2006,5 +2005,7 @@
  "✓ Acknowledged · undo": "✓ Acknowledged · undo",
  "✓ undo": "✓ undo",
  "✓ {} · acknowledged by {}": "✓ {} · acknowledged by {}",
- "⤓ Handout": "⤓ Handout"
+ "⤓ Handout": "⤓ Handout",
+ "🚫 blocked (STP)": "🚫 blocked (STP)",
+ "🚫 {} blocked (STP)": "🚫 {} blocked (STP)"
 }

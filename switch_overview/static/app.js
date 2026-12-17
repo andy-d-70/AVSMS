@@ -215,10 +215,14 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
       p.tagged.forEach((v, i) => svg("rect", { x: px + i * seg, y: sy, width: Math.max(seg - 1, 1), height: 5, fill: color(v),
         ...(isDark(color(v)) ? { stroke: "#aeb4bd", "stroke-width": 1 } : {}) }, g));
     }
-    if (p.up && !mini) {                       // the green light; amber with a ring where spanning tree blocks the port
-      const led = svg("circle", { cx: px + w - 4, cy: isTop ? y + h + 9 : y - 6, r: p.blocked ? 3.5 : 2.5, fill: p.blocked ? "#e0a94a" : "#3ddc84",
-        ...(p.blocked ? { stroke: "#ffe1a8", "stroke-width": 1.2 } : {}) }, g);
-      if (p.blocked) svg("title", {}, led).textContent = BLOCKED_NOTE;
+    if (p.up && !mini) {                       // the green light; a small "STP" badge opposite where spanning tree blocks the port
+      svg("circle", { cx: px + w - 4, cy: isTop ? y + h + 9 : y - 6, r: 2.5, fill: "#3ddc84" }, g);
+      if (p.blocked) {
+        const by = isTop ? y + h + 5 : y - 10, badge = svg("g", {}, g);
+        svg("rect", { x: px, y: by, width: 17, height: 9, rx: 2.5, fill: "#2b3347", stroke: "#aeb4bd", "stroke-width": 0.8 }, badge);
+        svg("text", { x: px + 8.5, y: by + 7, "text-anchor": "middle", "font-size": 6.5, "font-weight": 700, fill: "#e6eaf2" }, badge).textContent = "STP";
+        svg("title", {}, badge).textContent = BLOCKED_NOTE;
+      }
     }
     if (onSelect) {
       marks.set(p.port, svg("rect", { x: px - 5, y: y - 13, width: w + 10, height: h + 28, rx: 5, fill: "transparent", class: "mark" }, g));
@@ -295,7 +299,7 @@ const tagDots = (item) => (item.tags || []).length ? el("span", { class: "tagdot
 
 // a link that is up but blocked by spanning tree: normal in a ring, a notice and not an error
 const BLOCKED_NOTE = "Blocked by spanning tree: the link is up, but this port does not forward. Normal in a ring; not an error.";
-const blockedMark = (sum) => (sum.stp_blocked ? el("span", { class: "stp-note", title: BLOCKED_NOTE }, `⏸ ${sum.stp_blocked} blocked (STP)`) : null);
+const blockedMark = (sum) => (sum.stp_blocked ? el("span", { class: "stp-note", title: BLOCKED_NOTE }, `🚫 ${sum.stp_blocked} blocked (STP)`) : null);
 const rackMark = (sw) => (sw.rack ? el("span", { class: "muted", title: "Rack", translate: "no" }, sw.rack) : null);
 
 function tile(sw, here, mayAck = false) {
@@ -2098,7 +2102,7 @@ function renderSwitch(sites, sw, peek = null) {
     const tr = el("tr", { class: p.oper === "up" ? "" : "down", onclick: () => select(p.port, true) },
       el("td", { class: "num" }, String(p.port)),
       el("td", {}, dot(p.oper === "up" ? "ok" : "none"), ` ${speed(p)}`,
-        p.stp === "blocked" && p.oper === "up" ? el("span", { class: "stp", title: BLOCKED_NOTE }, "⏸ blocked (STP)") : null,
+        p.stp === "blocked" && p.oper === "up" ? el("span", { class: "stp", title: BLOCKED_NOTE }, "🚫 blocked (STP)") : null,
         p.lag ? el("span", { class: "lag", title: "Link aggregation" }, p.lag) : null,
         p.access === "uplink" ? el("span", { class: "lag", title: "A link to another switch: to look at, not to change" }, "uplink") : null),
       el("td", { class: "descr", title: p.alias || "" }, p.alias || ""),
