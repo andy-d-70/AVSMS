@@ -27,7 +27,7 @@ Installed before 2026-12-17? The project's history was rewritten that day, and t
 cannot move to a newer release by itself. Once (needs unchanged files in `/opt/switch-overview`; data and settings are not touched):
 
 ```bash
-sudo git -C /opt/switch-overview fetch --force --tags origin && sudo git -C /opt/switch-overview reset --hard v0.2.1-beta && sudo /opt/switch-overview/install.sh
+sudo git -C /opt/switch-overview fetch --force --tags origin && sudo git -C /opt/switch-overview reset --hard v0.2.2-beta && sudo /opt/switch-overview/install.sh
 ```
 
 **`sudo /opt/switch-overview/install.sh` updates all prerequisites** (the Debian packages listed

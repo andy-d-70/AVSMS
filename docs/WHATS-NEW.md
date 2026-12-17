@@ -6,6 +6,27 @@ explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading o
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
+## 0.2.2-beta
+Released: 2026-12-17
+
+### New menus
+**Admin** has a new page, **Alerting**: alerts, messages and the SNMP traps. **Users** now holds everything about who may sign in and do what: sign-in (LDAP, single sign-on), VLAN groups, features for users, login networks per user. **Security** keeps lockout, failed logins, open sessions, network access, syslog and backups. The **Inventory** menu reads *Switches*, *Vendors* and *Devices*; the switch list has a vendor column and one button per vendor, and *Devices* lists all client devices with the FreeRADIUS export always at hand.
+
+### Saved map views
+On the map, **Views** keeps up to three views with a name of your choice: the sites, the centre switch with its hops, the highlighted VLAN, the checkboxes and the zoom. **Save here** stores what you see now, the name recalls it.
+
+### Events on the switch page
+The page of a switch shows what happened to it in the last 24 hours, and marks ports with an event in the last 10 minutes. **All events of this switch** opens the Events page for that switch.
+
+### VLAN colours and the map window
+A colour you changed by hand can go back to the imported one (the arrow next to the default one). The map window after signing in has a tick **Show this map at the next login**, and it no longer opens when you sign in again after an automatic log out.
+
+### Fewer questions, more help
+Administrators are no longer asked for their own password. The single sign-on settings explain every field (hover over, or tap the info mark), with the values for Microsoft Entra ID.
+
+### Updating the program
+The installer looks for news first and writes nothing while it does. If nothing is newer it asks whether to go on, and Enter stops. The development version (commits after the last release) is a separate choice, never recommended.
+
 ## 0.2.1-beta
 Released: 2026-12-17
 

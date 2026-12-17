@@ -2,7 +2,7 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.2.2-beta (2026-12-17)
 
 ```
 + Installer: the development version (commits after the last release) is offered as an extra choice, never recommended
