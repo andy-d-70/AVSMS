@@ -902,3 +902,4 @@ body:has(#switch:not([hidden]) .panel-refresh) #refresh { display:none; }
 
 table.ports tr.had-event td:first-child { box-shadow:inset 3px 0 0 #d9822b; }
 .views-menu { padding:6px; } .views-menu .view-row { display:flex; gap:4px; } .views-menu .view-row button:first-child { flex:1; text-align:left; } .views-menu .view-row button { display:block; width:auto; }
+.tip { cursor:help; color:var(--muted); font-weight:400; } .tip:focus-visible { outline:2px solid var(--accent); border-radius:3px; } .tip-note { display:block; font-weight:400; margin:2px 0 6px; }

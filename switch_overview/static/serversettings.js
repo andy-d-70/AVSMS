@@ -10,7 +10,7 @@ const unlines = (text) => text.split("\n").map((s) => s.trim()).filter(Boolean);
 
 // one input for one setting; value() gives what to send, undefined = leave it at the default
 function setField(spec, current, keep) {
-  const { key, label, type = "text", choices, placeholder = "", hint } = spec;
+  const { key, label, type = "text", choices, placeholder = "", hint, tip } = spec;
   let input, value;
   if (type === "check") {
     input = el("input", { type: "checkbox" });
@@ -35,7 +35,16 @@ function setField(spec, current, keep) {
     input.value = type === "list" ? csv(current) : current ?? "";
     value = () => (type === "list" ? uncsv(input.value) : input.value.trim() === "" ? undefined : type === "number" ? Number(input.value) : input.value.trim());
   }
-  return { key, input, value, row: el("label", {}, label, input, hint ? el("small", { class: "muted" }, hint) : null) };
+  return { key, input, value, row: el("label", {}, label, tip ? tipMark(tip) : null, input, hint ? el("small", { class: "muted" }, hint) : null) };
+}
+
+// "ⓘ" behind a label: the explanation as a tooltip, and by click or tap (no hover on a phone) as a line below
+function tipMark(text) {
+  const note = el("small", { class: "muted tip-note", hidden: "" }, text);
+  const mark = el("span", { class: "tip", tabindex: "0", role: "button", title: text, "aria-label": "Explanation",
+    onclick: (e) => { e.preventDefault(); note.hidden = !note.hidden; },
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); note.hidden = !note.hidden; } } }, " ⓘ");
+  return el("span", {}, mark, note);
 }
 const setValues = (fields) => Object.fromEntries(fields.map((f) => [f.key, f.value()]).filter(([, v]) => v !== undefined));
 
@@ -213,16 +222,16 @@ function serverSettingsCards(data) {
       { key: "required_group", label: "Only members of this group (DN)" },
     ], login.ldap || {}, keep, (values) => (values.url ? { ...values, enabled: login.ldap?.enabled ?? true } : {})),
     plainCard("Single sign-on (OpenID Connect)", "Empty the issuer to switch it off.", "sso", [
-      { key: "issuer", label: "Issuer", placeholder: "https://login.microsoftonline.com/TENANT-ID/v2.0" },
-      { key: "client_id", label: "Application (client) ID" },
-      { key: "client_secret", label: "Client secret", type: "secret" },
-      { key: "redirect_uri", label: "Redirect address", placeholder: `${location.origin}/api/sso/callback` },
-      { key: "button", label: "Button text" },
-      { key: "username_claim", label: "User name claim", placeholder: "preferred_username" },
-      { key: "groups_claim", label: "Groups claim", placeholder: "groups" },
-      { key: "scopes", label: "Scopes", placeholder: "openid profile" },
-      { key: "allowed_groups", label: "Allowed groups (one per line, empty = all)", type: "lines" },
-      { key: "admin_groups", label: "Administrator groups (one per line)", type: "lines" },
+      { key: "issuer", label: "Issuer", placeholder: "https://login.microsoftonline.com/TENANT-ID/v2.0", tip: "The sign-in address of your identity provider. For Microsoft Entra ID: https://login.microsoftonline.com/<directory (tenant) ID>/v2.0. The ID is on the Overview page of the app registration." },
+      { key: "client_id", label: "Application (client) ID", tip: "Identifies this app at the provider. In Entra ID it is the Application (client) ID on the Overview page of the app registration." },
+      { key: "client_secret", label: "Client secret", type: "secret", tip: "Created under Certificates & secrets in the app registration. Copy the Value (not the Secret ID) at once, it is shown only once. It expires: note the date." },
+      { key: "redirect_uri", label: "Redirect address", placeholder: `${location.origin}/api/sso/callback`, tip: "Must match exactly the Redirect URI registered at the provider (type: Web). The default is the address of this server plus /api/sso/callback." },
+      { key: "button", label: "Button text", tip: "The text on the sign-in button of the login page, for example: Sign in with Microsoft." },
+      { key: "username_claim", label: "User name claim", placeholder: "preferred_username", tip: "Which field of the sign-in token is used as the user name. In Entra ID: preferred_username (the sign-in name) or email." },
+      { key: "groups_claim", label: "Groups claim", placeholder: "groups", tip: "The field that lists the groups of a user. Entra ID sends group object IDs (not names), and only if the groups claim is added under Token configuration in the app registration." },
+      { key: "scopes", label: "Scopes", placeholder: "openid profile", tip: "What this app asks the provider for. openid profile is enough; add email if you use the email as user name." },
+      { key: "allowed_groups", label: "Allowed groups (one per line, empty = all)", type: "lines", tip: "Only members of these groups may sign in. One group ID per line, as the token lists them. Empty: everybody who may use the app at the provider." },
+      { key: "admin_groups", label: "Administrator groups (one per line)", type: "lines", tip: "Members of these groups become administrators here. One group ID per line. Keep this list short." },
     ], login.oidc || {}, keep, (values) => (values.issuer ? { ...values, enabled: login.oidc?.enabled ?? true } : {})),
   ];
 }
