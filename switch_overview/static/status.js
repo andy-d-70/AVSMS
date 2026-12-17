@@ -30,6 +30,11 @@ function facts(title, rows) {
 }
 
 // top of the y axis: a round number above the largest value
+// seconds: the next round figure above (1, 2, 5, 10, 20, 50 …)
+function niceSeconds(max) {
+  const step = 10 ** Math.floor(Math.log10(Math.max(max, 0.1)));
+  return [1, 2, 5, 10].map((m) => m * step).find((c) => max <= c) || 10 * step;
+}
 function ceiling(max) {
   return [10, 25, 50, 100].find((c) => max <= c) || Math.ceil(max / 100) * 100;
 }
@@ -53,7 +58,7 @@ function condense(points, step) {
 }
 
 // One measure over a week: a line, a crosshair with the value, and the days as a table.
-function timeChart(title, note, rows, column, history) {
+function timeChart(title, note, rows, column, history, fmt = percent, nice = ceiling) {
   const W = 520, H = 160, L = 38, R = 10, T = 8, B = 22;
   const points = rows.map((r) => [r[0], r[column]]).filter((p) => p[1] !== null);
   const card = el("section", { class: "card chart" }, el("div", { class: "card-head" }, el("h2", {}, title), el("span", { class: "muted" }, note)));
@@ -62,13 +67,13 @@ function timeChart(title, note, rows, column, history) {
     return card;
   }
   const { points: line, width } = condense(points, history.step);
-  const from = history.now - history.span, top = ceiling(Math.max(...line.map((p) => p[1])));
+  const from = history.now - history.span, top = nice(Math.max(...line.map((p) => p[1])));
   const x = (t) => L + ((t - from) / history.span) * (W - L - R);
   const y = (v) => T + (1 - v / top) * (H - T - B);
   const plot = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "plot", role: "img", "aria-label": `${title}, last 7 days` });
   for (const v of [0, top / 2, top]) {
     svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "grid" }, plot);
-    svg("text", { x: L - 6, y: y(v) + 3.5, class: "axis", "text-anchor": "end" }, plot).textContent = `${v} %`;
+    svg("text", { x: L - 6, y: y(v) + 3.5, class: "axis", "text-anchor": "end" }, plot).textContent = fmt(v);
   }
   const midnight = new Date(from * 1000);
   midnight.setHours(24, 0, 0, 0);
@@ -87,8 +92,8 @@ function timeChart(title, note, rows, column, history) {
   const dot = svg("circle", { r: 4, class: "mark", visibility: "hidden" }, plot);
   const newest = points[points.length - 1], end = line[line.length - 1];
   svg("circle", { cx: x(end[0]), cy: y(end[1]), r: 4, class: "mark" }, plot);
-  const reading = el("p", { class: "reading" }, el("b", {}, percent(newest[1])), el("span", { class: "muted" }, " now"));
-  const show = (p, word) => reading.replaceChildren(el("b", {}, percent(p[1])), el("span", { class: "muted" }, ` ${word}`));
+  const reading = el("p", { class: "reading" }, el("b", {}, fmt(newest[1])), el("span", { class: "muted" }, " now"));
+  const show = (p, word) => reading.replaceChildren(el("b", {}, fmt(p[1])), el("span", { class: "muted" }, ` ${word}`));
   const leave = () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); show(newest, "now"); };
   plot.addEventListener("pointermove", (ev) => {
     const box = plot.getBoundingClientRect();
@@ -98,7 +103,7 @@ function timeChart(title, note, rows, column, history) {
     const p = low && t - line[low - 1][0] < line[low][0] - t ? line[low - 1] : line[low];
     for (const [k, v] of [["x1", x(p[0])], ["x2", x(p[0])], ["visibility", "visible"]]) cross.setAttribute(k, v);
     for (const [k, v] of [["cx", x(p[0])], ["cy", y(p[1])], ["visibility", "visible"]]) dot.setAttribute(k, v);
-    show(p, `${stamp(p[0])}${width > history.step ? ` · average, highest ${percent(p[2])}` : ""}`);
+    show(p, `${stamp(p[0])}${width > history.step ? ` · average, highest ${fmt(p[2])}` : ""}`);
   });
   plot.addEventListener("pointerleave", leave);
 
@@ -110,7 +115,7 @@ function timeChart(title, note, rows, column, history) {
   }
   const table = el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...["Day", "Average", "Highest"].map((h) => el("th", {}, h)))),
     el("tbody", {}, ...[...days].map(([name, v]) => el("tr", {}, el("td", {}, name),
-      el("td", {}, percent(v.reduce((a, b) => a + b, 0) / v.length)), el("td", {}, percent(Math.max(...v)))))));
+      el("td", {}, fmt(v.reduce((a, b) => a + b, 0) / v.length)), el("td", {}, fmt(Math.max(...v)))))));
   card.append(reading, plot, el("details", {}, el("summary", {}, "As a table"), table));
   return card;
 }
@@ -195,7 +200,7 @@ function renderStatus(data) {
     el("div", { class: "grid-cards" },
       facts("Polling", [
         ["Interval", forHow(polling.interval)],
-        ["One round takes about", polling.round === null ? "–" : `${secs(polling.round)}, which is ${percent(polling.busy)} of the ${forHow(polling.interval)} interval; the poller waits for the rest`],
+        ["Reading all switches takes", polling.round === null ? "–" : `${secs(polling.round)}; the next round starts ${forHow(polling.interval)} after the last one began`],
         ["Switches polled", `${polling.switches.length}, ${polling.parallel} at a time`],
         ["Do not answer", String(failed)], ["Disabled", String(polling.disabled)]]),
       facts("Host", [
@@ -216,7 +221,8 @@ function renderStatus(data) {
     el("div", { class: "grid-charts" },
       timeChart("CPU load", "of all cores, 5-minute average", history.rows, 1, history),
       timeChart("Memory used", "of the whole host", history.rows, 2, history),
-      timeChart("Polling busy", "how much of the interval reading all switches takes; 100 % = a round lasts as long as the interval", history.rows, 3, history))].filter(Boolean));
+      timeChart("Time for one polling round", `reading all switches; the next round starts ${forHow(polling.interval)} after the last one began`,
+        history.rows.map((r) => r.map((v, i) => (i === 3 && v !== null ? v * polling.interval / 100 : v))), 3, history, secs, niceSeconds))].filter(Boolean));
   api("/api/health").then((d) => { const n = (d.server || []).filter((w) => !w.by && !w.key.startsWith("community:")).length; server.hint(n ? "warn" : null, `${n} new warning${n === 1 ? "" : "s"}`); }).catch(() => {});
   const errors = app.errors.length ? folder("errors", `Errors of the last 24 hours (${app.errors.length})`, el("div", { class: "card errors" },
     ...app.errors.slice().reverse().map((e) => el("p", {}, el("span", { class: "muted" }, `${stamp(e.when)} · ${e.source} · `), e.text)))) : null;

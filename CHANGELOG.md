@@ -5,7 +5,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
-~ Server status: the polling percentage is explained ("Polling busy": the share of the interval that one round of reading takes)
+~ Server status: polling shows seconds per round (chart "Time for one polling round") instead of a percentage of the interval
 + Map: select several devices with a lasso (Alt-drag, or the Select button; Ctrl-click adds one) and move them together; "All sites" button; tooltips on the buttons
 ~ Map: more space between devices in the default view; "Reset" is now called "Forget layout"
 - Map: a router seen under a shared (VRRP) address was drawn a second time as a switch

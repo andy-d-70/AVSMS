@@ -218,7 +218,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
         if h["memory"] is not None and 100 - h["memory"] < MEMORY_LOW:
             out.append(("memory", f"Little memory left: {100 - h['memory']:.0f} % available"))
         if found["busy"] is not None and found["busy"] > POLL_BUSY:
-            out.append(("polling", f"Polling needs {found['busy']:g} % of its interval: raise \"Switches read at the same time\" or the interval in the settings"))
+            out.append(("polling", f"Reading all switches takes {found['round']:.0f} s of the {cfg.poll_interval_s // 60} min between two rounds: raise \"Switches read at the same time\" or the interval in the settings"))
         if cert["expires"] is not None and cert["expires"] - time.time() < CERT_DAYS * DAY_S:
             days = int((cert["expires"] - time.time()) // DAY_S)
             out.append((f"cert:{int(cert['expires'])}:{days < 0}",
