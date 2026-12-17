@@ -9,10 +9,14 @@ Under it, a line `Released: 2026-12-09` gives the date shown next to the version
 ## 0.2.1-beta
 Released: 2026-12-17
 
-- **Installer:** compares the installed release with the available ones, stable releases first, and recommends one (you decide). Handles the project's rewritten history, and checks the permissions of the whole installation.
-- **Locate:** one kept SNMPv3 session, a 10 second blink with timing in the trace.
-- **Security:** request size limits, Teams webhook only to public addresses.
-- **Large installations:** device search and full reads of the stored data are calmer; the polling warning comes earlier and says what to do.
+### Updating the program
+The installer compares the installed release with the available ones and recommends one: the newest stable release, or the newest pre-release while no stable one exists. If you already run the newest stable release, it recommends staying. You decide. It also checks the permissions of the whole installation and warns, without changing anything.
+
+### Locate
+**Locate** now blinks the LEDs every 2 seconds for 10 seconds and shows its progress in a window. The LEDs are set back afterwards.
+
+### Large installations
+Device search and the neighbour names no longer slow a page down. The warning that polling takes too long comes earlier and says what to do.
 
 ## 0.2.0-beta
 Released: 2026-12-16
