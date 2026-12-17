@@ -6,6 +6,18 @@ explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading o
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
+## 0.2.3-beta
+Released: 2026-12-17
+
+### Folders on the switch page
+The page of a switch is shorter now. The front panel is always open; **Ports and devices** is open; **Events of this switch**, **Changes**, **Switch details** and, for administrators, **Port restrictions, switch actions and alerts** are closed folders. A folder stays as you left it in this browser. The connected devices moved into the ports: the table has a **Devices** column, one search box filters ports and devices, and a click on a port shows its devices below the table.
+
+### Folders on the Users page
+**Users and roles** is one open folder. Roles, **VLANs per user and VLAN groups**, Sign-in, Features for users and Login networks per user are closed folders.
+
+### Fixes
+Saved map views can be recalled again by clicking their name. The explanation of a single sign-on field floats as a bubble and no longer changes the size of the field.
+
 ## 0.2.2-beta
 Released: 2026-12-17
 
