@@ -22,6 +22,17 @@ class HardwareTest(unittest.TestCase):
         self.assertEqual(snmp.hardware({snmp.BRIDGE_ADDRESS: ""}, {}), {})
 
 
+class VendorTest(unittest.TestCase):
+    def test_vendor_from_what_the_device_reports(self):
+        from switch_overview import assets
+        self.assertEqual(assets.vendor_of("M4250-8G2XF-PoE+", None), "NETGEAR")
+        self.assertEqual(assets.vendor_of("M4250-8G2XF-PoE+", "switch"), "NETGEAR")
+        self.assertEqual(assets.vendor_of("RouterOS", "router"), "MikroTik")
+        self.assertEqual(assets.vendor_of("pfSense", "router"), "pfSense")
+        self.assertEqual(assets.vendor_of("Something", "router"), "")      # an unknown router: Other
+        self.assertEqual(assets.vendor_of("", None), "")                   # never answered
+
+
 class RowsTest(unittest.TestCase):
     def test_store_rows(self):
         store = Store(":memory:")
@@ -30,6 +41,8 @@ class RowsTest(unittest.TestCase):
         rows = store.inventory_rows()
         self.assertEqual((rows["a"]["serial"], rows["a"]["uptime_s"], rows["a"]["mac"]), ("S", 5, None))
         self.assertEqual((rows["b"]["error"], rows["b"]["model"]), ("timeout", None))
+        store.save_ok("r", 100.0, {"model": "RouterOS", "kind": "router", "interfaces": []})
+        self.assertEqual(store.inventory_rows()["r"]["kind"], "router")
         store.close()
 
 

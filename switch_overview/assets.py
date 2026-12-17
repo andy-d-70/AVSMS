@@ -33,6 +33,15 @@ class Hidden(BaseModel):
     hidden: bool
 
 
+def vendor_of(model: str, kind: str | None) -> str:
+    """Who made a polled device, from what it reports: the routers say RouterOS or pfSense, the other kind is a NETGEAR
+    switch (the only switches the app reads). Empty when it never answered."""
+    low = (model or "").lower()
+    if kind == "router" or "routeros" in low or "pfsense" in low:
+        return "MikroTik" if "routeros" in low else "pfSense" if "pfsense" in low else ""
+    return "NETGEAR" if model else ""
+
+
 def listing(cfg: AppCfg, rows: dict, notes: dict | None = None) -> dict:
     def with_parents(site_id: str) -> list[str]:         # choosing a site includes its subsites
         site = cfg.site(site_id)
@@ -47,7 +56,8 @@ def listing(cfg: AppCfg, rows: dict, notes: dict | None = None) -> dict:
             switches.append({
                 "id": sw.id, "name": sw.name, "host": sw.host, "site": cfg.label(site),
                 "site_ids": sorted({i for s in (sw.site_id, *sw.also) for i in with_parents(s)}),
-                "model": row.get("model") or sw.model or "", "serial": row.get("serial") or "",
+                "model": row.get("model") or sw.model or "", "vendor": vendor_of(row.get("model") or sw.model or "", row.get("kind")),
+                "serial": row.get("serial") or "",
                 "firmware": row.get("firmware") or "", "boot": row.get("boot") or "", "mac": row.get("mac") or "",
                 "uptime_s": row.get("uptime_s"), "poe_budget": row.get("poe_budget"), "poe_used": row.get("poe_used"),
                 "last_ok": row.get("last_ok"), "state": state, "comment": (notes or {}).get(sw.id, "")})

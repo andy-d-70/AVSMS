@@ -119,6 +119,21 @@ function ringLayout(data, centre, withDevices) {
   return pos;
 }
 
+// the switches of the "Centre on" list, one group per site (sites by name, switches by name inside)
+function centreGroups(nodes) {
+  const bySite = new Map();
+  for (const n of nodes) {
+    const key = n.site_name || "";
+    if (!bySite.has(key)) bySite.set(key, []);
+    bySite.get(key).push(n);
+  }
+  const option = (n) => el("option", { value: n.id }, n.found ? `${n.name} (not added)` : n.name);
+  return [...bySite.keys()].sort((a, b) => (!a) - (!b) || a.localeCompare(b)).map((site) => {
+    const members = bySite.get(site).sort((a, b) => a.name.localeCompare(b.name)).map(option);
+    return site ? el("optgroup", { label: site }, ...members) : el("optgroup", { label: "Not added" }, ...members);
+  });
+}
+
 function renderMap(full, chosen, extra) {
   const site = chosen.join("\n");               // "" = all sites; also the key of the saved view
   const was = mapSpots();
@@ -933,8 +948,7 @@ function renderMap(full, chosen, extra) {
   };
   summary();
   const centreSelect = el("select", { class: "pick", "aria-label": "Centre switch", onchange: (e) => centreOn(e.target.value || null) },
-    el("option", { value: "" }, "Centre on …"), ...[...full.nodes].filter((n) => !n.bare).sort((a, b) => a.name.localeCompare(b.name))
-      .map((n) => el("option", { value: n.id }, n.found ? `${n.name} (not added)` : n.name)));
+    el("option", { value: "" }, "Centre on …"), ...centreGroups([...full.nodes].filter((n) => !n.bare)));
   centreSelect.value = mapCentre ? mapCentre.id : "";
   const hopButton = (label, text, hops, off) => {
     const b = el("button", { class: "btn light", type: "button", "aria-label": label, onclick: () => setHops(hops) }, text);

@@ -1806,6 +1806,7 @@
  "Switch actions are disabled. First enter the write user under Settings > Switches.": "Die Aktionen am Switch sind deaktiviert. Zuerst den Schreibbenutzer unter Einstellungen > Switches eintragen.",
  "Off: there is no write user.": "Aus: es gibt keinen Schreibbenutzer.",
  "On each switch, under System > SNMP: create an SNMPv3 user of its own with access mode \"read/write\", this name, both protocols and passwords. Then enable the actions at the page of the switch.": "Auf jedem Switch unter System > SNMP: einen eigenen SNMPv3-Benutzer mit Zugriff „read/write“, diesem Namen, beiden Protokollen und Passwörtern anlegen. Danach auf der Seite des Switches die Aktionen aktivieren.",
+ "Other": "Andere",
  "PoE is off …": "PoE ist aus …",
  "Restart PoE": "PoE neu starten",
  "Restart PoE on port {}{}? Power is off for 5 seconds and the device on it restarts.": "PoE an Port {}{} neu starten? Der Strom ist 5 Sekunden aus und das Gerät daran startet neu.",

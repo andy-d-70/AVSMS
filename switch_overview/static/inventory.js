@@ -10,6 +10,7 @@ const INV_COLUMNS = [
   ["site", "Site", 12, (s) => s.site],
   ["name", "Switch", 13, (s) => s.name],
   ["host", "IP address", 11, (s) => s.host],
+  ["vendor", "Vendor", 9, (s) => s.vendor || "Other"],
   ["model", "Model", 15, (s) => s.model],
   ["serial", "Serial number", 12, (s) => s.serial],
   ["firmware", "Firmware", 8, (s) => s.firmware],
@@ -23,7 +24,7 @@ const INV_COLUMNS = [
   ["seen", "Last seen", 11, (s) => invSeen(s.last_ok), (s) => s.last_ok || 0],
   ["comment", "Comment", 18, (s) => s.comment || ""],
 ];
-const invView = { sort: "site", dir: 1, sites: new Set(), hidden: new Set(), showHidden: false, picked: new Set() };
+const invView = { sort: "site", dir: 1, vendor: "", sites: new Set(), hidden: new Set(), showHidden: false, picked: new Set() };
 
 // rows a user takes out of their own list: kept on the server, so they stay out
 async function keepHidden(kind, items, hidden) {
@@ -43,7 +44,9 @@ function renderInventory(data, devices = []) {
   invView.picked.clear();
   for (const id of invView.sites) if (!data.sites.some((s) => s.id === id)) invView.sites.delete(id);
   const columns = () => INV_COLUMNS.filter(([k]) => !off.has(k));
-  const chosen = () => data.switches.filter((s) => !invView.sites.size || s.site_ids.some((i) => invView.sites.has(i)));
+  const vendorOf = (s) => s.vendor || "Other";
+  const chosen = () => data.switches.filter((s) => (!invView.sites.size || s.site_ids.some((i) => invView.sites.has(i)))
+    && (!invView.vendor || vendorOf(s) === invView.vendor));
   const sorted = (rows) => {
     const col = INV_COLUMNS.find(([k]) => k === invView.sort), value = col[4] || col[3];
     return [...rows].sort((a, b) => {
@@ -131,6 +134,16 @@ function renderInventory(data, devices = []) {
     box.checked = on;
     return el("label", { class: "check" }, box, ` ${label}`);
   };
+  // one button per vendor that exists in the list, with its count; "Other" for what never told; All is the start
+  const vendorRow = () => {
+    const counts = new Map();
+    for (const s of data.switches) counts.set(vendorOf(s), (counts.get(vendorOf(s)) || 0) + 1);
+    if (invView.vendor && !counts.has(invView.vendor)) invView.vendor = "";
+    const names = [...counts.keys()].sort((a, b) => (a === "Other") - (b === "Other") || a.localeCompare(b));
+    const choose = (name) => el("button", { type: "button", class: "btn light toggle", "aria-pressed": String(invView.vendor === name),
+      onclick: () => { invView.vendor = name; filters(); draw(); } }, name || "All", name ? ` (${counts.get(name)})` : ` (${data.switches.length})`);
+    return names.length > 1 ? el("div", { class: "filter-row" }, el("b", {}, "Vendor"), choose(""), ...names.map(choose)) : "";
+  };
   const filters = () => bar.replaceChildren(
     el("div", { class: "filter-row" }, el("b", {}, "Sites"),
       el("button", { type: "button", class: "btn light", onclick: () => { invView.sites.clear(); filters(); draw(); } }, "All"),
@@ -138,6 +151,7 @@ function renderInventory(data, devices = []) {
         if (on) invView.sites.add(site.id); else invView.sites.delete(site.id);
         draw();
       }))),
+    vendorRow(),
     el("div", { class: "filter-row" }, el("b", {}, "Columns"), ...INV_COLUMNS.map(([k, title]) => pick(title, !off.has(k), (on) => {
       if (on) off.delete(k); else off.add(k);
       try { localStorage.setItem("inventoryOff", JSON.stringify([...off])); } catch { /* not kept */ }

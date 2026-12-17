@@ -5,6 +5,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ Inventory: a Vendor column and filter buttons (All, one per vendor with its count, Other)
+~ Map: "Centre on" lists the switches grouped by site
 ~ Neighbour DNS names: a page never waits for them (an old name shows while a new one is asked for); the poll asks in advance; names are kept 6 hours
 ~ Locate: the LEDs change every 2 seconds (the switch answers slowly in between; 1 s made the pattern uneven)
 ~ Locate: progress in a popup (the per-step timing only with the console on); the result says how many times the LEDs changed

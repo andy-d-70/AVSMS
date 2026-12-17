@@ -875,8 +875,8 @@ class Store:
                 "SELECT switch_id, last_ok, error, json_extract(snapshot, '$.model'), json_extract(snapshot, '$.hw.serial'), "
                 "json_extract(snapshot, '$.hw.firmware'), json_extract(snapshot, '$.hw.mac'), "
                 "json_extract(snapshot, '$.sys.uptime_s'), json_extract(snapshot, '$.poe_budget.total'), "
-                "json_extract(snapshot, '$.poe_budget.used'), json_extract(snapshot, '$.hw.boot') FROM switch_state").fetchall()
-        keys = ("last_ok", "error", "model", "serial", "firmware", "mac", "uptime_s", "poe_budget", "poe_used", "boot")
+                "json_extract(snapshot, '$.poe_budget.used'), json_extract(snapshot, '$.hw.boot'), json_extract(snapshot, '$.kind') FROM switch_state").fetchall()
+        keys = ("last_ok", "error", "model", "serial", "firmware", "mac", "uptime_s", "poe_budget", "poe_used", "boot", "kind")
         return {r[0]: dict(zip(keys, r[1:])) for r in rows}
 
     def get(self, switch_id: str) -> dict[str, Any] | None:
