@@ -1747,7 +1747,7 @@ function opticLines(o) {
 
 // peek: only the front panel and port details, into the window over the map
 // A folder on the switch page: closed or open as the default says, until this browser has been told otherwise
-function folder(key, title, open, ...nodes) {
+function switchFolder(key, title, open, ...nodes) {
   const read = () => { try { const v = JSON.parse(localStorage.getItem("folders") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
   const summary = el("summary", {}, el("h2", {}, title));
   const box = el("details", { class: "fold" }, summary, ...nodes);
@@ -2055,7 +2055,7 @@ function renderSwitch(sites, sw, peek = null) {
     el("tbody", {}, ...part.map(row)));
   // two tables side by side only where they fit; otherwise one table, one header
   const half = d.ports.length > 16 && window.matchMedia("(min-width:2200px)").matches ? Math.ceil(d.ports.length / 2) : d.ports.length;
-  content.append(folder("ports", "Ports and devices", true, el("div", { class: "card" },
+  content.append(switchFolder("ports", "Ports and devices", true, el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Ports"), el("span", { class: "muted" },
       `${d.ports.length} ports · ${d.ports.filter((p) => p.oper === "up").length} up · ${d.ports.filter((p) => p.tagged.length).length} with tagged VLANs`),
       el("span", { class: "spacer" }), devs.search,
@@ -2065,7 +2065,7 @@ function renderSwitch(sites, sw, peek = null) {
       table(d.ports.slice(0, half)), half < d.ports.length ? table(d.ports.slice(half)) : null),
     devs.node)));
   if (me.events && !sw.preview && !peek) {
-    const box = folder("events", "Events of this switch", false);        // shown when there is something in the last 24 hours
+    const box = switchFolder("events", "Events of this switch", false);        // shown when there is something in the last 24 hours
     box.hidden = true;
     box.append(switchEventsCard(sw, (port, text) => {
       const row = rows.get(port);
@@ -2073,10 +2073,10 @@ function renderSwitch(sites, sw, peek = null) {
     }, () => { box.hidden = false; }));
     content.append(box);
   }
-  if (sw.changes?.length) content.append(folder("changes", "Changes", false, changesCard(sw.changes)));
-  content.append(folder("details", "Switch details", false, detailsCard(sw)));
+  if (sw.changes?.length) content.append(switchFolder("changes", "Changes", false, changesCard(sw.changes)));
+  content.append(switchFolder("details", "Switch details", false, detailsCard(sw)));
   if (me.admin && !sw.preview && !me.simulated_by) {
-    const admin = folder("admin", "Port restrictions, switch actions and alerts", false, portLimitsCard(sw), importantPortsCard(sw), ...(poe ? [poe.card] : []));
+    const admin = switchFolder("admin", "Port restrictions, switch actions and alerts", false, portLimitsCard(sw), importantPortsCard(sw), ...(poe ? [poe.card] : []));
     admin.classList.add("multi");
     content.append(admin);
     api("/api/users").then((u) => admin.append(uplinkAlertsCard(u.users, [{ id: sw.id, name: sw.name, switches: [] }], ["switch", sw.id])))
