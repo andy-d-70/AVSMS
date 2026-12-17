@@ -2,6 +2,12 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## 0.2.4-beta (2026-12-17)
+
+```
++ Server status: "Polling: time per table" shows what each SNMP table costs in a poll (time, rows, share), to decide what can be read less often
+```
+
 ## 0.2.3-beta (2026-12-17)
 
 ```

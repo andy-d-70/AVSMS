@@ -83,6 +83,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
             try:
                 data = await asyncio.wait_for(state["poller"].poll_fn(sw), POLL_TIMEOUT_S)
                 data.pop("seen", None)          # nothing is kept of a device that is not added
+                data.pop("table_ms", None)
             except Exception as exc:  # unreachable, timeout, bad community ...
                 error = str(exc) or exc.__class__.__name__
             now = time.time()

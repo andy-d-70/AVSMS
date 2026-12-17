@@ -66,7 +66,7 @@ NETGEAR M4250 (M4250-10G2XF-PoE+) and an M4350:
 **Operation**
 - Basic configuration in one YAML file; users, sites and VLAN colours are managed in the UI (drag and drop, login page text)
 - SNMP v2c or v3 per switch for reading; standard MIBs plus NETGEAR tables for spanning tree and health
-- Data in SQLite, polled every 15 minutes and refreshed when a switch is opened; server status page (CPU, memory, disk, certificate, logins, a week of history)
+- Data in SQLite, polled every 15 minutes and refreshed when a switch is opened; server status page (CPU, memory, disk, certificate, logins, a week of history, and what each SNMP table costs in a poll)
 - HTTPS via reverse proxy or built in (self-signed or own certificate); log file with rotation set up by the installer
 - Encrypted backups (AES-256-GCM, operator's password) to local, NFS, scp or SMB, each one checked by opening it; every update backs up first and stops if that fails; restore with `install.sh --restore`
 - Update check on click only; optional password reset by mail (SMTP or Microsoft 365): [docs/MAIL.md](docs/MAIL.md)

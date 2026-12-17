@@ -221,7 +221,17 @@ function renderStatus(data) {
   const errors = app.errors.length ? folder("errors", `Errors of the last 24 hours (${app.errors.length})`, el("div", { class: "card errors" },
     ...app.errors.slice().reverse().map((e) => el("p", {}, el("span", { class: "muted" }, `${stamp(e.when)} · ${e.source} · `), e.text)))) : null;
   if (errors) errors.hint("bad", "errors since the start of the last 24 hours");
+  const tableBody = el("tbody"), tableNote = el("p", { class: "muted pad" }, "looking …");
+  const perTable = folder("tables", "Polling: time per table", el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Time per table"),
+    el("span", { class: "muted" }, "last poll of each switch, average over the switches; the tables are read four at a time, so the shares add up to more than the round")),
+    tableNote, el("div", { class: "scroll" }, el("table", { class: "ports" },
+      el("thead", {}, el("tr", {}, ...["Table", "Switches", "Rows (average)", "Time, average (ms)", "Time, slowest (ms)", "Share of all"].map((h) => el("th", {}, h)))), tableBody))));
+  api("/api/status/tables").then((d) => {
+    tableNote.textContent = d.rows.length ? `${d.switches} switch${d.switches === 1 ? "" : "es"} polled since the program started` : "Nothing yet: it fills with the first poll.";
+    tableBody.replaceChildren(...d.rows.map((r) => el("tr", {}, el("td", {}, r.table), el("td", { class: "num" }, String(r.switches)), el("td", { class: "num" }, String(r.rows_avg)),
+      el("td", { class: "num" }, String(r.ms_avg)), el("td", { class: "num" }, String(r.ms_max)), el("td", { class: "num" }, `${r.share} %`))));
+  }).catch((e) => { tableNote.textContent = e instanceof LoginRequired ? "" : e.message; });
   $("#sites").replaceChildren(el("div", { class: "status" },
     el("div", { class: "toolbar" }, el("h1", {}, "Server status"), el("span", { class: "muted" }, "of this server and its polling; the figures stay here")),
-    ...[server, errors].filter(Boolean)));
+    ...[server, perTable, errors].filter(Boolean)));
 }

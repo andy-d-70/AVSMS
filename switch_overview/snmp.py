@@ -245,6 +245,7 @@ class Session:
         self.engine_key, self.auth = _auth_data(sw.snmp)
         self.target = None
         self.sem = asyncio.Semaphore(WALKS_PER_SWITCH)
+        self.timings: dict[str, list[int]] = {}          # table -> [milliseconds, rows]: what each one costs (not kept in the snapshot)
 
     async def open(self) -> None:
         self.target = await UdpTransportTarget.create(
@@ -270,27 +271,36 @@ class Session:
         return str(binds[0][0])
 
     async def walk(self, base: str, limit: int | None = None) -> dict[str, Any]:
-        """Walks one column, returns {index-suffix: value}. Missing tables give {}. limit: stop after that many values."""
+        """Walks one column, returns {index-suffix: value}. Missing tables give {}. limit: stop after that many values.
+        The time counts from the moment the walk may start, not from the wait for a free place."""
+        async with self.sem:
+            begun = time.monotonic()
+            out = await self._walk(base, limit)
+        rec = self.timings.setdefault(base, [0, 0])
+        rec[0] += round((time.monotonic() - begun) * 1000)
+        rec[1] += len(out)
+        return out
+
+    async def _walk(self, base: str, limit: int | None) -> dict[str, Any]:
         out: dict[str, Any] = {}
         prefix = base + "."
-        async with self.sem:
-            async for err, status, _idx, binds in bulk_walk_cmd(
-                    engine(self.engine_key), self.auth, self.target, ContextData(), 0, 50,
-                    ObjectType(ObjectIdentity(base)), lexicographicMode=False):
-                if err:
-                    raise ConnectionError(str(err))
-                if status:
-                    log.debug("%s: walk %s: %s", self.sw.id, base, status.prettyPrint())
-                    break
-                for name, val in binds:
-                    oid = str(name)
-                    if not oid.startswith(prefix):
-                        return out
-                    v = _val(val)
-                    if v is not None:
-                        out[oid[len(prefix):]] = v
-                    if limit and len(out) >= limit:
-                        return out
+        async for err, status, _idx, binds in bulk_walk_cmd(
+                engine(self.engine_key), self.auth, self.target, ContextData(), 0, 50,
+                ObjectType(ObjectIdentity(base)), lexicographicMode=False):
+            if err:
+                raise ConnectionError(str(err))
+            if status:
+                log.debug("%s: walk %s: %s", self.sw.id, base, status.prettyPrint())
+                break
+            for name, val in binds:
+                oid = str(name)
+                if not oid.startswith(prefix):
+                    return out
+                v = _val(val)
+                if v is not None:
+                    out[oid[len(prefix):]] = v
+                if limit and len(out) >= limit:
+                    return out
         return out
 
 
@@ -620,6 +630,7 @@ async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
         except Exception as exc:
             log.info("%s: MAC and ARP tables not read: %s", sw.id, exc)
         snapshot["poll_ms"] = round((time.monotonic() - t0) * 1000)
+    snapshot["table_ms"] = s.timings           # the poller takes it out again (poller.py)
     return snapshot
 
 
@@ -868,3 +879,8 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
         "ports": ports,
         "poll_ms": poll_ms,
     }
+
+
+# the readable name of a table for the page that shows what each one costs
+TABLE_NAMES = {v: k.lower().replace("_", " ") for k, v in list(globals().items())
+               if k.isupper() and isinstance(v, str) and v[:1].isdigit()}

@@ -6,6 +6,12 @@ explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading o
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
+## 0.2.4-beta
+Released: 2026-12-17
+
+### What each poll costs
+**Admin > Server status** has a new folder, **Polling: time per table**. It shows how long each SNMP table takes in a poll (average and slowest, rows, and the share of all), from the last poll of every switch. It fills with the first poll after the program starts and keeps nothing on disk. This is the first step towards reading rarely changing data less often: the numbers show where the time goes.
+
 ## 0.2.3-beta
 Released: 2026-12-17
 

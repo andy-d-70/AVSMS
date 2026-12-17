@@ -309,5 +309,27 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
     async def status_page(user=Depends(administrator)):
         return await asyncio.to_thread(page)
 
+    @app.get("/api/status/tables")
+    async def poll_tables(user=Depends(administrator)):
+        """What each SNMP table cost in the last poll of each switch (memory only; empty until a poll has run)."""
+        from .snmp import TABLE_NAMES
+        found = getattr(state.get("poller"), "table_times", {})
+        names = {s.id for s in active()}
+        sums: dict[str, list[int]] = {}               # table -> [switches, ms total, ms slowest, rows total]
+        for sid, tables in list(found.items()):
+            if sid not in names:
+                continue
+            for oid, (ms, rows) in tables.items():
+                row = sums.setdefault(oid, [0, 0, 0, 0])
+                row[0] += 1
+                row[1] += ms
+                row[2] = max(row[2], ms)
+                row[3] += rows
+        total = sum(r[1] for r in sums.values()) or 1
+        rows = sorted(({"table": TABLE_NAMES.get(oid, oid), "switches": r[0], "ms_avg": round(r[1] / r[0]), "ms_max": r[2],
+                        "rows_avg": round(r[3] / r[0]), "share": round(100 * r[1] / total, 1)} for oid, r in sums.items()),
+                      key=lambda x: -x["share"])
+        return {"switches": len([1 for sid in found if sid in names]), "rows": rows}
+
     state["status_start"], state["status_stop"] = start, stop
     state["status_warnings"] = lambda: warnings_of(figures())

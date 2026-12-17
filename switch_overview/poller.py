@@ -35,6 +35,7 @@ class Poller:
         self.locks: dict[str, asyncio.Lock] = {s.id: asyncio.Lock() for s in cfg.all_switches()}
         self.next_due: dict[str, float] = {}
         self.failing: set[str] = set()       # switches whose last poll failed (the quick retry is used up)
+        self.table_times: dict[str, dict[str, list[int]]] = {}    # switch -> table -> [ms, rows] of the last poll; memory only
         self._task: asyncio.Task | None = None
         self._running: set[asyncio.Task] = set()
         self.on_forget: Callable[[str], None] | None = None
@@ -65,6 +66,9 @@ class Poller:
                 self.failing.add(sw.id)
             else:
                 seen = snap.pop("seen", None)           # client devices have their own, short-lived tables
+                tables = snap.pop("table_ms", None)     # what each table cost: shown on the server page, never stored
+                if tables:
+                    self.table_times[sw.id] = tables
                 await self.store.asave_ok(sw.id, when, snap, time.monotonic() - begun)
                 if self.on_poll:
                     try:
@@ -109,6 +113,7 @@ class Poller:
         """A switch was removed: its id may be used again later."""
         self.next_due.pop(switch_id, None)
         self.failing.discard(switch_id)
+        self.table_times.pop(switch_id, None)
         self.cfg.disabled.pop(switch_id, None)
         if self.on_forget:
             self.on_forget(switch_id)
