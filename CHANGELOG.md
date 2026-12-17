@@ -5,6 +5,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ Installer: compares the installed release with the available ones, stable releases first, with a recommendation (newest stable if newer; staying if you have it; the newest pre-release while no stable release exists) and one line per release; you decide
+- Installer: moved tags no longer stop the release list, and a release on rewritten history is explained and switched to after asking (never when the checkout has commits of its own)
 - Locate on a small switch changed the LEDs only once: every change opened a new SNMPv3 session; now one session is kept (2 minutes, opened when an administrator opens the switch) and the blink lasts 10 seconds, one state per second
 + Timing of every LED change in the job's details (with the patch console switched on)
 ~ "Switch on / Switch off" on the Switch actions card is "Enable / Disable switch actions", with the explanation that it only stops the app from writing

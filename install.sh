@@ -425,58 +425,103 @@ keep_code() {   # asked for one release: anything else is an error
     echo "$1; continuing with the installed code"
 }
 
+# stable = a tag without -alpha/-beta/-rc; the sort key puts every pre-release before its stable release
+is_stable() { [[ $1 != *-* ]]; }
+sort_key() { if is_stable "$1"; then echo "$1-zz"; else echo "$1"; fi; }
+is_newer() {    # is_newer NEW OLD: NEW is a later release than OLD
+    [[ $1 != "$2" && $(printf '%s\n%s\n' "$(sort_key "$2")" "$(sort_key "$1")" | sort -V | tail -n 1) == "$(sort_key "$1")" ]]
+}
+installed_tag() {   # the code says which release it is; else the tag at HEAD, else the nearest one
+    local v
+    v=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$APP_DIR/switch_overview/__init__.py" 2>/dev/null | head -n 1)
+    if [[ -n $v ]]; then echo "v$v"; return; fi
+    v=$(repo tag --points-at HEAD --list 'v[0-9]*' | tail -n 1)
+    [[ -n $v ]] || v=$(repo describe --tags --abbrev=0 HEAD 2>/dev/null || true)
+    echo "$v"
+}
+
 offer_release() {
-    local tags=() tag here at changes choice n
+    local tags=() all=() tag here choice n default=0 note label unpushed newest_stable=
     ((interactive)) || [[ -n $want_version ]] || return 0
     step "Releases"
     if ! command -v git >/dev/null || ! repo rev-parse --verify --quiet HEAD >/dev/null; then
         keep_code "cannot read $APP_DIR with git"
         return 0
     fi
+    # commits that are on no server: counted before the fetch, which can replace what the server has
+    unpushed=$(repo log --branches --not --remotes --oneline 2>/dev/null | wc -l)
     if ! GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' \
-        timeout 60 git -C "$APP_DIR" fetch --quiet --tags origin; then
+        timeout 60 git -C "$APP_DIR" fetch --quiet --force --tags origin; then
         keep_code "cannot get the release list"
         return 0
     fi
-    here=$(repo describe --tags --always HEAD)
-    at=$'\n'$(repo tag --points-at HEAD)$'\n'
+    here=$(installed_tag)
     while read -r tag; do
-        [[ $at == *$'\n'"$tag"$'\n'* ]] || tags+=("$tag")
-    done < <(repo tag --list 'v[0-9]*' --contains HEAD --sort=-v:refname --sort=-creatordate)
+        all+=("$tag")
+        [[ -z $newest_stable ]] && is_stable "$tag" && newest_stable=$tag
+        if [[ -z $here ]] || is_newer "$tag" "$here"; then tags+=("$tag"); fi
+    done < <(repo tag --list 'v[0-9]*' | while read -r t; do echo "$(sort_key "$t") $t"; done | sort -V -r | cut -d' ' -f2)
 
     if [[ -n $want_version ]]; then
-        if [[ $at == *$'\n'"$want_version"$'\n'* ]]; then
+        if [[ $want_version == "$here" ]]; then
             echo "$want_version is installed already"
             return 0
         fi
         [[ " ${tags[*]-} " == *" $want_version "* ]] \
-            || die "$want_version: no such release, or not newer than the installed $here"
+            || die "$want_version: no such release, or not newer than the installed ${here:-code}"
     elif ((!${#tags[@]})); then
-        echo "installed: $here - there is no newer release"
+        echo "installed: ${here:-unknown} - there is no newer release"
         return 0
     fi
 
-    changes=$(repo status --porcelain --untracked-files=no)
-    if [[ -n $changes ]]; then
+    if [[ -n $(repo status --porcelain --untracked-files=no) ]]; then
         keep_code "files in $APP_DIR were changed by hand (see: git -C $APP_DIR status)"
         return 0
     fi
     tag=$want_version
     if [[ -z $tag ]]; then
-        echo "installed: $here"
+        # the recommendation: the newest stable release if it is newer; with no stable release at all, the newest
+        # pre-release; otherwise staying where you are (you have the newest stable one)
+        if [[ -n $newest_stable ]] && is_newer "$newest_stable" "${here:-v0}"; then
+            for n in "${!tags[@]}"; do [[ ${tags[n]} == "$newest_stable" ]] && default=$((n + 1)); done
+        elif [[ -z $newest_stable ]]; then
+            default=1
+        fi
+        echo "installed: ${here:-unknown}"
+        if [[ -z $newest_stable ]]; then echo "newest stable release: none yet (every release so far is a pre-release)"
+        else echo "newest stable release: $newest_stable"; fi
         echo "newer releases (notes: on the project's GitHub page):"
-        for n in "${!tags[@]}"; do echo "  $((n + 1))) ${tags[n]}"; done
-        echo "  0) stay on the installed one"
+        for n in "${!tags[@]}"; do
+            label=$(is_stable "${tags[n]}" && echo "stable" || echo "pre-release")
+            note=$(repo log -1 --format=%s "refs/tags/${tags[n]}" 2>/dev/null | cut -c1-60)
+            echo "  $((n + 1))) ${tags[n]}   $label${note:+ - $note}$(((n + 1 == default)) && echo "   <- recommended")"
+        done
+        echo "  0) stay on the installed one$( ((default == 0)) && echo "   <- recommended: you have the newest stable release")"
         while true; do
-            ask choice "Install which one" 1
+            ask choice "Install which one" "$default"
             [[ $choice =~ ^(0|[1-9][0-9]?)$ ]] && ((choice <= ${#tags[@]})) && break
         done
         ((choice)) || return 0
         tag=${tags[choice - 1]}
     fi
-    if ! repo merge --ff-only --quiet "refs/tags/$tag"; then
-        keep_code "could not switch to $tag"
-        return 0
+    if repo merge-base --is-ancestor HEAD "refs/tags/$tag"; then
+        if ! repo merge --ff-only --quiet "refs/tags/$tag"; then
+            keep_code "could not switch to $tag"
+            return 0
+        fi
+    else        # the project's history was rewritten: the installed code is not an ancestor of the release
+        ((unpushed == 0)) || { keep_code "$APP_DIR has commits that are not on the server, so it is not reset to $tag"; return 0; }
+        if [[ -n $want_version ]] && ((!interactive)); then
+            die "$tag is on rewritten history: run  sudo git -C $APP_DIR reset --hard $tag  and start the installer again"
+        fi
+        echo "The project's history was rewritten: $here is not an ancestor of $tag."
+        echo "The installed files will be replaced by $tag (data, settings and backups are not touched)."
+        ask choice "Continue" "y"
+        [[ $choice =~ ^[yYjJ] ]] || { keep_code "not switched to $tag"; return 0; }
+        if ! repo reset --hard --quiet "refs/tags/$tag"; then
+            keep_code "could not switch to $tag"
+            return 0
+        fi
     fi
     echo "switched to $tag; starting its installer"
     SO_UPDATED=1 exec bash "$APP_DIR/install.sh" ${args[@]+"${args[@]}"}

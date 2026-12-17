@@ -12,11 +12,21 @@ All commands as an admin user with `sudo`. The app itself never runs as root.
 sudo /opt/switch-overview/install.sh
 ```
 
-If there is a newer release, the installer lists it: **Enter installs the newest**, a number
-picks another, `0` stays (use that when you run it only to apply a config change). It only
-goes forward. Without questions: `install.sh --version TAG` (a release tag, e.g. `v0.2.0-beta`).
+The installer compares the installed release with the available ones and lists the newer ones, stable
+releases first (a release without `-alpha`/`-beta`/`-rc`). **Enter takes the recommendation**: the newest
+stable release if it is newer; as long as no stable release exists, the newest pre-release; if you run the
+newest stable release already, staying (`0`). A number picks another one, `0` stays (use that when you run it
+only to apply a config change). It only goes forward. Without questions: `install.sh --version TAG`
+(a release tag, e.g. `v0.2.0-beta`).
 
 Coming from 0.1.2 or earlier, once: `sudo git -C /opt/switch-overview pull`, then the installer.
+
+Installed before 2026-12-17? The project's history was rewritten that day, and the installer of those versions
+cannot move to a newer release by itself. Once (needs unchanged files in `/opt/switch-overview`; data and settings are not touched):
+
+```bash
+sudo git -C /opt/switch-overview fetch --force --tags origin && sudo git -C /opt/switch-overview reset --hard v0.2.0-beta && sudo /opt/switch-overview/install.sh
+```
 
 **`sudo /opt/switch-overview/install.sh` updates all prerequisites** (the Debian packages listed
 under *Software* and the Python libraries) **and asks about the latest features** that are not

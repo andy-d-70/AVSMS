@@ -40,7 +40,10 @@ class ReleaseOfferTest(unittest.TestCase):
 
     def release(self, tag, day):
         (self.origin / "install.sh").write_text(f'echo "NEW {tag} $SO_UPDATED $*"\n')
-        self.git(self.origin, "add", "install.sh")
+        if tag.startswith("v"):                          # the code knows its release, as switch_overview/__init__.py does
+            (self.origin / "switch_overview").mkdir(exist_ok=True)
+            (self.origin / "switch_overview" / "__init__.py").write_text(f'__version__ = "{tag[1:]}"\n')
+        self.git(self.origin, "add", "-A")
         date = f"2026-01-{day:02d}T12:00:00Z"
         self.git(self.origin, "commit", "-q", "-m", tag, env={**self.env, "GIT_COMMITTER_DATE": date})
         if tag.startswith("v"):
@@ -65,7 +68,7 @@ class ReleaseOfferTest(unittest.TestCase):
         self.release("v0.2.0", 3)
         self.release("unreleased work", 4)
         out = self.offer("\n").stdout
-        self.assertIn("1) v0.2.0\n  2) v0.1.1-beta\n  0)", out)
+        self.assertRegex(out, r"1\) v0\.2\.0 +stable.*recommended\n  2\) v0\.1\.1-beta +pre-release")
         self.assertIn("NEW v0.2.0 1 --systemd", out)
         self.assertNotIn("CONTINUED", out)
         self.assertEqual(self.installed(), "v0.2.0")
@@ -100,6 +103,85 @@ class ReleaseOfferTest(unittest.TestCase):
         out = self.offer("\n").stdout
         self.assertIn("cannot get the release list", out)
         self.assertIn("CONTINUED", out)
+
+    def test_on_the_newest_stable_release_staying_is_recommended(self):
+        self.release("v0.2.0", 2)
+        self.release("v0.3.0-beta", 3)
+        self.git(self.app, "pull", "-q", "--ff-only")
+        self.git(self.app, "reset", "-q", "--hard", "v0.2.0")
+        out = self.offer("\n").stdout                       # Enter = the recommendation
+        self.assertIn("1) v0.3.0-beta   pre-release", out)
+        self.assertIn("0) stay on the installed one   <- recommended", out)
+        self.assertIn("CONTINUED", out)
+        self.assertEqual(self.installed(), "v0.2.0")
+        self.assertIn("NEW v0.3.0-beta", self.offer("1\n").stdout)         # the user decides
+
+    def test_a_stable_release_is_preferred_to_a_newer_pre_release(self):
+        self.release("v0.2.0", 2)
+        self.release("v0.3.0-beta", 3)
+        out = self.offer("\n").stdout
+        self.assertRegex(out, r"1\) v0\.3\.0-beta +pre-release[^\n]*\n  2\) v0\.2\.0 +stable[^\n]*recommended")
+        self.assertIn("NEW v0.2.0", out)
+        self.assertEqual(self.installed(), "v0.2.0")
+
+    def test_without_any_stable_release_the_newest_pre_release_is_recommended(self):
+        self.release("v0.1.1-beta", 2)
+        self.release("v0.2.0-beta", 3)
+        out = self.offer("\n").stdout
+        self.assertIn("none yet", out)
+        self.assertRegex(out, r"1\) v0\.2\.0-beta +pre-release.*recommended")
+        self.assertEqual(self.installed(), "v0.2.0-beta")
+
+    def test_a_pre_release_sorts_before_its_stable_release(self):
+        self.release("v0.2.0-beta", 2)
+        self.release("v0.2.0", 3)
+        self.release("v0.10.0-beta", 4)
+        out = self.offer("0\n").stdout
+        self.assertRegex(out, r"1\) v0\.10\.0-beta.*\n  2\) v0\.2\.0 .*\n  3\) v0\.2\.0-beta")
+
+    def test_a_tag_that_moved_does_not_stop_the_offer(self):
+        self.release("v0.1.1-beta", 2)
+        self.git(self.app, "fetch", "-q", "--tags", "origin")
+        self.git(self.origin, "commit", "-q", "--amend", "-m", "v0.1.1-beta again")
+        self.git(self.origin, "tag", "-f", "v0.1.1-beta")
+        out = self.offer("\n").stdout
+        self.assertNotIn("cannot get the release list", out)
+        self.assertIn("NEW v0.1.1-beta", out)
+
+    def rewrite(self):
+        """The server's history is replaced (new hashes for everything), a release follows."""
+        self.git(self.origin, "commit", "-q", "--amend", "-m", "v0.1.0-beta rewritten")
+        self.git(self.origin, "tag", "-f", "v0.1.0-beta")
+        self.release("v0.2.0-beta", 2)
+
+    def test_rewritten_history_is_explained_and_the_release_taken(self):
+        self.rewrite()
+        out = self.offer("\n\n").stdout                    # the release, then "Continue" (yes)
+        self.assertIn("history was rewritten", out)
+        self.assertIn("NEW v0.2.0-beta", out)
+        self.assertEqual(self.installed(), "v0.2.0-beta")
+
+    def test_rewritten_history_can_be_declined(self):
+        self.rewrite()
+        out = self.offer("1\nn\n").stdout
+        self.assertIn("not switched to v0.2.0-beta", out)
+        self.assertIn("CONTINUED", out)
+        self.assertEqual(self.git(self.app, "log", "-1", "--format=%s"), "v0.1.0-beta")
+
+    def test_rewritten_history_never_throws_away_local_commits(self):
+        self.git(self.app, "commit", "-q", "--allow-empty", "-m", "my own work")
+        self.rewrite()
+        out = self.offer("\n").stdout
+        self.assertIn("not on the server", out)
+        self.assertIn("CONTINUED", out)
+        self.assertEqual(self.git(self.app, "log", "-1", "--format=%s"), "my own work")
+
+    def test_rewritten_history_without_a_terminal_says_what_to_do(self):
+        self.rewrite()
+        out = self.offer(interactive=0, want="v0.2.0-beta")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("reset --hard v0.2.0-beta", out.stderr)
+        self.assertEqual(self.git(self.app, "log", "-1", "--format=%s"), "v0.1.0-beta")
 
 
 if __name__ == "__main__":
