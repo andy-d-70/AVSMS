@@ -145,9 +145,10 @@ function viewsControl(snapshot, recall) {
   let list = [];
   const draw = () => menu.replaceChildren(...[1, 2, 3].map((slot) => {
     const have = list.find((v) => v.slot === slot);
-    return el("div", { class: "view-row" },
-      el("button", { type: "button", disabled: !have, title: have ? "Show this view" : "Nothing saved here yet",
-        onclick: () => { menu.hidePopover(); recall(have.view); } }, have ? have.name : `Free place ${slot}`),
+    const show = el("button", { type: "button", title: have ? "Show this view" : "Nothing saved here yet",
+      onclick: () => { menu.hidePopover(); recall(have.view); } }, have ? have.name : `Free place ${slot}`);
+    show.disabled = !have;           // a property: el() would set the attribute, and disabled="false" still disables
+    return el("div", { class: "view-row" }, show,
       el("button", { type: "button", title: "Save what the map shows now in this place", "aria-label": `Save the view in place ${slot}`, onclick: async () => {
         const name = window.prompt("Name of this view", have ? have.name : "");
         if (!name || !name.trim()) return;

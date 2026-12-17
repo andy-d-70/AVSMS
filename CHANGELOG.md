@@ -2,6 +2,12 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
+- Map, Views menu: the saved views could not be recalled (the button was disabled)
+```
+
 ## 0.2.2-beta (2026-12-17)
 
 ```
