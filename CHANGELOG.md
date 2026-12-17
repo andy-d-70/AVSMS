@@ -5,6 +5,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
+~ Locate: the LEDs change every 2 seconds (the switch answers slowly in between; 1 s made the pattern uneven)
 ~ Locate: progress in a popup (the per-step timing only with the console on); the result says how many times the LEDs changed
 - Lists: the hand cursor showed on every row of every table (e.g. the VLAN trace) although the row did nothing; now only rows that can be clicked show it
 - Installer: the permission check no longer warns about the public certificate (tls/cert.pem) and the list of asked questions (.asked)
