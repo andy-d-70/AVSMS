@@ -312,6 +312,10 @@ class TrapTest(unittest.TestCase):
             self.link(2, True, 5)
         rows = self.admin.get("/api/events").json()["events"]
         self.assertEqual(sorted((r["kind"], r["n"]) for r in rows), [("down", 4), ("up", 4)])
+        mine = self.admin.get("/api/events?switch_id=one").json()["events"]             # the card on the page of a switch
+        self.assertEqual(sorted((r["kind"], r["n"]) for r in mine), [("down", 4), ("up", 4)])
+        self.assertEqual({r["switch_name"] for r in mine}, {self.cfg.switch("one").name})
+        self.assertEqual(self.admin.get("/api/events?switch_id=nothing-like-it").json()["events"], [])
 
     def test_a_restart_is_noticed_by_the_poll(self):
         sw = self.cfg.switch("one")
