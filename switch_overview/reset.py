@@ -17,7 +17,7 @@ from typing import Any, Literal
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import auth as authmod
+from . import auth as authmod, mailview
 from . import mail
 
 log = logging.getLogger("switch_overview.reset")
@@ -72,7 +72,11 @@ def register(app: FastAPI, state: dict[str, Any], admin, confirm, same_origin) -
         return mail.load((await run(state["store"].settings_get)).get("mail"))
 
     async def send(values: dict[str, Any], to: str, subject: str, text: str) -> None:
-        await run(state.get("mail") or mail.send, values, to, subject, text)
+        def made() -> mailview.Text:
+            brand = state.get("brand")
+            return mailview.letter(brand() if brand else (mailview.HEADING, mailview.SUBTITLE), "en", [{"text": text}])
+
+        await run(state.get("mail") or mail.send, values, to, subject, await run(made))
 
     def later(job) -> None:
         """In the background, so the answer takes as long for every user name."""

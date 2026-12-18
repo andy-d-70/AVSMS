@@ -41,11 +41,20 @@ def me_of(user: dict[str, Any]) -> tuple[str, str]:
     return user["source"], authmod.name_key(user["source"], user["username"])
 
 
-def visible(store, cfg, user: dict[str, Any], alerted=None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def wanted_types(prefs: dict[str, Any], admin: bool) -> list[str]:
+    """Never chosen: an administrator gets everything, a user what the one tick of before said."""
+    if prefs["types"] is not None:
+        return prefs["types"]
+    return list(routing.SYSTEM_TYPES) if admin or prefs["system"] else []
+
+
+def visible(store, cfg, user: dict[str, Any], alerted=None, types: list[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """-> (what this user's inbox holds, newest first, each with "new"), prefs. Blocking.
-    alerted: for administrators, whether the columns of a message are theirs (routing.py)."""
+    alerted: for administrators, whether the columns of a message are theirs (routing.py).
+    types: the system messages wanted, in place of the inbox choice of the user (for mail)."""
     source, name = me_of(user)
     prefs = store.intercom_prefs(source, name)
+    wanted = types if types is not None else wanted_types(prefs, user["admin"])
     seen = access.view(cfg, user)
     sites = {s.id for s in seen.sites}
     groups = {g.casefold() for g in user.get("groups") or ()}
@@ -56,26 +65,27 @@ def visible(store, cfg, user: dict[str, Any], alerted=None) -> tuple[list[dict[s
         sw = seen.switch(m["switch_id"]) if m["switch_id"] else None
         ours = bool(user["admin"] and alerted and alerted(routing.columns_of(cfg, m, seen)))
         if m["kind"] == "system":
+            want = m["topic"] in wanted
             if m["topic"] == "server":
-                if not (user["admin"] and (ours or prefs["system"])):
+                if not (user["admin"] and want and (ours or prefs["system"])):
                     continue
             elif m["topic"] == "discovered":
-                if not user["admin"]:
+                if not (user["admin"] and want):
                     continue
             elif not sw:
                 continue
             elif m["topic"] == "port":
                 if user["admin"]:
-                    if m["meta"].get("cls") == "user" or not (ours or prefs["system"]):    # user ports: in the log
+                    if not want or m["meta"].get("cls") == "user" or not (ours or prefs["system"]):    # user ports: in the log
                         continue
-                elif not traps.may_get(m, cfg, sw, user, targets, prefs["system"]):
+                elif not traps.may_get(m, cfg, sw, user, targets, want):    # chosen uplinks and important ports arrive anyway
                     continue
                 elif (sw.id in (user.get("ports") or {}) and m["meta"].get("port") not in user["ports"][sw.id]
                       and m["meta"].get("alias")):            # a chosen uplink, but not a port they may read
                     m["text"] = m["text"].replace(f" ({m['meta']['alias']})", "", 1)
             elif m["topic"] == "restart" and not user["admin"]:
                 continue
-            elif not (ours or prefs["system"]):
+            elif not (want and (ours or not user["admin"] or prefs["system"])):
                 continue
         elif m["kind"] in ("request", "report"):
             if not (mine or user["admin"]) or m["status"] == "withdrawn":
@@ -99,6 +109,11 @@ def visible(store, cfg, user: dict[str, Any], alerted=None) -> tuple[list[dict[s
             m["new"] = news and (ours or not user["admin"])
         else:
             m["new"] = not mine and news
+        key = f"{source}:{name}"
+        m["acked"] = key in m["acks"]
+        m["new"] = bool(m["new"]) and not m["acked"]
+        # administrators see who has acknowledged; a user only their own, not who else reads along
+        m["acks"] = [{"by": by, "at": at} for k, (by, at) in m["acks"].items() if user["admin"] or k == key]
         found.append(m)
     return found[:SHOWN], prefs
 
@@ -165,7 +180,9 @@ class Answer(BaseModel):
 
 class Prefs(BaseModel):
     model_config = {"extra": "forbid"}
-    system: bool
+    system: bool | None = None                  # administrators: the warnings assigned to others too
+    types: list[Literal[routing.SYSTEM_TYPES]] | None = Field(None, max_length=20)
+    mail: list[Literal[routing.MAIL_TYPES]] | None = Field(None, max_length=20)
 
 
 class Keeping(BaseModel):
@@ -260,7 +277,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
     def shown(m: dict[str, Any]) -> dict[str, Any]:
         return {k: m[k] for k in ("id", "at", "changed", "kind", "source", "username", "to_kind", "to_name", "topic",
                                   "site", "site_name", "switch_id", "switch_name", "text", "status", "decided_by",
-                                  "answer", "done", "mine", "new", "meta")}
+                                  "answer", "done", "mine", "new", "meta", "acks", "acked")}
 
     def inbox_of(user: dict[str, Any]):
         alerted = routing.alerts_for(state["store"], cfg, state["auth"], listed, user) if user["admin"] else None
@@ -270,7 +287,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
 
     async def listing(user: dict[str, Any]) -> dict[str, Any]:
         found, prefs = await run(inbox_of, user)
-        return {"items": [shown(m) for m in found], "system": prefs["system"]}
+        return {"items": [shown(m) for m in found], "system": prefs["system"],
+                "types": wanted_types(prefs, user["admin"]), "mail": prefs["mail"],
+                "can_mail": bool(await run(routing.own_address, state["store"], *me_of(user)))}
 
     async def pending(message_id: int, *states: str) -> dict[str, Any]:
         for m in await run(state["store"].messages_all):
@@ -375,18 +394,26 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
         request.state.journal_detail = f"{asked['source']}/{asked['username']}: {status}"
         return await listing(user)
 
+    @app.post("/api/intercom/{message_id}/ack", dependencies=[Depends(same_origin)])
+    async def acknowledge(message_id: int, user=Depends(require_user)):
+        if not any(m["id"] == message_id for m in (await run(inbox_of, user))[0]):
+            raise HTTPException(404, "this message is gone")
+        source, name = me_of(user)
+        await run(state["store"].message_ack, message_id, f"{source}:{name}", user["username"])
+        return await listing(user)
+
     @app.post("/api/intercom/{message_id}/delete", dependencies=[Depends(same_origin)])
     async def delete(message_id: int, request: Request, user=Depends(require_user)):
         source, name = me_of(user)
         found = next((m for m in await run(state["store"].messages_all) if m["id"] == message_id), None)
-        withdrawn = found and found["kind"] in ("request", "report") and found["status"] == "open" \
-            and (found["source"], found["username"]) == (source, name)
-        if not found or not (user["admin"] or withdrawn):
+        mine = found and (found["source"], found["username"]) == (source, name) and found["status"] != "withdrawn"
+        if not found or not (user["admin"] or mine):
             raise HTTPException(404, "this message is gone")
-        if user["admin"]:
+        if not user["admin"] and found["kind"] in ("request", "report"):
+            # kept, unseen, until it expires: taking back and asking again counts too
+            await run(state["store"].message_status, message_id, (found["status"],), "withdrawn", "", "", "")
+        else:
             await run(state["store"].message_delete, message_id)
-        else:                    # kept, unseen, until it expires: taking back and asking again counts too
-            await run(state["store"].message_status, message_id, ("open",), "withdrawn", "", "", "")
         request.state.journal_detail = f"{found['kind']} of {found['source']}/{found['username']}"
         return await listing(user)
 
@@ -397,7 +424,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
 
     @app.post("/api/intercom/prefs", dependencies=[Depends(same_origin)])
     async def prefs(body: Prefs, user=Depends(require_user)):
-        await run(state["store"].intercom_system, *me_of(user), body.system)
+        if body.system is not None:
+            await run(state["store"].intercom_system, *me_of(user), body.system)
+        for column, types in (("types", body.types), ("mail", body.mail)):
+            if types is not None:
+                kept = [t for t in dict.fromkeys(types) if user["admin"] or t not in routing.ADMIN_TYPES]
+                await run(state["store"].intercom_choose, *me_of(user), column, kept)
         return await listing(user)
 
     def keeping() -> dict[str, Any]:

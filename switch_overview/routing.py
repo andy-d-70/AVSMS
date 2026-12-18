@@ -9,12 +9,12 @@ import json
 import logging
 import time
 import urllib.parse
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import auth as authmod, mail, netaccess, settings
+from . import auth as authmod, mail, mailview, netaccess, settings
 
 log = logging.getLogger("switch_overview.routing")
 
@@ -22,6 +22,10 @@ TEAMS, REST, KEEP = "teams", "rest", "__keep__"
 EVERY_S = 60                 # how often new messages are sent on
 REPEAT_S = 3600              # the same switch and event again: not mailed for this long
 MAX_LINES = 30               # in one mail or Teams post
+SYSTEM_TYPES = ("offline", "online", "restart", "hardware", "port", "discovered", "server")
+ADMIN_TYPES = ("restart", "discovered", "server")           # only administrators get these
+MAIL_TYPES = (*SYSTEM_TYPES, "announce")                    # what a user may also have by mail
+SHARED = tuple(t for t in SYSTEM_TYPES if t != "discovered")     # to Teams and alert mails, unless changed
 TOPICS = {"site": "access to a site", "vlan": "a VLAN", "ports": "ports on a switch", "right": "a right on a site",
           "feature": "Vendors or Inventory", "otp": "a reset of the one-time password", "other": "something else"}
 
@@ -31,7 +35,9 @@ def load(values: dict[str, str]) -> dict[str, Any]:
         stored = json.loads(values.get("routing") or "{}")
     except ValueError:
         stored = {}
-    return {"rows": stored.get("rows") or {}, "teams": stored.get("teams") or ""}
+    types = stored.get("types")
+    return {"rows": stored.get("rows") or {}, "teams": stored.get("teams") or "",
+            "types": list(SHARED) if types is None else types}
 
 
 def key_of(source: str, username: str) -> str:
@@ -88,6 +94,19 @@ def alerts_for(store, cfg, auth, listed, user: dict[str, Any]) -> Callable[[list
     me = key_of(user["source"], user["username"])
     admins = admin_keys(store, cfg, auth, listed) | {me}
     return lambda columns: bool(columns) and me in resolve(routing, columns, admins)[0]
+
+
+def own_address(store, source: str, username: str) -> str:
+    """Where this user's own mail goes; "" without mail set up or without an address. The address is the one
+    of a local user, or for an administrator the one in "Who is alerted". Blocking."""
+    values = store.settings_get()
+    if mail.load(values.get("mail"))["method"] == "off":
+        return ""
+    row = load(values)["rows"].get(f"{source}:{username}", {})
+    if row.get("address"):
+        return row["address"]
+    user = store.user_get(source, username) if source == "local" else None
+    return user["email"] if user else ""
 
 
 def note_server(store, warnings: list[tuple[str, str]]) -> None:
@@ -151,72 +170,200 @@ def teams_url(cfg, routing: dict[str, Any]) -> str:
 
 
 class Sender:
-    """Sends what is new, one mail or post per recipient and round."""
+    """Sends what is new: one post to Teams and one mail per address and round, and one mail per
+    request or report for each change of it, to the administrators and to who wrote it."""
 
     def __init__(self, state: dict[str, Any], cfg, listed):
         self.state, self.cfg, self.listed = state, cfg, listed
         self.sent: dict[tuple, float] = {}
         self.task: asyncio.Task | None = None
 
-    def batches(self) -> list[tuple[str, str, list[str]]]:
-        """-> [(kind mail|teams, address or url, lines)]; moves the pointer on. Blocking."""
+    def brand(self) -> tuple[str, str]:
+        brand = self.state.get("brand")
+        return brand() if brand else (mailview.HEADING, mailview.SUBTITLE)
+
+    def language(self, values: dict[str, str], source: str, username: str) -> str:
+        chosen = values.get(f"language:{source}:{username}", "")
+        return chosen if chosen in mailview.TEXTS else "en"
+
+    def block(self, m: dict[str, Any], lang: str) -> tuple[str, dict[str, Any]]:
+        """-> (subject, block) of a system message or an announcement."""
+        if m["kind"] == "announce":
+            title = mailview.word(lang, "announce")
+            return f"{title}: {m['username']}", {"title": title, "thread": [(m["username"], m["at"], m["text"], "")]}
+        sw = self.cfg.switch(m["switch_id"]) if m["switch_id"] else None
+        site = self.cfg.site(sw.site_id) if sw else None
+        title = mailview.word(lang, m["topic"])
+        where = f"{sw.name} ({self.cfg.label(site)})" if sw and site else ""
+        return f"{title}: {where or m['text']}", {
+            "title": title, "quote": m["text"],
+            "facts": [(mailview.word(lang, "Switch"), sw.name if sw else ""),
+                      (mailview.word(lang, "Site"), self.cfg.label(site) if site else ""),
+                      (mailview.word(lang, "Time"), mailview.when(m["at"]))]}
+
+    def thread(self, m: dict[str, Any], lang: str) -> tuple[str, dict[str, Any]]:
+        """-> (subject, block) of a request or report: the question and, once there is one, the answer."""
+        report = m["kind"] == "report"
+        about = m["meta"].get("title", "") if report else mailview.word(lang, m["topic"])
+        sw = self.cfg.switch(m["switch_id"]) if m["switch_id"] else None
+        site = self.cfg.site(sw.site_id if sw else m["site"]) if (sw or m["site"]) else None
+        where = " · ".join(filter(None, (sw.name if sw else "", self.cfg.label(site) if site else "")))
+        number = mailview.word(lang, m["kind"], m["id"])
+        status = mailview.word(lang, "open_" if m["status"] == "open" else m["status"])
+        said = [(m["username"], m["at"], m["text"], "")]
+        if m["decided_by"]:
+            given = m["done"] if not report else m["done"] and f"{m['done']}"
+            said.append((m["decided_by"], m["changed"], m["answer"],
+                         f"{mailview.word(lang, 'Given')}: {given}" if given and not report else given or ""))
+        kind = mailview.word(lang, "featurereport" if m["topic"] == "feature" else m["topic"]) if report else ""
+        # the subject stays the same from the question to the last answer
+        return f"{number}: {about}, {m['username']}", {
+            "title": f"{number} · {status}", "thread": said,
+            "facts": [(mailview.word(lang, "From"), m["username"]),
+                      (mailview.word(lang, "About"), " · ".join(filter(None, (kind or about, about if kind else where)))),
+                      (mailview.word(lang, "Sent"), mailview.when(m["at"]))]}
+
+    def admin_address(self, store, routing: dict[str, Any], key: str) -> str:
+        row = routing["rows"].get(key, {})
+        if row.get("address"):                       # in the grid: its tick decides
+            return row["address"] if row.get("mail") else ""
+        source, _, name = key.partition(":")
+        user = store.user_get(source, name) if source == "local" else None
+        return user["email"] if user else ""
+
+    def personal(self, store, values: dict[str, str], fresh: set[int]) -> list[tuple[str, str, dict[str, Any]]]:
+        """-> [(address, language, message)] of what users chose to have by mail, as their inbox would show it."""
+        rights = self.state.get("account")
+        if not rights or not fresh:
+            return []
+        from . import intercom                     # imports this module
+        found = []
+        for source, username in store.intercom_mailed():
+            chosen = store.intercom_prefs(source, username)["mail"]
+            address = chosen and own_address(store, source, username)
+            user = address and rights(source, username)
+            if not user:
+                continue
+            alerted = alerts_for(store, self.cfg, self.state["auth"], self.listed, user) if user["admin"] else None
+            lang = self.language(values, source, username)
+            for m in intercom.visible(store, self.cfg, user, alerted, types=chosen)[0]:
+                wanted = m["topic"] if m["kind"] == "system" else m["kind"]
+                if m["id"] in fresh and wanted in chosen and not (m["kind"] == "announce" and m["mine"]):
+                    found.append((address, lang, m))
+        return found
+
+    def batches(self) -> list[tuple[str, str, str, mailview.Text | list[str]]]:
+        """-> [(mail, address, subject, text) or (teams, url, "", lines)]; moves the pointers on. Blocking."""
         store = self.state["store"]
         values = store.settings_get()
-        last = store.message_last()
-        start = values.get("routing_sent")
-        if start is None or not start.isdigit() or int(start) > last:
-            store.settings_set({"routing_sent": str(last)})
+        last, changed = store.message_newest()
+        start, since = values.get("routing_sent"), values.get("routing_changed")
+        try:
+            start, since = int(start), float(since if since is not None else time.time())
+        except (TypeError, ValueError):
+            start = None
+        if start is None or start > last or "routing_changed" not in values:
+            store.settings_set({"routing_sent": str(last if start is None or start > last else start),
+                                "routing_changed": str(time.time())})
             return []
-        new = [m for m in store.messages_all() if m["id"] > int(start)]
-        if not new:
+        if last <= start and changed <= since:
             return []
-        store.settings_set({"routing_sent": str(last)})      # first: a failure is not repeated for ever
+        # first: a failure is not repeated for ever
+        store.settings_set({"routing_sent": str(last), "routing_changed": str(max(changed, since))})
+        everything = sorted(store.messages_all(), key=lambda m: m["id"])
+        new = [m for m in everything if start < m["id"] <= last]
+        threads = [m for m in everything if m["kind"] in ("request", "report") and since < m["changed"] <= changed
+                   and m["status"] != "withdrawn" and not (m["status"] == "approved" and not m["done"])]
         routing, now = load(values), time.time()
-        mail_on = mail.load(values.get("mail"))["method"] != "off"
+        settings_mail = mail.load(values.get("mail"))
+        mail_on, base = settings_mail["method"] != "off", settings_mail["base_url"]
         admins = admin_keys(store, self.cfg, self.state["auth"], self.listed)
         self.sent = {k: t for k, t in self.sent.items() if now - t < REPEAT_S}
         lines: dict[str, list[str]] = {}
-        for m in sorted(new, key=lambda m: m["id"]):
-            columns = columns_of(self.cfg, m)
-            if not columns or m["status"] == "withdrawn":
+        inbox: dict[str, dict[int, tuple[str, str, dict[str, Any]]]] = {}       # address -> message -> once
+
+        def put(address: str, lang: str, m: dict[str, Any]) -> None:
+            inbox.setdefault(address.lower(), {}).setdefault(m["id"], (address, lang, m))
+
+        def repeated(key: str, m: dict[str, Any]) -> bool:
+            if m["kind"] != "system" or m["topic"] == "port":      # ports: the delay and "unstable" limit them
+                return False
+            what = (key, m["switch_id"], m["topic"], m["text"])
+            if what in self.sent:
+                return True
+            self.sent[what] = now
+            return False
+
+        for m in new:
+            columns = ["server"] if m["topic"] == "discovered" else columns_of(self.cfg, m)
+            if not columns or m["status"] == "withdrawn" or (m["kind"] == "system" and m["topic"] not in routing["types"]):
                 continue
             found, everybody = resolve(routing, columns, admins)
             if everybody:                           # nobody chosen: the Intercom only
                 continue
             for key in found:
-                if m["kind"] == "system" and m["topic"] != "port":      # ports: the delay and "unstable" limit them
-                    what = (key, m["switch_id"], m["topic"], m["text"])
-                    if what in self.sent:
-                        continue
-                    self.sent[what] = now
-                lines.setdefault(key, []).append(line(self.cfg, m))
-        out = []
-        for key, found in lines.items():
+                row = routing["rows"][key]
+                if key == TEAMS:
+                    if not repeated(key, m):
+                        lines.setdefault(key, []).append(line(self.cfg, m))
+                elif m["kind"] == "system" and row.get("mail") and row.get("address") and not repeated(row["address"].lower(), m):
+                    put(row["address"], self.language(values, *key.split(":", 1)), m)
+        out: list[tuple[str, str, str, mailview.Text | list[str]]] = []
+        if lines and (url := teams_url(self.cfg, routing)):
+            found = lines[TEAMS]
             more = len(found) - MAX_LINES
-            found = found[:MAX_LINES] + ([f"and {more} more"] if more > 0 else [])
-            row = routing["rows"][key]
-            if key == TEAMS:
-                if url := teams_url(self.cfg, routing):
-                    out.append(("teams", url, found))
-            elif mail_on and row.get("mail") and row.get("address"):
-                out.append(("mail", row["address"], found))
+            out.append(("teams", url, "", found[:MAX_LINES] + ([f"and {more} more"] if more > 0 else [])))
+        if not mail_on:
+            return out
+        brand = self.brand()
+        for m in threads:                          # to the administrators of requests and to who wrote it
+            to: dict[str, tuple[str, str]] = {}
+            for key in resolve(routing, ["requests"], admins)[0] - {TEAMS}:
+                if address := self.admin_address(store, routing, key):
+                    to[address.lower()] = (address, self.language(values, *key.split(":", 1)))
+            if address := own_address(store, m["source"], m["username"]):
+                to[address.lower()] = (address, self.language(values, m["source"], m["username"]))
+            for address, lang in to.values():
+                subject, block = self.thread(m, lang)
+                out.append(("mail", address, mailview.subject(subject), mailview.letter(
+                    brand, lang, [block], f"{base}/#/intercom", thread=f"{m['kind']}-{m['id']}-{int(m['at'])}")))
+        for address, lang, m in self.personal(store, values, {m["id"] for m in new if m["kind"] in ("system", "announce")}):
+            if m["id"] in inbox.get(address.lower(), {}) or not repeated(address.lower(), m):
+                put(address, lang, m)
+        for found in inbox.values():
+            entries = [found[i] for i in sorted(found)]
+            address, lang, _ = entries[0]
+            made = [self.block(m, lang) for _, _, m in entries[:MAX_LINES]]
+            subject = made[0][0] if len(entries) == 1 else mailview.word(lang, "messages", len(entries))
+            blocks = [block for _, block in made]
+            if len(entries) > MAX_LINES:
+                blocks.append({"text": mailview.word(lang, "more", len(entries) - MAX_LINES)})
+            out.append(("mail", address, mailview.subject(subject), mailview.letter(brand, lang, blocks, f"{base}/#/intercom")))
         return out
 
-    async def deliver(self, kind: str, target: str, lines: list[str]) -> None:
-        title = f"AVSMS: {len(lines)} new message{'s' if len(lines) != 1 else ''}"
+    async def deliver(self, kind: str, target: str, subject: str, text: mailview.Text | list[str]) -> None:
         if kind == "teams":
-            await asyncio.to_thread(self.state.get("teams") or post_teams, target, title, lines)
+            title = subject or f"AVSMS: {len(text)} new message{'s' if len(text) != 1 else ''}"
+            await asyncio.to_thread(self.state.get("teams") or post_teams, target, title, text)
             return
         values = mail.load((await asyncio.to_thread(self.state["store"].settings_get)).get("mail"))
-        text = "\n".join(lines) + f"\n\n{values['base_url']}/#/intercom\n"
-        await asyncio.to_thread(self.state.get("mail") or mail.send, values, target, title, text)
+        await asyncio.to_thread(self.state.get("mail") or mail.send, values, target, subject, text)
+
+    async def test(self, kind: str, target: str) -> None:
+        words = mailview.TEXTS["en"]["test"]
+        if kind == "teams":
+            await self.deliver(kind, target, "", [words])
+            return
+        base = mail.load((await asyncio.to_thread(self.state["store"].settings_get)).get("mail"))["base_url"]
+        brand = await asyncio.to_thread(self.brand)
+        await self.deliver(kind, target, mailview.subject("Test"), mailview.letter(brand, "en", [{"text": words}], f"{base}/#/intercom"))
 
     async def round(self) -> None:
         if self.cfg.demo:
             return
-        for kind, target, lines in await asyncio.to_thread(self.batches):
+        for kind, target, subject, text in await asyncio.to_thread(self.batches):
             try:
-                await self.deliver(kind, target, lines)
+                await self.deliver(kind, target, subject, text)
             except mail.MailError as exc:
                 log.warning("alert by %s not sent: %s", kind, exc)
 
@@ -251,6 +398,7 @@ class Grid(BaseModel):
     rows: list[Row] = Field(max_length=500)
     teams_url: str = Field("", max_length=2000)
     own_password: str = Field("", max_length=authmod.MAX_PASSWORD)
+    types: list[Literal[SYSTEM_TYPES]] | None = Field(None, max_length=20)     # None = as before
 
 
 def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_origin, listed, everyone) -> None:
@@ -271,7 +419,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
                 for k in sorted(admins, key=lambda k: k.partition(":")[2])]
         return {"columns": columns(), "rows": rows, "keep": KEEP,
                 "teams": {"cols": routing["rows"].get(TEAMS, {}).get("cols", []), "set": bool(routing["teams"])},
-                "mail_ready": mail.load(values.get("mail"))["method"] != "off"}
+                "mail_ready": mail.load(values.get("mail"))["method"] != "off",
+                "types": list(SYSTEM_TYPES), "shared": routing["types"]}
 
     @app.get("/api/routing")
     async def shown(user=Depends(admin)):
@@ -309,7 +458,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
                 sealed = settings.seal(cfg.database, {"url": url})
             else:
                 sealed = ""
-        await run(store.settings_set, {"routing": json.dumps({"rows": rows, "teams": sealed}) if rows or sealed else ""})
+        types = old["types"] if body.types is None else list(dict.fromkeys(body.types))
+        keep = rows or sealed or set(types) != set(SHARED)
+        await run(store.settings_set, {"routing": json.dumps({"rows": rows, "teams": sealed, "types": types}) if keep else ""})
         request.state.journal_detail = f"{len(rows)} recipient(s)"
         log.warning("user %s changed who is alerted", user["username"])
         return await grid()
@@ -324,7 +475,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
             if not target:
                 continue
             try:
-                await state["alerts"].deliver(kind, target, ["A test: this is where your alerts arrive."])
+                await state["alerts"].test(kind, target)
                 results.append({"kind": kind, "ok": True, "error": ""})
             except mail.MailError as exc:
                 results.append({"kind": kind, "ok": False, "error": str(exc)})

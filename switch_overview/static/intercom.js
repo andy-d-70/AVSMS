@@ -20,6 +20,9 @@ $("#report").addEventListener("click", () => {
   else location.hash = "#/intercom";
 });
 const NEWS = { offline: "Switch stopped answering", online: "Switch answers again", hardware: "Hardware problem", port: "Port", restart: "Switch restarted" };
+const SYSTEM_TYPES = { offline: "Switch stopped answering", online: "Switch answers again", hardware: "Hardware problem",
+  port: "Port events", restart: "Switch restarted", discovered: "New switch found", server: "Server warnings" };
+const ADMIN_TYPES = ["restart", "discovered", "server"];
 const APPLIES = ["site", "vlan", "ports", "right", "feature", "otp"];
 
 // the badge at the envelope in the top bar
@@ -49,9 +52,10 @@ function renderIntercom(data, sites, extra) {
 
   const entry = (m, head, body, buttons) => el("div", { class: `message${m.new ? " new" : ""}` },
     el("div", { class: "message-head" }, ...head, el("span", { class: "spacer" }), el("span", { class: "muted", title: new Date(m.at * 1000).toLocaleString() }, age(m.at))),
-    ...body, buttons.length ? el("div", { class: "choices" }, ...buttons) : null);
+    ...body, ...m.acks.map((a) => el("p", { class: "muted", title: new Date(a.at * 1000).toLocaleString() }, `✓ acknowledged by ${a.by}`)),
+    el("div", { class: "choices" }, m.acked || me.simulated_by ? null : button("Acknowledge", "light", () => act(`/${m.id}/ack`)), ...buttons));
   const button = (text, kind, onclick) => el("button", { type: "button", class: `btn ${kind}`, onclick }, text);
-  const remove = (m, text) => button(text, "light", () => act(`/${m.id}/delete`));
+  const remove = (m, text) => button(text, "light", () => (text !== "Delete" || window.confirm("Delete this message for everyone?")) && act(`/${m.id}/delete`));
 
   const request = (m) => entry(m, [el("b", {}, TOPICS[m.topic] || m.topic),
     me.admin ? el("span", { translate: "no" }, m.username) : null, about(m) ? el("span", { class: "muted", translate: "no" }, about(m)) : null,
@@ -59,28 +63,42 @@ function renderIntercom(data, sites, extra) {
     el("p", {}, words(m.text)),
     m.done ? el("p", { class: "muted" }, el("span", {}, "Given: "), words(m.done)) : null,
     m.answer || m.decided_by ? el("p", { class: "muted" }, el("span", { translate: "no" }, m.decided_by), m.answer ? ": " : "", words(m.answer)) : null],
-  me.admin && (m.status === "open" || m.status === "accepted") ? [button("Answer…", "primary", () => answerDialog(m, sites, extra))]
-    : me.admin ? [remove(m, "Delete")] : m.status === "open" ? [remove(m, "Withdraw")] : []);
+  me.admin && (m.status === "open" || m.status === "accepted") ? [button("Answer…", "primary", () => answerDialog(m, sites, extra)), remove(m, "Delete")]
+    : me.admin || (m.mine && m.status !== "open") ? [remove(m, "Delete")] : m.mine ? [remove(m, "Withdraw")] : []);
   const report = (m) => entry(m, [el("b", {}, REPORTS[m.topic]), el("span", { translate: "no" }, m.meta.title),
     me.admin ? el("span", { class: "muted", translate: "no" }, m.username) : null, m.meta.security ? el("span", { class: "chip state denied" }, "Security") : null,
     el("span", { class: `chip state ${m.status}` }, REPORT_STATUSES[m.status])], [
     el("p", {}, words(m.text)),
     m.answer || m.decided_by ? el("p", { class: "muted" }, el("span", { translate: "no" }, m.decided_by), m.answer ? ": " : "", words(m.answer)) : null,
     m.done ? el("p", {}, el("a", { class: "nlink", href: m.done, target: "_blank", rel: "noopener noreferrer" }, "See it at the project")) : null],
-  me.admin && (m.status === "open" || m.status === "accepted") ? [button("Handle…", "primary", () => reportDialog(m, extra))]
-    : me.admin ? [remove(m, "Delete")] : m.status === "open" ? [remove(m, "Withdraw")] : []);
+  me.admin && (m.status === "open" || m.status === "accepted") ? [button("Handle…", "primary", () => reportDialog(m, extra)), remove(m, "Delete")]
+    : me.admin || (m.mine && m.status !== "open") ? [remove(m, "Delete")] : m.mine ? [remove(m, "Withdraw")] : []);
   const note = (m) => entry(m, [el("b", { translate: "no" }, m.username),
     el("span", { class: "muted" }, m.to_kind === "all" ? "to everyone" : m.to_kind === "site" ? "to a site" : m.to_kind === "group" ? "to a group" : "to one user"),
     me.admin && m.to_kind !== "all" ? el("span", { class: "muted", translate: "no" }, m.to_kind === "site" ? m.site_name : m.to_name) : null],
-  [el("p", {}, words(m.text))], me.admin ? [remove(m, "Delete")] : []);
+  [el("p", {}, words(m.text))], me.admin || m.mine ? [remove(m, "Delete")] : []);
   const news = (m) => entry(m, m.topic === "server" ? [el("b", {}, "This server")] : m.topic === "discovered" ? [el("b", {}, "New switch found"),
     el("a", { class: "nlink", href: "#/" }, "Sites")] : [el("b", {}, NEWS[m.topic] || m.topic),
     el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(m.switch_id)}`, translate: "no" }, m.switch_name),
-    el("span", { class: "muted", translate: "no" }, m.site_name)], [m.text ? el("p", {}, words(m.text)) : null], []);
+    el("span", { class: "muted", translate: "no" }, m.site_name)], [m.text ? el("p", {}, words(m.text)) : null], me.admin ? [remove(m, "Delete")] : []);
 
+  // each user's own choice: what comes to the inbox, and what also comes by mail
   const wanted = el("input", { type: "checkbox" });
   wanted.checked = data.system;
   wanted.addEventListener("change", () => act("/prefs", { system: wanted.checked }));
+  const tick = (column, type, label) => {
+    const box = el("input", { type: "checkbox", "aria-label": `${label}: ${column === "types" ? "Intercom" : "Email"}` });
+    box.checked = data[column].includes(type);
+    box.addEventListener("change", () => act("/prefs", { [column]: box.checked ? [...data[column], type] : data[column].filter((t) => t !== type) }));
+    return box;
+  };
+  const row = (label, inbox, byMail) => el("tr", {}, el("td", {}, label), el("td", {}, inbox),
+    data.can_mail ? el("td", {}, byMail) : null);
+  const choices = el("table", { class: "ports routing" },
+    el("thead", {}, el("tr", {}, el("th", {}, "Message"), el("th", {}, "Intercom"), data.can_mail ? el("th", {}, "Email") : null)),
+    el("tbody", {}, ...Object.entries(SYSTEM_TYPES).filter(([type]) => me.admin || !ADMIN_TYPES.includes(type))
+      .map(([type, label]) => row(label, tick("types", type, label), data.can_mail ? tick("mail", type, label) : null)),
+      row("Announcements", el("span", { class: "muted" }, "always"), data.can_mail ? tick("mail", "announce", "Announcements") : null)));
 
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Intercom"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
     msg,
@@ -92,10 +110,10 @@ function renderIntercom(data, sites, extra) {
     me.simulated_by ? "" : reportCard(msg),
     card("Messages", null, notes.length ? el("div", {}, ...notes.map(note)) : none("No messages.")),
     me.admin && !me.simulated_by ? announceCard(sites, extra, msg) : "",
+    me.simulated_by ? "" : card("My messages", data.can_mail ? "Requests and their answers are always mailed to you." : null, choices,
+      me.admin ? el("div", { class: "admin-form" }, el("label", { class: "check" }, wanted, "Show me the warnings assigned to others too")) : null),
     card("System messages", "Switches you can see that stop answering, answer again or report a hardware problem.",
-      me.admin ? el("p", { class: "muted trace-note" }, "Which warnings alert you is set under Alerting, “Who is alerted”.") : null,
-      el("div", { class: "admin-form" }, el("label", { class: "check" }, wanted, me.admin ? "Show me the others too" : "Show them in my Intercom")),
-      data.system || system.length ? (system.length ? el("div", {}, ...system.map(news)) : none("Nothing has happened.")) : ""));
+      system.length ? el("div", {}, ...system.map(news)) : none("Nothing has happened.")));
   inboxBadge(me.admin ? [...requests, ...reports, ...system].filter((m) => m.new).length : 0);
   if (reportWanted) { reportWanted = false; $("#report-card")?.scrollIntoView({ block: "center" }); $("#report-card input")?.focus(); }
   if (!me.simulated_by) sendTo("/read").catch(() => {});

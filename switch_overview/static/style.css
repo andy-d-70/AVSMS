@@ -36,6 +36,9 @@ button { font:inherit; cursor:pointer; }
 .site-row.open .headline { border-bottom:1px solid var(--line); }
 .chev { width:18px; color:var(--muted); font-size:12px; }
 .site-row .name { font-weight:700; font-size:16px; }
+.poe-load { display:inline-flex; align-items:center; gap:6px; margin-right:8px; vertical-align:middle; }
+.poe-load svg { width:120px; height:10px; border-radius:5px; }
+.poe-load .track { fill:var(--line); }
 .stats { margin-left:auto; display:flex; gap:22px; color:var(--muted); font-size:13px; }
 .tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:16px; padding:18px 20px 20px; }
 .router-tiles { padding-top:0; }

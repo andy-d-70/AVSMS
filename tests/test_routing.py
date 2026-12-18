@@ -104,9 +104,55 @@ class RoutingTest(Base):
         self.ask(audio)
         self.store.save_ok("one", time.time(), {"ports": []})
         self.store.save_error("one", time.time(), "timeout")
-        sent = {kind: (target, lines) for kind, target, lines in sender.batches()}
-        self.assertEqual(sent["mail"], ("boss@example.org", ["audio asks for something else: please"]))
-        self.assertEqual(sent["teams"], (url, ["one (Hall) stopped answering"]))
+        sent = {kind: (target, subject, text) for kind, target, subject, text in sender.batches()}
+        target, subject, text = sent["mail"]
+        self.assertEqual(target, "boss@example.org")
+        self.assertRegex(subject, r"^\[AVSMS\] Request #\d+: Something else, audio$")
+        self.assertIn("> please", text)
+        self.assertIn("AV Switch Management System", text.html)
+        self.assertEqual(sent["teams"][::2], (url, ["one (Hall) stopped answering"]))
+        self.assertEqual(sender.batches(), [])
+
+    def test_each_user_chooses_what_is_mailed(self):
+        audio = self.login("audio")
+        self.post(self.admin, "/api/mail", {"method": "smtp", "base_url": "https://avsms.example.org", "sender": "a@example.org",
+                                            "smtp_host": "mail.example.org", "own_password": PASSWORD})
+        self.grid([{"key": "htpasswd:boss", "cols": [], "mail": True, "address": "boss@example.org"}])
+        self.assertFalse(audio.get("/api/intercom").json()["can_mail"])              # no address
+        mine = self.admin.get("/api/intercom").json()
+        self.assertEqual((mine["can_mail"], mine["mail"]), (True, []))
+        sender = self.app.state.alerts()
+        sender.batches()
+        chosen = self.post(self.admin, "/api/intercom/prefs", {"mail": ["announce", "offline"]})
+        self.assertEqual(chosen["mail"], ["announce", "offline"])
+        self.store.save_ok("one", time.time(), {"ports": []})
+        self.store.save_error("one", time.time(), "timeout")
+        self.store.message_add({"kind": "announce", "source": "htpasswd", "username": "deputy", "to_kind": "all",
+                                "text": "<b>tonight</b> https://evil.example.org"})
+        (kind, target, subject, text), = sender.batches()
+        self.assertEqual((kind, target, subject), ("mail", "boss@example.org", "[AVSMS] 2 new messages"))
+        self.assertIn("&lt;b&gt;tonight&lt;/b&gt;", text.html)                        # as written, never markup or a link
+        self.assertNotIn('href="https://evil', text.html)
+
+    def test_an_answer_goes_to_both_as_a_thread(self):
+        audio = self.login("audio")
+        self.post(self.admin, "/api/mail", {"method": "smtp", "base_url": "https://avsms.example.org", "sender": "a@example.org",
+                                            "smtp_host": "mail.example.org", "own_password": PASSWORD})
+        self.grid([{"key": "htpasswd:boss", "cols": ["requests"], "mail": True, "address": "boss@example.org"}])
+        self.store.user_put("local", "carl", "viewer", "x")
+        self.store.user_email("carl", "carl@example.org")
+        sender = self.app.state.alerts()
+        sender.batches()
+        self.store.message_add({"kind": "request", "source": "local", "username": "carl", "to_kind": "admins",
+                                "topic": "other", "text": "please", "status": "open"})
+        asked = {t: (s, x.thread) for _, t, s, x in sender.batches()}
+        self.assertEqual(sorted(asked), ["boss@example.org", "carl@example.org"])
+        number = self.admin.get("/api/intercom").json()["items"][0]["id"]
+        self.post(self.admin, f"/api/intercom/{number}/answer", {"action": "deny", "answer": "not now"})
+        answered = sender.batches()
+        self.assertEqual({t: (s, x.thread) for _, t, s, x in answered}, asked)          # same subject, same thread
+        self.assertIn("> please", answered[0][3])
+        self.assertIn("    > not now", answered[0][3])
         self.assertEqual(sender.batches(), [])
 
     def test_only_administrators_and_https(self):

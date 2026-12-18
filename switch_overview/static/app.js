@@ -150,7 +150,10 @@ function chip(vid, names, tagged) {
 const SINGLE_ROW = new Set(["M4250-8G2XF-PoE+", "M4250-10G2F-PoE+", "M4250-10G2XF-PoE+"]);
 const VLANS_SHOWN = 5;                // more tagged VLANs than this: "T" on the panel, folded list
 let panelCount = 0;
-function panel(model, ports, { mini = false, onSelect = null } = {}) {
+// PoE load: green below 70 %, amber up to 90 %, red above
+const poePercent = (used, total) => Math.round((100 * used) / total);
+const poeColor = (pct) => (pct > 90 ? "#e5484d" : pct >= 70 ? "#e5a000" : "#2fbf71");
+function panel(model, ports, { mini = false, onSelect = null, poe = null } = {}) {
   // consecutive ports of the same media form one block; odd above, even below
   const blocks = [];
   for (const p of ports) {
@@ -185,6 +188,16 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
     svg("text", { x: 28, y: 46, fill: "#c9ced6", "font-size": 15, "font-weight": 700 }, root).textContent = cut > 0 ? model.slice(0, cut) : model;
     if (cut > 0) svg("text", { x: 28, y: 65, fill: "#8b929c", "font-size": 11 }, root).textContent = model.slice(cut + 1);
   }
+  if (!mini && poe?.total) {       // vertical PoE bar beside the model name, filled from the bottom
+    const pct = poePercent(poe.used, poe.total), bx = 132, by = 24, bh = H - 44;
+    const bar = svg("g", { class: "poe-bar" }, root), fill = Math.round((bh * Math.min(Math.max(pct, 0), 100)) / 100);
+    svg("title", {}, bar).textContent = `PoE ${poe.used} of ${poe.total} W · ${poe.total - poe.used} W free`;
+    svg("rect", { x: bx, y: by, width: 14, height: bh, rx: 3, fill: "#14161a", stroke: "#5a606b", "stroke-width": 1 }, bar);
+    if (fill) svg("rect", { x: bx + 2, y: by + bh - fill, width: 10, height: fill, rx: 1, fill: poeColor(pct) }, bar);
+    const label = svg("text", { x: 28, y: H - 20, fill: "#e6eaf2", "font-size": 13, "font-weight": 700 }, bar);     // one line: fits one-row switches too
+    label.textContent = `${pct} %`;
+    svg("tspan", { dx: 5, fill: "#8b929c", "font-size": 11, "font-weight": 400 }, label).textContent = "PoE";
+  }
   const marks = new Map();
   for (const { p, x: px, y, isTop } of places) {
     const w = p.fiber ? 46 : 36, h = p.fiber ? 24 : 30, py = p.fiber ? y + 3 : y;
@@ -207,25 +220,29 @@ function panel(model, ports, { mini = false, onSelect = null } = {}) {
         fill: p.vid !== null ? textOn(color(p.vid)) : p.tagged.length ? "#222" : "#fff" }, body).textContent = p.port;
     }
     if (p.disabled) svg("path", { d: `M${px + 6},${py + 5} l${w - 12},${h - 10} M${px + w - 6},${py + 5} l-${w - 12},${h - 10}`, stroke: "#fff", "stroke-width": 2.5 }, g);
-    if (p.tagged.length > VLANS_SHOWN) {          // trunk: one letter instead of many colours
-      svg("text", { x: px + w / 2, y: isTop ? y - 3 : y + h + (p.fiber ? 12 : 13), "text-anchor": "middle",
-        "font-size": 11, "font-weight": 700, fill: "#e6eaf2" }, g).textContent = "T";
-    } else if (p.tagged.length) {     // colour strip: above the top row, below the bottom row
+    const strip = p.tagged.length > 0 && p.tagged.length <= VLANS_SHOWN;
+    if (strip) {     // colour strip: above the top row, below the bottom row
       const seg = w / p.tagged.length, sy = isTop ? y - 9 : y + h + (p.fiber ? 6 : 7);
       p.tagged.forEach((v, i) => svg("rect", { x: px + i * seg, y: sy, width: Math.max(seg - 1, 1), height: 5, fill: color(v),
         ...(isDark(color(v)) ? { stroke: "#aeb4bd", "stroke-width": 1 } : {}) }, g));
     }
-    if (p.up && !mini) {                       // the green light; a small prohibition sign opposite where spanning tree blocks the port
-      svg("circle", { cx: px + w - 4, cy: isTop ? y + h + 9 : y - 6, r: 2.5, fill: "#3ddc84" }, g);
-      if (p.blocked) {
-        const cy = isTop ? y + h + 9 : y - 6, cx = px + 6, sign = svg("g", {}, g);      // the prohibition sign, drawn: it needs no font
-        svg("circle", { cx, cy, r: 4.2, fill: "#2b3347", stroke: "#e6eaf2", "stroke-width": 1.3 }, sign);
-        svg("line", { x1: cx - 3, y1: cy + 3, x2: cx + 3, y2: cy - 3, stroke: "#e6eaf2", "stroke-width": 1.3, "stroke-linecap": "round" }, sign);
-        svg("title", {}, sign).textContent = BLOCKED_NOTE;
-      }
-    }
+    // signs of a port in one centred line above (top row) or below it, beyond the colour strip; new signs join the list
+    const signs = [];
+    if (p.tagged.length > VLANS_SHOWN) signs.push((cx, base) => {          // trunk: one letter instead of many colours
+      svg("text", { x: cx, y: base, "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: "#e6eaf2" }, g).textContent = "T";
+    });
+    if (p.blocked && p.up && !mini) signs.push((cx, base) => {             // the prohibition sign, drawn: it needs no font
+      const cy = base - 4, sign = svg("g", {}, g);
+      svg("circle", { cx, cy, r: 4.2, fill: "none", stroke: "#ffd54a", "stroke-width": 1.6 }, sign);
+      svg("line", { x1: cx - 3, y1: cy + 3, x2: cx + 3, y2: cy - 3, stroke: "#ffd54a", "stroke-width": 1.6, "stroke-linecap": "round" }, sign);
+      svg("title", {}, sign).textContent = BLOCKED_NOTE;
+    });
+    const base = isTop ? y - (strip ? 11 : 3) : y + h + (p.fiber ? 12 : 13) + (strip ? 8 : 0);
+    signs.forEach((draw, i) => draw(px + w / 2 + (i - (signs.length - 1) / 2) * 12, base));
+    if (p.up && !mini) svg("circle", { cx: px + w - 4, cy: isTop ? y + h + 9 : y - 6, r: 2.5, fill: "#3ddc84" }, g);     // the green light
     if (onSelect) {
-      marks.set(p.port, svg("rect", { x: px - 5, y: y - 13, width: w + 10, height: h + 28, rx: 5, fill: "transparent", class: "mark" }, g));
+      const out = strip && p.blocked && !mini ? 8 : 0;        // the frame goes around the sign beyond the strip
+      marks.set(p.port, svg("rect", { x: px - 5, y: y - 13 - (isTop ? out : 0), width: w + 10, height: h + 28 + out, rx: 5, fill: "transparent", class: "mark" }, g));
       g.addEventListener("click", () => onSelect(p.port, true));
       g.addEventListener("mouseenter", () => onSelect(p.port, false));
     }
@@ -469,7 +486,7 @@ function renderSites(data, discovered = []) {
               `${inside.length} switch${inside.length === 1 ? "" : "es"}`,
               allRouters.length ? el("span", {}, `${allRouters.length} router${allRouters.length === 1 ? "" : "s"}`) : null,
               off ? el("span", {}, `${off} disabled`) : null,
-              poeOf(inside) ? el("span", {}, poeOf(inside)) : null,
+              poeOf(inside) ? el("span", {}, poeLoad(inside), poeOf(inside)) : null,
               el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
         tiles && !shown.length ? (below ? null : el("p", { class: "muted empty" }, "No switches yet. Move some here with the ☰ on a switch.")) : tiles,
         routerTiles);
@@ -1780,6 +1797,16 @@ function poeSum(list) {
   return [total ? `PoE ${used} of ${total} W · ${total - used} W free` : "", away ? `${away} W on offline or disabled switches` : ""].filter(Boolean).join(" · ");
 }
 const poeOf = (switches) => poeSum(switches.filter((s) => s.summary?.poe).map((s) => ({ ...s.summary.poe, away: !!(s.disabled || s.error) })));
+// the load of a site as a bar; offline and disabled switches are not counted
+function poeLoad(switches) {
+  const here = switches.filter((s) => s.summary?.poe && !s.disabled && !s.error).map((s) => s.summary.poe);
+  const total = here.reduce((n, p) => n + (p.total || 0), 0), used = here.reduce((n, p) => n + (p.used || 0), 0);
+  if (!total) return null;
+  const pct = poePercent(used, total), bar = svg("svg", { viewBox: "0 0 100 10", preserveAspectRatio: "none", "aria-hidden": "true" });
+  svg("rect", { width: 100, height: 10, class: "track" }, bar);
+  svg("rect", { width: Math.min(Math.max(pct, 0), 100), height: 10, fill: poeColor(pct) }, bar);
+  return el("span", { class: "poe-load" }, bar, el("b", {}, `${pct} %`));
+}
 const POE_CLASS = ["up to 15.4 W", "up to 4 W", "up to 7 W", "up to 15.4 W", "up to 30 W"];     // IEEE 802.3af/at, power at the switch
 
 // temperature, fans and power supplies, as the switch reports them
@@ -2014,7 +2041,7 @@ function renderSwitch(sites, sw, peek = null) {
   };
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber" || p.media === "combo", up: p.oper === "up",
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged, locked: lockedKind(p),
-    blocked: p.oper === "up" && p.stp === "blocked" })), { onSelect: select });
+    blocked: p.oper === "up" && p.stp === "blocked" })), { onSelect: select, poe: d.poe_budget });
 
   const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
   const LEGEND_SHOWN = 12;

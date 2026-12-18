@@ -410,6 +410,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         app.state.patch_busy = lambda: state["poe"].busy    # for the tests
         app.state.patch_jobs = lambda: state["patch"].jobs
         app.state.patch_poller = lambda: state["poller"]
+        state["account"], state["brand"] = account, brand
+        app.state.alerts = lambda: state["alerts"]           # for the tests
         state["alerts"] = routing.Sender(state, cfg, listed)
         await state["alerts"].start()
         await state["status_start"]()
@@ -569,6 +571,49 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     def client_ip(request: Request) -> str:
         return request.state.client_ip      # set by the middleware (proxy-aware)
 
+    def rights_of(s: dict[str, Any]) -> None:
+        """What a user with s["admin"] decided may see and do. Blocking."""
+        s["sites"], s["rights"] = (None, None) if s["admin"] else roles.permissions(s, cfg, state["store"], listed)
+        s["tag_switches"], s["vlans"], s["ports"] = set(), None, {}
+        s["features"] = list(features.NAMES) if s["admin"] else features.of(state["store"].settings_get(), s)
+        if not s["admin"]:                       # a list of VLANs limits what they see of every switch
+            spec = state["store"].vlan_limit_of(s["source"], authmod.name_key(s["source"], s["username"]))
+            groups_by_name: dict[str, frozenset[int]] = {}
+            if spec:
+                groups_raw = state["store"].vlan_groups_all()
+                groups_by_name = {g["name"].lower(): frozenset(g["vlan_ids"]) for g in groups_raw}
+            try:
+                s["vlans"] = vlanrules.expand(spec, groups_by_name)
+            except ValueError:                    # a damaged entry: see nothing rather than everything
+                s["vlans"] = frozenset()
+        if not s["admin"]:                       # port restrictions of single switches
+            s["teams"] = state["store"].teams_of(s["source"], authmod.name_key(s["source"], s["username"]))
+            limits = state["store"].port_limits_all()
+            if limits:
+                by_name = {g["name"].lower(): frozenset(g["vlan_ids"])
+                           for g in state["store"].vlan_groups_all()}
+                s["ports"] = portlimits.compile_for(limits, s, s["vlans"], by_name)
+        if not s["admin"]:                       # colour tags add to the sites; they only give the right to look
+            tag_sites, s["tag_switches"] = tags.visible(cfg, state["store"], s)
+            s["sites"] = s["sites"] | tag_sites
+
+    def account(source: str, username: str) -> dict[str, Any] | None:
+        """A user as if signed in, for mail: local users and administrators. Without a session the groups
+        of a directory user are not known, so other directory users get None."""
+        row = state["store"].user_get(source, username)
+        admin = bool(listed({"source": source, "username": username}, cfg.admins) or row and row["role"] == "admin"
+                     or routing.key_of(source, username) in routing.seen_admins(state["store"].settings_get()))
+        if not admin and not (source == "local" and row):
+            return None
+        s = {"source": source, "username": username, "groups": [], "admin": admin}
+        rights_of(s)
+        return s
+
+    def brand() -> tuple[str, str]:
+        """Heading and subtitle of the login page, for the mails."""
+        stored = state["store"].settings_get()
+        return (stored.get("login_heading") or LOGIN_DEFAULTS["heading"], stored.get("login_subtitle") or LOGIN_DEFAULTS["subtitle"])
+
     async def require_user(request: Request) -> dict[str, Any]:
         # a page that draws itself again after somebody else's change says so: that is not activity
         return await user_of(request, active=request.headers.get("x-background") != "1")
@@ -591,33 +636,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             else:
                 s = {**s, "source": target[0], "username": target[1], "groups": [], "admin": False,
                      "simulated_by": s["username"]}
-        s["sites"], s["rights"] = (None, None) if s["admin"] else await asyncio.to_thread(
-            roles.permissions, s, cfg, state["store"], listed)
-        s["tag_switches"], s["vlans"], s["ports"] = set(), None, {}
-        s["features"] = list(features.NAMES) if s["admin"] else features.of(
-            await asyncio.to_thread(state["store"].settings_get), s)
-        if not s["admin"]:                       # a list of VLANs limits what they see of every switch
-            spec = await asyncio.to_thread(
-                state["store"].vlan_limit_of, s["source"], authmod.name_key(s["source"], s["username"]))
-            groups_by_name: dict[str, frozenset[int]] = {}
-            if spec:
-                groups_raw = await asyncio.to_thread(state["store"].vlan_groups_all)
-                groups_by_name = {g["name"].lower(): frozenset(g["vlan_ids"]) for g in groups_raw}
-            try:
-                s["vlans"] = vlanrules.expand(spec, groups_by_name)
-            except ValueError:                    # a damaged entry: see nothing rather than everything
-                s["vlans"] = frozenset()
-        if not s["admin"]:                       # port restrictions of single switches
-            s["teams"] = await asyncio.to_thread(
-                state["store"].teams_of, s["source"], authmod.name_key(s["source"], s["username"]))
-            limits = await asyncio.to_thread(state["store"].port_limits_all)
-            if limits:
-                by_name = {g["name"].lower(): frozenset(g["vlan_ids"])
-                           for g in await asyncio.to_thread(state["store"].vlan_groups_all)}
-                s["ports"] = portlimits.compile_for(limits, s, s["vlans"], by_name)
-        if not s["admin"]:                       # colour tags add to the sites; they only give the right to look
-            tag_sites, s["tag_switches"] = await asyncio.to_thread(tags.visible, cfg, state["store"], s)
-            s["sites"] = s["sites"] | tag_sites
+        await asyncio.to_thread(rights_of, s)
         # an expired password: nothing but changing it
         if not target and await asyncio.to_thread(expired, s):
             s["password_expired"] = True

@@ -119,7 +119,7 @@ NOT_A_CHANGE = {
     ("POST", "/api/discovered/{host}/look"), ("POST", "/api/explore/targets"), ("POST", "/api/explore/probe"),
     ("POST", "/api/switches/{switch_id}/patch/preview"),
     ("POST", "/api/client-size"), ("POST", "/api/me/language"), ("POST", "/api/inventory/hidden"),
-    ("POST", "/api/intercom/read"), ("POST", "/api/intercom/prefs"), ("POST", "/api/setup/done"),
+    ("POST", "/api/intercom/read"), ("POST", "/api/intercom/{message_id}/ack"), ("POST", "/api/intercom/prefs"), ("POST", "/api/setup/done"),
     ("PUT", "/api/map-views/{slot}"), ("DELETE", "/api/map-views/{slot}"),         # personal, like the layout
     ("POST", "/api/site-refresh/{site_id}"),                                       # only reads
     ("POST", "/api/status/measure"),                                               # only reads

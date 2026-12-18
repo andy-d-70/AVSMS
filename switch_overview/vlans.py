@@ -173,8 +173,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
         rows = access.rows_for(cfg, seen, await asyncio.to_thread(state["store"].snapshots_all))
         data = build(seen, rows, *args)
         data["vlan_colors"], data["vlan_types"] = await vlan_colors("", user), await vlan_types("", user)
-        changed = await asyncio.to_thread(state["store"].colors_changed)          # colours set by hand over an imported one
-        data["vlan_imported"] = {str(v): c for v, c in changed.items() if access.vlan_ok(seen, v)}
+        reset = await asyncio.to_thread(state["store"].colors_reset)          # "back to the imported colour" for these
+        data["vlan_reset"] = [v for v in reset if access.vlan_ok(seen, v)]
         notes = await asyncio.to_thread(state["store"].vlan_notes_all)
         data["notes"] = {str(k): t for k, t in notes.items() if access.vlan_ok(seen, k)}
         return data

@@ -100,7 +100,12 @@ def _smtp(s: dict[str, Any], to: str, subject: str, text: str) -> None:
     message["From"], message["To"], message["Subject"] = s["sender"], to, subject
     message["Date"] = formatdate(localtime=True)
     message["Message-ID"] = make_msgid(domain=s["sender"].rsplit("@", 1)[1])
-    message.set_content(text)
+    message.set_content(str(text))
+    if html := getattr(text, "html", ""):
+        message.add_alternative(html, subtype="html")
+    if thread := getattr(text, "thread", ""):              # one request: the mail program keeps them together
+        ref = f"<avsms-{thread}@{s['sender'].rsplit('@', 1)[1]}>"
+        message["References"] = message["In-Reply-To"] = ref
     context = ssl.create_default_context()
     try:
         if s["smtp_security"] == "tls":
@@ -149,7 +154,8 @@ def _graph(s: dict[str, Any], to: str, subject: str, text: str, post=None) -> No
         token = json.loads(reply)["access_token"]
     except (ValueError, KeyError, TypeError):
         raise MailError("Microsoft sent no access token") from None
-    body = {"message": {"subject": subject, "body": {"contentType": "Text", "content": text},
+    body = {"message": {"subject": subject, "body": {"contentType": "HTML", "content": text.html} if getattr(text, "html", "")
+                        else {"contentType": "Text", "content": text},
                         "toRecipients": [{"emailAddress": {"address": to}}]},
             "saveToSentItems": False}
     post(f"https://graph.microsoft.com/v1.0/users/{urllib.parse.quote(s['sender'], safe='@')}/sendMail",

@@ -162,13 +162,16 @@ CREATE TABLE IF NOT EXISTS messages (        -- the Intercom inbox (intercom.py)
     answer     TEXT NOT NULL DEFAULT '',
     done       TEXT NOT NULL DEFAULT '',       -- what an approval gave
     groups     TEXT NOT NULL DEFAULT '',       -- the requester's directory groups then
-    meta       TEXT NOT NULL DEFAULT ''        -- reports: title, page, browser, version, security
+    meta       TEXT NOT NULL DEFAULT '',       -- reports: title, page, browser, version, security
+    acks       TEXT NOT NULL DEFAULT ''        -- who acknowledged it: {"source:user": [name, when]}
 );
 CREATE TABLE IF NOT EXISTS intercom_users (  -- per user: inbox read up to here; system messages wanted
     source   TEXT NOT NULL,
     username TEXT NOT NULL,
     seen     REAL NOT NULL DEFAULT 0,
     system   INTEGER NOT NULL DEFAULT 0,
+    types    TEXT NOT NULL DEFAULT '',    -- message types wanted in the inbox (JSON list; '' = never chosen)
+    mail     TEXT NOT NULL DEFAULT '',    -- message types wanted by mail (JSON list)
     PRIMARY KEY (source, username)
 );
 CREATE TABLE IF NOT EXISTS port_limits (     -- on a switch, a user or group works with these ports only (portlimits.py)
@@ -505,6 +508,11 @@ class Store:
             self._db.executescript(SCHEMA)
             if "meta" not in {r[1] for r in self._db.execute("PRAGMA table_info(messages)")}:
                 self._db.execute("ALTER TABLE messages ADD COLUMN meta TEXT NOT NULL DEFAULT ''")
+            for column in ("types", "mail"):
+                if column not in {r[1] for r in self._db.execute("PRAGMA table_info(intercom_users)")}:
+                    self._db.execute(f"ALTER TABLE intercom_users ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            if "acks" not in {r[1] for r in self._db.execute("PRAGMA table_info(messages)")}:
+                self._db.execute("ALTER TABLE messages ADD COLUMN acks TEXT NOT NULL DEFAULT ''")
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(switch_state)")}
             if "summary" not in cols:  # upgrade from first schema
                 self._db.execute("ALTER TABLE switch_state ADD COLUMN summary TEXT")
@@ -655,7 +663,7 @@ class Store:
 
     # --- Intercom (intercom.py) ----------------------------------------------------
     MESSAGE_COLUMNS = ("id", "at", "changed", "kind", "source", "username", "to_kind", "to_name", "topic", "site",
-                       "switch_id", "text", "status", "decided_by", "answer", "done", "groups", "meta")
+                       "switch_id", "text", "status", "decided_by", "answer", "done", "groups", "meta", "acks")
 
     def message_add(self, values: dict[str, str]) -> None:
         keys = [k for k in self.MESSAGE_COLUMNS if k in values]
@@ -674,6 +682,7 @@ class Store:
         for m in found:
             m["groups"] = json.loads(m["groups"] or "[]")
             m["meta"] = json.loads(m["meta"] or "{}")
+            m["acks"] = json.loads(m["acks"] or "{}")
         return found
 
     def message_status(self, message_id: int, before: tuple[str, ...], status: str, by: str, answer: str, done: str) -> bool:
@@ -682,6 +691,15 @@ class Store:
             return self._db.execute(f"UPDATE messages SET status=?, decided_by=?, answer=?, done=?, changed=? "
                                     f"WHERE id=? AND status IN ({', '.join('?' * len(before))})",
                                     (status, by, answer, done, time.time(), message_id, *before)).rowcount == 1
+
+    def message_ack(self, message_id: int, key: str, by: str) -> None:
+        """Once per user. changed stays: an acknowledgement makes nothing new and keeps nothing longer."""
+        with self._lock:
+            row = self._db.execute("SELECT acks FROM messages WHERE id=?", (message_id,)).fetchone()
+            acks = json.loads(row[0] or "{}") if row else {}
+            if row and key not in acks:
+                acks[key] = [by, time.time()]
+                self._db.execute("UPDATE messages SET acks=? WHERE id=?", (json.dumps(acks), message_id))
 
     def message_delete(self, message_id: int) -> None:
         with self._lock:
@@ -701,9 +719,18 @@ class Store:
 
     def intercom_prefs(self, source: str, username: str) -> dict[str, Any]:
         with self._lock:
-            row = self._db.execute("SELECT seen, system FROM intercom_users WHERE source=? AND username=?",
+            row = self._db.execute("SELECT seen, system, types, mail FROM intercom_users WHERE source=? AND username=?",
                                    (source, username)).fetchone()
-        return {"seen": row[0] if row else 0, "system": bool(row and row[1])}
+        return {"seen": row[0] if row else 0, "system": bool(row and row[1]),
+                "types": json.loads(row[2]) if row and row[2] else None, "mail": json.loads(row[3] or "[]") if row else []}
+
+    def intercom_choose(self, source: str, username: str, column: str, types: list[str]) -> None:
+        """column: types (inbox) or mail."""
+        column = {"types": "types", "mail": "mail"}[column]
+        with self._lock:
+            self._db.execute(f"INSERT INTO intercom_users (source, username, {column}) VALUES (?, ?, ?) "
+                             f"ON CONFLICT(source, username) DO UPDATE SET {column}=excluded.{column}",
+                             (source, username, json.dumps(types)))
 
     def intercom_seen(self, source: str, username: str) -> None:
         with self._lock:
@@ -714,6 +741,17 @@ class Store:
         with self._lock:
             self._db.execute("INSERT INTO intercom_users (source, username, system) VALUES (?, ?, ?) "
                              "ON CONFLICT(source, username) DO UPDATE SET system=excluded.system", (source, username, int(system)))
+
+    def intercom_mailed(self) -> list[tuple[str, str]]:
+        """Users who want messages by mail too."""
+        with self._lock:
+            return [(r[0], r[1]) for r in self._db.execute("SELECT source, username FROM intercom_users WHERE mail NOT IN ('', '[]')")]
+
+    def message_newest(self) -> tuple[int, float]:
+        """-> (highest id, latest change): a cheap look whether anything is new."""
+        with self._lock:
+            row = self._db.execute("SELECT COALESCE(MAX(id), 0), COALESCE(MAX(changed), 0) FROM messages").fetchone()
+        return row[0], row[1]
 
     def message_last(self) -> int:
         with self._lock:
@@ -959,7 +997,7 @@ class Store:
             if site:
                 rows = self._db.execute("SELECT vlan, color, type FROM site_vlan_colors WHERE site=?", (site,))
             else:
-                rows = self._db.execute("SELECT vlan, color, type FROM vlan_colors")
+                rows = self._db.execute("SELECT vlan, color, type FROM vlan_colors WHERE color != ''")
             return {vlan: (color, kind) for vlan, color, kind in rows.fetchall()}
 
     def colors_sites(self) -> set[str]:
@@ -980,18 +1018,18 @@ class Store:
             elif manual:
                 self._db.executemany(
                     "INSERT INTO vlan_colors (vlan, color, type) VALUES (?, ?, ?) "
-                    "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color, type=excluded.type", rows)
+                    "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color, "
+                    "type=CASE WHEN excluded.type='' THEN type ELSE excluded.type END", rows)
             else:
                 self._db.executemany(
                     "INSERT INTO vlan_colors (vlan, color, type, imported) VALUES (?, ?, ?, ?) "
                     "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color, type=excluded.type, imported=excluded.imported",
                     [(*row, row[1]) for row in rows])
 
-    def colors_changed(self) -> dict[int, str]:
-        """{vlan: colour of the import} for the VLANs whose colour was changed by hand."""
+    def colors_reset(self) -> list[int]:
+        """VLANs put back to the default colour whose imported colour is still there."""
         with self._lock:
-            return {v: c for v, c in self._db.execute(
-                "SELECT vlan, imported FROM vlan_colors WHERE imported IS NOT NULL AND imported != color")}
+            return [r[0] for r in self._db.execute("SELECT vlan FROM vlan_colors WHERE imported IS NOT NULL AND color = ''")]
 
     def colors_restore(self, vlan: int) -> bool:
         """Back to the colour of the import. False when there is none."""
@@ -1004,8 +1042,9 @@ class Store:
             if vlan is not None:
                 if site:
                     self._db.execute("DELETE FROM site_vlan_colors WHERE site=? AND vlan=?", (site, vlan))
-                else:
-                    self._db.execute("DELETE FROM vlan_colors WHERE vlan=?", (vlan,))
+                else:       # back to the default: an imported colour is only set aside (color = ''), see colors_restore
+                    self._db.execute("DELETE FROM vlan_colors WHERE vlan=? AND imported IS NULL", (vlan,))
+                    self._db.execute("UPDATE vlan_colors SET color='' WHERE vlan=?", (vlan,))
             elif site:
                 self._db.execute("DELETE FROM site_vlan_colors WHERE site=?", (site,))
             else:

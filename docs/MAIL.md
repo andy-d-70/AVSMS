@@ -72,3 +72,13 @@ The test button shows the reason; log: `sudo grep -i mail /var/log/switch-overvi
 | `Microsoft answered 401 invalid_client` | secret wrong or expired |
 | `Microsoft answered 403 ErrorAccessDenied` | role assignment missing, other mailbox, or not applied yet |
 | No mail, no error | user has no mail address, is not "created here", or asked 3 times within an hour |
+
+## What is mailed
+
+- Requests and bug reports: to the administrators of requests (Alerting, "Who is alerted"; all of them if none is chosen) and to who sent
+  them. Each answer goes to both again, with the question, under the same subject.
+- Warnings: to an administrator ticked "By mail" in "Who is alerted"; which types are sent is ticked below that grid.
+- Own choice: Intercom, "My messages", column Email. For local users with a mail address and administrators with one in "Who is alerted"
+  (LDAP, single sign-on and htpasswd users without that have no address).
+- One look for every mail: heading and subtitle of the login page. Texts in the recipient's language (English, German); password
+  reset and test mails are English.

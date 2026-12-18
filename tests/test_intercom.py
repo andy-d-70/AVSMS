@@ -56,6 +56,30 @@ class IntercomTest(unittest.TestCase):
     def inbox(self, who):
         return who.get("/api/health").json()["inbox"]
 
+    def test_acknowledge_and_delete(self):
+        self.post(self.admin, "/api/intercom/announce", {"to": "all", "text": "maintenance"})
+        note = self.items(self.audio)[0]
+        self.assertEqual((note["new"], note["acked"], note["acks"]), (True, False, []))
+        for _ in range(2):                                    # once per user
+            note = self.post(self.audio, f"/api/intercom/{note['id']}/ack")["items"][0]
+        self.assertEqual((note["new"], note["acked"], [a["by"] for a in note["acks"]]), (False, True, ["audio"]))
+        other = self.items(self.video)[0]                     # another user does not see who else read it
+        self.assertEqual((other["acked"], other["acks"]), (False, []))
+        self.assertEqual([a["by"] for a in self.items(self.admin)[0]["acks"]], ["audio"])
+        self.post(self.audio, f"/api/intercom/{note['id']}/delete", code=404)          # not the author
+        self.post(self.admin, f"/api/intercom/{note['id']}/delete")
+        self.assertEqual(self.items(self.video), [])
+        self.post(self.audio, f"/api/intercom/{note['id']}/ack", code=404)
+
+    def test_the_author_deletes_an_answered_request_and_nobody_acknowledges_what_they_cannot_see(self):
+        self.ask("other")
+        asked = self.items(self.audio)[0]
+        self.post(self.video, f"/api/intercom/{asked['id']}/ack", code=404)
+        self.post(self.video, f"/api/intercom/{asked['id']}/delete", code=404)
+        self.post(self.admin, f"/api/intercom/{asked['id']}/answer", {"action": "deny", "answer": "no"})
+        self.post(self.audio, f"/api/intercom/{asked['id']}/delete")
+        self.assertEqual((self.items(self.audio), self.items(self.admin)), ([], []))
+
     def ask(self, topic="site", **more):
         return self.post(self.audio, "/api/intercom/requests", {"topic": topic, "text": "please", **more})
 
