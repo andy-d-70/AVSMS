@@ -1,4 +1,10 @@
 {
+ "Place device": "Gerät platzieren",
+ "Place device in {}": "Gerät in {} platzieren",
+ "PoE: {}{}": "PoE: {}{}",
+ "{} Drag to arrange, drag the background to move, scroll to zoom, click a switch to open it. Alt/Option-drag selects several.": "{} Ziehen ordnet an, Hintergrund ziehen verschiebt, Scrollen zoomt, Klick öffnet den Switch. Alt/Wahltaste + Ziehen wählt mehrere.",
+ "{} tagged VLANs": "{} getaggte VLANs",
+ "· class {}": "· Klasse {}",
  "a check is running": "eine Prüfung läuft bereits",
  "Add device": "Gerät hinzufügen",
  "Add device to {}": "Gerät zu {} hinzufügen",
@@ -1811,7 +1817,6 @@
  "{} did not answer: {}": "{} hat nicht geantwortet: {}",
  "{} did not work, see the list. Press Add to try those again.": "{} hat nicht geklappt, siehe Liste. Mit Hinzufügen noch einmal versuchen.",
  "{} disabled": "{} deaktiviert",
- "{} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to look at it, or walk the cables with the arrow keys. To move several at once, hold Alt (Option on a Mac) and drag a rectangle round them (or use Select); drag one of them to move all.": "{} Zieh einen Switch, oder einen Standort an seinem Rahmen, um anzuordnen. Außerhalb der Standorte (oder mit Umschalt) ziehen verschiebt die Karte, Scrollen zoomt, ein Klick auf einen Switch zeigt ihn, mit den Pfeiltasten folgst du den Kabeln. Mehrere auf einmal verschiebst du so: Alt (am Mac die Wahltaste) halten und ein Rechteck um sie ziehen (oder „Auswählen“ benutzen); dann einen davon ziehen.",
  "{} for group {}": "{} für Gruppe {}",
  "{} for {}": "{} für {}",
  "{} found on request or entered by hand": "{} auf Anfrage gefunden oder von Hand eingegeben",

@@ -203,6 +203,7 @@ function panel(model, ports, { mini = false, onSelect = null, poe = null } = {})
     const fill = p.vid !== null ? color(p.vid) : p.tagged.length ? `url(#${hatch})` : "#4b5059";
     const body = svg("g", { opacity: p.locked === "outside" ? 0.18 : p.locked ? 0.45 : p.up ? 1 : 0.4 }, g);
     if (p.locked) svg("title", {}, g).textContent = LOCKED[p.locked];
+    else if (p.hint) svg("title", {}, g).append(...p.hint.flatMap((t, i) => (i ? ["\n", t] : [t])));    // a text each: translated one by one
     const edge = isDark(fill) ? "#aeb4bd" : "#0d0e10";
     if (p.fiber) {
       svg("rect", { x: px, y: py, width: w, height: h, rx: 2, fill, stroke: edge, "stroke-width": 2 }, body);
@@ -1712,6 +1713,12 @@ function drawBulk() {
     ...b.skipped.map((r) => line(r.port, el("span", { class: "muted" }, `${r.address}: ${r.reason}`))),
     answered.length ? el("p", { class: "muted" }, "Also listed under “Discovered switches” on the Sites page.") : null));
 }
+// the mouseover of a port on the front panel: the main facts, without clicking
+function portHint(p) {
+  return [`Port ${p.port}`, p.alias, p.neighbors?.length > 1 ? `${p.neighbors.length} neighbours` : p.neighbors?.[0] ? neighbor(p.neighbors[0]) : "",
+    speed(p), p.untagged.length ? `VLAN ${p.untagged[0]}` : "", p.tagged.length ? `${p.tagged.length} tagged VLANs` : "",
+    p.poe ? `PoE: ${p.poe}${p.poe_class === undefined ? "" : ` · class ${p.poe_class}`}` : ""].filter(Boolean);
+}
 function speed(p) {
   if (p.admin === "down") return "disabled";
   if (p.oper !== "up") return p.oper;
@@ -2051,7 +2058,7 @@ function renderSwitch(sites, sw, peek = null) {
   };
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber" || p.media === "combo", up: p.oper === "up",
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged, locked: lockedKind(p),
-    blocked: p.oper === "up" && p.stp === "blocked" })), { onSelect: select, poe: d.poe_budget });
+    blocked: p.oper === "up" && p.stp === "blocked", hint: portHint(p) })), { onSelect: select, poe: d.poe_budget });
 
   const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
   const LEGEND_SHOWN = 12;

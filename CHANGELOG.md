@@ -6,7 +6,9 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
 ```
 + Server status: "Database check" looks for damage and shows sizes and row counts, only when asked
-+ Racks: a ☰ menu on every rack: edit, add device, remove device, export CSV of this rack, delete
++ Front panel: hovering over a port shows its main facts
+~ Map: shorter help line
++ Racks: a ☰ menu on every rack: edit, add, place and remove device, export CSV of this rack, delete
 ~ Server status: "Measure one switch" comes first; its list opens from the search field, grouped by site
 ~ Sites page: the figures of the site lines stand in columns
 ~ Map: the lasso tooltip and help name the Mac key (Option)

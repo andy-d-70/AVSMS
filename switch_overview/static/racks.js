@@ -93,7 +93,7 @@ function rackMenu(rack, data) {
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
   if (data.may_edit) {
     menu.append(item("Edit rack", () => openRackForm(rack, data.sites)), item("Add device", () => openRackAdd(rack)));
-    if (rack.devices.length) menu.append(item("Remove device", () => openRackRemove(rack)));
+    if (rack.devices.length) menu.append(item("Place device", () => openRackPlace(rack)), item("Remove device", () => openRackRemove(rack)));
   }
   menu.append(item("Export CSV", () => rackCSV(rack)));
   if (data.may_edit) menu.append(el("hr"), item("Delete rack", async () => {
@@ -126,6 +126,20 @@ async function openRackAdd(rack) {
   const position = el("input", { type: "number", min: "1", max: String(rack.height), value: "" });
   const units = el("input", { type: "number", min: "1", max: String(rack.height), value: "1" });
   rackDialog(`Add device to ${rack.name}`, [el("label", {}, "Device", device), el("label", {}, "Place (lowest unit, may stay empty)", position),
+    el("label", {}, "Units it takes", units)], "Save",
+  () => placeRack(device.value, { rack_id: rack.id, position: position.value ? Number(position.value) : null, units: Number(units.value) || 1 }));
+}
+
+// where a device of this rack sits: for one without a place, or to move one
+function openRackPlace(rack) {
+  const device = el("select", { required: "" }, el("option", { value: "" }, "Choose a device"), ...rack.devices.map((d) => el("option", { value: d.id, translate: "no" }, d.name)));
+  const position = el("input", { type: "number", min: "1", max: String(rack.height), value: "" });
+  const units = el("input", { type: "number", min: "1", max: String(rack.height), value: "1" });
+  const fill = () => { const d = rack.devices.find((x) => x.id === device.value); position.value = d?.position || ""; units.value = d?.units || 1; };
+  device.addEventListener("change", fill);
+  const loose = rack.devices.find((d) => !d.position);
+  if (loose) { device.value = loose.id; fill(); }
+  rackDialog(`Place device in ${rack.name}`, [el("label", {}, "Device", device), el("label", {}, "Place (lowest unit, may stay empty)", position),
     el("label", {}, "Units it takes", units)], "Save",
   () => placeRack(device.value, { rack_id: rack.id, position: position.value ? Number(position.value) : null, units: Number(units.value) || 1 }));
 }
