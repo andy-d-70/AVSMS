@@ -27,11 +27,15 @@ itself: it asks the old one, which only holds a link. Installed before that? Onc
 
 ```bash
 sudo git -C /opt/switch-overview remote set-url origin https://github.com/andy-d-70/AVSMS.git
+sudo git -C /opt/switch-overview fetch --force --tags origin
+sudo git -C /opt/switch-overview reset --hard v0.2.4-beta
 sudo /opt/switch-overview/install.sh
 ```
 
-The installer asks before it replaces the installed files (rewritten history); data and settings stay.
-Already on 0.2.4? Nothing newer is offered until the next release; `d` takes the development version.
+`reset --hard` replaces the program files and drops changes made to them by hand (check first with
+`sudo git -C /opt/switch-overview status --short`). Configuration, users and data stay. The history was rewritten,
+so the installer cannot do this step itself. Running the development version? Use `origin/main` instead of
+`v0.2.4-beta`. Otherwise `d` in the installer takes the development version.
 
 Installed before 2026-12-17? The project's history was rewritten that day, and the installer of those versions
 cannot move to a newer release by itself. Once (needs unchanged files in `/opt/switch-overview`; data and settings are not touched):
