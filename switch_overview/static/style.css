@@ -908,7 +908,7 @@ table.ports tr.had-event td:first-child { box-shadow:inset 3px 0 0 #d9822b; }
 .tip-note { position:absolute; top:1.7em; left:-4px; z-index:30; width:min(340px, 80vw); box-sizing:border-box; padding:8px 10px; font-size:12px; font-weight:400; line-height:1.4; color:var(--text); background:var(--surface); border:1px solid var(--line); border-radius:6px; box-shadow:0 6px 20px rgba(0,0,0,.2); white-space:normal; }
 .tip-note[hidden] { display:none; }
 /* folders on the switch page */
-.fold { margin-top:20px; }
+details.fold { margin-top:20px; }        /* not the arrow buttons of the sidebar */
 .fold[hidden] { display:none; }
 .fold > summary { display:flex; align-items:center; gap:10px; cursor:pointer; padding:12px 16px; background:var(--surface); border:1px solid var(--line); border-radius:10px; list-style:none; }
 .fold > summary::-webkit-details-marker { display:none; }
@@ -973,3 +973,28 @@ table.ports tr.had-event td:first-child { box-shadow:inset 3px 0 0 #d9822b; }
 .picker .pick-list { position:absolute; z-index:20; left:0; right:0; top:calc(100% + 4px); margin:0; max-height:min(420px, 55vh); background:var(--surface); box-shadow:0 12px 32px rgba(0,0,0,.22); }
 .picker .pick-list h4 { margin:0; padding:8px 12px 3px; font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); }
 .pick-row { display:flex; gap:10px; margin:12px 20px; align-items:center; }
+
+/* other devices in a rack, and the lines of the rack dialogs */
+.rack-dev.other { background:#5c6470; border:0; font:inherit; text-align:left; }
+button.rack-dev.other { cursor:pointer; }
+.rack-line { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:6px 0; padding:4px 6px; border:1px solid var(--line); border-radius:6px; }
+.rack-line > :first-child { flex:1 1 140px; min-width:0; }
+.rack-line label { display:flex; flex-direction:row; align-items:center; gap:6px; margin:0; }
+.rack-line input[type=number] { width:5em; }
+.rack-line.bad { border-color:#d93636; box-shadow:0 0 0 1px #d93636; }
+.rack-picks { max-height:30vh; overflow:auto; }
+.dialog .rack-picks label.rack-tick { display:flex; flex-direction:row; align-items:center; gap:8px; margin:2px 0; }
+.dialog .rack-picks input[type=checkbox] { width:auto; margin:0; }
+.rack-line input[type=text] { flex:1 1 140px; min-width:0; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:inherit; font:inherit; }
+
+/* Intercom: several messages at once */
+.filter-row.bulk-messages { margin:0 0 12px; min-height:34px; }
+
+/* map: a link an administrator declared (standby) */
+.map .link.declared .wire { stroke-dasharray:3 6; }
+.map .link.declared.down .wire { stroke:#d93636; }
+
+/* columns made narrow or folded away (columns.js) */
+table.ports .col-cut { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+table.ports td.col-cut input { width:100%; min-width:0; }
+.toolbar .col-restore { margin-left:auto; }

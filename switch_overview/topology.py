@@ -10,7 +10,7 @@ import json
 import logging
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
 from . import access
@@ -58,10 +58,25 @@ def vlan_diff(pa: dict[str, Any] | None, pb: dict[str, Any] | None) -> list[dict
     return [{"vlan": v, "a": _way(pa, v), "b": _way(pb, v)} for v in sorted(every) if _way(pa, v) != _way(pb, v)][:MAX_DIFF]
 
 
+def shared_entries(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """{entry added at a VRRP/CARP address: the real router holding that address}: the same router seen twice."""
+    held = {sid: neighbors.virtual_addresses(row.get("snapshot")) for sid, row in rows.items()}
+    found = {}
+    for sw in cfg.all_switches():
+        if sw.kind != "router":
+            continue
+        for other, addresses in held.items():
+            if sw.host in addresses and other != sw.id and (real := cfg.switch(other)) and real.host not in addresses:
+                found[sw.id] = other
+                break
+    return found
+
+
 def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_ids: str | list[str] = "") -> dict[str, Any]:
     """rows: switch id -> {"snapshot", "error"}. With one or several sites: the switches of others
     are marked external; the map draws them in the background."""
-    sys_names = neighbors.names_of(rows)
+    ghosts = shared_entries(cfg, rows)                  # they name no device and take no links
+    sys_names = neighbors.names_of({sid: row for sid, row in rows.items() if sid not in ghosts})
     seen: dict[tuple[str, str], dict[str, list]] = {}
     devices, names, carried = [], {}, {}
     for sw in cfg.all_switches():
@@ -73,6 +88,7 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_ids: str | list[str
             linked, others = set(), 0
             for lldp in neighbors.of(port):
                 other = neighbors.known_switch(cfg, sw.id, lldp, sys_names)
+                other = ghosts.get(other, other)
                 if not other:                  # the first keeps the id saved layouts know
                     devices.append({"id": f"dev:{sw.id}:{port['port']}" + (f":{others}" if others else ""),
                                     "switch": sw.id, "port": port["port"],
@@ -129,6 +145,9 @@ def build(cfg: AppCfg, rows: dict[str, dict[str, Any]], site_ids: str | list[str
     if chosen:                         # the cores and aggregates that join the shown switches into one topology: dimmed, not hidden
         for sid in needed_spine(cfg, {n["id"] for n in nodes if not n["external"]}, links):
             next(n for n in nodes if n["id"] == sid)["spine"] = True
+    for node in nodes:
+        if node["id"] in ghosts:
+            node["virtual"] = True
     return {"nodes": nodes, "links": links, "vlan_names": names,
             "devices": [d for d in devices if d["switch"] in inside]}
 
@@ -272,6 +291,34 @@ def add_found(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, Any]]
     data["devices"] = [d for d in data["devices"] if d["address"] not in added]
 
 
+def add_declared(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, Any]],
+                 declared: list[dict[str, Any]], admin: bool) -> None:
+    """Links an administrator declared, where both ends are shown: down as soon as one of the two ports has no link."""
+    shown = {n["id"] for n in data["nodes"] if not n.get("bare")}
+    for d in declared:
+        a, b = d["router_id"], d["switch_id"]
+        if a not in shown or b not in shown:
+            continue
+        port = _port_of(rows, b, d["switch_port"])
+        mine = next((i for i in ((rows.get(a) or {}).get("snapshot") or {}).get("interfaces") or []
+                     if i.get("name") == d["router_port"]), None)
+        data["links"].append({
+            "a": a, "b": b, "a_port": None, "b_port": d["switch_port"], "declared": d["id"],
+            **({"a_name": d["router_port"]} if admin else {}),       # interfaces of routers are for administrators
+            "speed": (port or {}).get("speed") or 0, "vlans": [], "blocked": False, "mismatch": False,
+            "up": bool(port and port.get("oper") == "up" and mine and mine.get("oper") == "up"),
+            "off": a in cfg.disabled or b in cfg.disabled})
+
+
+class Declared(BaseModel):
+    """A link SNMP cannot see: router interface to switch port."""
+    model_config = {"extra": "forbid"}
+    router_id: str = Field(max_length=255)
+    router_port: str = Field(min_length=1, max_length=255)
+    switch_id: str = Field(max_length=255)
+    switch_port: int = Field(ge=1, le=10000)
+
+
 class Layout(BaseModel):
     """A saved view: node positions, visible area and filters."""
     site: str = Field("", max_length=255)
@@ -326,6 +373,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         if seen is not cfg:
             add_spine(data, cfg, seen, rows, whole, chosen)
         add_found(data, seen, rows, await found_for(user))
+        add_declared(data, seen, whole, await asyncio.to_thread(store.links_declared), bool(user["admin"]))
         data["sites"] = [{"id": s.id, "name": seen.label(s)} for s in seen.sites]
         data["vlan_colors"] = await vlan_colors(chosen[0] if len(chosen) == 1 else "", user)
         own = await asyncio.to_thread(store.own_layout_get, *owner(user), key)
@@ -339,6 +387,34 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
             layout = {**layout, "vlan": None}           # the saved highlight is a VLAN this user does not see
         data["layout"] = layout
         return data
+
+    def administrator(user=Depends(require_user)):
+        if not user["admin"]:
+            raise HTTPException(403, "only administrators declare links")
+        return user
+
+    @app.post("/api/declared-links", dependencies=[Depends(same_origin)])
+    async def declare(body: Declared, request: Request, user=Depends(administrator)):
+        router, sw = cfg.switch(body.router_id), cfg.switch(body.switch_id)
+        if not router or router.kind != "router" or not sw or sw.kind == "router":
+            raise HTTPException(404, "unknown switch")
+        store = state["store"]
+        rows = await asyncio.to_thread(store.snapshots_all)
+        names = [i.get("name") for i in ((rows.get(router.id) or {}).get("snapshot") or {}).get("interfaces") or []]
+        if body.router_port not in names:
+            raise HTTPException(422, "the router has no interface of this name")
+        if not _port_of(rows, sw.id, body.switch_port):
+            raise HTTPException(422, "the switch has no port with this number")
+        await asyncio.to_thread(store.link_declare, router.id, body.router_port, sw.id, body.switch_port)
+        request.state.journal_detail = f"{router.id} {body.router_port} to {sw.id} port {body.switch_port}"
+        return {"ok": True}
+
+    @app.delete("/api/declared-links/{link_id}", dependencies=[Depends(same_origin)])
+    async def forget(link_id: int, request: Request, user=Depends(administrator)):
+        if not await asyncio.to_thread(state["store"].link_forget, link_id):
+            raise HTTPException(404, "this link is gone")
+        request.state.journal_detail = str(link_id)
+        return {"ok": True}
 
     @app.post("/api/layout", dependencies=[Depends(same_origin)])
     async def save(body: Layout, user=Depends(require_user)):

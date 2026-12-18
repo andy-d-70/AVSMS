@@ -19,7 +19,7 @@ from fastapi import Depends, FastAPI, HTTPException
 
 from . import __version__
 
-REPO = "andy-d-70/netgear-avline-visualizer"
+REPO = "andy-d-70/AVSMS"
 API = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
 PAGE = f"https://github.com/{REPO}/releases/tag/"
 CACHE_S = 600

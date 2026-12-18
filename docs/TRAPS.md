@@ -1,7 +1,7 @@
 # How to: traps on the switches
 
 With traps a switch reports a change within seconds instead of at the next poll.
-Tried with an M4250 (web UI).
+Set up in the switch's web UI.
 
 ## 1. In the app (once)
 

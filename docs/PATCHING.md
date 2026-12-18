@@ -1,6 +1,6 @@
 # How to: patch ports
 
-Administrators can put access ports into another untagged VLAN and save the switch configuration. Beta, **M4250** only,
+Administrators can put access ports into another untagged VLAN and save the switch configuration. Beta, **some switch series** only,
 off until set up.
 
 ## Set up

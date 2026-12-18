@@ -94,6 +94,28 @@ def _shown(cfg: AppCfg, site) -> list:
     return [*site.switches, *(sw for s in cfg.sites if s.id != site.id for sw in s.switches if site.id in sw.also)]
 
 
+def summed(items: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
+    """One row per vendor or neighbour for the list: how many devices, and per site on which switches and VLANs."""
+    found: dict[str, dict[str, Any]] = {}
+    for i in items:
+        if not (name := i[field]):
+            continue
+        row = found.setdefault(name, {"name": name, "count": 0, "seen": 0, "sites": {}})
+        row["count"] += 1
+        row["seen"] = max(row["seen"], i.get("seen") or float("inf"))     # no time: it is there now
+        at = row["sites"].setdefault(i["site"], {"count": 0, "switches": set(), "vlans": set()})
+        at["count"] += 1
+        at["switches"].add(i["switch"])
+        if i["vlan"] is not None:
+            at["vlans"].add(i["vlan"])
+    rows = sorted(found.values(), key=lambda r: r["name"].casefold())[:500]
+    for row in rows:
+        row["seen"] = 0 if row["seen"] == float("inf") else row["seen"]
+        row["sites"] = {s: {"count": a["count"], "switches": sorted(a["switches"]), "vlans": sorted(a["vlans"])}
+                        for s, a in row["sites"].items()}
+    return rows
+
+
 def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Every VLAN with, per site, on how many switches and ports it is."""
     names: dict[int, Counter] = {}
@@ -208,8 +230,6 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
         items = await asyncio.to_thread(clients.items_for, state["store"], cfg, seen)
         if user.get("vlans") is not None:             # a list of VLANs: only devices in one of them
             items = [i for i in items if i["vlan"] is not None]
-        names = Counter(i["vendor"] for i in items if i["vendor"])
-        near = Counter(i["lldp"] for i in items if i["lldp"])
         exact_name = q.strip().casefold()
         if exact and exact_name:
             field = "lldp" if by == "neighbour" else "vendor"
@@ -224,8 +244,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, vla
         notes = await asyncio.to_thread(state["store"].device_comments)
         found = [{**i, **comments.shown(user, notes.get(i["mac"]))} for i in found]
         keep = ("comment", "comment_by", "comment_admin_at", "comment_locked", "switch", "switch_name", "site", "port", "name", "mac", "ips", "vendor", "dns", "lldp", "vlan", "seen", "uplink", "tags")
+        hidden = await asyncio.to_thread(state["store"].inventory_hidden, user["source"], user["username"])
         return {"days": cfg.client_search_days, "q": q.strip()[:400], "by": by,
-                "vendors": [{"name": n, "count": c} for n, c in sorted(names.items(), key=lambda x: x[0].casefold())][:500],
-                "neighbours": [{"name": n, "count": c} for n, c in sorted(near.items(), key=lambda x: x[0].casefold())][:500],
+                "vendors": summed(items, "vendor"), "neighbours": summed(items, "lldp"),
+                "hidden": {k: hidden.get(k, []) for k in ("vendor", "neighbour")},
                 "items": [{k: i[k] for k in keep if k in i} for i in found], "more": more,
                 "vlan_colors": await vlan_colors("", user), "vlan_types": await vlan_types("", user)}

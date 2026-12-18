@@ -178,7 +178,7 @@ function renderMap(full, chosen, extra) {
   colors = data.vlan_colors || {};
   rstpPriority = new Map(full.nodes.filter((n) => Number.isInteger(n.priority)).map((n) => [n.id, n.priority]));
   const saved = data.layout || {};
-  const st = { core: saved.core !== false, routers: saved.routers !== false, devices: !!saved.devices, speed: !!saved.speed, warn: !!saved.warn, vlan: mapVlan || (mapPick !== undefined ? mapPick : saved.vlan) || null, pos: {}, view: saved.view || null };
+  const st = { core: saved.core !== false, routers: saved.routers !== false, virtual: false, devices: !!saved.devices, speed: !!saved.speed, warn: !!saved.warn, vlan: mapVlan || (mapPick !== undefined ? mapPick : saved.vlan) || null, pos: {}, view: saved.view || null };
   const wantVlan = mapVlan;                  // asked for by the VLAN page: wins over what was kept
   mapVlan = null;
   if (wantVlan) mapPick = wantVlan;
@@ -222,7 +222,7 @@ function renderMap(full, chosen, extra) {
   }
   for (const n of data.nodes) if (n.spine) spine.add(n.id);     // the server names the ones that join the shown switches
   const shown = (n) => !n.external || (st.core && spine.has(n.id));
-  const hiddenRouter = (n) => n.kind === "router" && !st.routers;
+  const hiddenRouter = (n) => n.kind === "router" && (!st.routers || (n.virtual && !st.virtual));
   const front = () => data.nodes.filter((n) => shown(n) && !hiddenRouter(n));
   const behind = () => data.nodes.filter((n) => !shown(n) && !hiddenRouter(n));
   const screen = () => Math.max(1, Math.min(3, window.innerWidth / Math.max(400, window.innerHeight - 220)));
@@ -301,6 +301,12 @@ function renderMap(full, chosen, extra) {
   // where spanning tree holds the link back, and the VLANs the two ends carry differently (each one opens its list)
   const linkNotes = (l) => {
     const out = [];
+    if (l.declared && me.admin) {
+      out.push(el("button", { type: "button", class: "plain", onclick: async () => {
+        if (!window.confirm("Remove this declared link?")) return;
+        try { await api(`/api/declared-links/${l.declared}`, { method: "DELETE" }); await render(); } catch (e) { window.alert(e.message); }
+      } }, "Remove this declared link"));
+    }
     if (l.blocked && (l.blocked_at || []).length) {
       out.push(el("div", { class: "map-where" }, "Blocked at ", ...l.blocked_at.flatMap((e, i) => [i ? " and " : "",
         el("button", { type: "button", class: "plain", title: "Open the switch at this port", onclick: () => { wantPort = { id: e.switch, port: e.port }; location.hash = `#/switch/${encodeURIComponent(e.switch)}`; } },
@@ -431,11 +437,25 @@ function renderMap(full, chosen, extra) {
     item(mapCentre && mapCentre.id === n.id ? "Show the whole map again" : "Centre here", () => centreOn(mapCentre && mapCentre.id === n.id ? null : n.id));
     const siteData = extra.sites.find((s) => s.id === n.site_id), sw = siteData && [...siteData.switches, ...(siteData.routers || [])].find((s) => s.id === n.id);
     if (canDiscover(n.site_id) && n.state !== "disabled") item("Discover from here …", () => explore(`Discover from ${n.name}`, { nodes: [n.id] }));
+    if (n.kind === "router" && me.admin) item("Declare standby link …", () => declareLink(n));
     if (n.kind === "router") item("Open this router", () => { location.hash = `#/switch/${encodeURIComponent(n.id)}`; }); else item("Look at this switch", () => peek(n.id));
     if (sw && (canOn(siteData, "switches") || canDiscover(n.site_id) || me.admin)) {
       menu.append(el("hr"));
       switchMenu(sw, siteData, extra.sites, { onPage: true, into: menu });
     }
+  };
+  // a link SNMP cannot see (a standby uplink): router interface to switch port
+  const declareLink = async (n) => {
+    let d;
+    try { d = (await api(`/api/switches/${encodeURIComponent(n.id)}`)).data; } catch (e) { window.alert(e.message); return; }
+    const port = el("select", { required: "" }, el("option", { value: "" }, "–"),
+      ...(d?.interfaces || []).filter((i) => i.type !== "vlan").map((i) => el("option", { value: i.name, translate: "no" }, i.name)));
+    const sw = el("select", { required: "" }, el("option", { value: "" }, "–"),
+      ...data.nodes.filter((x) => x.kind !== "router" && !x.found && !x.bare).map((x) => el("option", { value: x.id, translate: "no" }, x.name)));
+    const number = el("input", { type: "number", min: "1", max: "10000", required: "" });
+    rackDialog(`Standby link of ${n.name}`, [el("label", {}, "Router interface", port), el("label", {}, "Switch", sw),
+      el("label", {}, "Switch port", number)], "Save", () => api("/api/declared-links", { method: "POST",
+      body: JSON.stringify({ router_id: n.id, router_port: port.value, switch_id: sw.value, switch_port: Number(number.value) }) }));
   };
   const foundItems = (n) => (menu, item) => {
     const entry = extra.entries.find((e) => e.host === n.host);
@@ -503,8 +523,9 @@ function renderMap(full, chosen, extra) {
   const depthOf = (id) => {
     if (!depth) {
       depth = new Map();
-      const plain = data.nodes.filter((n) => n.kind !== "router"), near = neighbourSets(plain.map((n) => n.id), data.links);
-      for (const n of data.nodes) if (n.kind === "router") depth.set(n.id, -1);      // above the core, as on the map
+      const transit = transitRouters(data.nodes, data.links);
+      const plain = data.nodes.filter((n) => n.kind !== "router" || transit.has(n.id)), near = neighbourSets(plain.map((n) => n.id), data.links);
+      for (const n of data.nodes) if (n.kind === "router" && !transit.has(n.id)) depth.set(n.id, -1);      // above the core, as on the map
       for (const n of plain) {
         if (depth.has(n.id)) continue;
         const group = [...stepsFrom(near, [n.id]).keys()];
@@ -698,7 +719,7 @@ function renderMap(full, chosen, extra) {
       count.set(key, n + 1);
       const off = (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 24;
       const lit = on(l.vlans, l.blocked || l.off);
-      const g = svg("g", { class: `link${lit && !l.off ? "" : " faded"}${l.up ? "" : " down"}${l.blocked ? " blocked" : ""}` }, root);
+      const g = svg("g", { class: `link${lit && !l.off ? "" : " faded"}${l.up ? "" : " down"}${l.blocked ? " blocked" : ""}${l.declared ? " declared" : ""}` }, root);
       const width = l.speed >= 10000 ? 5 : l.speed >= 1000 ? 3.5 : 2.5;
       let path, ends, middle;
       const run = column(l);
@@ -739,7 +760,8 @@ function renderMap(full, chosen, extra) {
       }
       if (l.mismatch && st.warn) svg("text", { x: cx, y: cy + 6, class: "warn" }, g).textContent = "⚠";
       const about = () => [
-        `${nameOf(l.a)}${l.a_port !== null ? ` port ${l.a_port}` : ""} ↔ ${nameOf(l.b)}${l.b_port !== null ? ` port ${l.b_port}` : ""}`,
+        ...(l.declared ? ["Declared link, set by an administrator: red when one of its two ports has no link."] : []),
+        `${nameOf(l.a)}${l.a_port !== null ? ` port ${l.a_port}` : l.a_name ? ` ${l.a_name}` : ""} ↔ ${nameOf(l.b)}${l.b_port !== null ? ` port ${l.b_port}` : ""}`,
         `${l.up ? speedText(l.speed) || "up" : "down"}`,
         ...(l.off ? ["One end is disabled: as last seen."] : []),
         ...(l.blocked ? ["Blocked by spanning tree: no traffic on this link."] : []),
@@ -783,7 +805,7 @@ function renderMap(full, chosen, extra) {
         if (mapCentre && mapCentre.id === n.id) outer.classList.add("centre");
         const label = n.name.length > 17 ? `${n.name.slice(0, 16)}…` : n.name;
         svg("text", { x, y: y + 5, class: "title", "text-anchor": "middle" }, g).textContent = label;
-        const about = n.state === "disabled" ? "disabled" : framed.has(n.site_id) ? n.model || n.host : n.site_name;
+        const about = n.virtual ? "VRRP/CARP address" : n.state === "disabled" ? "disabled" : framed.has(n.site_id) ? n.model || n.host : n.site_name;
         svg("text", { x, y: y + rh + 16, class: "sub", "text-anchor": "middle" }, g).textContent = about.length > 27 ? `${about.slice(0, 26)}…` : about;
         g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`,
           n.state === "disabled" ? "disabled: not polled" : n.model || "no data yet"));
@@ -951,6 +973,7 @@ function renderMap(full, chosen, extra) {
     place(); fit();
   }) });
   routerCheck.checked = st.routers;
+  const virtualCheck = el("input", { type: "checkbox", onchange: (e) => redraw(() => { mapWalk = null; st.virtual = e.target.checked; }) });
   const speedCheck = el("input", { type: "checkbox", onchange: (e) => { st.speed = e.target.checked; draw(); } });
   speedCheck.checked = st.speed;
   const mismatches = data.links.filter((l) => l.mismatch).length;
@@ -1059,7 +1082,8 @@ function renderMap(full, chosen, extra) {
       mapMark ? el("span", { class: "mark-note", title: "Switches with devices of this vendor glow; the others step back" }, `Highlighted: ${mapMark.name}`,
         el("button", { type: "button", class: "btn light", "aria-label": "Remove the highlight", onclick: () => { mapMark = null; renderMap(full, chosen, extra); } }, "✕")) : null, scopeButton, centreSelect, vlanSelect,
       el("label", { class: coreCheck.disabled ? "check off" : "check", title: "In the map of a site: show the core switches and the way to them" }, coreCheck, " Show core"),
-      data.nodes.some((n) => n.kind === "router") ? el("label", { class: "check", title: "Routers and firewalls, in a row above the cores" }, routerCheck, " Routers") : null,
+      data.nodes.some((n) => n.kind === "router") ? el("label", { class: "check", title: "Routers and firewalls" }, routerCheck, " Routers") : null,
+      data.nodes.some((n) => n.virtual) ? el("label", { class: "check", title: "Entries added at a shared VRRP or CARP address: not a device of their own" }, virtualCheck, " VRRP/CARP addresses") : null,
       el("label", { class: "check" }, check, " End devices"), me.admin ? fadeOthersCheck() : null, el("label", { class: "check" }, speedCheck, " Link speed"),
       el("label", { class: "check", title: "Mark links whose two ends have different VLAN settings" }, warnCheck, " ⚠ VLAN mismatches")),
     el("div", { class: "toolbar map-bar" }, me.can_discover ? button("Discover neighbours", discoverShown) : null,

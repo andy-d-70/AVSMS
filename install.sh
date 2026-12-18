@@ -473,6 +473,16 @@ installed_tag() {   # the code says which release it is; else the tag at HEAD, e
     echo "$v"
 }
 
+# The project moved: an installation that still asks the old address is pointed to the new one.
+moved_repo() {
+    local url new
+    url=$(repo config --get remote.origin.url 2>/dev/null) || return 0
+    [[ $url =~ ^(https://github\.com/|git@github\.com:)andy-d-70/netgear-avline-visualizer(\.git)?/?$ ]] || return 0
+    new="${BASH_REMATCH[1]}andy-d-70/AVSMS.git"
+    if repo remote set-url origin "$new"; then echo "The project moved: releases now come from $new"
+    else echo "warning: could not set the new address; run  sudo git -C $APP_DIR remote set-url origin $new"; fi
+}
+
 offer_release() {
     local tags=() all=() tag here choice n default=0 note label unpushed newest_stable= dev=0 ref name
     ((interactive)) || [[ -n $want_version ]] || return 0
@@ -483,6 +493,7 @@ offer_release() {
     fi
     # commits that are on no server: counted before the fetch, which can replace what the server has
     unpushed=$(repo log --branches --not --remotes --oneline 2>/dev/null | wc -l)
+    moved_repo
     if ! GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' \
         timeout 60 git -C "$APP_DIR" fetch --quiet --force --tags origin; then
         keep_code "cannot get the release list"

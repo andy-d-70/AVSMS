@@ -8,6 +8,7 @@ discovery.networks. The address always comes from stored switch data.
 from __future__ import annotations
 
 import ipaddress
+from typing import Any
 from dataclasses import replace
 
 from .config import AppCfg, SwitchCfg, slug
@@ -25,6 +26,17 @@ class Names(dict):
     owners: dict[str, set[str]]
 
 
+def virtual_mac(mac: Any) -> bool:
+    """The shared MAC of a VRRP (IPv4 00-01, IPv6 00-02) or CARP address: it names a role, not a device."""
+    return str(mac or "").lower().startswith(("00:00:5e:00:01:", "00:00:5e:00:02:"))
+
+
+def virtual_addresses(snapshot: dict) -> set[str]:
+    """IP addresses a router holds on a VRRP or CARP interface."""
+    return {str(ip).split("/")[0] for item in (snapshot or {}).get("interfaces") or []
+            if virtual_mac(item.get("mac")) for ip in item.get("ips") or []}
+
+
 def router_addresses(snapshot: dict) -> list[str]:
     """Every IP and MAC address of a router's interfaces. A router announces itself on each link with the
     address of that link, which need not be the one it is polled at."""
@@ -32,6 +44,8 @@ def router_addresses(snapshot: dict) -> list[str]:
         return []
     found: set[str] = set()
     for item in snapshot.get("interfaces") or []:
+        if virtual_mac(item.get("mac")):          # shared by the pair: says nothing about which one it is
+            continue
         found.update(str(ip).split("/")[0] for ip in item.get("ips") or [])
         if item.get("mac"):
             found.add(str(item["mac"]).lower())

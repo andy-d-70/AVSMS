@@ -1,7 +1,6 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.2.0 beta. **Well tested on Debian 13** (guided install, systemd) with M4250 and M4350
-switches. The older M4300-48X is recognised (ports 45-48 shown as combo), its data not yet checked. **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
+Version 0.2.0 beta. **Well tested on Debian 13** (guided install, systemd). **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
 with a real provider. Newer functions (network scan, autodiscover, map discovery, device search, hardware health,
 several sites, change history, live view, the outbound proxy and the installer's newest questions) are tested with demo data and test servers only.
 All commands as an admin user with `sudo`. The app itself never runs as root.
@@ -22,6 +21,17 @@ asks whether to run the installation checks anyway; **Enter stops**. It only goe
 `install.sh --version TAG` (a release tag, e.g. `v0.2.0-beta`).
 
 Coming from 0.1.2 or earlier, once: `sudo git -C /opt/switch-overview pull`, then the installer.
+
+**The project moved to `andy-d-70/AVSMS`** (2026-12-18). An older installer cannot find the new address by
+itself: it asks the old one, which only holds a link. Installed before that? Once, by hand:
+
+```bash
+sudo git -C /opt/switch-overview remote set-url origin https://github.com/andy-d-70/AVSMS.git
+sudo /opt/switch-overview/install.sh
+```
+
+The installer asks before it replaces the installed files (rewritten history); data and settings stay.
+Already on 0.2.4? Nothing newer is offered until the next release; `d` takes the development version.
 
 Installed before 2026-12-17? The project's history was rewritten that day, and the installer of those versions
 cannot move to a newer release by itself. Once (needs unchanged files in `/opt/switch-overview`; data and settings are not touched):
@@ -102,14 +112,14 @@ the installer need it by hand:
 ```bash
 export http_proxy=http://proxy.example.org:3128 https_proxy=http://proxy.example.org:3128
 sudo -E apt update && sudo -E apt install -y git
-sudo -E git clone https://github.com/andy-d-70/netgear-avline-visualizer.git /opt/switch-overview
+sudo -E git clone https://github.com/andy-d-70/AVSMS.git /opt/switch-overview
 ```
 
 ## 1. Install
 
 ```bash
 sudo apt update && sudo apt install -y git
-sudo git clone https://github.com/andy-d-70/netgear-avline-visualizer.git /opt/switch-overview     # must be this path
+sudo git clone https://github.com/andy-d-70/AVSMS.git /opt/switch-overview     # must be this path
 sudo /opt/switch-overview/install.sh
 ```
 
@@ -578,7 +588,7 @@ discovery:
 
 ## Switches
 
-On each M4250/M4350 (or M4300) enable SNMP **read-only** access for the server's IP
+On each switch enable SNMP **read-only** access for the server's IP
 (web UI: *System > SNMP*): a v2c community, or better an SNMPv3 user with
 authentication and encryption (e.g. SHA + AES). Enter the same values in the config.
 

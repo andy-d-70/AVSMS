@@ -24,6 +24,35 @@ function rackDialog(title, fields, ok, onSubmit) {
   dialog.showModal();
 }
 
+const RACK_KINDS = ["server", "firewall", "router", "patch panel copper", "patch panel fibre", "UPS", "PDU", "shelf", "other"];
+const numberIn = (value = "") => el("input", { type: "number", min: "1", max: "60", value: String(value ?? "") });
+const unitsOf = (d) => (d.position ? `unit ${d.position}${d.units > 1 ? ` to ${d.position + d.units - 1}` : ""}` : "no place");
+const itemOf = (d) => (d.other ? { device_id: d.id } : { switch_id: d.id });
+
+// the highest free place for so many units, or "" when there is none
+function freeSpot(height, taken, units) {
+  for (let low = height - units + 1; low >= 1; low--) {
+    if (taken.every((t) => low + units - 1 < t.position || low > t.position + t.units - 1)) return low;
+  }
+  return "";
+}
+
+// the lines that stick out or overlap; fixed: what stays where it is. The server checks the same again.
+function badLines(height, fixed, lines) {
+  const bad = new Set();
+  lines.forEach((a, i) => {
+    if (!a.position) return;
+    const hits = (b) => b.position && a.position <= b.position + b.units - 1 && b.position <= a.position + a.units - 1;
+    if (a.position + a.units - 1 > height || fixed.some(hits) || lines.some((b, j) => i !== j && hits(b))) bad.add(i);
+  });
+  return bad;
+}
+function markLines(height, fixed, lines, rows) {
+  const bad = badLines(height, fixed, lines);
+  rows.forEach((row, i) => row.classList.toggle("bad", bad.has(i)));
+  if (bad.size) throw new Error("The marked lines overlap or do not fit.");
+}
+
 function openRackForm(rack, sites) {
   const name = el("input", { type: "text", maxlength: "64", value: rack?.name || "", required: "" });
   const site = el("select", {}, el("option", { value: "" }, "No site"), ...sites.map((s) => el("option", { value: s.id }, s.name)));
@@ -31,10 +60,32 @@ function openRackForm(rack, sites) {
   const location = el("input", { type: "text", maxlength: "120", value: rack?.location || "" });
   const height = el("input", { type: "number", min: "1", max: "60", value: String(rack?.height || 42) });
   const note = el("input", { type: "text", maxlength: "300", value: rack?.note || "" });
+  // a lower rack: what would stick out, each with a new place to type, filled with a free one
+  const moves = el("div", {});
+  let out = [], fixed = [], places = [], rows = [];
+  height.addEventListener("input", () => {
+    const h = Number(height.value), placed = (rack?.devices || []).filter((d) => d.position);
+    out = h >= 1 ? placed.filter((d) => d.position + d.units - 1 > h) : [];
+    fixed = placed.filter((d) => !out.includes(d));
+    const taken = [...fixed];
+    places = out.map((d) => {
+      const spot = freeSpot(h, taken, d.units);
+      if (spot) taken.push({ position: spot, units: d.units });
+      return numberIn(spot);
+    });
+    rows = out.map((d, i) => el("div", { class: "rack-line" }, el("span", {}, el("b", { translate: "no" }, d.name), " ", el("small", { class: "muted" }, unitsOf(d))),
+      el("label", {}, "Unit", places[i])));
+    moves.replaceChildren(...(out.length ? [el("p", { class: "alert" }, out.length === 1 ? "1 device no longer fits. Give it a new unit, or leave it empty (in the rack, without a place)."
+      : `${out.length} devices no longer fit. Give each a new unit, or leave it empty (in the rack, without a place).`), ...rows] : []));
+  });
   rackDialog(rack ? `Rack ${rack.name}` : "Add rack", [el("label", {}, "Name", name), el("label", {}, "Site", site),
-    el("label", {}, "Location (room, row, floor …)", location), el("label", {}, "Height in units (U)", height), el("label", {}, "Note", note)],
+    el("label", {}, "Location (room, row, floor …)", location), el("label", {}, "Height in units (U)", height), moves, el("label", {}, "Note", note)],
   rack ? "Save" : "Add rack", async () => {
-    const body = JSON.stringify({ name: name.value, site_id: site.value, location: location.value, height: Number(height.value), note: note.value });
+    const lines = out.map((d, i) => ({ position: Number(places[i].value) || null, units: d.units }));
+    markLines(Number(height.value), fixed, lines, rows);
+    const items = out.map((d, i) => ({ ...itemOf(d), ...lines[i] }));
+    const body = JSON.stringify({ name: name.value, site_id: site.value, location: location.value, height: Number(height.value), note: note.value,
+      ...(items.length ? { items } : {}) });
     const done = await api(rack ? `/api/racks/${encodeURIComponent(rack.id)}` : "/api/racks", { method: rack ? "PUT" : "POST", body });
     if (!rack && done.id) location.hash = `#/racks/${done.id}`;
   });
@@ -44,7 +95,7 @@ function openRackForm(rack, sites) {
 async function openPlace(sw) {
   let data;
   try { data = await api("/api/racks"); } catch (e) { if (!(e instanceof LoginRequired)) window.alert(e.message); return; }
-  const now = data.racks.map((r) => [r, r.devices.find((d) => d.id === sw.id)]).find(([, d]) => d);
+  const now = data.racks.map((r) => [r, r.devices.find((d) => !d.other && d.id === sw.id)]).find(([, d]) => d);
   const rack = el("select", {}, el("option", { value: "" }, "No rack"), ...data.racks.map((r) => el("option", { value: r.id }, `${r.name} (${r.height} U)`)));
   rack.value = now ? now[0].id : "";
   const position = el("input", { type: "number", min: "1", max: "60", value: now?.[1].position ? String(now[1].position) : "" });
@@ -64,7 +115,7 @@ function rackList(data) {
   const body = el("tbody"), count = el("span", { class: "muted" });
   const draw = () => {
     const words = rackFilter.toLowerCase().split(/\s+/).filter(Boolean);
-    const shown = data.racks.filter((r) => words.every((w) => [r.name, r.site_name, r.location, r.note, ...r.devices.map((d) => `${d.name} ${d.host}`)].join(" ").toLowerCase().includes(w)));
+    const shown = data.racks.filter((r) => words.every((w) => [r.name, r.site_name, r.location, r.note, ...r.devices.map((d) => `${d.name} ${d.host} ${d.kind || ""} ${d.note || ""}`)].join(" ").toLowerCase().includes(w)));
     const get = columns.find(([h]) => h === rackSort.key)[1];
     shown.sort((a, b) => (typeof get(a) === "number" ? get(a) - get(b) : String(get(a)).localeCompare(String(get(b)), undefined, { numeric: true })) * rackSort.dir);
     count.textContent = `${shown.length} of ${data.racks.length}`;
@@ -92,12 +143,14 @@ function rackMenu(rack, data) {
   const menu = el("div", { class: "menu", popover: "auto" });
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
   if (data.may_edit) {
-    menu.append(item("Edit rack", () => openRackForm(rack, data.sites)), item("Add device", () => openRackAdd(rack)));
+    menu.append(item("Edit rack", () => openRackForm(rack, data.sites)), item("Add device", () => openRackAdd(rack)),
+      item("Add other device", () => openRackOther(rack)), item("Batch add", () => openRackBatch(rack)));
+    if (rack.devices.some((d) => d.other)) menu.append(item("Edit other device", () => openRackOther(rack, rack.devices.find((d) => d.other))));
     if (rack.devices.length) menu.append(item("Place device", () => openRackPlace(rack)), item("Remove device", () => openRackRemove(rack)));
   }
   menu.append(item("Export CSV", () => rackCSV(rack)));
   if (data.may_edit) menu.append(el("hr"), item("Delete rack", async () => {
-    if (!window.confirm(`Delete the rack ${rack.name}? Its devices stay, they are in no rack afterwards.`)) return;
+    if (!window.confirm(`Delete the rack ${rack.name}? Its switches stay, in no rack; its other devices are deleted.`)) return;
     try {
       await api(`/api/racks/${encodeURIComponent(rack.id)}`, { method: "DELETE" });
       if (location.hash === "#/racks") await render(); else location.hash = "#/racks";
@@ -107,51 +160,124 @@ function rackMenu(rack, data) {
 }
 
 function rackCSV(rack) {
-  const columns = [["Unit", (d) => d.position || ""], ["Units", (d) => d.units], ["Name", (d) => d.name], ["Address", (d) => d.host], ["Site", (d) => d.site]];
+  const columns = [["Unit", (d) => d.position || ""], ["Units", (d) => d.units], ["Name", (d) => d.name], ["Kind", (d) => (d.other ? d.kind : "switch")],
+    ["Address", (d) => d.host], ["Site", (d) => d.site], ["Note", (d) => d.note || ""]];
   try { downloadCSV({ title: `Rack ${rack.name}`, file: "rack", rows: rack.devices, columns: columns.map(([head, get]) => ({ head, get })) }); } catch (e) { window.alert(e.message); }
 }
 
 const placeRack = (id, body) => api(`/api/switches/${encodeURIComponent(id)}/rack`, { method: "POST", body: JSON.stringify(body) });
+const layoutRack = (rack, items) => api(`/api/racks/${encodeURIComponent(rack.id)}/layout`, { method: "POST", body: JSON.stringify({ items }) });
+
+function kindInput(value = "") {
+  return [el("input", { type: "text", maxlength: "40", value, list: "rack-kinds" }),
+    el("datalist", { id: "rack-kinds" }, ...RACK_KINDS.map((k) => el("option", { value: k })))];
+}
+
+// the switches that could go into this rack, by site; a switch shown at two sites is listed once
+async function rackCandidates(rack) {
+  const [sites, racks] = await Promise.all([api("/api/sites"), api("/api/racks")]);
+  const inRack = new Map(racks.racks.flatMap((r) => r.devices.filter((d) => !d.other).map((d) => [d.id, r])));
+  const seen = new Set();
+  return sites.sites.map((s) => ({ name: s.name, free: [...s.switches, ...(s.routers || [])]
+    .filter((w) => !w.guest && inRack.get(w.id)?.id !== rack.id && !seen.has(w.id) && seen.add(w.id))
+    .map((w) => ({ id: w.id, name: w.name, label: inRack.has(w.id) ? `${w.name} (now in ${inRack.get(w.id).name})` : w.name })) }))
+    .filter((s) => s.free.length);
+}
 
 async function openRackAdd(rack) {
-  let sites, racks;
-  try { [sites, racks] = await Promise.all([api("/api/sites"), api("/api/racks")]); } catch (e) { if (!(e instanceof LoginRequired)) window.alert(e.message); return; }
-  const inRack = new Map(racks.racks.flatMap((r) => r.devices.map((d) => [d.id, r])));
-  const seen = new Set();                                   // a switch shown at two sites is listed once
-  const device = el("select", { required: "" }, el("option", { value: "" }, "Choose a device"), ...sites.sites.map((s) => {
-    const free = [...s.switches, ...(s.routers || [])].filter((w) => !w.guest && inRack.get(w.id)?.id !== rack.id && !seen.has(w.id) && seen.add(w.id));
-    return free.length ? el("optgroup", { label: s.name, translate: "no" }, ...free.map((w) =>
-      el("option", { value: w.id }, inRack.has(w.id) ? `${w.name} (now in ${inRack.get(w.id).name})` : w.name))) : null;
-  }).filter(Boolean));
-  const position = el("input", { type: "number", min: "1", max: String(rack.height), value: "" });
-  const units = el("input", { type: "number", min: "1", max: String(rack.height), value: "1" });
+  let sites;
+  try { sites = await rackCandidates(rack); } catch (e) { if (!(e instanceof LoginRequired)) window.alert(e.message); return; }
+  const device = el("select", { required: "" }, el("option", { value: "" }, "Choose a device"),
+    ...sites.map((s) => el("optgroup", { label: s.name, translate: "no" }, ...s.free.map((w) => el("option", { value: w.id }, w.label)))));
+  const position = numberIn(), units = numberIn(1);
   rackDialog(`Add device to ${rack.name}`, [el("label", {}, "Device", device), el("label", {}, "Place (lowest unit, may stay empty)", position),
     el("label", {}, "Units it takes", units)], "Save",
   () => placeRack(device.value, { rack_id: rack.id, position: position.value ? Number(position.value) : null, units: Number(units.value) || 1 }));
 }
 
+// a device that is not polled (server, patch panel …): new, or one of the rack to change
+function openRackOther(rack, now) {
+  const which = now ? el("select", {}, ...rack.devices.filter((d) => d.other).map((d) => el("option", { value: d.id, translate: "no" }, d.name))) : null;
+  const name = el("input", { type: "text", maxlength: "64", required: "" });
+  const [kind, kinds] = kindInput();
+  const note = el("input", { type: "text", maxlength: "120" });
+  const position = numberIn(), units = numberIn(1);
+  const fill = () => {
+    const d = rack.devices.find((x) => x.id === which.value);
+    name.value = d.name; kind.value = d.kind; note.value = d.note; position.value = d.position || ""; units.value = d.units;
+  };
+  if (which) { which.value = now.id; which.addEventListener("change", fill); fill(); }
+  rackDialog(now ? `Other device in ${rack.name}` : `Add other device to ${rack.name}`, [which ? el("label", {}, "Device", which) : null,
+    el("label", {}, "Name", name), el("label", {}, "Kind", kind, kinds), el("label", {}, "Note", note),
+    el("label", {}, "Place (lowest unit, may stay empty)", position), el("label", {}, "Units it takes", units)].filter(Boolean), "Save",
+  () => layoutRack(rack, [{ ...(which ? { device_id: which.value } : {}), name: name.value, kind: kind.value, note: note.value,
+    position: Number(position.value) || null, units: Number(units.value) || 1 }]));
+}
+
+// several at once: tick switches, add lines for other devices, give each its height and unit
+async function openRackBatch(rack) {
+  let sites;
+  try { sites = await rackCandidates(rack); } catch (e) { if (!(e instanceof LoginRequired)) window.alert(e.message); return; }
+  const lines = [];                                        // {node, units, position, item()}
+  const chosen = el("div", {});
+  const draw = () => chosen.replaceChildren(...lines.map((l) => l.node));
+  const addLine = (first, item) => {
+    const units = numberIn(1), position = numberIn();
+    const line = { units, position, item, node: el("div", { class: "rack-line" }, ...first,
+      el("label", {}, "Units", units), el("label", {}, "Unit", position)) };
+    lines.push(line);
+    draw();
+    return line;
+  };
+  const drop = (line) => { lines.splice(lines.indexOf(line), 1); draw(); };
+  const ticks = sites.map((s) => el("fieldset", {}, el("legend", { translate: "no" }, s.name), ...s.free.map((w) => {
+    let line = null;
+    const box = el("input", { type: "checkbox" });
+    box.addEventListener("change", () => {
+      if (box.checked) line = addLine([el("b", { translate: "no" }, w.name)], () => ({ switch_id: w.id }));
+      else drop(line);
+    });
+    return el("label", { class: "rack-tick" }, box, el("span", { translate: "no" }, w.label));
+  })));
+  const more = el("button", { class: "btn light", type: "button", onclick: () => {
+    const name = el("input", { type: "text", maxlength: "64", placeholder: "Name", "aria-label": "Name", required: "" });
+    const [kind, kinds] = kindInput();
+    kind.placeholder = "Kind"; kind.setAttribute("aria-label", "Kind");
+    const remove = el("button", { class: "btn light", type: "button", "aria-label": "Remove this line" }, "✕");
+    const line = addLine([name, kind, kinds, remove], () => ({ name: name.value, kind: kind.value }));
+    remove.addEventListener("click", () => drop(line));
+    name.focus();
+  } }, "New other device");
+  rackDialog(`Batch add to ${rack.name}`, [el("div", { class: "rack-picks" }, ...ticks), el("div", {}, more), chosen], "Save", async () => {
+    if (!lines.length) throw new Error("Choose at least one device.");
+    const places = lines.map((l) => ({ position: Number(l.position.value) || null, units: Number(l.units.value) || 1 }));
+    markLines(rack.height, rack.devices.filter((d) => d.position), places, lines.map((l) => l.node));
+    await layoutRack(rack, lines.map((l, i) => ({ ...l.item(), ...places[i] })));
+  });
+}
+
 // where a device of this rack sits: for one without a place, or to move one
 function openRackPlace(rack) {
   const device = el("select", { required: "" }, el("option", { value: "" }, "Choose a device"), ...rack.devices.map((d) => el("option", { value: d.id, translate: "no" }, d.name)));
-  const position = el("input", { type: "number", min: "1", max: String(rack.height), value: "" });
-  const units = el("input", { type: "number", min: "1", max: String(rack.height), value: "1" });
+  const position = numberIn(), units = numberIn(1);
   const fill = () => { const d = rack.devices.find((x) => x.id === device.value); position.value = d?.position || ""; units.value = d?.units || 1; };
   device.addEventListener("change", fill);
   const loose = rack.devices.find((d) => !d.position);
   if (loose) { device.value = loose.id; fill(); }
   rackDialog(`Place device in ${rack.name}`, [el("label", {}, "Device", device), el("label", {}, "Place (lowest unit, may stay empty)", position),
     el("label", {}, "Units it takes", units)], "Save",
-  () => placeRack(device.value, { rack_id: rack.id, position: position.value ? Number(position.value) : null, units: Number(units.value) || 1 }));
+  () => layoutRack(rack, [{ ...itemOf(rack.devices.find((d) => d.id === device.value)), position: Number(position.value) || null, units: Number(units.value) || 1 }]));
 }
 
 function openRackRemove(rack) {
   const device = el("select", { required: "" }, el("option", { value: "" }, "Choose a device"), ...rack.devices.map((d) => el("option", { value: d.id, translate: "no" }, d.name)));
-  rackDialog(`Remove device from ${rack.name}`, [el("label", {}, "Device", device)], "Remove device", () => placeRack(device.value, { rack: "" }));
+  rackDialog(`Remove device from ${rack.name}`, [el("label", {}, "Device", device)], "Remove device",
+    () => layoutRack(rack, [{ ...itemOf(rack.devices.find((d) => d.id === device.value)), remove: true }]));
 }
 
 // the front of one rack: unit 1 at the bottom, every device where it sits.
 // Places are set from the script: the content security policy drops style attributes.
-function rackFront(rack) {
+function rackFront(rack, mayEdit) {
   const grid = el("div", { class: "rack-front" });
   grid.style.gridTemplateRows = `repeat(${rack.height}, 26px)`;
   const at = (node, row, units = 1) => { node.style.gridRowStart = String(row); node.style.gridRowEnd = String(row + units); return node; };
@@ -161,8 +287,12 @@ function rackFront(rack) {
   }
   for (const d of rack.devices.filter((x) => x.position)) {
     const row = rack.height - (d.position + d.units - 1) + 1;
-    grid.append(at(el("a", { class: "rack-dev", href: `#/switch/${encodeURIComponent(d.id)}`, title: `${d.name} · ${d.host} · unit ${d.position}${d.units > 1 ? ` to ${d.position + d.units - 1}` : ""}`,
-      translate: "no" }, el("b", {}, d.name), el("span", { class: "muted" }, d.host)), row, d.units));
+    const title = `${d.name} · ${d.other ? d.kind || "other" : d.host} · ${unitsOf(d)}${d.note ? ` · ${d.note}` : ""}`;
+    const inside = [el("b", {}, d.name), el("span", { class: "muted" }, d.other ? d.kind : d.host)];
+    const node = !d.other ? el("a", { class: "rack-dev", href: `#/switch/${encodeURIComponent(d.id)}`, title, translate: "no" }, ...inside)
+      : mayEdit ? el("button", { class: "rack-dev other", type: "button", title, translate: "no", onclick: () => openRackOther(rack, d) }, ...inside)
+      : el("div", { class: "rack-dev other", title, translate: "no" }, ...inside);
+    grid.append(at(node, row, d.units));
   }
   return grid;
 }
@@ -176,9 +306,9 @@ function rackPage(data, id) {
     ...rackMenu(rack, data)),
   el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Front"),
     el("span", { class: "muted" }, `${rack.height} U · ${usedUnits(rack)} used · ${rack.devices.length} device${rack.devices.length === 1 ? "" : "s"}${rack.note ? ` · ${rack.note}` : ""}`)),
-  el("div", { class: "rack-wrap" }, rackFront(rack)),
+  el("div", { class: "rack-wrap" }, rackFront(rack, data.may_edit)),
   loose.length ? el("p", { class: "pad" }, "In this rack, without a place: ", ...loose.flatMap((d, i) => [i ? ", " : "",
-    el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(d.id)}`, translate: "no" }, d.name)])) : null));
+    d.other ? el("span", { translate: "no" }, d.name) : el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(d.id)}`, translate: "no" }, d.name)])) : null));
 }
 
 function renderRacks(data, id = "") {

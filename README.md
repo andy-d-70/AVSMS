@@ -3,7 +3,7 @@
 Formerly *Switch Overview*; folders, the service and the commands keep the name `switch-overview` for now.
 The interface is available in English and German.
 
-The control desk for NETGEAR AV Line switches (M4250, M4350; M4300 partly): every site,
+The control desk for NETGEAR AV Line switches: every site,
 switch and port at hand, and which VLAN is patched where. Switches report a lost link at once
 (SNMP traps), and if you allow it you can patch a port, restart a camera over PoE, or blink a
 switch's LEDs to find it in the rack. Small footprint: a modest VM is enough. No Docker, never runs as root.
@@ -12,20 +12,20 @@ switch's LEDs to find it in the rack. Small footprint: a modest VM is enough. No
 
 ## Tested on real hardware
 
-NETGEAR M4250 (M4250-10G2XF-PoE+) and an M4350:
+NETGEAR AV Line switches:
 
-- **Read:** ports, VLANs, neighbours, PoE and link state by SNMP v2c; hardware health (M4350)
-- **Traps:** link and PoE traps of an M4250 arrive over SNMPv3 and show up as events
+- **Read:** ports, VLANs, neighbours, PoE and link state by SNMP v2c; hardware health
+- **Traps:** link and PoE traps of a switch arrive over SNMPv3 and show up as events
 - **Write (optional, off by default, SNMPv3 with a write user of its own, enabled per switch):**
-  - restart the device on a PoE port (M4250): [docs/POE.md](docs/POE.md)
-  - patch an access port into another untagged VLAN and save the switch configuration (M4250, beta): [docs/PATCHING.md](docs/PATCHING.md)
-  - **Locate** (blink a switch's LEDs to find it in the rack) and **Dark mode** (LEDs off), on firmware with LED control (M4250)
+  - restart the device on a PoE port (some series): [docs/POE.md](docs/POE.md)
+  - patch an access port into another untagged VLAN and save the switch configuration (some series, beta): [docs/PATCHING.md](docs/PATCHING.md)
+  - **Locate** (blink a switch's LEDs to find it in the rack) and **Dark mode** (LEDs off), on firmware with LED control
   - nothing else is written to a switch
 
 ## Features
 
 **Overview and search**
-- Site list; move any switch to another site from its ☰ menu; a switch can be shown in several sites; racks (Inventory > Racks) with a place per switch
+- Site list; move any switch to another site from its ☰ menu; a switch can be shown in several sites; racks (Inventory > Racks) with a place per switch and other devices (server, firewall, patch panel …)
 - Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
 - Colour tags on sites and switches; give a user or an LDAP/SSO group a tag and they see what carries it
 - Heartbeat line next to the version: green, red when a switch does not answer, amber for hardware or server problems; click it for the list and acknowledge items
@@ -34,23 +34,23 @@ NETGEAR M4250 (M4250-10G2XF-PoE+) and an M4350:
 
 **Switch page**
 - Front panel: port colour = untagged VLAN, strip = tagged VLANs; port details with neighbour, MAC, vendor, PoE, errors, SFP values
-- Hardware health: temperature, fans, power supplies and SFP optics (M4350; others untested)
+- Hardware health: temperature, fans, power supplies and SFP optics (not on every model)
 - Link aggregation, port error counters, PoE budget (per switch, per site, in total) and PoE class (0-4); history of VLAN and port changes
 - Live view (read again every 10 to 60 seconds); handout of a switch as a one-page PDF (A4/A3/Letter/Legal) or PNG
 
 **VLANs and devices**
 - VLAN list and tracer: pick a VLAN and see every switch, port and trunk it is on, untagged or tagged, and where it is missing; jump with `vlan 17` in the search box or "Trace VLAN" in the top bar; filter, sort, PDF; administrators pick VLAN colours; notes on VLANs
-- Devices by vendor: all devices of a vendor in one VLAN or all, as a list, on the map and as a PDF; vendor patterns, neighbour search, saved lists, tags that follow a vendor
+- Devices by vendor: all devices of a vendor in one VLAN or all, as a list, on the map and as a PDF; vendor patterns, neighbour search, saved lists, tags that follow a vendor; the vendors and neighbours themselves as a list with site filter, columns, PDF and CSV
 - Comments on devices (the MAC address is the asset) and on switches, bulk edit; export of selected devices as a FreeRADIUS users file for MAC authentication
 
 **Topology map and discovery**
-- Map from LLDP for all sites or any selection, with VLAN highlighting; several neighbours per port; ports blocked by spanning tree are dashed
+- Map from LLDP for all sites or any selection, with VLAN highlighting; several neighbours per port; ports blocked by spanning tree are dashed; links SNMP cannot see (a standby uplink) can be declared; VRRP / CARP addresses are not drawn as devices
 - Optional LLDP discovery: all neighbours of a site, step by step from the map, hop by hop, or a network range scan; add found switches (or ones entered by IP or host name) to a site; look at a discovered switch without adding it
 - Routers and firewalls (MikroTik RouterOS 7.x; pfSense prepared, untested) as diamond nodes above the cores; polled with the same credentials; their interfaces are shown to administrators only
 
 **Alerts and messages**
 - Optional SNMP traps (SNMPv3, encrypted): link and PoE changes at once, alerts for an uplink that stays down or a port that flaps, event log
-- Intercom: requests to the administrators, announcements, alerts also by mail or Microsoft Teams webhook
+- Intercom: requests to the administrators, announcements, alerts also by mail or Microsoft Teams webhook; several messages acknowledged or deleted together
 - Spanning tree and IGMP snooping advice, switch warnings and polling status on the Network page (administrators)
 
 **Inventory and export**
@@ -73,12 +73,12 @@ NETGEAR M4250 (M4250-10G2XF-PoE+) and an M4350:
 
 ## Not yet verified on hardware
 
-- **Models and SNMP:** M4300-48X (model and ports checked from its SNMP answers; VLANs, neighbours and spanning tree not yet); other models; polling with SNMPv3; PoE and SFP marking; spanning tree state and several neighbours per port
-- **Seen on M4350 answers only, functions not yet on hardware:** device search, hardware health, the core from spanning tree priority, switches in several sites
+- **Models and SNMP:** not every model; polling with SNMPv3; PoE and SFP marking; spanning tree state and several neighbours per port
+- **Seen in SNMP answers only, functions not yet on hardware:** device search, hardware health, the core from spanning tree priority, switches in several sites
 - **Tested with demo or made-up data only:** link aggregation, error counters, PoE budget, change history, live view, acknowledging hardware messages, PoE class, router interface details, RouterOS router nodes, VLAN-group names in per-user limits, the NetBox export (no import into a real NetBox yet)
 - **Alerts:** the alerts, log and teams are tested with local test traps only; Teams not against a real tenant
 - **Login and server:** LDAP, single sign-on (made-up provider only), roles, disabled switches, pm2, uninstall, the installer's release choice and log rotation, password reset with a real mail server, network scan, autodiscover, discovery from the map, the outbound proxy, Safari / iPad
-- Seen on an M4250-8G2XF-PoE+: a healthy fan reporting a code NETGEAR's definition does not list (shown as normal); that model also lists more fans than it has
+- A healthy fan reporting a code NETGEAR's definition does not list (shown as normal); some models list more fans than they have
 
 ## Install and update
 
@@ -234,9 +234,9 @@ the first administrator and their networks. Keep the real config outside the rep
 | Errors, aggregation | `ifInErrors`, `ifOutErrors`, `dot3adAggPortAttachedAggID` |
 | Device search | `dot1qTpFdbPort`, `dot1qVlanFdbId`, `ipNetToMediaPhysAddress`, `ipNetToPhysicalPhysAddress` (untested on gateways) |
 | Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemChassisId`, `lldpRemManAddrTable` |
-| Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15`: `.11.1.1` and `.9.1.5` (port state), `.9.1.12` (path cost), `.9.1.1` and `.9.1.4` (edge port operating, configured), `.9.1.17` Root Guard, `.9.1.18` TCN Guard, `.7.1.2`, `.7.1.4`, `.7.1.6` (MSTP, RSTP, STP BPDUs received, added up), `.9.1.13` BPDU Guard, `.9.1.14` BPDU Filter, `.9.1.16` Auto Edge, `.9.1.19` Loop Guard, `.9.1.9` designated bridge (with `.10.1.3.0`, the own bridge id: inferred root port), `.10.1` (bridge priority). Decoded on an M4250 against its configuration; the places and meanings are the same in the M4250, M4350 and M4300 MIBs; not yet seen live on an M4350 |
-| IGMP snooping | NETGEAR `1.3.6.1.4.1.4526.10.1.2.8` (places from the published M4250, M4350 and M4300 MIBs, identical on all three): `.6.1.1.2` global, `.7.1.1.7` router port per interface, `.8.1.1.1` per VLAN, `.20.1.1.1` and `.20.2.1.2` querier; protocol 2 of the same tables is MLD; learnt groups from Q-BRIDGE `dot1qTpGroupEgressPorts` (capped at 4000), standard `dot1qForwardAllPorts`. Router ports learnt from queries have no NETGEAR table. Not yet checked live |
-| Traps (received) | `linkDown`, `linkUp` (`ifIndex`, `ifAdminStatus`), `pethPsePortOnOffNotification` (`pethPsePortDetectionStatus`), seen from an M4250; `snmpEngineID` is read for the keys. Other traps only cause a poll |
+| Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15`: `.11.1.1` and `.9.1.5` (port state), `.9.1.12` (path cost), `.9.1.1` and `.9.1.4` (edge port operating, configured), `.9.1.17` Root Guard, `.9.1.18` TCN Guard, `.7.1.2`, `.7.1.4`, `.7.1.6` (MSTP, RSTP, STP BPDUs received, added up), `.9.1.13` BPDU Guard, `.9.1.14` BPDU Filter, `.9.1.16` Auto Edge, `.9.1.19` Loop Guard, `.9.1.9` designated bridge (with `.10.1.3.0`, the own bridge id: inferred root port), `.10.1` (bridge priority). Decoded against a switch configuration; the places and meanings are the same in the MIBs of all series; not yet seen live on every series |
+| IGMP snooping | NETGEAR `1.3.6.1.4.1.4526.10.1.2.8` (places from the published NETGEAR MIBs): `.6.1.1.2` global, `.7.1.1.7` router port per interface, `.8.1.1.1` per VLAN, `.20.1.1.1` and `.20.2.1.2` querier; protocol 2 of the same tables is MLD; learnt groups from Q-BRIDGE `dot1qTpGroupEgressPorts` (capped at 4000), standard `dot1qForwardAllPorts`. Router ports learnt from queries have no NETGEAR table. Not yet checked live |
+| Traps (received) | `linkDown`, `linkUp` (`ifIndex`, `ifAdminStatus`), `pethPsePortOnOffNotification` (`pethPsePortDetectionStatus`); `snmpEngineID` is read for the keys. Other traps only cause a poll |
 | Health | NETGEAR box services `1.3.6.1.4.1.4526.10.43.1`: fans, power supplies, temperature, SFP diagnostics (codes as in NETGEAR-BOXSERVICES-PRIVATE-MIB) |
 
 ## Tests

@@ -7,8 +7,9 @@ const TOPICS = { site: "Access to a site", vlan: "A VLAN", ports: "Ports on a sw
 const STATUSES = { open: "Waiting", accepted: "Accepted, being worked on", approved: "Approved", denied: "Denied", done: "Done" };
 const REPORTS = { bug: "Bug", feature: "Missing feature" };
 const REPORT_STATUSES = { open: "Received", accepted: "Handled here", sent: "Sent to the project", denied: "Rejected", done: "Done" };
-const PROJECT = "https://github.com/andy-d-70/netgear-avline-visualizer/";
+const PROJECT = "https://github.com/andy-d-70/AVSMS/";
 let lastPage = "", reportWanted = false;
+const pickedMessages = new Set();          // ticked for "Acknowledge" and "Delete" together
 window.addEventListener("hashchange", (e) => {              // which page a report is about: the kind only, no names
   const from = /^#\/([a-z]+)/.exec(new URL(e.oldURL).hash)?.[1] || "sites";
   if (from !== "intercom") lastPage = from;
@@ -50,8 +51,38 @@ function renderIntercom(data, sites, extra) {
     el("div", { class: "card-head" }, el("h2", {}, title), hint ? el("span", { class: "muted" }, hint) : null), ...content);
   const none = (text) => el("p", { class: "muted empty" }, text);
 
+  // the bar for several at once: only what is still listed counts
+  for (const id of pickedMessages) if (!data.items.some((m) => m.id === id)) pickedMessages.delete(id);
+  const boxes = new Map();
+  const bar = el("div", { class: "filter-row bulk-messages" });
+  const many = async (what) => {
+    const ids = [...pickedMessages].slice(0, 500);
+    if (what === "delete" && !window.confirm(`Delete ${ids.length} message${ids.length === 1 ? "" : "s"}?`)) return;
+    pickedMessages.clear();
+    await act(`/bulk/${what}`, { ids });
+  };
+  const drawBar = () => {
+    const all = el("input", { type: "checkbox", onchange: () => {
+      for (const [id, box] of boxes) { box.checked = all.checked; if (all.checked) pickedMessages.add(id); else pickedMessages.delete(id); }
+      drawBar();
+    } });
+    all.checked = boxes.size > 0 && pickedMessages.size === boxes.size;
+    const some = pickedMessages.size;
+    bar.replaceChildren(el("label", { class: "check" }, all, "Select all"), ...(some ? [el("b", {}, `${some} selected`),
+      me.simulated_by ? "" : button("Acknowledge", "light", () => many("ack")), button("Delete", "light", () => many("delete"))] : []));
+  };
+  const pick = (m) => {
+    const box = el("input", { type: "checkbox", "aria-label": "Select this message", onchange: () => {
+      if (box.checked) pickedMessages.add(m.id); else pickedMessages.delete(m.id);
+      drawBar();
+    } });
+    box.checked = pickedMessages.has(m.id);
+    boxes.set(m.id, box);
+    return box;
+  };
+
   const entry = (m, head, body, buttons) => el("div", { class: `message${m.new ? " new" : ""}` },
-    el("div", { class: "message-head" }, ...head, el("span", { class: "spacer" }), el("span", { class: "muted", title: new Date(m.at * 1000).toLocaleString() }, age(m.at))),
+    el("div", { class: "message-head" }, pick(m), ...head, el("span", { class: "spacer" }), el("span", { class: "muted", title: new Date(m.at * 1000).toLocaleString() }, age(m.at))),
     ...body, ...m.acks.map((a) => el("p", { class: "muted", title: new Date(a.at * 1000).toLocaleString() }, `✓ acknowledged by ${a.by}`)),
     el("div", { class: "choices" }, m.acked || me.simulated_by ? null : button("Acknowledge", "light", () => act(`/${m.id}/ack`)), ...buttons));
   const button = (text, kind, onclick) => el("button", { type: "button", class: `btn ${kind}`, onclick }, text);
@@ -101,7 +132,7 @@ function renderIntercom(data, sites, extra) {
       row("Announcements", el("span", { class: "muted" }, "always"), data.can_mail ? tick("mail", "announce", "Announcements") : null)));
 
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Intercom"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
-    msg,
+    msg, data.items.length ? bar : "",
     me.admin || me.simulated_by ? "" : askCard(sites, msg),
     card("Requests", me.admin ? "One list for all administrators: the first answer counts." : null,
       requests.length ? el("div", {}, ...requests.map(request)) : none("No requests.")),
@@ -114,6 +145,7 @@ function renderIntercom(data, sites, extra) {
       me.admin ? el("div", { class: "admin-form" }, el("label", { class: "check" }, wanted, "Show me the warnings assigned to others too")) : null),
     card("System messages", "Switches you can see that stop answering, answer again or report a hardware problem.",
       system.length ? el("div", {}, ...system.map(news)) : none("Nothing has happened.")));
+  drawBar();
   inboxBadge(me.admin ? [...requests, ...reports, ...system].filter((m) => m.new).length : 0);
   if (reportWanted) { reportWanted = false; $("#report-card")?.scrollIntoView({ block: "center" }); $("#report-card input")?.focus(); }
   if (!me.simulated_by) sendTo("/read").catch(() => {});

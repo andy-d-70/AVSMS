@@ -214,5 +214,17 @@ class ReleaseOfferTest(unittest.TestCase):
         self.assertEqual(self.git(self.app, "log", "-1", "--format=%s"), "v0.1.0-beta")
 
 
+    def test_the_old_address_is_replaced(self):
+        function = part("moved_repo() {", "offer_release() {")
+        for old, new in (("https://github.com/andy-d-70/netgear-avline-visualizer.git", "https://github.com/andy-d-70/AVSMS.git"),
+                         ("git@github.com:andy-d-70/netgear-avline-visualizer", "git@github.com:andy-d-70/AVSMS.git"),
+                         ("https://github.com/someone/netgear-avline-visualizer.git", None),
+                         ("https://github.com/andy-d-70/netgear-avline-visualizer-old.git", None)):
+            self.git(self.app, "remote", "set-url", "origin", old)
+            script = 'repo() { git -C "$APP_DIR" "$@"; }; APP_DIR=$1\n' + function + "moved_repo"
+            subprocess.run(["bash", "-c", script, "-", str(self.app)], env=self.env, check=True, capture_output=True)
+            self.assertEqual(self.git(self.app, "config", "--get", "remote.origin.url"), new or old)
+
+
 if __name__ == "__main__":
     unittest.main()

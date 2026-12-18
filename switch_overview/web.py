@@ -905,8 +905,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return vlanrules.limit_map(both, (user or {}).get("vlans"))
 
     async def vlan_types(site: str = "", user: dict[str, Any] | None = None) -> dict[str, str]:
-        found = await asyncio.to_thread(imported, site)
-        return vlanrules.limit_map({str(k): t for k, (_, t) in found.items() if t}, (user or {}).get("vlans"))
+        store = state["store"]                  # types do not depend on whether the colour is in use
+        found = await asyncio.to_thread(lambda: {**store.colors_types(), **(store.colors_types(site) if site else {})})
+        return vlanrules.limit_map({str(k): t for k, t in found.items()}, (user or {}).get("vlans"))
 
     @app.get("/api/login-page")                 # no login: the login page itself asks
     async def login_page():
@@ -1491,8 +1492,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             known = next((r for r in await asyncio.to_thread(store.racks_all) if r["id"] == body.rack_id), None)
             if known is None or not (user["admin"] or not known["site_id"] or access.view(cfg, user).site(known["site_id"])):
                 raise HTTPException(404, "no such rack")
-            await asyncio.to_thread(racks.check_place, store, body.rack_id, sw.id, body.position, body.units)
-            await asyncio.to_thread(store.rack_assign, sw.id, body.rack_id, body.position, body.units)
+            async with state["rack_lock"]:
+                await asyncio.to_thread(racks.check_place, store, body.rack_id, sw.id, body.position, body.units)
+                await asyncio.to_thread(store.rack_assign, sw.id, body.rack_id, body.position, body.units)
             rack = known["name"]
         else:
             await asyncio.to_thread(store.rack_set, sw.id, rack)

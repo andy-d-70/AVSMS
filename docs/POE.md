@@ -1,11 +1,11 @@
 # How to: restart a device by its PoE port, find a switch by its LEDs
 
 Administrators can
-- **Restart PoE**: switch PoE off for 5 seconds and on again at one port. So far for the **M4250** only.
+- **Restart PoE**: switch PoE off for 5 seconds and on again at one port. So far for **some switch series** only.
 - **Locate**: blink the LEDs of a switch for 10 seconds. Afterwards they are as before.
 - **Dark mode**: switch the system, port and PoE LEDs off, and on again.
 
-Locate and Dark mode appear on switches whose firmware has LED control (M4250: 13.0.7.6 or newer); the app asks
+Locate and Dark mode appear on switches whose firmware has LED control; the app asks
 the switch at every poll. They have not been watched on real hardware yet.
 
 They are off until you set them up. The same setup also allows [patching ports](PATCHING.md).

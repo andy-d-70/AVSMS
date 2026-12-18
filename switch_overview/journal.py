@@ -32,6 +32,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/intercom/{message_id}/approve"): "request_approved",
     ("POST", "/api/intercom/{message_id}/answer"): "request_answered",
     ("POST", "/api/intercom/{message_id}/delete"): "message_delete",
+    ("POST", "/api/intercom/bulk/delete"): "message_delete",
     ("POST", "/api/retention"): "retention",
     ("POST", "/api/intercom/reports"): "report",
     ("POST", "/api/routing"): "routing",
@@ -61,8 +62,11 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/switches/{switch_id}/enabled"): "switch_enabled",
     ("POST", "/api/switches/{switch_id}/offline"): "ack_offline",
     ("POST", "/api/switches/{switch_id}/rack"): "switch_rack",
+    ("POST", "/api/declared-links"): "link_declare",
+    ("DELETE", "/api/declared-links/{link_id}"): "link_forget",
     ("POST", "/api/racks"): "rack_add",
     ("PUT", "/api/racks/{rack_id}"): "rack_change",
+    ("POST", "/api/racks/{rack_id}/layout"): "rack_layout",
     ("DELETE", "/api/racks/{rack_id}"): "rack_delete",
     ("POST", "/api/switches/{switch_id}/problems"): "ack_problem",
     ("POST", "/api/switches/{switch_id}/remove"): "switch_remove",
@@ -119,7 +123,7 @@ NOT_A_CHANGE = {
     ("POST", "/api/discovered/{host}/look"), ("POST", "/api/explore/targets"), ("POST", "/api/explore/probe"),
     ("POST", "/api/switches/{switch_id}/patch/preview"),
     ("POST", "/api/client-size"), ("POST", "/api/me/language"), ("POST", "/api/inventory/hidden"),
-    ("POST", "/api/intercom/read"), ("POST", "/api/intercom/{message_id}/ack"), ("POST", "/api/intercom/prefs"), ("POST", "/api/setup/done"),
+    ("POST", "/api/intercom/read"), ("POST", "/api/intercom/{message_id}/ack"), ("POST", "/api/intercom/bulk/ack"), ("POST", "/api/intercom/prefs"), ("POST", "/api/setup/done"),
     ("PUT", "/api/map-views/{slot}"), ("DELETE", "/api/map-views/{slot}"),         # personal, like the layout
     ("POST", "/api/site-refresh/{site_id}"),                                       # only reads
     ("POST", "/api/status/measure"),                                               # only reads

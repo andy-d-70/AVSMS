@@ -48,6 +48,14 @@ CREATE TABLE IF NOT EXISTS sites (           -- created in the web UI, or put in
     id    TEXT PRIMARY KEY,
     name  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS declared_links (  -- map: links SNMP cannot see (a standby uplink), set by administrators
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    router_id   TEXT NOT NULL,
+    router_port TEXT NOT NULL,
+    switch_id   TEXT NOT NULL,
+    switch_port INTEGER NOT NULL,
+    UNIQUE (router_id, router_port)
+);
 CREATE TABLE IF NOT EXISTS racks (           -- Inventory > Racks (racks.py)
     id        TEXT PRIMARY KEY,
     name      TEXT NOT NULL,
@@ -55,6 +63,15 @@ CREATE TABLE IF NOT EXISTS racks (           -- Inventory > Racks (racks.py)
     location  TEXT NOT NULL DEFAULT '',
     height    INTEGER NOT NULL DEFAULT 42,
     note      TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS rack_devices (    -- what else is in a rack: labelled, never polled
+    id        TEXT PRIMARY KEY,
+    rack_id   TEXT NOT NULL,
+    name      TEXT NOT NULL,
+    kind      TEXT NOT NULL DEFAULT '',
+    note      TEXT NOT NULL DEFAULT '',
+    position  INTEGER,
+    units     INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS switch_racks (    -- the rack of a switch (rack = its name, as shown), and where in it
     switch_id TEXT PRIMARY KEY,
@@ -196,7 +213,7 @@ CREATE TABLE IF NOT EXISTS switch_comments (   -- written by administrators, sho
 CREATE TABLE IF NOT EXISTS inventory_hidden (  -- rows a user has taken out of their own inventory lists
     source   TEXT NOT NULL,
     username TEXT NOT NULL,
-    kind     TEXT NOT NULL,          -- switch | device
+    kind     TEXT NOT NULL,          -- switch | device | vendor | neighbour
     item     TEXT NOT NULL,
     PRIMARY KEY (source, username, kind, item)
 );
@@ -705,6 +722,25 @@ class Store:
                 acks[key] = [by, time.time()]
                 self._db.execute("UPDATE messages SET acks=? WHERE id=?", (json.dumps(acks), message_id))
 
+    def messages_ack(self, ids: set[int], key: str, by: str) -> None:
+        """Several at once, in one write."""
+        now = time.time()
+        with self._transaction():
+            for message_id in ids:
+                row = self._db.execute("SELECT acks FROM messages WHERE id=?", (message_id,)).fetchone()
+                acks = json.loads(row[0] or "{}") if row else {}
+                if row and key not in acks:
+                    acks[key] = [by, now]
+                    self._db.execute("UPDATE messages SET acks=? WHERE id=?", (json.dumps(acks), message_id))
+
+    def messages_remove(self, delete: list[int], withdraw: list[int]) -> None:
+        """Several at once, in one write. withdraw: kept, unseen, until they expire (as message_status does)."""
+        now = time.time()
+        with self._transaction():
+            self._db.executemany("DELETE FROM messages WHERE id=?", [(i,) for i in delete])
+            self._db.executemany("UPDATE messages SET status='withdrawn', decided_by='', answer='', done='', changed=? WHERE id=?",
+                                 [(now, i) for i in withdraw])
+
     def message_delete(self, message_id: int) -> None:
         with self._lock:
             self._db.execute("DELETE FROM messages WHERE id=?", (message_id,))
@@ -1003,6 +1039,15 @@ class Store:
             else:
                 rows = self._db.execute("SELECT vlan, color, type FROM vlan_colors WHERE color != ''")
             return {vlan: (color, kind) for vlan, color, kind in rows.fetchall()}
+
+    def colors_types(self, site: str = "") -> dict[int, str]:
+        """{vlan: type} imported for this scope. A colour set aside (back to the default) keeps its type."""
+        with self._lock:
+            if site:
+                rows = self._db.execute("SELECT vlan, type FROM site_vlan_colors WHERE site=? AND type != ''", (site,))
+            else:
+                rows = self._db.execute("SELECT vlan, type FROM vlan_colors WHERE type != ''")
+            return dict(rows.fetchall())
 
     def colors_sites(self) -> set[str]:
         """Sites that have an import of their own."""
@@ -1465,7 +1510,53 @@ class Store:
         """The switches stay; they are in no rack afterwards."""
         with self._lock:
             self._db.execute("DELETE FROM switch_racks WHERE rack_id=?", (rack_id,))
+            self._db.execute("DELETE FROM rack_devices WHERE rack_id=?", (rack_id,))
             return self._db.execute("DELETE FROM racks WHERE id=?", (rack_id,)).rowcount > 0
+
+    def links_declared(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT id, router_id, router_port, switch_id, switch_port FROM declared_links").fetchall()
+        return [dict(zip(("id", "router_id", "router_port", "switch_id", "switch_port"), r)) for r in rows]
+
+    def link_declare(self, router_id: str, router_port: str, switch_id: str, switch_port: int) -> None:
+        """One per router port: a new one replaces it."""
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO declared_links (router_id, router_port, switch_id, switch_port) "
+                             "VALUES (?, ?, ?, ?)", (router_id, router_port, switch_id, switch_port))
+
+    def link_forget(self, link_id: int) -> bool:
+        with self._lock:
+            return self._db.execute("DELETE FROM declared_links WHERE id=?", (link_id,)).rowcount > 0
+
+    OTHER_FIELDS = ("id", "rack_id", "name", "kind", "note", "position", "units")
+
+    def rack_others(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(zip(self.OTHER_FIELDS, r)) for r in
+                    self._db.execute(f"SELECT {', '.join(self.OTHER_FIELDS)} FROM rack_devices")]
+
+    def rack_apply(self, rack_id: str, rack: tuple | None, items: list[dict[str, Any]]) -> None:
+        """A rack and what sits in it, changed together or not at all. rack: (name, site, location, height, note).
+        Items are checked by the caller: {switch_id} or {id, new}, position, units, remove."""
+        with self._transaction():
+            if rack is not None:
+                if (other := self._rack_named(rack[0])) and other != rack_id:
+                    raise ValueError("a rack with this name exists")
+                self._db.execute("UPDATE racks SET name=?, site_id=?, location=?, height=?, note=? WHERE id=?", (*rack, rack_id))
+                self._db.execute("UPDATE switch_racks SET rack=? WHERE rack_id=?", (rack[0], rack_id))
+            name = self._db.execute("SELECT name FROM racks WHERE id=?", (rack_id,)).fetchone()[0]
+            for item in items:
+                if sid := item.get("switch_id"):
+                    if item["remove"]:
+                        self._db.execute("DELETE FROM switch_racks WHERE switch_id=? AND rack_id=?", (sid, rack_id))
+                    else:
+                        self._db.execute("INSERT OR REPLACE INTO switch_racks (switch_id, rack, rack_id, position, units) "
+                                         "VALUES (?, ?, ?, ?, ?)", (sid, name, rack_id, item["position"], item["units"]))
+                elif item["remove"]:
+                    self._db.execute("DELETE FROM rack_devices WHERE id=? AND rack_id=?", (item["id"], rack_id))
+                else:
+                    self._db.execute(f"INSERT OR REPLACE INTO rack_devices ({', '.join(self.OTHER_FIELDS)}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                     (item["id"], rack_id, item["name"], item["kind"], item["note"], item["position"], item["units"]))
 
     def rack_assign(self, switch_id: str, rack_id: str | None, position: int | None = None, units: int = 1) -> bool:
         """None: out of its rack. False: no such rack."""
@@ -1544,6 +1635,7 @@ class Store:
             for table in ("events", "uplink_ports", "trap_engines", "port_marks"):
                 self._db.executemany(f"DELETE FROM {table} WHERE switch_id=?", [(i,) for i in switch_ids])
             self._db.executemany("DELETE FROM uplink_alerts WHERE scope='switch' AND ident=?", [(i,) for i in switch_ids])
+            self._db.executemany("DELETE FROM declared_links WHERE switch_id=? OR router_id=?", [(i, i) for i in switch_ids])
             self._db.execute("DELETE FROM uplink_alerts WHERE scope='site' AND ident=?", (site_id,))
             self._db.execute("DELETE FROM switch_sites WHERE site_id=?", (site_id,))   # config ones go home
             self._db.execute("DELETE FROM switch_also WHERE site_id=?", (site_id,))
@@ -1872,7 +1964,7 @@ class Store:
     def inventory_hidden(self, source: str, username: str) -> dict[str, list[str]]:
         with self._lock:
             rows = self._db.execute("SELECT kind, item FROM inventory_hidden WHERE source=? AND username=?", (source, username)).fetchall()
-        return {kind: sorted(i for k, i in rows if k == kind) for kind in ("switch", "device")}
+        return {kind: sorted(i for k, i in rows if k == kind) for kind in ("switch", "device", "vendor", "neighbour")}
 
     def inventory_hide(self, source: str, username: str, kind: str, items: list[str], hidden: bool, limit: int = 10_000) -> None:
         with self._transaction():

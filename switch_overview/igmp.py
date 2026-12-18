@@ -76,7 +76,7 @@ def advise(switches: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-NOTE = ("From the last polls: the NETGEAR snooping tables (places taken from the published NETGEAR MIBs; the same on M4250, M4350 and M4300) and the "
+NOTE = ("From the last polls: the NETGEAR snooping tables (places taken from the published NETGEAR MIBs) and the "
         "learnt multicast groups. IGMP groups and MLD settings (the group count includes IPv6 groups, which the standard table lists by MAC address). Static router ports from the NETGEAR table; ports learnt from queries are only shown if the standard forward-all table lists them (the NETGEAR MIBs have no table for them). Nothing is changed on any switch.")
 
 

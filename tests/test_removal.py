@@ -233,7 +233,7 @@ class ProxyHostTest(Base):
 class SwitchOrNotTest(unittest.TestCase):
     def test_is_switch(self):
         from switch_overview.models import detect_model, is_switch
-        for descr in ("M4300-48X ProSAFE 44-port 10GBASE-T and 4-port 10G combo", "M4250-10G2XF-PoE+ (demo)",
+        for descr in ("Example 48-port managed switch", "M4250-10G2XF-PoE+ (demo)",
                       "Some Vendor 24-Port Gigabit Smart Switch", "L2 switching platform"):
             self.assertTrue(is_switch(detect_model(descr), descr), descr)
         for descr in ("Linux host 6.1.0 x86_64", "RouterOS CCR2004", "Hardware: Intel64 - Software: Windows",

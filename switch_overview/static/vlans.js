@@ -11,7 +11,7 @@ let mapMark = null;                   // { name, switches: Set, ports: Set("swit
 const vlanSwatch = (vid) => { const b = el("span", { class: "box" }); b.style.background = color(vid); return b; };
 
 // administrators choose the colour of a VLAN for all sites; a site's own colours stay on top
-function colorPicker(vid, type) {
+function colorPicker(vid) {
   const ruler = el("canvas").getContext("2d");
   ruler.fillStyle = color(vid);                       // any CSS colour comes back as #rrggbb
   const input = el("input", { type: "color", class: "vlan-color", value: ruler.fillStyle, "aria-label": `Colour of VLAN ${vid}`,
@@ -20,7 +20,7 @@ function colorPicker(vid, type) {
     try { await api(path, options); await render(); } catch (e) { window.alert(e.message); }
   };
   input.addEventListener("change", () => send("/api/vlan-colors", { method: "POST",
-    body: JSON.stringify({ site: "", manual: true, colors: { [vid]: input.value }, types: { [vid]: type } }) }));
+    body: JSON.stringify({ site: "", manual: true, colors: { [vid]: input.value } }) }));      // the colour only: the type stays
   // one button: back to the default colour; where an imported one was set aside that way, back to the imported one
   const toggle = resetColors.has(vid)
     ? el("button", { type: "button", class: "color-back", title: "Back to the imported colour", "aria-label": `Imported colour for VLAN ${vid}`,
@@ -56,7 +56,11 @@ const chosenSites = (sites) => {
   return some.length ? some : sites;
 };
 
+// a site without switches of its own (empty, or only subsites) has no VLANs to show
+const withSwitches = (sites) => sites.filter((s) => (Array.isArray(s.switches) ? s.switches.length : s.switches));
+
 function renderVlans(data) {
+  data.sites = withSwitches(data.sites);
   colors = data.vlan_colors || {};
   resetColors = new Set(data.vlan_reset || []);
   const types = data.vlan_types || {}, notes = data.notes || {};
@@ -77,7 +81,7 @@ function renderVlans(data) {
       el("div", { class: "card scroll" }, el("table", { class: "ports vlan-table" },
         el("thead", {}, el("tr", {}, ...["VLAN", "Name", "Type", "Note", ...sites.map((s) => s.name)].map((t) => el("th", {}, t)))),
         el("tbody", {}, ...rows.map((v) => el("tr", { onclick: () => open(v) },
-          el("td", { class: "num" }, me.admin ? colorPicker(v.id, types[v.id] || "") : vlanSwatch(v.id), el("a", { class: "nlink", href: `#/vlans/${v.id}` }, String(v.id))),
+          el("td", { class: "num" }, me.admin ? colorPicker(v.id) : vlanSwatch(v.id), el("a", { class: "nlink", href: `#/vlans/${v.id}` }, String(v.id))),
           el("td", { title: v.other_names.length ? `Also named: ${v.other_names.join(", ")}` : "" },
             v.name || "–", v.other_names.length ? " ⚠" : ""),
           el("td", { class: "muted" }, types[v.id] || ""),
@@ -137,6 +141,7 @@ function showOnMap(vid) {
 }
 
 function renderTrace(data) {
+  data.sites = withSwitches(data.sites);
   colors = data.vlan_colors || {};
   const type = (data.vlan_types || {})[data.id];
   const body = el("div"), open = new Set();
@@ -309,6 +314,124 @@ const vendorView = { vlan: "", text: "", sort: "site", dir: 1, view: "list", _q:
 const VENDOR_SORTS = [["site", "Site and switch"], ["name", "Device"], ["ip", "IP address"], ["mac", "MAC address"], ["vlan", "VLAN"], ["seen", "Last seen"]];
 const ipKey = (ips) => (ips[0] || "").split(".").map((n) => n.padStart(3, "0")).join(".");
 
+// The overview of all vendors (or neighbours): a list with the look and options of the Switches list.
+const makerView = { by: "", sort: "name", dir: 1, sites: new Set(), showHidden: false, picked: new Set() };
+// [key, head, width on paper, text of a row, sort value (default: the text)]
+const MAKER_COLUMNS = [
+  ["name", "Vendor", 22, (r) => r.name],
+  ["count", "Devices", 8, (r) => String(r.count), (r) => r.count],
+  ["switches", "Switches", 8, (r) => String(r.switches), (r) => r.switches],
+  ["sites", "Sites", 24, (r) => r.sites.join(", ")],
+  ["vlans", "VLANs", 18, (r) => r.vlans.join(", "), (r) => r.vlans[0] ?? 99999],
+  ["seen", "Last seen", 12, (r) => (r.seen ? new Date(r.seen * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "now"), (r) => r.seen || Infinity],
+];
+
+function makerList(data, by, here) {
+  const all = by === "neighbour" ? data.neighbours : data.vendors;
+  if (makerView.by !== by) { makerView.by = by; makerView.picked.clear(); }
+  const hidden = new Set(data.hidden?.[by === "neighbour" ? "neighbour" : "vendor"] || []);
+  const sites = [...new Set(all.flatMap((r) => Object.keys(r.sites)))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  for (const s of makerView.sites) if (!sites.includes(s)) makerView.sites.delete(s);
+  let off;
+  try { off = new Set(JSON.parse(localStorage.getItem("makersOff") || "[]")); } catch { off = new Set(); }
+  const titleOf = (k, title) => (k === "name" && by === "neighbour" ? "Neighbour" : title);
+  const columns = () => MAKER_COLUMNS.filter(([k]) => k === "name" || !off.has(k));
+  // the figures of the chosen sites only
+  const chosen = () => all.map((r) => {
+    const at = Object.entries(r.sites).filter(([s]) => !makerView.sites.size || makerView.sites.has(s));
+    return { name: r.name, seen: r.seen, sites: at.map(([s]) => s).sort(), count: at.reduce((n, [, a]) => n + a.count, 0),
+      switches: new Set(at.flatMap(([, a]) => a.switches)).size, vlans: [...new Set(at.flatMap(([, a]) => a.vlans))].sort((a, b) => a - b) };
+  }).filter((r) => r.count);
+  const sorted = (rows) => {
+    const col = MAKER_COLUMNS.find(([k]) => k === makerView.sort), value = col[4] || col[3];
+    return [...rows].sort((a, b) => {
+      const x = value(a), y = value(b);
+      return (typeof x === "string" ? x.localeCompare(y, undefined, { numeric: true }) : x - y) * makerView.dir
+        || a.name.localeCompare(b.name, undefined, { numeric: true });
+    });
+  };
+  const shown = () => sorted(chosen().filter((r) => !hidden.has(r.name)));
+  const box = el("div"), bar = el("div", { class: "filters" });
+  const sortBy = (k) => {
+    if (makerView.sort === k) makerView.dir = -makerView.dir; else { makerView.sort = k; makerView.dir = 1; }
+    draw();
+  };
+  const head = ([k, title]) => el("th", { class: "sortable", tabindex: "0", role: "button", title: "Sort by this column",
+    "aria-sort": makerView.sort === k ? (makerView.dir > 0 ? "ascending" : "descending") : "none", onclick: () => sortBy(k),
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sortBy(k); } } },
+    titleOf(k, title), makerView.sort === k ? (makerView.dir > 0 ? " ↑" : " ↓") : "");
+  const setHidden = async (names, hide) => {
+    try {
+      await keepHidden(by === "neighbour" ? "neighbour" : "vendor", names, hide);
+      for (const n of names) { if (hide) hidden.add(n); else hidden.delete(n); makerView.picked.delete(n); }
+      (data.hidden ||= {})[by === "neighbour" ? "neighbour" : "vendor"] = [...hidden];
+      draw();
+    } catch (e) { window.alert(e.message); }
+  };
+  const tick = (label, on, change) => {
+    const b = el("input", { type: "checkbox", "aria-label": label, onchange: () => { change(b.checked); draw(); } });
+    b.checked = on;
+    return b;
+  };
+  const line = (r) => {
+    const away = hidden.has(r.name);
+    return el("tr", { class: away ? "down" : "" },
+      el("td", {}, tick(`Select ${r.name}`, makerView.picked.has(r.name), (on) => { if (on) makerView.picked.add(r.name); else makerView.picked.delete(r.name); })),
+      ...columns().map(([k, , , get]) => el("td", { class: k === "count" || k === "switches" ? "num" : "", translate: "no" },
+        k === "name" ? el("a", { class: "nlink", href: here("=" + r.name, by) }, by === "neighbour" ? "" : vendorIcon(r.name), r.name) : get(r))),
+      el("td", {}, el("button", { type: "button", class: "btn light", "aria-label": `${away ? "Show" : "Hide"} ${r.name}`,
+        onclick: () => setHidden([r.name], !away) }, away ? "Show" : "Hide")));
+  };
+  const draw = () => {
+    const rows = shown(), away = chosen().filter((r) => hidden.has(r.name)).length;
+    const listed = makerView.showHidden ? sorted(chosen()) : rows;
+    const picks = listed.filter((r) => makerView.picked.has(r.name)).map((r) => r.name);
+    box.replaceChildren(el("p", { class: "trace-summary" }, `${rows.length} ${by === "neighbour" ? "neighbour" : "vendor"}${rows.length === 1 ? "" : "s"}`,
+      away ? el("span", { class: "muted" }, ` · ${away} hidden `) : "",
+      away ? el("button", { type: "button", class: "btn light", onclick: () => { makerView.showHidden = !makerView.showHidden; draw(); } },
+        makerView.showHidden ? "Leave out hidden" : "List hidden too") : "",
+      away ? el("button", { type: "button", class: "btn light", onclick: () => setHidden([...hidden], false) }, "Show all") : ""),
+    picks.length ? el("div", { class: "filter-row bulk" }, el("b", {}, `${picks.length} selected`),
+      el("button", { type: "button", class: "btn light", onclick: () => setHidden(picks, true) }, "Hide"),
+      picks.some((n) => hidden.has(n)) ? el("button", { type: "button", class: "btn light", onclick: () => setHidden(picks, false) }, "Show") : null) : "",
+    listed.length ? el("div", { class: "card scroll" }, el("table", { class: "ports" },
+      el("thead", {}, el("tr", {}, el("th", {}, tick("Select all listed", listed.every((r) => makerView.picked.has(r.name)),
+        (on) => { for (const r of listed) if (on) makerView.picked.add(r.name); else makerView.picked.delete(r.name); })), ...columns().map(head), el("th", {}, ""))),
+      el("tbody", {}, ...listed.map(line)))) : el("p", { class: "muted" }, "Nothing to list."));
+  };
+  const spec = () => {
+    const rows = shown(), title = by === "neighbour" ? "Neighbours" : "Vendors";
+    return { title, file: title.toLowerCase(), rows,
+      filters: makerView.sites.size ? `sites ${[...makerView.sites].join(", ")}` : "all sites",
+      subtitle: `${rows.length} ${title.toLowerCase()}`,
+      columns: columns().map(([k, t, width, get]) => ({ head: titleOf(k, t), width, get, bold: k === "name" })) };
+  };
+  const pick = (label, on, change) => {
+    const b = el("input", { type: "checkbox", onchange: (e) => change(e.target.checked) });
+    b.checked = on;
+    return el("label", { class: "check" }, b, ` ${label}`);
+  };
+  const filters = () => bar.replaceChildren(
+    el("div", { class: "filter-row" }, el("b", {}, "Sites"),
+      el("button", { type: "button", class: "btn light", onclick: () => { makerView.sites.clear(); filters(); draw(); } }, "All"),
+      ...sites.map((s) => pick(s, makerView.sites.has(s), (on) => { if (on) makerView.sites.add(s); else makerView.sites.delete(s); draw(); }))),
+    el("div", { class: "filter-row" }, el("b", {}, "Columns"), ...MAKER_COLUMNS.slice(1).map(([k, title]) => pick(title, !off.has(k), (on) => {
+      if (on) off.delete(k); else off.add(k);
+      try { localStorage.setItem("makersOff", JSON.stringify([...off])); } catch { /* not kept */ }
+      draw();
+    }))),
+    el("div", { class: "filter-row" },
+      el("button", { type: "button", class: "btn light", title: "The list as shown, as a PDF", onclick: async () => {
+        try { await downloadList(spec(), await handoutChoice()); } catch (e) { window.alert(e.message); }
+      } }, "Handout (PDF)"),
+      el("button", { type: "button", class: "btn light", title: "The list as shown, as a CSV file", onclick: () => {
+        try { downloadCSV(spec()); } catch (e) { window.alert(e.message); }
+      } }, "Export CSV")));
+  filters();
+  draw();
+  return el("div", {}, bar, box);
+}
+
 function renderVendors(data) {
   colors = data.vlan_colors || {};
   const q = data.q, body = el("div"), mode = data.by === "neighbour" ? "neighbour" : "maker";
@@ -432,16 +555,13 @@ function renderVendors(data) {
       q ? el("div", { class: "saved-new" }, name, share, el("button", { type: "button", class: "btn light", onclick: keep }, "Save this search"), msg) : "");
   };
   drawSaved();
-  const makers = el("div", { class: "card" });
+  const makers = el("div");
   // suggestions and overview follow the Vendor / Neighbour choice
   const offer = () => {
     const by = modeBox.value, names = namesOf(by);
     list.replaceChildren(...names.map((v) => el("option", { value: v.name }, `${v.count} device${v.count === 1 ? "" : "s"}`)));
-    makers.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, by === "neighbour" ? "Neighbours" : "Vendors"),
-      el("span", { class: "muted" }, "Click one to list its devices.")),
-      el("div", { class: "makers" }, ...names.map((v) => el("a", { class: "maker", href: here("=" + v.name, by) },
-        by === "neighbour" ? null : vendorIcon(v.name), el("span", {}, v.name), el("small", { class: "muted" }, String(v.count))))),
-      ...(!names.length ? [el("p", { class: "trace-note" }, data.days ? "No device with a known vendor or neighbour has been seen yet." : "Client devices are not collected (client_search_days: 0).")] : []));
+    makers.replaceChildren(names.length ? makerList(data, by, here)
+      : el("p", { class: "trace-note" }, data.days ? "No device with a known vendor or neighbour has been seen yet." : "Client devices are not collected (client_search_days: 0)."));
   };
   offer();
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, ...(q ? [mode === "neighbour" ? "" : vendorIcon(q), `Devices ${what}: ${q}`] : ["Devices by vendor or neighbour"])),

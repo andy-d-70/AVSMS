@@ -16,7 +16,7 @@ const ACTION_LABELS = {
   order: "Changed order", order_reset: "Reset order", tag_order: "Changed the order of tags", switch_comment: "Commented switches", scan: "Scanned a network", scan_clear: "Cleared scan results", network_forget: "Forgot network",
   arp_add: "Added address source", arp_remove: "Removed address source",
   ack_offline: "Acknowledged (no answer)", ack_problem: "Acknowledged (hardware)", ack_server: "Acknowledged (server)", ack_all: "Acknowledged all",
-  rack_add: "Added rack", rack_change: "Changed rack", rack_delete: "Deleted rack", switch_rack: "Set rack of switch",
+  link_declare: "Declared a link", link_forget: "Removed a declared link", rack_add: "Added rack", rack_change: "Changed rack", rack_layout: "Changed the devices of rack", rack_delete: "Deleted rack", switch_rack: "Set rack of switch",
   colors_set: "Set VLAN colours", colors_reset: "Reset VLAN colours", colors_restore: "Restore the imported VLAN colour", vlan_note: "VLAN note", vlan_limit: "VLAN limit of a user",
   vlan_group_add: "Added VLAN group", vlan_group_change: "Changed VLAN group", vlan_group_delete: "Deleted VLAN group",
   tags_change: "Changed tags", list_save: "Saved a device list", list_delete: "Deleted a device list",

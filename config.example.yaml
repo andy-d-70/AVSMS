@@ -149,7 +149,7 @@ sites:
         host: 192.0.2.11
       - name: "FOH Rack"
         host: 192.0.2.12
-        # model: "M4250-26G4F-PoE+"   # override auto-detection
+        # model: "<model name>"        # override auto-detection
         # fiber_ports: "27-30"        # override which ports are drawn as SFP
     # routers: appear on the Sites page and on the topology map (diamond shape).
     # They can also be added in the web UI, like switches (no need to list them here).

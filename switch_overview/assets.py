@@ -28,7 +28,7 @@ class SwitchComments(BaseModel):
 
 class Hidden(BaseModel):
     model_config = {"extra": "forbid"}
-    kind: Literal["switch", "device"]
+    kind: Literal["switch", "device", "vendor", "neighbour"]     # the last two: rows of the vendor lists
     items: list[str] = Field(min_length=1, max_length=5000)
     hidden: bool
 
@@ -78,7 +78,8 @@ def register(app: FastAPI, state: dict, cfg: AppCfg, require_user, same_origin) 
         features.need(user, "inventory")
         seen, store = access.view(cfg, user), state["store"]
         found = await asyncio.to_thread(lambda: listing(seen, store.inventory_rows(), store.switch_comments()))
-        return {**found, "hidden": await asyncio.to_thread(store.inventory_hidden, user["source"], user["username"])}
+        hidden = await asyncio.to_thread(store.inventory_hidden, user["source"], user["username"])
+        return {**found, "hidden": {k: hidden[k] for k in ("switch", "device")}}     # the vendor lists have their own
 
     @app.post("/api/switch-comments", dependencies=[Depends(same_origin)])
     async def comment_switches(body: SwitchComments, user=Depends(require_user)):
@@ -92,8 +93,8 @@ def register(app: FastAPI, state: dict, cfg: AppCfg, require_user, same_origin) 
 
     @app.post("/api/inventory/hidden", dependencies=[Depends(same_origin)])
     async def hide(body: Hidden, user=Depends(require_user)):      # the user's own view: changes nothing for others
-        features.need(user, "inventory")
-        fits = re.compile(r"[0-9a-f]{12}" if body.kind == "device" else r"[A-Za-z0-9_.:\-]{1,255}")
+        features.need(user, "vendors" if body.kind in ("vendor", "neighbour") else "inventory")
+        fits = re.compile({"device": r"[0-9a-f]{12}", "switch": r"[A-Za-z0-9_.:\-]{1,255}"}.get(body.kind, r"[^\x00-\x1f]{1,255}"))
         items = [i for i in dict.fromkeys(body.items) if fits.fullmatch(i)]
         await asyncio.to_thread(state["store"].inventory_hide, user["source"], user["username"], body.kind, items, body.hidden)
         return {"ok": True}

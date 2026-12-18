@@ -5,7 +5,18 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
+~ The project moved to github.com/andy-d-70/AVSMS; existing installations change their address once (INSTALL.md)
++ Map: an administrator can declare a standby link SNMP cannot see (router interface to switch port); red when a port loses link
++ Map: VRRP / CARP addresses are not taken for devices; entries added at such an address are hidden unless ticked
++ Inventory > Vendors: vendors and neighbours as a list with site filter, columns, sorting, hiding, PDF and CSV
++ Intercom: tick several messages to acknowledge or delete them together
++ Large tables: columns narrower than their text, double-click a heading to fold it, "Restore default view"
+~ Map: a router that sits between switches is drawn on its own level, below the core
+~ VLAN list: only sites with switches are offered
+- Changing a VLAN colour (or going back to the default) no longer drops the imported VLAN type
+- Sidebar: the fold arrows are centred on the site names again
 + Server status: "Database check" looks for damage and shows sizes and row counts, only when asked
++ Racks: other devices (server, firewall, patch panel …, not polled), "Batch add" for several at once, and repositioning in the same dialog when a rack is made smaller
 + Front panel: hovering over a port shows its main facts
 ~ Map: shorter help line
 + Racks: a ☰ menu on every rack: edit, add, place and remove device, export CSV of this rack, delete
@@ -123,13 +134,13 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 - An IGMP snooping setting that could not be read was shown as "off"
 - The installer counts switches added in the web UI, and its closing text points to the Settings page
 ~ Backup schedule and destinations are set in the web UI; the timer only wakes the program every 15 minutes (run install.sh once, as every update does)
-+ Restart the device on a PoE port (M4250; administrators, SNMPv3 write user, off until switched on per switch)
-+ Locate a switch by blinking its LEDs, and Dark mode to switch them off (firmware with LED control; verified on an M4250)
++ Restart the device on a PoE port (some switch series; administrators, SNMPv3 write user, off until switched on per switch)
++ Locate a switch by blinking its LEDs, and Dark mode to switch them off (firmware with LED control)
 + Boot code version per switch, in the inventory and the switch details
 ~ On a switch page, Refresh is next to the Live list
 + Port details show the vendor and the DNS name of an LLDP neighbour
 - An SFP without a temperature reading was shown as 4294967.2 °C
-+ Patch ports (beta, M4250, administrators): put one or more access ports into another VLAN with a preview, restart their PoE devices and save the switch configuration; undo, and a reminder while patches are not saved
++ Patch ports (beta, some switch series, administrators): put one or more access ports into another VLAN with a preview, restart their PoE devices and save the switch configuration; undo, and a reminder while patches are not saved
 ```
 
 ## 0.1.12-beta (2026-12-11)
@@ -235,7 +246,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + Login lockout settings in config.yaml (auth.lockout_failures, lockout_minutes); first lockout goes to the Journal
 + auth.admin_allowed_ips: administrators may log in only from these networks
 - admin_allowed_ips was checked after the one-time password step and not at the code or SSO login; now checked first, everywhere, and also for admins by role or SSO group
-- M4250-8G2XF-PoE+ and M4250-10G2F-PoE+ front panels drawn in one row like the real switch
+- Small switches: front panels drawn in one row like the real switch
 ~ Static files are stamped with the version: browsers load new JS/CSS after an update without a hard reload
 ~ Network access card moved from the Users page to the Security page
 ~ Sessions remember the client address
@@ -288,12 +299,12 @@ Features added (earlier):
 + diag --extended: the IGMP snooping tables read directly (global, per interface, per VLAN, static router ports, querier), places taken from the published NETGEAR MIBs
 + Spanning tree advice for client ports: BPDUs still arriving (counter rose within a week), edge ports without BPDU Guard, Auto Edge off, BPDU Filter on
 + Per port BPDU Guard, BPDU Filter, Auto Edge and Loop Guard read; BPDUs received now add up MSTP, RSTP and STP (before: RSTP only)
-~ Spanning tree port state 6 (not participating) is named; places of the spanning tree columns checked against the NETGEAR MIBs (M4250, M4350, M4300)
+~ Spanning tree port state 6 (not participating) is named; places of the spanning tree columns checked against the NETGEAR MIBs
 + One-time passwords (TOTP, any authenticator app) for password users: required by default, 5 logins counting down to 0, then set up at login (QR code or key); backup codes; Users page shows the state and resets a lost one; command otp-reset on the server; auth.otp required | optional | off
 + Spanning tree advice: Root Guard on the root port (root port inferred: forwarding port whose segment is led by another bridge)
 + IGMP card: MLD (IPv6) snooping on/off and VLANs, MLD router ports, ports the standard forward-all table lists as router ports
 + Status page (administrators): IGMP snooping overview per switch (snooping on/off, VLANs on and off, querier VLANs, static router ports, learnt groups) with advice (no querier, snooping off, switch probably behind a client port)
-+ Polls read the NETGEAR IGMP snooping tables (same places on M4250, M4350 and M4300) and the learnt multicast groups per port (capped at 4000)
++ Polls read the NETGEAR IGMP snooping tables and the learnt multicast groups per port (capped at 4000)
 + diag --extended: static multicast router ports read with a higher limit, only enabled entries printed (port: VLANs)
 + The login page heading is also the title of the browser tab on the login page
 + A switch that does not answer pulses red on its tile; "Acknowledge until it answers" (tile, switch page, heartbeat list) quiets it and the top-bar pulse until the switch answers again
@@ -305,7 +316,7 @@ Changes:
 - Map: a highlighted VLAN was lost when another site was chosen; it now stays until cleared or until the map is left
 - Unplugged client devices stayed in the port list, VLAN trace and vendor lists for 7 days; only the device search keeps them now
 - Devices by vendor showed "Unknown device" when the name was a MAC address; it shows "<Vendor> device"
-~ Spanning tree port states: 4 = disabled, 2 learning, 5 manual forwarding (decoded on an M4250)
+~ Spanning tree port states: 4 = disabled, 2 learning, 5 manual forwarding
 ~ The demo records the lists of devices by vendor
 ~ INSTALL.md: update hint (install.sh updates the prerequisites and asks about new features), tags, tracer, ieee-data
 ```
@@ -369,7 +380,7 @@ Features added:
 + Memory and CPU limits for the service
 
 Bugs fixed:
-- Healthy fans (M4250) and temperature sensors could be reported as hardware problems
+- Healthy fans and temperature sensors could be reported as hardware problems
 - The top bar moved its buttons to a second line on switch pages
 - VLAN pages did not list switches shared into a site
 - Port numbers covered the text of boxes in the arrow-key view
@@ -395,7 +406,7 @@ Features added:
 + Status page and heartbeat line
 + Password reset by mail (SMTP, Microsoft 365)
 + Installer: outbound proxy, LDAP, own certificate, --setup areas
-+ M4300-48X, ports 45-48 shown as combo
++ 48-port model: ports 45-48 shown as combo
 
 Bugs fixed:
 - Actions refused behind a reverse proxy that rewrites the Host header

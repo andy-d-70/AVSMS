@@ -25,11 +25,27 @@ function stepsFrom(near, starts) {
 
 const DEFAULT_PRIORITY = 32768;
 let rstpPriority = new Map();       // switch id -> RSTP bridge priority, set by the map
+let routerIds = new Set();          // routers and firewalls of the arranged map: never taken for the core
+
+// routers that sit between switches: without them, what they link would fall apart. They get their own level
+// (core, router, switches behind it); every other router stays in the row on top.
+function transitRouters(nodes, links) {
+  const routers = new Set(nodes.filter((n) => n.kind === "router").map((n) => n.id));
+  const near = neighbourSets(nodes.filter((n) => !routers.has(n.id)).map((n) => n.id), links);
+  const part = new Map();
+  for (const id of near.keys()) if (!part.has(id)) for (const other of stepsFrom(near, [id]).keys()) part.set(other, id);
+  const touches = new Map([...routers].map((r) => [r, new Set()]));
+  for (const l of links) {
+    for (const [r, other] of [[l.a, l.b], [l.b, l.a]]) if (routers.has(r) && part.has(other)) touches.get(r).add(part.get(other));
+  }
+  return new Set([...routers].filter((r) => touches.get(r).size > 1));
+}
 
 // the core of a connected group. Said by spanning tree where priorities were lowered (the
 // lowest, and a second one up to 8192); else guessed from the cabling: the switch nearest to
 // all others, and its twin if one linked to it serves at least half of the same switches.
-function coreOf(group, near) {
+function coreOf(all, near) {
+  const switches = all.filter((id) => !routerIds.has(id)), group = switches.length ? switches : all;
   const set = group.filter((id) => rstpPriority.get(id) < DEFAULT_PRIORITY)
     .sort((a, b) => rstpPriority.get(a) - rstpPriority.get(b) || near.get(b).size - near.get(a).size || a.localeCompare(b));
   if (set.length) return set.slice(0, set.length > 1 && rstpPriority.get(set[1]) <= 8192 ? 2 : 1);
@@ -206,10 +222,12 @@ function routersOnTop(layout, routers, links) {
 // -> { pos: {id: [x, y]}, rail: Map(switch -> switch above), tier: Map(id -> 0 core, 1 distribution), dual: Map(switch -> its two cores) }
 // aspect = width / height of the screen: the number of columns is chosen so that all fits largest.
 function tierLayout(nodes, links, devices, aspect) {
-  const routers = new Set(nodes.filter((n) => n.kind === "router").map((n) => n.id));
-  if (routers.size && routers.size < nodes.length) {        // routers and firewalls take no part in the tiers
-    const rest = tierLayout(nodes.filter((n) => !routers.has(n.id)), links.filter((l) => !routers.has(l.a) && !routers.has(l.b)), devices, aspect);
-    return routersOnTop(rest, nodes.filter((n) => routers.has(n.id)), links);
+  routerIds = new Set(nodes.filter((n) => n.kind === "router").map((n) => n.id));
+  const transit = transitRouters(nodes, links);
+  const top = new Set([...routerIds].filter((id) => !transit.has(id)));
+  if (top.size && top.size < nodes.length) {        // routers with nothing behind them take no part in the tiers
+    const rest = tierLayout(nodes.filter((n) => !top.has(n.id)), links.filter((l) => !top.has(l.a) && !top.has(l.b)), devices, aspect);
+    return routersOnTop(rest, nodes.filter((n) => top.has(n.id)), links);
   }
   const near = neighbourSets(nodes.map((n) => n.id), links);
   const perSwitch = new Map();

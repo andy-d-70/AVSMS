@@ -1,4 +1,4 @@
-"""Read-only SNMP (v2c or v3) polling of NETGEAR M4250 / M4350 (and M4300) switches.
+"""Read-only SNMP (v2c or v3) polling of NETGEAR AV Line switches.
 
 Standard MIBs, except one NETGEAR table for spanning tree. There is no SET code in
 this project on purpose.
@@ -56,7 +56,7 @@ Q_STATIC_UNTAGGED = "1.3.6.1.2.1.17.7.1.4.3.1.4"  # dot1qVlanStaticUntaggedPorts
 PETH_DETECT = "1.3.6.1.2.1.105.1.1.1.6"
 PETH_CLASS = "1.3.6.1.2.1.105.1.1.1.10"      # pethPsePortPowerClassifications: 1 = class 0 ... 5 = class 4
 # --- LLDP-MIB ----------------------------------------------------------------
-# lldpRemXxx.{timeMark}.{lldpRemLocalPortNum}.{index}  localPortNum = ifIndex (seen on M4350)
+# lldpRemXxx.{timeMark}.{lldpRemLocalPortNum}.{index}  localPortNum = ifIndex
 LLDP_REM_CHASSIS_ID = "1.0.8802.1.1.2.1.4.1.1.5"          # which device it is
 LLDP_REM_PORT_ID_SUBTYPE = "1.0.8802.1.1.2.1.4.1.1.6"     # says whether the ID is text or binary
 LLDP_REM_PORT_ID = "1.0.8802.1.1.2.1.4.1.1.7"
@@ -67,21 +67,21 @@ LLDP_REM_SYS_NAME = "1.0.8802.1.1.2.1.4.1.1.9"
 LLDP_REM_MAN_ADDR = "1.0.8802.1.1.2.1.4.2.1.3"
 MAX_NEIGHBORS = 64                    # devices kept per port
 # --- NETGEAR spanning tree ----------------------------------------------------------
-# The standard dot1dStp tables are absent. Per port (instance 0, CIST), indexed {ifIndex}. Decoded on an M4250 by
+# The standard dot1dStp tables are absent. Per port (instance 0, CIST), indexed {ifIndex}. Decoded by
 # changing single settings and comparing (2026-12): state, cost, edge, Root Guard, TCN Guard, and a counter that
-# is probably BPDUs received (its rate on the root port is one per 2 s). M4350 untested.
+# is probably BPDUs received (its rate on the root port is one per 2 s).
 NETGEAR_STP_STATE = "1.3.6.1.4.1.4526.10.1.2.15.11.1.1.0"      # = column 9.1.5
 NETGEAR_STP_PORT = "1.3.6.1.4.1.4526.10.1.2.15.9.1"
 STP_OPER_EDGE, STP_ADMIN_EDGE, STP_COST = (f"{NETGEAR_STP_PORT}.{n}" for n in (1, 4, 12))
 STP_ROOT_GUARD, STP_TCN_GUARD = f"{NETGEAR_STP_PORT}.17", f"{NETGEAR_STP_PORT}.18"
-# NETGEAR MIBs (M4250, M4350, M4300 alike): per port table 7 = agentStpPortEntry: .2 MSTP, .4 RSTP, .6 STP BPDUs received
-# (M4250 and M4350 also .8 SSTP; the M4300 has none: left out)
+# NETGEAR MIBs (alike for all series): per port table 7 = agentStpPortEntry: .2 MSTP, .4 RSTP, .6 STP BPDUs received
+# (.8 SSTP is not on every series: left out)
 STP_BPDU_COLUMNS = [f"1.3.6.1.4.1.4526.10.1.2.15.7.1.{n}" for n in (2, 4, 6)]
 # agentStpCstPortEntry (9.1.x), 1 enable / 2 disable: .13 BPDU Guard effect, .14 BPDU Filter, .16 Auto Edge, .19 Loop Guard
 STP_BPDU_GUARD, STP_BPDU_FILTER, STP_AUTO_EDGE, STP_LOOP_GUARD = (f"{NETGEAR_STP_PORT}.{n}" for n in (13, 14, 16, 19))
 STP_DESIGNATED = f"{NETGEAR_STP_PORT}.9"       # designated bridge id (8 octets) of the segment: a port whose is not our own faces the root
-Q_FORWARD_ALL_PORTS = "1.3.6.1.2.1.17.7.1.2.4.1.1"   # dot1qForwardAllPorts.{vlan}: standard router ports (empty on the M4250 seen so far)
-SNOOP = "1.3.6.1.4.1.4526.10.1.2.8"                            # agentSwitchConfigGroup (same on M4250, M4350, M4300 MIBs); protocol 1 = IGMP
+Q_FORWARD_ALL_PORTS = "1.3.6.1.2.1.17.7.1.2.4.1.1"   # dot1qForwardAllPorts.{vlan}: standard router ports
+SNOOP = "1.3.6.1.4.1.4526.10.1.2.8"                            # agentSwitchConfigGroup (same in all series' MIBs); protocol 1 = IGMP
 SNOOP_ON = f"{SNOOP}.6.1.1.2"                                  # global admin mode, .{protocol}: 1 enable, 2 disable
 SNOOP_ROUTER = f"{SNOOP}.7.1.1.7"                              # multicast router mode, .{ifIndex}.{protocol}: 1 enable
 SNOOP_VLAN = f"{SNOOP}.8.1.1.1"                                # snooping on a VLAN, .{vlan}.{protocol}: 1 enable, 0 disable
@@ -106,17 +106,17 @@ CLIENT_TIMEOUT_S = 25                             # never at the cost of the pol
 collect_clients = True                            # off with client_search_days: 0
 
 # --- NETGEAR spanning tree bridge values (instance 0), scalars -------------------
-# .2 own priority, .3 own bridge id, .4 root bridge id, .5 root path cost. Seen on two M4350.
+# .2 own priority, .3 own bridge id, .4 root bridge id, .5 root path cost.
 NETGEAR_CIST = "1.3.6.1.4.1.4526.10.1.2.15.10.1"
 # --- NETGEAR box services: fans, power supplies, temperature, SFP optics ----------
-# Meaning inferred from one M4350; power supply 2 = operational, 11 = standby confirmed
+# Meaning inferred; power supply 2 = operational, 11 = standby confirmed
 # with the switch's web UI. Failure codes are UNVERIFIED.
 BOX = "1.3.6.1.4.1.4526.10.43.1"
 FAN_STATE, FAN_RPM = f"{BOX}.6.1.3", f"{BOX}.6.1.4"
 PSU_STATE = f"{BOX}.7.1.3"
 TEMP_STATE, TEMP_C = f"{BOX}.8.1.4", f"{BOX}.8.1.5"
 SFP_TEMP, SFP_VOLT, SFP_BIAS, SFP_TX, SFP_RX, SFP_LOS, SFP_FAULT = (f"{BOX}.18.1.{n}" for n in (2, 3, 4, 5, 6, 8, 9))
-# NETGEAR-BOXSERVICES-PRIVATE-MIB. Not in it, but reported by healthy switches: 10 (fan, M4250-8G2XF-PoE+), 11 (standby supply)
+# NETGEAR-BOXSERVICES-PRIVATE-MIB. Not in it, but reported by healthy switches: 10 (fan), 11 (standby supply)
 FAN_STATES = {1: "not present", 2: "ok", 3: "failed", 4: "powering up", 5: "no power", 6: "not powering", 7: "incompatible"}
 PSU_STATES = {**FAN_STATES, 11: "standby"}
 FAN_STATES = {**FAN_STATES, 10: "normal (code 10)"}

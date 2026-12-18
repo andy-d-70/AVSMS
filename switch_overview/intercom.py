@@ -17,7 +17,7 @@ from . import __version__, access, auth as authmod, config, features, journal, p
 log = logging.getLogger("switch_overview.intercom")
 
 TOPICS = ("site", "vlan", "ports", "right", "feature", "otp", "other")
-PROJECT = "https://github.com/andy-d-70/netgear-avline-visualizer/"      # where reports may be taken
+PROJECT = "https://github.com/andy-d-70/AVSMS/"      # where reports may be taken
 MESSAGE_DAYS = 30
 MAX_OPEN = 20                # requests of one user that nobody has answered yet
 MAX_PER_HOUR = 20
@@ -176,6 +176,11 @@ class Answer(BaseModel):
     action: Literal["deny", "accept", "done", "sent"]
     answer: str = Field("", max_length=MAX_TEXT)
     link: str = Field("", max_length=300)           # sent: the issue at the project
+
+
+class Picked(BaseModel):
+    model_config = {"extra": "forbid"}
+    ids: list[int] = Field(min_length=1, max_length=500)
 
 
 class Prefs(BaseModel):
@@ -394,6 +399,33 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
         request.state.journal_detail = f"{asked['source']}/{asked['username']}: {status}"
         return await listing(user)
 
+    async def remove(found: dict[str, Any], user: dict[str, Any]) -> None:
+        if not user["admin"] and found["kind"] in ("request", "report"):
+            # kept, unseen, until it expires: taking back and asking again counts too
+            await run(state["store"].message_status, found["id"], (found["status"],), "withdrawn", "", "", "")
+        else:
+            await run(state["store"].message_delete, found["id"])
+
+    def may_remove(found: dict[str, Any] | None, user: dict[str, Any]) -> bool:
+        return bool(found) and bool(user["admin"] or (found["source"], found["username"]) == me_of(user) and found["status"] != "withdrawn")
+
+    # several at once: the same rights as for one; what is gone or not allowed is passed over
+    @app.post("/api/intercom/bulk/ack", dependencies=[Depends(same_origin)])
+    async def acknowledge_many(body: Picked, user=Depends(require_user)):
+        source, name = me_of(user)
+        listed = {m["id"] for m in (await run(inbox_of, user))[0] if not m["acked"]} & set(body.ids)
+        await run(state["store"].messages_ack, listed, f"{source}:{name}", user["username"])
+        return await listing(user)
+
+    @app.post("/api/intercom/bulk/delete", dependencies=[Depends(same_origin)])
+    async def delete_many(body: Picked, request: Request, user=Depends(require_user)):
+        wanted = set(body.ids)
+        chosen = [m for m in await run(state["store"].messages_all) if m["id"] in wanted and may_remove(m, user)]
+        withdrawn = [m["id"] for m in chosen if not user["admin"] and m["kind"] in ("request", "report")]
+        await run(state["store"].messages_remove, [m["id"] for m in chosen if m["id"] not in withdrawn], withdrawn)
+        request.state.journal_detail = f"{len(chosen)} message{'' if len(chosen) == 1 else 's'}"
+        return await listing(user)
+
     @app.post("/api/intercom/{message_id}/ack", dependencies=[Depends(same_origin)])
     async def acknowledge(message_id: int, user=Depends(require_user)):
         if not any(m["id"] == message_id for m in (await run(inbox_of, user))[0]):
@@ -404,16 +436,10 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
 
     @app.post("/api/intercom/{message_id}/delete", dependencies=[Depends(same_origin)])
     async def delete(message_id: int, request: Request, user=Depends(require_user)):
-        source, name = me_of(user)
         found = next((m for m in await run(state["store"].messages_all) if m["id"] == message_id), None)
-        mine = found and (found["source"], found["username"]) == (source, name) and found["status"] != "withdrawn"
-        if not found or not (user["admin"] or mine):
+        if not may_remove(found, user):
             raise HTTPException(404, "this message is gone")
-        if not user["admin"] and found["kind"] in ("request", "report"):
-            # kept, unseen, until it expires: taking back and asking again counts too
-            await run(state["store"].message_status, message_id, (found["status"],), "withdrawn", "", "", "")
-        else:
-            await run(state["store"].message_delete, message_id)
+        await remove(found, user)
         request.state.journal_detail = f"{found['kind']} of {found['source']}/{found['username']}"
         return await listing(user)
 

@@ -1,7 +1,7 @@
 """Patching: access ports into another untagged VLAN, and saving the switch configuration.
 
 On the rails of writes.py: administrators only, its write user and per-switch opt-in, one write at a
-time per switch, M4250 only. Only plain access ports are touched (one untagged VLAN, no tagged ones),
+time per switch, tried models only. Only plain access ports are touched (one untagged VLAN, no tagged ones),
 never links to switches or link aggregations, and only into a VLAN that is on the switch already. The
 only objects ever set: the port's bit in dot1qVlanStaticEgressPorts and ...UntaggedPorts of the two
 VLANs, dot1qPvid of the port, and agentSaveConfig = 1.
@@ -403,7 +403,7 @@ class Patcher:
             row = (await store.aget(sid)) or {}
         snap = row.get("snapshot") or {}
         if not str(snap.get("model") or "").upper().startswith(writes.MODELS):
-            raise Refused(409, "patching has only been tried on the M4250 so far")
+            raise Refused(409, "patching has not been tried on this switch model yet")
 
         async def read(dev):
             egress, untagged = await tables(dev)

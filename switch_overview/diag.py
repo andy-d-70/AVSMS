@@ -23,7 +23,7 @@ MAX_VALUES, MAX_LISTED = 6, 8
 TREE_ROWS, TREE_LINES, TREE_DEPTH = 150000, 250, 3
 BRANCH_ROWS = 5000          # a branch with more values than this (address tables, counters) is cut off, the walk goes on after it
 COLUMN_ROWS = (20, 400)     # per port tables: a column with this many values; shorter are scalars, longer are address tables
-# agentSwitchConfigGroup (NETGEAR fastpathswitching MIB, from the published M4250 MIBs): .6 snooping global, .7 per interface
+# agentSwitchConfigGroup (NETGEAR fastpathswitching MIB, from the published NETGEAR MIBs): .6 snooping global, .7 per interface
 # (index ifIndex.protocol), .8 per VLAN (vlan.protocol), .9 static multicast router ports (ifIndex.vlan.protocol), .20 querier
 SNOOPING = [("global", "1.3.6.1.4.1.4526.10.1.2.8.6"), ("per interface", "1.3.6.1.4.1.4526.10.1.2.8.7"), ("per VLAN", "1.3.6.1.4.1.4526.10.1.2.8.8"),
             ("querier", "1.3.6.1.4.1.4526.10.1.2.8.20")]

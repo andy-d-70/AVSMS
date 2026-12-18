@@ -171,7 +171,7 @@ class ReportTest(Base):
         number = item["id"]
         self.post(self.admin, f"/api/intercom/{number}/approve", {}, 422)
         self.post(self.admin, f"/api/intercom/{number}/answer", {"action": "sent", "link": "https://evil.example.org/"}, 422)
-        link = "https://github.com/andy-d-70/netgear-avline-visualizer/issues/7"
+        link = "https://github.com/andy-d-70/AVSMS/issues/7"
         self.post(self.admin, f"/api/intercom/{number}/answer", {"action": "sent", "link": link})
         mine = audio.get("/api/intercom").json()["items"][0]
         self.assertEqual((mine["status"], mine["done"]), ("sent", link))

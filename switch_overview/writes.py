@@ -294,7 +294,7 @@ class Cycler:
             raise Refused(502, "the switch does not answer")
         snap = ((await store.aget(sid)) or {}).get("snapshot") or {}
         if not str(snap.get("model") or "").upper().startswith(MODELS):
-            raise Refused(409, "restarting PoE has only been tried on the M4250 so far")
+            raise Refused(409, "restarting PoE has not been tried on this switch model yet")
         found = next((p for p in snap.get("ports") or [] if p.get("port") == port), None)
         if not found or not found.get("poe"):
             raise Refused(404, "this port has no PoE")

@@ -37,6 +37,35 @@ class RackTest(unittest.TestCase):
                         await check(admin, viewer)
         asyncio.run(main())
 
+    def test_other_devices_batch_and_resize(self):
+        async def check(admin, viewer):
+            rid = (await admin.post("/api/racks", json={"name": "A1", "height": 12})).json()["id"]
+            layout = lambda *items, c=admin: c.post(f"/api/racks/{rid}/layout", json={"items": list(items)})
+            rack = lambda: admin.get("/api/racks")
+            server = {"name": "srv", "kind": "server", "position": 10, "units": 2}
+            self.assertEqual((await layout(server, c=viewer)).status_code, 403)
+            # all or nothing: the second one collides, so the first is not saved either
+            bad = await layout({"switch_id": "h1", "position": 1}, server, {"name": "fw", "position": 11})
+            self.assertEqual(bad.status_code, 422)
+            self.assertIn("fw", bad.json()["detail"])
+            self.assertEqual((await rack()).json()["racks"][0]["devices"], [])
+            self.assertEqual((await layout({"switch_id": "h1", "position": 1}, server)).status_code, 200)
+            self.assertEqual((await admin.post("/api/switches/h2/rack", json={"rack_id": rid, "position": 11})).status_code, 422)
+            other = (await rack()).json()["racks"][0]["devices"][0]
+            self.assertEqual((other["name"], other["kind"], other["position"], other["other"]), ("srv", "server", 10, True))
+            # smaller: refused while something sticks out, fine when it moves in the same step
+            smaller = {"name": "A1", "height": 8}
+            self.assertEqual((await admin.put(f"/api/racks/{rid}", json=smaller)).status_code, 422)
+            self.assertEqual((await rack()).json()["racks"][0]["height"], 12)
+            move = {"device_id": other["id"], "position": 5, "units": 2}
+            self.assertEqual((await admin.put(f"/api/racks/{rid}", json={**smaller, "items": [move]})).status_code, 200)
+            now = (await rack()).json()["racks"][0]
+            self.assertEqual((now["height"], now["devices"][0]["name"], now["devices"][0]["position"]), (8, "srv", 5))
+            self.assertEqual((await layout({"device_id": "nope", "position": 1})).status_code, 404)
+            self.assertEqual((await layout({"device_id": other["id"], "remove": True}, {"switch_id": "h1", "remove": True})).status_code, 200)
+            self.assertEqual((await rack()).json()["racks"][0]["devices"], [])
+        self.run_app(check)
+
     def test_define_place_and_see(self):
         async def check(admin, viewer):
             self.assertEqual((await viewer.post("/api/racks", json={"name": "A1"})).status_code, 403)

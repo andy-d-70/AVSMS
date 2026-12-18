@@ -61,13 +61,13 @@ Device search and the neighbour names no longer slow a page down. The warning th
 Released: 2026-12-16
 
 ### Patch ports
-Administrators put ports into another VLAN: **Patch ports** above the front panel of a switch, click the ports, pick the VLAN, **Next**, **Patch and save**. You see before and after first, devices on PoE ports are restarted so they come up quickly, and **Undo** puts it back. Beta, M4250 only, and off until it is set up: *Settings > Switches > Switch actions*, then switch it on per switch.
+Administrators put ports into another VLAN: **Patch ports** above the front panel of a switch, click the ports, pick the VLAN, **Next**, **Patch and save**. You see before and after first, devices on PoE ports are restarted so they come up quickly, and **Undo** puts it back. Beta, some switch series only, and off until it is set up: *Settings > Switches > Switch actions*, then switch it on per switch.
 
 ### Restart a device over PoE
 A camera or access point hangs? Click its port, **Restart PoE**. Same setup as patching.
 
 ### Blink some lights
-**Locate** blinks the LEDs of a switch for 10 seconds so you find it in the rack, **Dark mode** switches them off. Needs a firmware with LED control. Tried on an M4250; other models not yet.
+**Locate** blinks the LEDs of a switch for 10 seconds so you find it in the rack, **Dark mode** switches them off. Needs a firmware with LED control. Not on every model.
 
 ### Switches tell you at once
 With SNMP traps a lost link or PoE change arrives in seconds instead of at the next poll. You can be alerted about uplinks that stay down, ports that flap, or your own ports.
@@ -238,7 +238,7 @@ A switch that stops answering is asked again after 2 minutes, then at the normal
 A switch that does not answer pulses red on the Sites page. Planned outage? Click "Acknowledge until it answers" on its tile, on its page, or in the list behind the pulse in the top bar: it stays red but stops pulsing and no longer turns the top-bar pulse red. When the switch answers again the acknowledgement ends by itself.
 
 ### Spanning tree advice for client ports
-The advice on the Status page now also looks at the ports devices are plugged into: ports that do not act as edge ports (a switch or a loop behind them, or Auto Edge off), ports that received spanning tree messages, ports without Root Guard or TCN Guard, and unused ports that are not shut down. The last three follow one baseline (Root Guard and TCN Guard on every client port, unused ports shut down). The columns were decoded on an M4250; check an advice before acting on it.
+The advice on the Status page now also looks at the ports devices are plugged into: ports that do not act as edge ports (a switch or a loop behind them, or Auto Edge off), ports that received spanning tree messages, ports without Root Guard or TCN Guard, and unused ports that are not shut down. The last three follow one baseline (Root Guard and TCN Guard on every client port, unused ports shut down). The meaning of the columns is inferred; check an advice before acting on it.
 
 ### Saved lists
 "Save this search" under the list keeps the search and its VLAN under a name. Recalling it runs the search again, so the result is always current. Lists are private; administrators can share one with everybody.
@@ -358,7 +358,7 @@ Released: 2026-12-07
 The search box also finds client devices, not only switches: it tells you the switch, port and VLAN.
 
 ### Hardware health
-Temperature, fans, power supplies and SFP light levels of a switch are read and flagged when something is wrong (best tested on M4350).
+Temperature, fans, power supplies and SFP light levels of a switch are read and flagged when something is wrong.
 
 ### One switch in several sites
 A switch can be shown in more than one site: use "Also show in" in its menu.
