@@ -17,7 +17,8 @@ async def poll(sw):
     if sw.kind != "router":
         return await demo.poll_switch(sw)
     return {"sys": {"name": sw.name, "descr": DESCR}, "model": "RouterOS", "kind": "router",
-            "interfaces": [{"name": "vlan30", "type": "vlan", "comment": "office", "vlan": 30}]}
+            "interfaces": [{"name": "vlan30", "type": "vlan", "comment": "office", "vlan": 30},
+                           {"name": "ether1", "type": "ether", "oper": "up"}]}
 
 
 class Base(unittest.TestCase):
@@ -55,6 +56,16 @@ class RouterTest(Base):
         self.assertEqual([s["id"] for s in site["switches"]], ["sw-1"])
         self.assertEqual([r["id"] for r in site["routers"]], ["gate"])
 
+    def test_only_administrators_get_the_interfaces_for_the_tile(self):
+        admin = self.client()
+        admin.get("/api/switches/gate")
+        admin.post("/api/roles", json={"name": "ops", "rights": []}, headers={"origin": "https://localhost"})
+        admin.post("/api/grants", json={"kind": "user", "source": "htpasswd", "name": "viewer", "role": "ops",
+                                        "sites": ["hall"]}, headers={"origin": "https://localhost"})
+        seen = lambda c: c.get("/api/sites").json()["sites"][0]["routers"][0]["summary"]
+        self.assertEqual(seen(admin)["ifaces"], [1])
+        self.assertNotIn("ifaces", seen(self.client("viewer")))
+
     def test_the_real_poller_asks_routers_differently(self):
         with open(os.path.join(os.path.dirname(snmp.__file__), "web.py")) as fh:
             self.assertIn("snmp.poll_device", fh.read())
@@ -89,6 +100,15 @@ class SizeTest(Base):
         for bad in ({"page": "<b>"}, {"view_w": 0}, {"dpr": 100}, {"extra": 1}):
             self.assertEqual(c.post("/api/client-size", json={**self.BODY, **bad}).status_code, 422, bad)
         self.assertEqual(sizes.agent("curl/8"), ("other", "other"))
+
+
+class RouterTileTest(unittest.TestCase):
+    def test_the_tile_gets_the_physical_interfaces(self):
+        from switch_overview import store
+        interfaces = [{"name": "ether1", "type": "ether", "oper": "up"}, {"name": "ether2", "type": "ether", "oper": "down"},
+                      {"name": "v10", "type": "vlan", "oper": "up"}]
+        self.assertEqual(store.summarize({"kind": "router", "interfaces": interfaces})["ifaces"], [1, 0])
+        self.assertNotIn("ifaces", store.summarize({"ports": []}))
 
 
 if __name__ == "__main__":

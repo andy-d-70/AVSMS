@@ -29,8 +29,9 @@ class ViewsTest(unittest.TestCase):
 
     def login(self, name, client):
         c = TestClient(self.app, headers={"origin": "http://testserver"}, client=client)
-        c.__enter__()
-        self.addCleanup(c.__exit__, None, None, None)
+        if name == "boss":                       # the app starts once; the others only sign in
+            c.__enter__()
+            self.addCleanup(c.__exit__, None, None, None)
         c.post("/api/login", json={"username": name, "password": PW})
         return c
 

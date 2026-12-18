@@ -44,6 +44,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + Map: three saved views per user, each with a name (Views menu): sites, centre switch and hops, VLAN, checkboxes and zoom
 + Switch page: the events of this switch (last 24 hours, 20 at most, link to all of them), and a mark on ports with an event in the last 10 minutes
 + VLAN list: one button per VLAN switches between the default colour and the imported one
++ Open site: switches and routers share one grid with tiles of the same size; both can be arranged, also from the site's menu; a router tile shows its interfaces (administrators)
 + Every user chooses per message type what comes to the Intercom and, with a mail address, what is also mailed
 + Alerting: choose which message types go to Teams and alert mails
 + Requests and reports are mailed to the administrators and to who sent them, question and answer together

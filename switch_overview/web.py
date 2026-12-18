@@ -979,6 +979,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         def can(site_id: str) -> list[str]:          # for the menus; every action checks again
             return [r for r in roles.RIGHTS if user["admin"] or site_id in user["rights"][r]]
 
+        if not user["admin"]:                  # interfaces of routers are for administrators
+            status = {i: {**st, "summary": {k: v for k, v in st["summary"].items() if k != "ifaces"}} if st.get("summary") else st
+                      for i, st in status.items()}
         return {
             **({"removed": removal.listing(cfg)} if user["admin"] else {}),
             "title": await headline(),
@@ -994,6 +997,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 **by_kind([{"id": sw.id, "name": sw.name, "kind": sw.kind, "host": sw.host, **placed(sw, seen), "guest": cfg.switch(sw.id).site_id != site.id,
                               "tags": marks.get(("switch", sw.id), []), "rack": racks.get(sw.id, ""),
                               **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id),
+                              "pos": pos.get(("switch", sw.id)),             # one order for switches and routers
                               "offline_ack": (acks.get(sw.id) or {}).get(OFFLINE_ACK)}
                              for sw in ordered("switch", site.switches + [s for s in seen.all_switches() if site.id in s.also])]),
             } for site in ordered("site", seen.sites)],

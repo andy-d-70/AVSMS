@@ -451,6 +451,10 @@ def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
             "problems": ((snapshot.get("health") or {}).get("problems") or [])[:20],
             "sys_name": (snapshot.get("sys") or {}).get("name"),
             **({"poe": snapshot["poe_budget"]} if snapshot.get("poe_budget") else {}),
+            # a router: its physical interfaces, 1 up | 0 not, for the tile in the site list
+            **({"ifaces": [int(i.get("oper") == "up") for i in snapshot.get("interfaces") or []
+                           if str(i.get("type", "")).startswith(("ether", "wlan", "wifi"))][:64]}
+               if snapshot.get("kind") == "router" else {}),
             "ports_total": len(ports),
             "ports_up": sum(1 for p in ports if p.get("oper") == "up"),
             **({"stp_blocked": n} if (n := sum(1 for p in ports if p.get("oper") == "up" and p.get("stp") == "blocked")) else {}),

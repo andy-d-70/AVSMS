@@ -323,8 +323,10 @@ function tile(sw, here, mayAck = false) {
   const sum = sw.summary || {};
   const ports = (sum.panel || []).map(([port, fiber, s, vid, tagged]) =>
     ({ port, fiber: !!fiber, up: s === 2, disabled: s === 0, vid, tagged }));
+  const router = sw.kind === "router";
   const picture = ports.length ? panel(sum.model, ports, { mini: true }).node
-    : el("div", { class: "nopanel" }, "no port data yet");
+    : sum.ifaces?.length ? interfaceRow(sum.ifaces)
+    : el("div", { class: "nopanel" }, router ? "⬡" : "no port data yet");
   const note = sw.disabled ? `disabled ${age(sw.disabled)}`
     : sw.error ? (sw.last_ok ? `unreachable · data from ${age(sw.last_ok)}` : `unreachable: ${sw.error}`) + (sw.last_poll ? ` · checked ${age(sw.last_poll)}` : "")
     : sw.last_ok ? `updated ${age(sw.last_ok)}` : "no data yet";
@@ -337,21 +339,22 @@ function tile(sw, here, mayAck = false) {
       : mayAck ? el("button", { type: "button", class: "ack tile-ack", title: "Known, for example planned: stop the red pulse until it answers again",
         onclick: (e) => { e.preventDefault(); e.stopPropagation(); acknowledgeOffline(sw.id).then(render); } }, "Acknowledge until it answers") : null) : null,
     el("div", { class: "t3" }, el("span", {}, note),
-      el("span", {}, sum.ports_total ? `${sum.ports_up}/${sum.ports_total} up` : "")));
+      el("span", {}, sum.ports_total ? `${sum.ports_up}/${sum.ports_total} up`
+        : sum.ifaces?.length ? `${sum.ifaces.filter(Boolean).length}/${sum.ifaces.length} up` : "")));
 }
 
-function routerTile(rw) {
-  const sum = rw.summary || {};
-  const note = rw.disabled ? `disabled ${age(rw.disabled)}`
-    : rw.error ? (rw.last_ok ? `unreachable · data from ${age(rw.last_ok)}` : `unreachable: ${rw.error}`) + (rw.last_poll ? ` · checked ${age(rw.last_poll)}` : "")
-    : rw.last_ok ? `updated ${age(rw.last_ok)}` : "no data yet";
-  return el("a", { class: rw.disabled ? "tile router-tile disabled" : rw.error ? `tile router-tile offline${rw.offline_ack ? " acked" : " alarm"}` : "tile router-tile", href: `#/switch/${encodeURIComponent(rw.id)}` },
-    el("div", { class: "router-icon" }, "⬡"),
-    el("div", { class: "t1", title: rw.name }, dot(state(rw)), el("span", { class: "tname", translate: "no" }, rw.name), spinner(`w:${rw.id}`)),
-    el("div", { class: "t2" }, el("span", { class: "ip" }, rw.host), el("span", {}, sum.model || "")),
-    rw.rack ? el("div", { class: "t4" }, rackMark(rw)) : null,
-    el("div", { class: "t3" }, el("span", {}, note)));
+// a router has no front panel: one square per physical interface, green = up
+function interfaceRow(ifaces) {
+  const root = svg("svg", { viewBox: "0 0 330 66", role: "img" });
+  svg("rect", { x: 1, y: 1, width: 328, height: 64, rx: 6, fill: "#24272d", stroke: "#3a3e46", "stroke-width": 2 }, root);
+  const step = Math.min(30, 300 / ifaces.length), size = step * 0.75, left = (330 - step * ifaces.length) / 2;
+  ifaces.forEach((up, i) => svg("rect", { x: left + i * step + (step - size) / 2, y: 33 - size / 2, width: size, height: size, rx: 2,
+    fill: up ? "#3ddc84" : "#4b5059" }, root));
+  return root;
 }
+
+// switches and routers of a site in one order: as arranged, else switches first
+const devicesOf = (site) => [...site.switches, ...(site.routers || [])].sort((x, y) => (x.pos ?? 1e6) - (y.pos ?? 1e6));
 
 // a router has no front panel here: what its interface tables say, for administrators
 function routerCard(d) {
@@ -369,7 +372,7 @@ function routerCard(d) {
 }
 
 // --- arranging (admins): drag with mouse or finger ---------------------------------
-let arranging = false;
+let arranging = false;          // true: sites and tiles; a site id: the tiles of that site only
 let sortingTags = false;
 let dragSw = null;             // {sw, fromSite} during a cross-site tile drag
 
@@ -405,7 +408,7 @@ const sortLike = (items, ids) => items.sort((a, b) => ids.indexOf(a.id) - ids.in
 async function saveOrder(sites) {
   try {
     await api("/api/order", { method: "POST", body: JSON.stringify({ sites: sites.map((s) => s.id),
-      switches: [...new Set(sites.flatMap((s) => s.switches.map((w) => w.id)))] }) });
+      switches: [...new Set(sites.flatMap((s) => s.devices.map((w) => w.id)))] }) });
     forgetUnsaved(); arranging = sortingSide = false; await render();
   } catch (e) { window.alert(e.message); }
 }
@@ -433,35 +436,31 @@ function renderSites(data, discovered = []) {
   knownTypes = data.vlan_types || {};
   const all = distinct(data.sites.flatMap((s) => s.switches));
   sitesInitialised = true;                                     // every site starts collapsed
+  for (const s of data.sites) s.devices ||= devicesOf(s);
   const list = el("div");
   const draw = () => {
     const q = arranging ? "" : filterText.trim().toLowerCase();
-    list.replaceChildren(...asTree(data.sites).map((site) => {
+    const one = typeof arranging === "string" ? arranging : null;
+    list.replaceChildren(...asTree(data.sites).filter((s) => !one || s.id === one).map((site) => {
       const chosen = (item) => (item.tags || []).some((t) => tagFilter.has(t.name));
       const covered = (s) => s && (chosen(s) || covered(data.sites.find((x) => x.id === s.parent)));   // a site tag covers its switches and subsites
-      const marked = (s, sw) => !tagFilter.size || covered(s) || chosen(sw);
-      const hits = (s) => s.switches.filter((sw) => marked(s, sw) && (!q || [labelOf(s), sw.name, sw.host, (sw.summary || {}).model || ""].join(" ").toLowerCase().includes(q)));
+      const marked = (s, sw) => arranging || !tagFilter.size || covered(s) || chosen(sw);
+      const hits = (s) => s.devices.filter((sw) => marked(s, sw) && (!q || [labelOf(s), sw.name, sw.host, (sw.summary || {}).model || ""].join(" ").toLowerCase().includes(q)));
       const shown = hits(site), members = family(data.sites, site), below = members.length - 1;
       if ((q || tagFilter.size) && !members.some((s) => hits(s).length)) return null;
       if (site.parent && !q && !tagFilter.size && !arranging && !openSites.has(site.parent)) return null;
-      const open = q || tagFilter.size ? true : openSites.has(site.id);
+      const open = q || tagFilter.size || one ? true : openSites.has(site.id);
       const inside = distinct(members.flatMap((s) => s.switches));        // a parent sums up its subsites
       const allRouters = members.flatMap((s) => s.routers || []);
       const bad = unreachable([...inside, ...allRouters]), off = inside.filter((s) => s.disabled).length;
       colors = site.vlan_colors || data.vlan_colors || {};     // the panels of this site
-      const routerTiles = open && (site.routers || []).length
-        ? el("div", { class: "tiles router-tiles" }, ...(site.routers || []).map((rw) => {
-          const node = routerTile(rw);
-          if (arranging || !(canOn(site, "switches") || (me.can_discover && canOn(site, "discover")))) return node;
-          return el("div", { class: "tile-wrap" }, node, ...burger(switchMenu(rw, site, data.sites), rw.name, "btn light burger tile-menu"));
-        })) : null;
       const tiles = open ? el("div", { class: "tiles" }, ...shown.map((sw) => {
         const node = tile(sw, site.id, canOn(site, "switches") && (me.admin || !sw.guest));
         node.dataset.id = sw.id;
         if (arranging) {
           node.setAttribute("draggable", "false");        // no native link drag
           node.addEventListener("click", (e) => e.preventDefault());
-          draggable(node, node, ".tile", (ids) => { markUnsaved(list); sortLike(site.switches, ids); });
+          draggable(node, node, ".tile", (ids) => { markUnsaved(list); sortLike(site.devices, ids); });
         }
         if (arranging || (sw.guest && !me.admin) || !(canOn(site, "switches") || (me.can_discover && canOn(site, "discover")))) return node;
         // a button cannot sit inside the tile's link, so it lies on top of it
@@ -474,13 +473,14 @@ function renderSites(data, discovered = []) {
         }
         return wrap;
       })) : null;
-      const handle = arranging ? el("span", { class: "handle", title: "Drag to move this site" }, "⠿") : null;
+      const handle = arranging === true ? el("span", { class: "handle", title: "Drag to move this site" }, "⠿") : null;
       const toggle = () => { toggleSite(data.sites, site); draw(); };
       const head = (cls, ...content) => el("button", { class: `head ${cls}`, type: "button", "aria-expanded": String(open), onclick: toggle }, ...content);
       const section = el("section", { class: `site-row${open ? " open" : ""}${site.parent ? " sub" : ""}`, "data-id": site.id },
         handle, el("div", { class: "headline" },
           head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name", translate: "no" }, site.name), tagDots(site), spinner(`s:${site.id}`)),
-          ...(arranging ? [] : siteMenu(site, data.sites, discovered)),
+          ...(arranging ? [] : siteMenu(site, data.sites, discovered,
+            site.devices.length > 1 ? () => { arranging = site.id; renderSites(data, discovered); } : null)),
           head("rest", el("span", { class: "muted" }, site.description || ""),
             el("span", { class: "stats" }, below ? el("span", {}, `${below} subsite${below === 1 ? "" : "s"}`) : null,
               `${inside.length} switch${inside.length === 1 ? "" : "es"}`,
@@ -488,8 +488,7 @@ function renderSites(data, discovered = []) {
               off ? el("span", {}, `${off} disabled`) : null,
               poeOf(inside) ? el("span", {}, poeLoad(inside), poeOf(inside)) : null,
               el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
-        tiles && !shown.length ? (below ? null : el("p", { class: "muted empty" }, "No switches yet. Move some here with the ☰ on a switch.")) : tiles,
-        routerTiles);
+        tiles && !shown.length ? (below ? null : el("p", { class: "muted empty" }, "No switches yet. Move some here with the ☰ on a switch.")) : tiles);
       if (handle) draggable(section, handle, ".site-row", (ids) => { markUnsaved(list); sortLike(data.sites, ids); });
       if (!arranging) {
         section.addEventListener("dragover", (e) => {
@@ -509,6 +508,7 @@ function renderSites(data, discovered = []) {
           section.addEventListener("contextmenu", (e) => {
             e.preventDefault();
             const items = [{ label: "View on map", action: () => siteOnMap(site) }, "hr"];
+            if (me.admin && site.devices.length > 1) items.push({ label: "Arrange", action: () => { arranging = site.id; renderSites(data, discovered); } });
             if (me.admin) items.push({ label: "New site …", action: () => newSite() });
             if (me.admin && !site.parent) items.push({ label: `New subsite of “${site.name}” …`, action: () => newSite(site) });
             if (me.admin && site.parent) items.push({ label: "Make top-level site", action: () => putUnder(site, null) });
@@ -562,9 +562,12 @@ function renderSites(data, discovered = []) {
   draw();
   const button = (label, onclick, primary) => el("button", { class: primary ? "btn primary" : "btn light", type: "button", onclick }, label);
   if (arranging) {
+    const one = typeof arranging === "string";
     $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Arrange"),
-      el("span", { class: "muted" }, "Drag ⠿ to move a site, drag a tile to move a switch inside its site. Applies to all users."),
-      el("span", { class: "spacer" }), button("Reset order", resetOrder), button("Cancel", () => { forgetUnsaved(); arranging = false; render(); }),
+      el("span", { class: "muted" }, one ? "Drag a tile to move a switch or router. Applies to all users."
+        : "Drag ⠿ to move a site, drag a tile to move a switch inside its site. Applies to all users."),
+      el("span", { class: "spacer" }), one ? null : button("Reset order", resetOrder),
+      button("Cancel", () => { forgetUnsaved(); arranging = false; render(); }),
       button("Save order", () => saveOrder(data.sites), true)), list);
     return;
   }
@@ -1037,10 +1040,11 @@ async function refreshSite(site) {
   } catch (e) { if (!(e instanceof LoginRequired)) window.alert(e.message); }
 }
 
-function siteMenu(site, sites, discovered) {
+function siteMenu(site, sites, discovered, arrange) {
   const menu = el("div", { class: "menu", popover: "auto" });
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
   menu.append(item("View on map", () => siteOnMap(site)), item("Refresh site", () => refreshSite(site)));
+  if (me.admin && arrange) menu.append(item("Arrange", arrange));
   if (!(me.admin || (me.can_discover && canOn(site, "discover")))) return burger(menu, site.name);
   menu.append(el("hr"), item("Rename site …", () => openRename(site)));
   if (me.can_discover) menu.append(item("Add switches from the discovered list …", () => openPick(site, discovered)));
@@ -1780,7 +1784,7 @@ function sidebar(data, activeId, on) {
       el("button", { type: "button", class: "fold", "aria-expanded": String(open), "aria-label": `${open ? "Fold" : "Unfold"} ${site.name}`, onclick: toggle }, open ? "▼" : "▶"),
       el("button", { type: "button", class: "goto", translate: "no", title: site.name, onclick: () => on.site(site.id) }, site.name), spinner(`s:${site.id}`), tagDots(site), siteHint(data.sites, site),
       el("small", {}, String(family(data.sites, site).reduce((n, s) => n + s.switches.length, 0)))),
-    ...(open ? [...site.switches, ...(site.routers || [])] : []).map((sw) => el("a", { class: `sw${site.parent ? " sub" : ""}${sw.id === activeId ? " active" : ""}`, href: `#/switch/${encodeURIComponent(sw.id)}` },
+    ...(open ? devicesOf(site) : []).map((sw) => el("a", { class: `sw${site.parent ? " sub" : ""}${sw.id === activeId ? " active" : ""}`, href: `#/switch/${encodeURIComponent(sw.id)}` },
       dot(state(sw)), el("span", { translate: "no", class: sw.disabled ? "swname off" : "swname", title: sw.disabled ? "disabled" : "" }, sw.name), tagDots(sw), spinner(`w:${sw.id}`),
       alsoMark(sw, site.id, true), sw.summary?.problems?.length ? el("span", { class: "hw", title: sw.summary.problems.join("\n") }, "⚠") : null,
       el("span", { class: "ip" }, sw.host)))];
