@@ -5,6 +5,13 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ Server status: "Database check" looks for damage and shows sizes and row counts, only when asked
++ Racks: a ☰ menu on every rack: edit, add device, remove device, export CSV of this rack, delete
+~ Server status: "Measure one switch" comes first; its list opens from the search field, grouped by site
+~ Sites page: the figures of the site lines stand in columns
+~ Map: the lasso tooltip and help name the Mac key (Option)
+~ Front panel: the PoE percentage is no longer written; hovering over the PoE bar shows % and W
+- Racks: the front view drew devices below the rack instead of in their units
 ~ Server status: polling shows seconds per round (chart "Time for one polling round") instead of a percentage of the interval
 + Map: select several devices with a lasso (Alt-drag, or the Select button; Ctrl-click adds one) and move them together; "All sites" button; tooltips on the buttons
 ~ Map: more space between devices in the default view; "Reset" is now called "Forget layout"

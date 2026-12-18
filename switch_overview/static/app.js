@@ -191,12 +191,10 @@ function panel(model, ports, { mini = false, onSelect = null, poe = null } = {})
   if (!mini && poe?.total) {       // vertical PoE bar beside the model name, filled from the bottom
     const pct = poePercent(poe.used, poe.total), bx = 132, by = 24, bh = H - 44;
     const bar = svg("g", { class: "poe-bar" }, root), fill = Math.round((bh * Math.min(Math.max(pct, 0), 100)) / 100);
-    svg("title", {}, bar).textContent = `PoE ${poe.used} of ${poe.total} W · ${poe.total - poe.used} W free`;
+    svg("title", {}, bar).textContent = `PoE ${pct} % · ${poe.used} of ${poe.total} W · ${poe.total - poe.used} W free`;
+    svg("rect", { x: bx - 7, y: by - 4, width: 28, height: bh + 8, fill: "transparent" }, bar);     // easier to hit than the bar
     svg("rect", { x: bx, y: by, width: 14, height: bh, rx: 3, fill: "#14161a", stroke: "#5a606b", "stroke-width": 1 }, bar);
     if (fill) svg("rect", { x: bx + 2, y: by + bh - fill, width: 10, height: fill, rx: 1, fill: poeColor(pct) }, bar);
-    const label = svg("text", { x: 28, y: H - 20, fill: "#e6eaf2", "font-size": 13, "font-weight": 700 }, bar);     // one line: fits one-row switches too
-    label.textContent = `${pct} %`;
-    svg("tspan", { dx: 5, fill: "#8b929c", "font-size": 11, "font-weight": 400 }, label).textContent = "PoE";
   }
   const marks = new Map();
   for (const { p, x: px, y, isTop } of places) {
@@ -438,6 +436,14 @@ function renderSites(data, discovered = []) {
   sitesInitialised = true;                                     // every site starts collapsed
   for (const s of data.sites) s.devices ||= devicesOf(s);
   const list = el("div");
+  // the figures of the site lines stand in columns; one that no site fills is left out
+  const column = {
+    sub: data.sites.some((s) => s.parent),
+    routers: data.sites.some((s) => (s.routers || []).length),
+    off: data.sites.some((s) => s.switches.some((w) => w.disabled)),
+    poe: !!poeOf(all),
+  };
+  const col = (name, ...content) => (column[name] === false ? null : el("span", { class: `col-${name}` }, ...content));
   const draw = () => {
     const q = arranging ? "" : filterText.trim().toLowerCase();
     const one = typeof arranging === "string" ? arranging : null;
@@ -482,12 +488,12 @@ function renderSites(data, discovered = []) {
           ...(arranging ? [] : siteMenu(site, data.sites, discovered,
             site.devices.length > 1 ? () => { arranging = site.id; renderSites(data, discovered); } : null)),
           head("rest", el("span", { class: "muted" }, site.description || ""),
-            el("span", { class: "stats" }, below ? el("span", {}, `${below} subsite${below === 1 ? "" : "s"}`) : null,
-              `${inside.length} switch${inside.length === 1 ? "" : "es"}`,
-              allRouters.length ? el("span", {}, `${allRouters.length} router${allRouters.length === 1 ? "" : "s"}`) : null,
-              off ? el("span", {}, `${off} disabled`) : null,
-              poeOf(inside) ? el("span", {}, poeLoad(inside), poeOf(inside)) : null,
-              el("span", {}, dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
+            el("span", { class: "stats columns" }, col("sub", below ? `${below} subsite${below === 1 ? "" : "s"}` : ""),
+              col("switches", `${inside.length} switch${inside.length === 1 ? "" : "es"}`),
+              col("routers", allRouters.length ? `${allRouters.length} router${allRouters.length === 1 ? "" : "s"}` : ""),
+              col("off", off ? `${off} disabled` : ""),
+              col("poe", ...(poeOf(inside) ? [poeLoad(inside), el("span", { class: "poe-text" }, poeOf(inside))] : [])),
+              col("state", dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
         tiles && !shown.length ? (below ? null : el("p", { class: "muted empty" }, "No switches yet. Move some here with the ☰ on a switch.")) : tiles);
       if (handle) draggable(section, handle, ".site-row", (ids) => { markUnsaved(list); sortLike(data.sites, ids); });
       if (!arranging) {

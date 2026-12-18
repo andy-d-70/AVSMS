@@ -1046,11 +1046,11 @@ function renderMap(full, chosen, extra) {
     selectMode = !selectMode;
     selectButton.classList.toggle("primary", selectMode); selectButton.classList.toggle("light", !selectMode);
     root.style.cursor = selectMode ? "crosshair" : "";
-  }, false, "Draw a rectangle round several devices to move them together (also: hold Alt and drag; Ctrl-click adds one)");
+  }, false, "Draw a rectangle round several devices to move them together (also: hold Alt, on a Mac Option, and drag; Ctrl-click adds one)");
   const saving = [button("Forget layout", reset, false, "Delete your saved layout of this map (asks first); the map then shows the default arrangement"),
     button("Save view", save, true, "Keep the current positions and zoom as your layout of this map")];
   for (const b of saving) b.disabled = !!mapCentre;
-  const help = `${data.links.length ? "." : ""} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to look at it, or walk the cables with the arrow keys. To move several at once, hold Alt and drag a rectangle round them (or use Select); drag one of them to move all.`;
+  const help = `${data.links.length ? "." : ""} Drag a switch, or a site by its frame, to arrange. Drag outside the sites (or with Shift) to move the map, scroll to zoom, click a switch to look at it, or walk the cables with the arrow keys. To move several at once, hold Alt (Option on a Mac) and drag a rectangle round them (or use Select); drag one of them to move all.`;
   const about = el("p", { class: "muted map-about" }, notes, help);
   about.title = `${notes.textContent}${help}`;
   $("#sites").replaceChildren(

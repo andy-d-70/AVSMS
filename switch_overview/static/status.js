@@ -228,31 +228,44 @@ function renderStatus(data) {
     ...app.errors.slice().reverse().map((e) => el("p", {}, el("span", { class: "muted" }, `${stamp(e.when)} · ${e.source} · `), e.text)))) : null;
   if (errors) errors.hint("bad", "errors since the start of the last 24 hours");
   const tableBody = el("tbody"), tableNote = el("p", { class: "muted pad" }, "looking …");
-  const perTable = folder("tables", "Polling: time per table", el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Time per table"),
+  const overview = el("section", { class: "card titled" }, el("div", { class: "card-head" }, el("h2", {}, "Time per table"),
     el("span", { class: "muted" }, "last poll of each switch, average over the switches; the tables are read four at a time, so the shares add up to more than the round")),
     tableNote, el("div", { class: "scroll" }, el("table", { class: "ports" },
-      el("thead", {}, el("tr", {}, ...["Table", "Switches", "Rows (average)", "Time, average (ms)", "Time, slowest (ms)", "Share of all"].map((h) => el("th", {}, h)))), tableBody))));
+      el("thead", {}, el("tr", {}, ...["Table", "Switches", "Rows (average)", "Time, average (ms)", "Time, slowest (ms)", "Share of all"].map((h) => el("th", {}, h)))), tableBody)));
   // one switch, its tables one after the other: tells a slow switch from a slow program
   // a list of our own, not a native drop-down: that one opened at the top left of the page and could not be used
   let chosen = "";
   const choices = [];
-  const filter = el("input", { class: "search", type: "search", placeholder: "Find a switch", "aria-label": "Find a switch", oninput: () => drawList() });
+  const filter = el("input", { class: "search", type: "search", placeholder: "Find a switch", "aria-label": "Find a switch", autocomplete: "off" });
   const list = el("div", { class: "pick-list", role: "listbox", "aria-label": "Switch to measure" });
+  list.hidden = true;
   const run = el("button", { class: "btn light", type: "button" }, "Measure");
   const result = el("div", {}), said = el("p", { class: "muted pad", role: "status" });
+  let typed = "";                                      // the field shows the chosen switch until somebody types
   const drawList = () => {
-    const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
-    list.replaceChildren(...choices.filter((c) => words.every((w) => c.label.toLowerCase().includes(w))).map((c) =>
-      el("button", { type: "button", role: "option", class: c.id === chosen ? "pick-item on" : "pick-item", translate: "no", "aria-selected": String(c.id === chosen),
-        onclick: () => { chosen = c.id; said.textContent = `Chosen: ${c.label}`; drawList(); } }, c.label)));
+    const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+    let site = "";
+    list.replaceChildren(...choices.filter((c) => words.every((w) => `${c.site} ${c.name}`.toLowerCase().includes(w))).flatMap((c) => {
+      const head = c.site === site ? null : el("h4", { translate: "no" }, site = c.site);
+      return [head, el("button", { type: "button", role: "option", class: c.id === chosen ? "pick-item on" : "pick-item", translate: "no",
+        "aria-selected": String(c.id === chosen), onclick: () => { chosen = c.id; filter.value = `${c.site} › ${c.name}`; typed = ""; list.hidden = true; said.textContent = ""; } }, c.name)].filter(Boolean);
+    }));
   };
+  const openList = () => { typed = ""; filter.select(); drawList(); list.hidden = false; };
+  filter.addEventListener("focus", openList);
+  filter.addEventListener("click", () => { if (list.hidden) openList(); });
+  filter.addEventListener("input", () => { typed = filter.value; chosen = ""; drawList(); list.hidden = false; });
+  const picker = el("div", { class: "picker" }, filter, list);
+  list.addEventListener("mousedown", (e) => e.preventDefault());       // the field keeps the focus while picking
+  picker.addEventListener("focusout", (e) => { if (!picker.contains(e.relatedTarget)) list.hidden = true; });
+  picker.addEventListener("keydown", (e) => { if (e.key === "Escape") list.hidden = true; });
   api("/api/sites").then((d) => {
-    for (const site of d.sites) for (const sw of [...site.switches, ...(site.routers || [])]) if (!sw.disabled) choices.push({ id: sw.id, label: `${site.name} › ${sw.name}` });
+    for (const site of d.sites) for (const sw of [...site.switches, ...(site.routers || [])]) if (!sw.disabled) choices.push({ id: sw.id, site: site.name, name: sw.name });
     drawList();
   }).catch(() => {});
   run.onclick = async () => {
     if (!chosen) { said.textContent = "Choose a switch first."; return; }
-    run.disabled = filter.disabled = true;
+    run.disabled = filter.disabled = true; list.hidden = true;
     said.textContent = "Reading the tables one after the other … this takes about as long as a poll of that switch.";
     result.replaceChildren();
     try {
@@ -266,8 +279,9 @@ function renderStatus(data) {
     } catch (e) { said.textContent = e instanceof LoginRequired ? "" : e.message; }
     run.disabled = filter.disabled = false;
   };
-  perTable.append(el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Measure one switch"),
-    el("span", { class: "muted" }, "reads every table of a poll one at a time and times it; nothing is stored"), el("span", { class: "spacer" }), filter, run), list, said, result));
+  const one = el("section", { class: "card titled" }, el("div", { class: "card-head" }, el("h2", {}, "Measure one switch"),
+    el("span", { class: "muted" }, "reads every table of a poll one at a time and times it; nothing is stored")), el("div", { class: "pick-row" }, picker, run), said, result);
+  const perTable = folder("tables", "Polling: time per table", one, overview);
   api("/api/status/tables").then((d) => {
     tableNote.textContent = d.rows.length ? `${d.switches} switch${d.switches === 1 ? "" : "es"} polled since the program started` : "Nothing yet: it fills with the first poll.";
     tableBody.replaceChildren(...d.rows.map((r) => el("tr", {}, el("td", {}, r.table), el("td", { class: "num" }, String(r.switches)), el("td", { class: "num" }, String(r.rows_avg)),
@@ -275,5 +289,31 @@ function renderStatus(data) {
   }).catch((e) => { tableNote.textContent = e instanceof LoginRequired ? "" : e.message; });
   $("#sites").replaceChildren(el("div", { class: "status" },
     el("div", { class: "toolbar" }, el("h1", {}, "Server status"), el("span", { class: "muted" }, "of this server and its polling; the figures stay here")),
-    ...[server, perTable, errors].filter(Boolean)));
+    ...[server, perTable, databaseCard(), errors].filter(Boolean)));
+}
+
+// F27: looks at the database only when asked; the last result is kept by the server until it restarts
+function databaseCard() {
+  const said = el("p", { class: "muted pad", role: "status" }), result = el("div", {});
+  const run = el("button", { class: "btn light", type: "button" }, "Check now");
+  const node = folder("database", "Database check", el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Database check"),
+    el("span", { class: "muted" }, "reads the whole database and looks for damage; nothing is changed"), el("span", { class: "spacer" }), run), said, result));
+  const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} kB`);
+  const show = (d) => {
+    if (!d.when) { said.textContent = "Not checked since the program started."; return; }
+    const good = !d.problems.length;
+    node.hint(good ? null : "bad", "the database check found problems");
+    said.textContent = `Checked ${stamp(d.when)} in ${d.took_ms} ms.`;
+    result.replaceChildren(el("p", { class: good ? "pad" : "pad alert" }, good ? "No damage found." : `Problems found: ${d.problems.join("; ")}`),
+      el("p", { class: "pad muted" }, `File ${size(d.file_bytes)} · write-ahead log ${size(d.wal_bytes)} · ${d.pages} pages of ${d.page_bytes} bytes, ${d.free_pages} free`),
+      el("div", { class: "scroll" }, el("table", { class: "ports" }, el("thead", {}, el("tr", {}, el("th", {}, "Table"), el("th", {}, "Rows"))),
+        el("tbody", {}, ...d.tables.map((t) => el("tr", {}, el("td", { translate: "no" }, t.name), el("td", { class: "num" }, String(t.rows))))))));
+  };
+  run.onclick = async () => {
+    run.disabled = true; said.textContent = "Checking …";
+    try { show(await api("/api/status/database", { method: "POST", body: "{}" })); } catch (e) { said.textContent = e instanceof LoginRequired ? "" : e.message; }
+    run.disabled = false;
+  };
+  api("/api/status/database").then(show).catch(() => {});
+  return node;
 }

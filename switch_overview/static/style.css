@@ -416,7 +416,7 @@ th .sort { border:0; background:none; padding:0; font:inherit; color:inherit; te
 .status .folder[open] > summary, .settings .folder[open] > summary { margin-bottom:10px; }
 .status .folder > summary h2, .settings .folder > summary h2 { margin:0; font-size:15px; }
 .settings .folder + .folder { margin-top:12px; }
-.status .folder > .card > .card-head h2 { display:none; }
+.status .folder > .card:not(.titled) > .card-head h2 { display:none; }
 .status .warnings { padding:4px 20px; margin-bottom:16px; border-color:#e0a526; border-left-width:5px; font-weight:700; }
 .status .chart .reading { margin:10px 20px 0; font-size:13px; }
 .status .chart .reading b { font-size:22px; }
@@ -943,3 +943,33 @@ table.ports tr.had-event td:first-child { box-shadow:inset 3px 0 0 #d9822b; }
 .rack-dev:hover { filter:brightness(1.12); }
 .map-wrap .lasso { fill:rgba(110,70,220,.12); stroke:var(--accent); stroke-width:2; stroke-dasharray:6 4; pointer-events:none; }
 .switch-node.picked .body, g.picked .body { stroke:var(--accent); stroke-width:4; }
+
+/* site lines: the same figure at the same place on every site. Where one line is too narrow (it is wider with the
+   subsite or disabled column), the PoE figures take a second line, still in one column. */
+@media (min-width:701px) {
+  .site-row { container-type:inline-size; }
+  .stats.columns { gap:4px 16px; white-space:nowrap; }
+  .stats.columns > span { flex:none; }
+  .stats.columns .col-sub, .stats.columns .col-off { min-width:80px; }
+  .stats.columns .col-switches { min-width:82px; }
+  .stats.columns .col-routers { min-width:64px; }
+  .stats.columns .col-poe { width:400px; }
+  .stats.columns .col-poe .poe-load b { display:inline-block; min-width:40px; text-align:right; }
+  .stats.columns .col-state { min-width:112px; }
+}
+@container (max-width:1040px) {
+  .stats.columns { flex:1 1 0; flex-wrap:wrap; justify-content:flex-end; }
+  .stats.columns::after { content:""; flex-basis:100%; order:1; }
+  .stats.columns .col-poe { order:2; }
+}
+@container (max-width:1230px) {
+  .stats.columns:has(.col-sub, .col-off) { flex:1 1 0; flex-wrap:wrap; justify-content:flex-end; }
+  .stats.columns:has(.col-sub, .col-off)::after { content:""; flex-basis:100%; order:1; }
+  .stats.columns:has(.col-sub, .col-off) .col-poe { order:2; }
+}
+/* a search field with its list under it */
+.picker { position:relative; flex:0 1 420px; }
+.picker input { width:100%; }
+.picker .pick-list { position:absolute; z-index:20; left:0; right:0; top:calc(100% + 4px); margin:0; max-height:min(420px, 55vh); background:var(--surface); box-shadow:0 12px 32px rgba(0,0,0,.22); }
+.picker .pick-list h4 { margin:0; padding:8px 12px 3px; font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); }
+.pick-row { display:flex; gap:10px; margin:12px 20px; align-items:center; }

@@ -70,11 +70,11 @@ function rackList(data) {
     count.textContent = `${shown.length} of ${data.racks.length}`;
     body.replaceChildren(...shown.map((r) => el("tr", {}, el("td", {}, el("a", { class: "nlink", href: `#/racks/${encodeURIComponent(r.id)}`, translate: "no" }, r.name)),
       el("td", { translate: "no" }, r.site_name), el("td", { translate: "no" }, r.location), el("td", { class: "num" }, String(r.height)),
-      el("td", { class: "num" }, String(r.devices.length)), el("td", { class: "num" }, String(usedUnits(r))), el("td", { class: "muted", translate: "no" }, r.note))));
+      el("td", { class: "num" }, String(r.devices.length)), el("td", { class: "num" }, String(usedUnits(r))), el("td", { class: "muted", translate: "no" }, r.note), el("td", {}, ...rackMenu(r, data)))));
   };
   const head = el("tr", {}, ...columns.map(([h]) => el("th", { class: "sortable", role: "button", tabindex: "0", onclick: () => {
     rackSort.dir = rackSort.key === h ? -rackSort.dir : 1; rackSort.key = h; draw();
-  } }, h)));
+  } }, h)), el("th", {}));
   const search = el("input", { class: "search", type: "search", placeholder: "Rack, site, device", value: rackFilter, "aria-label": "Filter the racks",
     oninput: (e) => { rackFilter = e.target.value; draw(); } });
   const csv = el("button", { class: "btn light", type: "button", onclick: () => {
@@ -87,17 +87,68 @@ function rackList(data) {
     : el("p", { class: "muted pad" }, data.may_edit ? "No rack yet. Add one, then put switches into it from their menu (Rack …)." : "No rack is defined for your sites.")));
 }
 
-// the front of one rack: unit 1 at the bottom, every device where it sits
+// F26: what can be done with one rack, as a menu in the list and on its page
+function rackMenu(rack, data) {
+  const menu = el("div", { class: "menu", popover: "auto" });
+  const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
+  if (data.may_edit) {
+    menu.append(item("Edit rack", () => openRackForm(rack, data.sites)), item("Add device", () => openRackAdd(rack)));
+    if (rack.devices.length) menu.append(item("Remove device", () => openRackRemove(rack)));
+  }
+  menu.append(item("Export CSV", () => rackCSV(rack)));
+  if (data.may_edit) menu.append(el("hr"), item("Delete rack", async () => {
+    if (!window.confirm(`Delete the rack ${rack.name}? Its devices stay, they are in no rack afterwards.`)) return;
+    try {
+      await api(`/api/racks/${encodeURIComponent(rack.id)}`, { method: "DELETE" });
+      if (location.hash === "#/racks") await render(); else location.hash = "#/racks";
+    } catch (e) { window.alert(e.message); }
+  }));
+  return burger(menu, rack.name);
+}
+
+function rackCSV(rack) {
+  const columns = [["Unit", (d) => d.position || ""], ["Units", (d) => d.units], ["Name", (d) => d.name], ["Address", (d) => d.host], ["Site", (d) => d.site]];
+  try { downloadCSV({ title: `Rack ${rack.name}`, file: "rack", rows: rack.devices, columns: columns.map(([head, get]) => ({ head, get })) }); } catch (e) { window.alert(e.message); }
+}
+
+const placeRack = (id, body) => api(`/api/switches/${encodeURIComponent(id)}/rack`, { method: "POST", body: JSON.stringify(body) });
+
+async function openRackAdd(rack) {
+  let sites, racks;
+  try { [sites, racks] = await Promise.all([api("/api/sites"), api("/api/racks")]); } catch (e) { if (!(e instanceof LoginRequired)) window.alert(e.message); return; }
+  const inRack = new Map(racks.racks.flatMap((r) => r.devices.map((d) => [d.id, r])));
+  const seen = new Set();                                   // a switch shown at two sites is listed once
+  const device = el("select", { required: "" }, el("option", { value: "" }, "Choose a device"), ...sites.sites.map((s) => {
+    const free = [...s.switches, ...(s.routers || [])].filter((w) => !w.guest && inRack.get(w.id)?.id !== rack.id && !seen.has(w.id) && seen.add(w.id));
+    return free.length ? el("optgroup", { label: s.name, translate: "no" }, ...free.map((w) =>
+      el("option", { value: w.id }, inRack.has(w.id) ? `${w.name} (now in ${inRack.get(w.id).name})` : w.name))) : null;
+  }).filter(Boolean));
+  const position = el("input", { type: "number", min: "1", max: String(rack.height), value: "" });
+  const units = el("input", { type: "number", min: "1", max: String(rack.height), value: "1" });
+  rackDialog(`Add device to ${rack.name}`, [el("label", {}, "Device", device), el("label", {}, "Place (lowest unit, may stay empty)", position),
+    el("label", {}, "Units it takes", units)], "Save",
+  () => placeRack(device.value, { rack_id: rack.id, position: position.value ? Number(position.value) : null, units: Number(units.value) || 1 }));
+}
+
+function openRackRemove(rack) {
+  const device = el("select", { required: "" }, el("option", { value: "" }, "Choose a device"), ...rack.devices.map((d) => el("option", { value: d.id, translate: "no" }, d.name)));
+  rackDialog(`Remove device from ${rack.name}`, [el("label", {}, "Device", device)], "Remove device", () => placeRack(device.value, { rack: "" }));
+}
+
+// the front of one rack: unit 1 at the bottom, every device where it sits.
+// Places are set from the script: the content security policy drops style attributes.
 function rackFront(rack) {
-  const grid = el("div", { class: "rack-front", style: `grid-template-rows: repeat(${rack.height}, 26px)` });
+  const grid = el("div", { class: "rack-front" });
+  grid.style.gridTemplateRows = `repeat(${rack.height}, 26px)`;
+  const at = (node, row, units = 1) => { node.style.gridRowStart = String(row); node.style.gridRowEnd = String(row + units); return node; };
   for (let u = rack.height; u >= 1; u--) {
     const row = rack.height - u + 1;
-    grid.append(el("div", { class: "rack-u", style: `grid-row:${row}` }, String(u)), el("div", { class: "rack-slot", style: `grid-row:${row}` }));
+    grid.append(at(el("div", { class: "rack-u" }, String(u)), row), at(el("div", { class: "rack-slot" }), row));
   }
   for (const d of rack.devices.filter((x) => x.position)) {
     const row = rack.height - (d.position + d.units - 1) + 1;
-    grid.append(el("a", { class: "rack-dev", href: `#/switch/${encodeURIComponent(d.id)}`, title: `${d.name} · ${d.host} · unit ${d.position}${d.units > 1 ? ` to ${d.position + d.units - 1}` : ""}`,
-      style: `grid-row:${row} / span ${d.units}`, translate: "no" }, el("b", {}, d.name), el("span", { class: "muted" }, d.host)));
+    grid.append(at(el("a", { class: "rack-dev", href: `#/switch/${encodeURIComponent(d.id)}`, title: `${d.name} · ${d.host} · unit ${d.position}${d.units > 1 ? ` to ${d.position + d.units - 1}` : ""}`,
+      translate: "no" }, el("b", {}, d.name), el("span", { class: "muted" }, d.host)), row, d.units));
   }
   return grid;
 }
@@ -108,11 +159,7 @@ function rackPage(data, id) {
   const loose = rack.devices.filter((d) => !d.position);
   return el("div", {}, el("div", { class: "toolbar" }, el("h1", { translate: "no" }, rack.name), el("a", { class: "nlink", href: "#/racks" }, "← Racks"),
     el("span", { class: "muted", translate: "no" }, rackWhere(rack)), el("span", { class: "spacer" }),
-    data.may_edit ? el("button", { class: "btn light", type: "button", onclick: () => openRackForm(rack, data.sites) }, "Edit rack") : null,
-    data.may_edit ? el("button", { class: "btn light", type: "button", onclick: async () => {
-      if (!window.confirm(`Delete the rack ${rack.name}? Its devices stay, they are in no rack afterwards.`)) return;
-      try { await api(`/api/racks/${encodeURIComponent(rack.id)}`, { method: "DELETE" }); location.hash = "#/racks"; } catch (e) { window.alert(e.message); }
-    } }, "Delete rack") : null),
+    ...rackMenu(rack, data)),
   el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Front"),
     el("span", { class: "muted" }, `${rack.height} U · ${usedUnits(rack)} used · ${rack.devices.length} device${rack.devices.length === 1 ? "" : "s"}${rack.note ? ` · ${rack.note}` : ""}`)),
   el("div", { class: "rack-wrap" }, rackFront(rack)),

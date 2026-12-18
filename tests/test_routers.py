@@ -81,6 +81,27 @@ class RouterTest(Base):
         self.assertEqual(self.cfg.switch("gate").kind, "router")        # the file's one stays
 
 
+class DatabaseCheckTest(Base):
+    def test_only_on_demand_and_only_for_administrators(self):
+        c, origin = self.client(), {"origin": "https://localhost"}
+        self.assertIsNone(c.get("/api/status/database").json()["when"])
+        found = c.post("/api/status/database", json={}, headers=origin).json()
+        self.assertEqual(found["problems"], [])
+        self.assertIn("switch_state", [t["name"] for t in found["tables"]])
+        self.assertGreater(found["file_bytes"], 0)
+        self.assertEqual(c.get("/api/status/database").json()["when"], found["when"])
+        viewer = self.client("viewer")
+        self.assertEqual(viewer.get("/api/status/database").status_code, 403)
+        self.assertEqual(viewer.post("/api/status/database", json={}, headers=origin).status_code, 403)
+
+    def test_a_damaged_file_is_reported_not_raised(self):
+        from switch_overview import dbcheck
+        path = os.path.join(self.tmp.name, "broken.db")
+        with open(path, "wb") as fh:
+            fh.write(b"this is no database " * 100)
+        self.assertTrue(dbcheck.check(path)["problems"])
+
+
 class SizeTest(Base):
     BODY = {"screen_w": 390, "screen_h": 844, "view_w": 390, "view_h": 700, "dpr": 3, "page": "sites", "height": 2100}
     UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Mobile/15E148 Safari/604.1"

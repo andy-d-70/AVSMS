@@ -144,6 +144,7 @@ class TrapTest(unittest.TestCase):
         self.assertEqual(self.events(self.admin), [])
         self.assertEqual(self.monitor.counters["weak"], 2)
         self.assertGreaterEqual(self.monitor.counters["rejected"], 1)
+        self.ports[1]["oper"] = "down"                      # or a poll in between reports it up again
         self.send(number)
         self.assertEqual(self.events(self.admin), [("one", 2, "down")])
         self.monitor.hosts = {}                             # an address that is no switch
@@ -159,6 +160,7 @@ class TrapTest(unittest.TestCase):
         self.assertEqual((self.events(self.admin), self.monitor.counters["outside"]), ([], 1))
         shown = self.enable(allowed=["127.0.0.1"], auth_key="", priv_key="")
         self.assertEqual(shown["status"]["shut_out"], ["two"])
+        self.ports[1]["oper"] = "down"
         self.send(shown["port"])
         self.assertEqual(self.events(self.admin), [("one", 2, "down")])
         self.monitor.hosts = {}                                  # allowed, but no switch: still refused
