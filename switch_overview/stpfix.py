@@ -39,7 +39,7 @@ def link_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], links: list[dict[st
 
 
 def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    """Per switch with something to say: its issues by port, the priority it should have, BPDU Guard."""
+    """Every switch (the search finds them all): its issues by port, the priority it should have, BPDU Guard."""
     advised = stpadvice.advise(cfg, rows)
     links = topology.build(cfg, rows)["links"]
     priority = {s["id"]: (s["priority"], s["recommended"]) for n in advised["plan"] for s in n["switches"] if s["recommended"] is not None}
@@ -51,13 +51,15 @@ def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> list[dict[str, Any
                     {"kind": advice.get("kind", ""), "title": advice["title"]})
     out = []
     for sw in cfg.all_switches():
-        if sw.id not in ports and sw.id not in priority:
+        if sw.kind != "switch" or sw.id in cfg.disabled:
             continue
         snap = (rows.get(sw.id) or {}).get("snapshot") or {}
         by_number = {p["port"]: p for p in snap.get("ports") or []}
         uplinks = link_ports(cfg, rows, links, sw.id)
         listed = []
-        for number, issues in sorted(ports.get(sw.id, {}).items()):
+        issued = ports.get(sw.id, {})
+        for number in sorted(set(issued) | (uplinks & set(by_number))):      # links are always shown, never written
+            issues = issued.get(number, [])
             port = by_number.get(number) or {}
             kinds = [i["kind"] for i in issues]
             fix = [k for k in kinds if k in FIXES and number not in uplinks and port.get("ifindex")]
@@ -84,6 +86,11 @@ class Fix(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class Refresh(BaseModel):
+    switch_id: str = Field(max_length=255)
+    model_config = {"extra": "forbid"}
+
+
 class _Stop(Exception):
     pass
 
@@ -104,6 +111,15 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, same_origi
             entry["writable"] = may_write["switches"].get(sw.id) == sw.host and bool(may_write["sealed"])
             entry["allowed"] = allowed.get(sw.id) == sw.host
         return {"switches": found}
+
+    @app.post("/api/stp/refresh", dependencies=[Depends(same_origin)])
+    async def refresh(body: Refresh, user=Depends(admin)):
+        sw = cfg.switch(body.switch_id)
+        if not sw or sw.kind != "switch":
+            raise HTTPException(404, "unknown switch")
+        if not await state["poller"].poll(sw):
+            raise HTTPException(502, "the switch does not answer the poll")
+        return {"ok": True}
 
     @app.post("/api/stp/fix", dependencies=[Depends(same_origin)])
     async def fix(body: Fix, request: Request, user=Depends(admin)):

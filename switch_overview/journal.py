@@ -128,6 +128,7 @@ OWN = {
 NOT_A_CHANGE = {
     ("POST", "/api/baseline/check"),           # reads the switches again
     ("POST", "/api/baseline/syntax"),
+    ("POST", "/api/stp/refresh"),
     ("POST", "/api/login"), ("POST", "/api/login/otp"), ("POST", "/api/session"),
     ("POST", "/api/me/otp/setup"), ("POST", "/api/reset/request"), ("POST", "/api/update-check"),
     ("POST", "/api/layout"), ("DELETE", "/api/layout"), ("POST", "/api/discovered/{host}/dns"),

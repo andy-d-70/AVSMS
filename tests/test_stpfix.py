@@ -90,9 +90,13 @@ class StpFixTest(unittest.TestCase):
 
     def test_only_client_ports_of_an_allowed_switch(self):
         self.assertEqual(self.viewer.get("/api/stp/switches").status_code, 403)
+        every = self.admin.get("/api/stp/switches").json()["switches"]
+        self.assertEqual(sorted(s["name"] for s in every), ["one", "two"], "the search finds every switch")
         ports = {p["port"]: p for p in self.one()["ports"]}
         self.assertEqual(ports[2]["fix"], ["edge", "root"])
-        self.assertEqual(ports.get(1, {}).get("fix", []), [], "a link to a switch is never written")
+        self.assertEqual((ports[1]["uplink"], ports[1]["fix"]), (True, []), "a link is shown and never written")
+        self.assertEqual(self.admin.post("/api/stp/refresh", json={"switch_id": self.sid}).status_code, 200)
+        self.assertEqual(self.viewer.post("/api/stp/refresh", json={"switch_id": self.sid}).status_code, 403)
         self.fix(403, self.viewer)
         self.fix(403)                                   # not allowed yet
         self.assertEqual(self.sent, [])

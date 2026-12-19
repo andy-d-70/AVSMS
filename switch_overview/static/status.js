@@ -179,20 +179,28 @@ function renderStpAdvisor(d) {
         el("td", { class: s.recommended === null ? "num" : "num stp-change" }, s.recommended === null ? "✓" : `→ ${s.recommended}`)))))));
   // the issues once more, per switch: a click opens that switch
   const stpIssues = el("section", { class: "card stp-card" });
+  const choices = [];
+  const search = switchPicker(choices, "Switch to look at", (id) => { if (id) location.hash = `#/stp/${encodeURIComponent(id)}`; });
+  const finder = el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Switches")), el("div", { class: "pick-row" }, search.picker));
   api("/api/stp/switches").then((found) => {
-    if (!found.switches.length) return;
+    choices.push(...found.switches.map((s) => ({ id: s.id, site: s.site, name: s.name, note: s.ports.some((p) => p.issues.length) ? `(${s.ports.filter((p) => p.issues.length).length})` : "" }))
+      .sort((a, b) => a.site.localeCompare(b.site)));
+    search.drawList();
+    const open = found.switches.filter((s) => s.priority || s.ports.some((p) => p.issues.length));
+    if (!open.length) return;
     stpIssues.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Issues per switch"),
       el("span", { class: "muted" }, "Click a switch to see and resolve them")),
       el("div", { class: "tables" }, el("table", { class: "ports" },
         el("thead", {}, el("tr", {}, ...["Switch", "Site", "Ports with issues", "Can be resolved", "Priority"].map((h) => el("th", {}, h)))),
-        el("tbody", {}, ...found.switches.map((s) => el("tr", { onclick: () => { location.hash = `#/stp/${encodeURIComponent(s.id)}`; } },
+        el("tbody", {}, ...open.map((s) => el("tr", { onclick: () => { location.hash = `#/stp/${encodeURIComponent(s.id)}`; } },
           el("td", {}, el("a", { href: `#/stp/${encodeURIComponent(s.id)}`, translate: "no" }, s.name)), el("td", { translate: "no" }, s.site),
-          el("td", { class: "num" }, String(s.ports.length)), el("td", { class: "num" }, String(s.ports.filter((p) => p.fix.length).length)),
+          el("td", { class: "num" }, String(s.ports.filter((p) => p.issues.length).length)), el("td", { class: "num" }, String(s.ports.filter((p) => p.fix.length).length)),
           el("td", { class: "num" }, s.priority ? `${s.priority.have ?? "–"} → ${s.priority.want}` : "✓")))))));
   }).catch(() => {});
   $("#sites").replaceChildren(el("div", { class: "status" }, ...[
     el("div", { class: "toolbar" }, el("h1", {}, "STP advisor"),
       el("span", { class: "muted" }, `${d.checked} switches read, ${d.networks} linked network${d.networks === 1 ? "" : "s"}`)),
+    finder,
     ...d.plan.map(network),
     stpIssues,
     // "nothing to improve" must not stand under a tree that recommends a change
@@ -206,11 +214,15 @@ function renderStpAdvisor(d) {
 function renderStpSwitch(found, id) {
   const sw = found.switches.find((s) => s.id === id);
   const reload = async () => {
+    stpKnown.at = 0;                                      // the mark on the switch page asks again
     const data = await api("/api/stp/switches");
     if (location.hash === `#/stp/${encodeURIComponent(id)}`) renderStpSwitch(data, id);
   };
   const head = el("div", { class: "toolbar" }, el("h1", { translate: "no" }, sw ? sw.name : id),
     el("span", { class: "muted" }, el("a", { href: "#/stp" }, "← STP advisor")), el("span", { class: "spacer" }),
+    el("button", { class: "btn ghost refresh", type: "button", title: "Read the switch again", onclick: async () => {
+      try { await api("/api/stp/refresh", { method: "POST", body: JSON.stringify({ switch_id: id }) }); await reload(); } catch (e) { if (!(e instanceof LoginRequired)) alert(e.message); }
+    } }, "↻ Refresh"),
     el("a", { class: "btn ghost", href: `#/switch/${encodeURIComponent(id)}` }, "Open the switch page"));
   if (!sw) {
     $("#sites").replaceChildren(el("div", { class: "status" }, head, el("p", { class: "pad" }, "No spanning tree issues on this switch.")));
@@ -237,7 +249,7 @@ function renderStpSwitch(found, id) {
     el("tbody", {}, ...sw.ports.map((p) => el("tr", {},
       el("td", {}, picks.get(p.port) || ""), el("td", { class: "num" }, String(p.port)), el("td", { translate: "no" }, p.name),
       el("td", { translate: "no" }, p.neighbor), el("td", {}, p.stp || "–"),
-      el("td", {}, ...p.issues.map((i) => el("div", {}, i.title)), p.uplink ? el("div", { class: "muted" }, "Link to a switch: advice only") : null))))));
+      el("td", {}, ...p.issues.map((i) => el("div", {}, i.title)), p.uplink ? el("div", { class: "muted" }, "Link to a switch: advice only") : p.issues.length ? null : "–"))))));
   const actions = !sw.writable ? el("p", { class: "muted pad" }, "No write access to this switch: advice only.")
     : !may ? el("div", { class: "card-row" }, el("button", { type: "button", class: "btn ghost", onclick: () => {
       if (confirm(`Allow configuration changes on ${sw.name}?`)) post("/api/baseline/allow", { switch_id: sw.id, allowed: true });
@@ -255,7 +267,7 @@ function renderStpSwitch(found, id) {
     el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Spanning tree issues"),
       el("span", { class: "muted", translate: "no" }, sw.site),
       el("span", { class: "muted" }, sw.priority ? `Priority ${sw.priority.have ?? "–"}, recommended ${sw.priority.want}` : "Priority as recommended")),
-      sw.ports.length ? table : el("p", { class: "pad muted" }, "No port issues."), actions,
+      sw.ports.some((p) => p.issues.length) ? null : el("p", { class: "pad muted" }, "No port issues."), sw.ports.length ? table : null, actions,
       el("p", { class: "muted pad" }, "Ports are written one at a time and read back; the first failure stops. Writing is not verified on hardware yet."))));
 }
 
@@ -436,7 +448,7 @@ function renderStatus(data) {
 // F27: looks at the database only when asked; the last result is kept by the server until it restarts
 function databaseCard() {
   const said = el("p", { class: "muted pad", role: "status" }), result = el("div", {});
-  const run = el("button", { class: "btn light", type: "button" }, "Check now");
+  const run = el("button", { class: "btn light refresh", type: "button" }, "Check now");
   const node = folder("database", "Database check", el("section", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Database check"),
     el("span", { class: "muted" }, "reads the whole database and looks for damage; nothing is changed"), el("span", { class: "spacer" }), run), said, result));
   const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} kB`);

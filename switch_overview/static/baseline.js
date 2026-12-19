@@ -277,7 +277,7 @@ function renderBaseline(d) {
     el("span", { class: "muted" }, d.running ? "Checking…" : "Switches are checked once a day"),
     d.running ? el("span", { class: "spin", role: "img", "aria-label": "Reading the switches" }) : null,
     el("span", { class: "spacer" }),
-    el("button", { type: "button", class: "btn ghost", onclick: reload }, "Refresh"),
+    el("button", { type: "button", class: "btn ghost refresh", onclick: reload }, "Refresh"),
     el("button", { type: "button", class: "btn", onclick: checkAll }, "Check all now")),
     editor, receiverCard(), finder, chosen));
   // "Check all now" runs on the server: look again until it is done, without redrawing under somebody typing

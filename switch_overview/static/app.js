@@ -41,8 +41,19 @@ function busy(step) {
   pending += step;
   clearTimeout(busyTimer);
   if (pending > 0) busyTimer = setTimeout(() => document.documentElement.classList.add("working"), 350);
-  else document.documentElement.classList.remove("working");
+  else { document.documentElement.classList.remove("working"); settle(); }
 }
+
+// Every refresh by hand turns at its own button until the answer is there
+let settleTimer = 0;
+function settle() {
+  clearTimeout(settleTimer);
+  settleTimer = setTimeout(() => { if (pending <= 0) for (const b of document.querySelectorAll(".turning")) b.classList.remove("turning"); }, 500);   // a page asks several times in a row
+}
+document.addEventListener("click", (e) => {
+  const button = e.target.closest?.(".refresh, .panel-refresh, #refresh");
+  if (button) { button.classList.add("turning"); settle(); }
+}, true);
 
 async function api(path, opts = {}) {
   const shown = !background;
@@ -1894,6 +1905,23 @@ function switchFolder(key, title, open, ...nodes) {
   return box;
 }
 
+// Administrators: something to change in spanning tree on this switch, and the way there. Asked once a minute at most:
+// the switch page is drawn again often, and the advice is worked out over all switches.
+let stpKnown = { at: 0, asked: null };
+function stpMark(sw) {
+  const mark = el("a", { class: "stp-mark", href: `#/stp/${encodeURIComponent(sw.id)}`, hidden: "" });
+  if (Date.now() - stpKnown.at > 60000) stpKnown = { at: Date.now(), asked: api("/api/stp/switches").catch(() => null) };
+  stpKnown.asked.then((found) => {
+    const entry = found?.switches.find((s) => s.id === sw.id);
+    if (!entry) return;
+    const ports = entry.ports.filter((p) => p.fix.length).length;
+    if (!ports && !entry.priority && !entry.bpdu_guard) return;
+    mark.textContent = ports ? `STP: ${ports} port(s) to change` : "STP: settings to change";
+    mark.hidden = false;
+  });
+  return mark;
+}
+
 function renderSwitch(sites, sw, peek = null) {
   colors = sw.vlan_colors || {};
   const d = sw.data;
@@ -1902,6 +1930,7 @@ function renderSwitch(sites, sw, peek = null) {
   $("#crumb").replaceChildren(el("a", { href: "#/" }, sw.preview ? "Not added" : sw.site.name), el("span", { class: "sep" }, "›"),
     el("b", { translate: "no" }, sw.name), el("span", { class: "ip" }, sw.host), el("span", { class: "model" }, d ? d.model || "" : ""));
   if (sw.rack) $("#crumb").append(rackMark(sw));
+  if (me.admin && !sw.preview) $("#crumb").append(stpMark(sw));
   $("#fresh").replaceChildren(dot(sw.disabled ? "none" : sw.error ? "bad" : "ok"),
     sw.preview ? (sw.error ? "no answer" : `read ${age(sw.last_ok)}`) : sw.disabled ? "disabled" : sw.error ? (sw.last_ok ? `last poll failed ${age(sw.last_poll || sw.last_ok)} · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
     sw.refreshing ? " · updating …" : "");
@@ -1938,7 +1967,7 @@ function renderSwitch(sites, sw, peek = null) {
   const discover = !peek && me.can_discover && canOn(site, "discover") && !sw.disabled;
   if (sw.preview && !peek) {
     content.append(el("p", { class: "alert off" }, "Not added to a site: read on request, nothing is saved or polled.",
-      el("button", { class: "btn light", type: "button", onclick: () => readAgain(sw) }, "Read again"),
+      el("button", { class: "btn light refresh", type: "button", onclick: () => readAgain(sw) }, "Read again"),
       el("button", { class: "btn light", type: "button", onclick: () => openAdd(sw.entry, "choose", null, managed(sites.sites)) }, "Add to site …")));
   }
   if (sw.disabled) {

@@ -15,6 +15,10 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + After an update, open tabs load the new pages by themselves at the next change of page
 + STP advisor: issues per switch; resolve client ports one at a time on writable switches, with a log (not yet verified on hardware)
 - Baseline page did not load ("Cannot access own before initialization")
++ Switch page: a mark when spanning tree has something to change, opens that switch in the STP advisor
++ STP advisor, switch view: uplinks and downlinks listed (advice only), and a Refresh button
+~ Every refresh by hand turns at its button until it is done
++ STP advisor: a switch search on top
 + VLAN links: differences between the two ends of a link; missing tagged VLANs can be added on general-mode ports (not yet verified on hardware)
 + Syslog receiver for debugging (off by default): messages of the switches, kept 2 hours; part of the baseline while on
 ~ Baseline: other syslog servers are removed only when asked for by itself
