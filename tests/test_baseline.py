@@ -155,6 +155,8 @@ class PageTest(unittest.TestCase):
     def test_check_accept_and_correct(self):
         self.assertEqual(self.viewer.get("/api/baseline").status_code, 403)
         self.post("", {"values": {"ssh": "on"}}, 403, self.viewer)
+        self.assertRegex(self.admin.get("/api/me").headers["x-ui-build"], r"-[0-9a-f]{12}$")
+        self.assertIn("app.js?v=" + self.admin.get("/api/me").headers["x-ui-build"], self.admin.get("/").text)
         self.post("", {"values": {"tz_hours": "99"}}, 422)
         self.assertIn("-12 to 13", self.post("/syntax", {"values": {"tz_hours": "99"}})["error"])
         self.assertEqual(self.post("/syntax", {"values": {"ntp": ["192.0.2.1"]}})["error"], "")

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import ipaddress
 import json
 import logging
@@ -34,6 +35,17 @@ from .store import OFFLINE_ACK, SERVER_ACKS, SCANNED, Store, summarize
 log = logging.getLogger("switch_overview.web")
 STATIC = Path(__file__).parent / "static"
 
+# What the pages are made of. Changes with every update, also between releases: an open tab compares it and reloads.
+def _ui_build() -> str:
+    digest = hashlib.sha256()
+    for path in sorted(p for p in STATIC.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(STATIC).as_posix().encode() + b"\0" + path.read_bytes())
+    return f"{__version__}-{digest.hexdigest()[:12]}"
+
+
+UI_BUILD = _ui_build()
+
+
 # index.html with version-stamped static URLs, built once at import time.
 # Browsers always revalidate index.html (no-cache); stamped URLs bust the
 # cache for JS/CSS on version bumps while allowing browser caching between them.
@@ -42,7 +54,7 @@ def _build_index() -> bytes:
     raw = (STATIC / "index.html").read_text()
     raw = _re.sub(
         r'((?:href|src)="/static/[^"]+\.[a-z]+)',
-        lambda m: f'{m.group(1)}?v={__version__}',
+        lambda m: f'{m.group(1)}?v={UI_BUILD}',
         raw,
     )
     return raw.encode()
@@ -539,6 +551,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         response.headers.update(SECURITY_HEADERS)
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+            response.headers["X-UI-Build"] = UI_BUILD
         else:   # UI files: browser must revalidate, so updates are used at once
             response.headers["Cache-Control"] = "no-cache"
         if web.secure:  # served via HTTPS (built-in or Caddy)

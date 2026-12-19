@@ -12,6 +12,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ~ Baseline: a switch lists every checked setting, a green mark where it fits
 - Racks: the kind of a device can be changed again after one was chosen from the list
 + Racks: copy a device, to a new one, a detected switch or another device of the rack
++ After an update, open tabs load the new pages by themselves at the next change of page
 ~ Baseline: a switch is shown after you search a switch, none is open by itself
 ~ Installer: the version menu can be left with q, without running anything
 + Admin > STP advisor: each linked network as a tree with every switch's role, priority and recommended priority; long chains are reported

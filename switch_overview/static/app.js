@@ -29,10 +29,18 @@ let seenChanges = null, background = false;     // see heartbeat()
 for (const kind of ["pointerdown", "keydown"]) document.addEventListener(kind, () => { background = false; }, { capture: true });
 let pointerHeld = false;                         // never redraw under a drag
 for (const kind of ["pointerdown", "pointerup", "pointercancel"]) document.addEventListener(kind, () => { pointerHeld = kind === "pointerdown"; }, { capture: true });
+// After an update an open tab still runs the old program. The server says which one it has; when that is another one,
+// the next change of page loads everything anew (unsaved.js runs first, so typed entries are asked about).
+const UI_BUILD = new URL(document.currentScript.src).searchParams.get("v");
+let uiStale = false;
+window.addEventListener("hashchange", (e) => { if (uiStale) { e.stopImmediatePropagation(); location.reload(); } });
+
 async function api(path, opts = {}) {
   if (opts.method && opts.method !== "GET" && path !== "/api/session") seenChanges = null;     // what I change myself is drawn already
   const r = await fetch(path, { credentials: "same-origin", ...opts,
     headers: { "Content-Type": "application/json", ...(background ? { "x-background": "1" } : {}), ...(opts.headers || {}) } });
+  const build = r.headers.get("x-ui-build");
+  if (UI_BUILD && build && build !== UI_BUILD) uiStale = true;
   if (r.status === 401 && path !== "/api/login") {
     try { sessionStorage.setItem("lostSession", "1"); } catch { /* not kept */ }       // not a log out by the user: no map window at the next login
     showLogin();
