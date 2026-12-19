@@ -27,6 +27,7 @@ from . import config, snmp, writes
 log = logging.getLogger("switch_overview.baseline")
 
 KEY, RESULTS, ACCEPTED, ALLOWED = "baseline", "baseline_results", "baseline_accepted", "baseline_writes"
+RECEIVER = "syslog_receiver"                     # AVSMS as syslog host, see syslogin.py
 EVERY_S, TICK_S, FIRST_S, MAX_LIST, SYSLOG_PORT, TLS_PORT = 86400, 3600, 90, 8, 514, 6514
 
 NG = "1.3.6.1.4.1.4526.10."
@@ -183,6 +184,20 @@ def compare(want: dict[str, Any], found: dict[str, Any], accepted: dict[str, Any
     return rows
 
 
+def receiver_entry(values: dict[str, str]) -> str:
+    """AVSMS itself as a syslog server, while its receiver is on."""
+    set_ = load(values, RECEIVER)
+    return f"{set_['address']}:{set_['port']} udp" if set_.get("enabled") and set_.get("address") else ""
+
+
+def expected(base: dict[str, Any], sites: list[str], values: dict[str, str]) -> dict[str, Any]:
+    """What a switch should say: the baseline, with AVSMS added to the syslog servers while it receives."""
+    want = wanted(base, sites)
+    if (mine := receiver_entry(values)) and mine not in want.get("syslog_hosts", []):
+        want["syslog_hosts"] = [*want.get("syslog_hosts", []), mine]
+    return want
+
+
 # --- reading ---------------------------------------------------------------------
 def _host_text(kind: Any, raw: Any) -> str:
     if isinstance(raw, bytes) and len(raw) == 4 and kind == 1:
@@ -332,7 +347,8 @@ def _free(used: set[int], highest: int) -> int:
 
 
 def plan(rows: list[dict[str, Any]], items: list[str], remove_extra: bool,
-         tables: dict[str, dict[str, Any]], scalars: dict[str, Any]) -> list[tuple[str, list[tuple[str, Any]]]]:
+         tables: dict[str, dict[str, Any]], scalars: dict[str, Any],
+         remove_syslog: bool = False) -> list[tuple[str, list[tuple[str, Any]]]]:
     """The writes for the chosen settings: [(what, [(oid, value)])], one request each.
     value: int, str, bytes, or ("unsigned", n). Raises ValueError where a write must not happen."""
     steps: list[tuple[str, list[tuple[str, Any]]]] = []
@@ -351,7 +367,8 @@ def plan(rows: list[dict[str, Any]], items: list[str], remove_extra: bool,
                 value = int(want) if field["kind"] == "int" else want
             steps.append((f"{field['label']}: {want}", [(field["oid"], value)]))
             continue
-        extra = row.get("extra", []) if remove_extra else []
+        # other syslog hosts are somebody else's monitoring: they go only when that is asked for by itself
+        extra = row.get("extra", []) if (remove_syslog if name == "syslog_hosts" else remove_extra) else []
         base, status, highest = (LOG_HOST, "7", 64) if name == "syslog_hosts" else (NTP, "11", 8)
         used = {int(i) for i in tables.get(base + "3", {}) if i.isdigit()}
         for index, raw in tables.get(base + "3", {}).items():          # first the removals: they free places
@@ -461,7 +478,7 @@ class Checker:
         self.logs: dict[str, dict[str, Any]] = {}
 
     def start_log(self, sid: str) -> None:
-        self.logs[sid] = {"lines": [], "running": True}
+        self.logs[sid] = {"lines": [], "running": True, "since": time.time()}
 
     def note(self, sid: str, *lines: str) -> None:
         """Adds to the log of a running action; without one nothing is kept."""
@@ -486,7 +503,7 @@ class Checker:
         found = (results.get(sw.id) or {}).get("found")
         if found is None:
             return []
-        return compare(wanted(base, self.sites_of(sw)), found, accepted.get(sw.id) or {})
+        return compare(expected(base, self.sites_of(sw), values), found, accepted.get(sw.id) or {})
 
     async def check(self, sw: config.SwitchCfg) -> tuple[dict, dict] | None:
         """Reads one switch and keeps the answer; -> the raw answers, None when it did not answer."""
@@ -507,7 +524,7 @@ class Checker:
             before = results.get(sw.id) or {}
             found = decode(scalars, tables)
             accepted = load(values, ACCEPTED).get(sw.id) or {}
-            rows = compare(wanted(load(values), self.sites_of(sw)), found, accepted)
+            rows = compare(expected(load(values), self.sites_of(sw), values), found, accepted)
             differs = sorted(r["item"] for r in rows if r["state"] == "differs")
             if found != before.get("found") or differs != before.get("differs"):
                 new = [FIELDS[i]["label"] for i in differs if i not in (before.get("differs") or [])]
@@ -574,6 +591,7 @@ class Apply(BaseModel):
     switch_id: str = Field(max_length=255)
     items: list[str] = Field(min_length=1, max_length=40)
     remove_extra: bool = False
+    remove_syslog: bool = False                         # also syslog servers that are not in the baseline
     ssh_login_checked: bool = False                     # Telnet is only switched off after this
     model_config = {"extra": "forbid"}
 
@@ -638,7 +656,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         fields = [{"name": n, "label": f["label"], "kind": f["kind"], "write": f["write"],
                    "choices": list(f["map"].values()) if f["kind"] == "choice" else None} for n, f in FIELDS.items()]
         return {"fields": fields, "baseline": load(values), "sites": [{"id": s.id, "name": cfg.label(s)} for s in cfg.sites],
-                "switches": switches, "running": bool(checker.manual and not checker.manual.done()), "demo": cfg.demo}
+                "switches": switches, "running": bool(checker.manual and not checker.manual.done()), "demo": cfg.demo,
+                "receiver": receiver_entry(values)}
 
     @app.post("/api/baseline", dependencies=[Depends(same_origin)])
     async def save_baseline(body: Baseline, request: Request, user=Depends(admin)):
@@ -688,7 +707,13 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
 
     @app.get("/api/baseline/log")
     async def read_log(switch_id: str, user=Depends(admin)):
-        return state["baseline"].logs.get(switch(switch_id).id) or {"lines": [], "running": False}
+        sid = switch(switch_id).id
+        entry = state["baseline"].logs.get(sid)
+        if not entry:
+            return {"lines": [], "running": False}
+        said = await run(state["switchlog"].lines, sid, entry["since"]) if state.get("switchlog") else []
+        lines = entry["lines"] + [f"{time.strftime('%H:%M:%S', time.localtime(at))}  switch says: {text}" for at, text in said]
+        return {"lines": sorted(lines, key=lambda line: line[:8]), "running": entry["running"]}
 
     @app.post("/api/baseline/accept", dependencies=[Depends(same_origin)])
     async def accept(body: Accept, request: Request, user=Depends(admin)):
@@ -750,7 +775,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
             if decode(*raw).get("ssh") != "on" or not body.ssh_login_checked:
                 raise HTTPException(409, "Telnet: first switch SSH on, log in by SSH and confirm that it works")
         try:
-            steps = plan(rows, body.items, body.remove_extra, raw[1], raw[0])
+            steps = plan(rows, body.items, body.remove_extra, raw[1], raw[0], body.remove_syslog)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
         checker.note(sw.id, f"{len(steps)} write(s) with the SNMPv3 write user")

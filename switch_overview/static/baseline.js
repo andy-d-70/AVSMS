@@ -77,6 +77,49 @@ function debugLog(title, sid) {
   return { finish: async (text) => { open = false; clearTimeout(timer); await fetchLog(); busy.hidden = true; said.textContent = text; } };
 }
 
+// what the switch reported to the AVSMS syslog receiver in the last hours
+async function switchMessages(sw) {
+  let found;
+  try { found = await api(`/api/syslog/lines?switch_id=${encodeURIComponent(sw.id)}`); } catch (e) { if (!(e instanceof LoginRequired)) alert(e.message); return; }
+  const dialog = el("dialog", { class: "dialog wide" });
+  const lines = el("pre", { class: "livelog", translate: "no", tabindex: "0" });
+  lines.textContent = found.lines.join("\n");
+  dialog.append(el("h2", {}, `Messages of ${sw.name}`), found.lines.length ? lines : el("p", { class: "muted" }, "Nothing received yet."),
+    el("div", { class: "admin-form" }, el("button", { class: "btn light", type: "button", onclick: () => dialog.close() }, "Close")));
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  lines.scrollTop = lines.scrollHeight;
+}
+
+// AVSMS as syslog host: on or off, the address the switches send to, how long lines are kept
+function receiverCard() {
+  const card = el("section", { class: "card stp-card" });
+  const draw = (r) => {
+    const on = el("input", { type: "checkbox" });
+    on.checked = r.enabled;
+    const address = el("input", { type: "text", value: r.address || r.proposed, maxlength: "64" });
+    const port = el("input", { type: "number", min: "1024", max: "65535", value: String(r.port) });
+    const hours = el("input", { type: "number", min: "1", max: "48", value: String(r.hours) });
+    const save = async () => {
+      try {
+        await api("/api/syslog", { method: "POST", body: JSON.stringify({ enabled: on.checked, address: address.value.trim(), port: Number(port.value), hours: Number(hours.value) }) });
+        await render();
+      } catch (e) { if (!(e instanceof LoginRequired)) alert(e.message); }
+    };
+    card.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Syslog receiver"),
+      el("span", { class: "muted" }, r.error ? `Not listening: ${r.error}` : r.listening ? `Listening, ${r.received} lines received, ${r.rejected} refused` : "Off"),
+      el("span", { class: "spacer" }), el("button", { type: "button", class: "btn", onclick: save }, "Save")),
+      el("p", { class: "muted pad" }, "For debugging: AVSMS takes the messages of your switches (UDP, known switches only) and keeps them for a few hours. While it is on, its address is part of the baseline's syslog servers. Open the port in the firewall of this server."),
+      el("div", { class: "card-row" }, el("label", {}, on, " ", el("span", {}, "Receive syslog"))),
+      el("div", { class: "card-row" }, el("span", { class: "muted" }, "Address the switches send to"), address),
+      el("div", { class: "card-row" }, el("span", { class: "muted" }, "UDP port"), port),
+      el("div", { class: "card-row" }, el("span", { class: "muted" }, "Keep lines for (hours)"), hours));
+  };
+  api("/api/syslog").then(draw).catch(() => {});
+  return card;
+}
+
 function renderBaseline(d) {
   const reload = async () => {
     const data = await api("/api/baseline");
@@ -117,7 +160,10 @@ function renderBaseline(d) {
         } catch { /* Save checks again */ }
       }, 400);
     });
-    return { f, input, typed, help: hint ? el("span", { class: "muted" }, hint) : null, wrong };
+    const help = hint ? el("span", { class: "muted" }, hint) : null;
+    const own = f.name === "syslog_hosts" && d.receiver
+      ? el("span", { class: "muted" }, `AVSMS adds ${d.receiver} by itself: its syslog receiver is on. Other servers stay.`) : null;
+    return { f, input, typed, help: own ? el("span", {}, help, " ", own) : help, wrong };
   });
   // choosing a time zone fills the four entries it stands for
   const byName = Object.fromEntries(inputs.map(({ f, input }) => [f.name, input]));
@@ -152,14 +198,14 @@ function renderBaseline(d) {
       if (allowed && !confirm(`Allow configuration changes on ${sw.name} from the baseline?`)) return;
       post("/api/baseline/allow", { switch_id: sw.id, allowed });
     };
-    const extra = el("input", { type: "checkbox" }), ssh = el("input", { type: "checkbox" });
+    const extra = el("input", { type: "checkbox" }), ssh = el("input", { type: "checkbox" }), others = el("input", { type: "checkbox" });
     const picks = new Map(fixable.map((r) => [r.item, el("input", { type: "checkbox" })]));
     const correct = async () => {
       const items = [...picks].filter(([, box]) => box.checked).map(([item]) => item);
       if (!items.length || !confirm(`Write ${items.length} setting(s) to ${sw.name}?`)) return;
       const log = debugLog(`Correcting ${sw.name}`, sw.id);
       try {
-        const r = await api("/api/baseline/apply", { method: "POST", body: JSON.stringify({ switch_id: sw.id, items, remove_extra: extra.checked, ssh_login_checked: ssh.checked }) });
+        const r = await api("/api/baseline/apply", { method: "POST", body: JSON.stringify({ switch_id: sw.id, items, remove_extra: extra.checked, remove_syslog: others.checked, ssh_login_checked: ssh.checked }) });
         await log.finish([...r.failed, ...(r.still.length ? [`Still differs: ${r.still.join(", ")}`] : [])].join(" · ") || "Written and read back.");
       } catch (e) { if (!(e instanceof LoginRequired)) await log.finish(e.message); }
       await reload();
@@ -190,7 +236,8 @@ function renderBaseline(d) {
       el("span", { class: "spacer" }),
       sw.rows.filter((r) => r.state === "differs" || r.state === "extra").length > 1
         ? el("button", { type: "button", class: "btn ghost", onclick: acceptAll }, "Accept all") : null,
-      el("button", { type: "button", class: "btn ghost", onclick: checkOne }, "Check now")),
+      el("button", { type: "button", class: "btn ghost", onclick: checkOne }, "Check now"),
+      d.receiver ? el("button", { type: "button", class: "btn ghost", onclick: () => switchMessages(sw) }, "Switch messages") : null),
       sw.rows.length ? el("div", { class: "tables" }, el("table", { class: "ports" },
         el("thead", {}, el("tr", {}, ...["", "Setting", "State", "Baseline", "On the switch", ""].map((h) => el("th", {}, h)))),
         el("tbody", {}, ...sw.rows.map((r) => el("tr", {},
@@ -204,6 +251,7 @@ function renderBaseline(d) {
         : null,
       fixable.length ? el("div", { class: "card-row" },
         el("label", {}, extra, " ", el("span", {}, "also remove additional entries")),
+        picks.has("syslog_hosts") ? el("label", {}, others, " ", el("span", {}, "also remove other syslog servers")) : null,
         picks.has("telnet") ? el("label", {}, ssh, " ", el("span", {}, "I have logged in by SSH")) : null,
         el("button", { type: "button", class: "btn", onclick: correct }, "Correct the ticked settings")) : null,
       !sw.writable ? null : may ? el("div", { class: "card-row" }, el("button", { type: "button", class: "btn ghost", onclick: keep }, "Save on the switch"),
@@ -231,7 +279,7 @@ function renderBaseline(d) {
     el("span", { class: "spacer" }),
     el("button", { type: "button", class: "btn ghost", onclick: reload }, "Refresh"),
     el("button", { type: "button", class: "btn", onclick: checkAll }, "Check all now")),
-    editor, finder, chosen));
+    editor, receiverCard(), finder, chosen));
   // "Check all now" runs on the server: look again until it is done, without redrawing under somebody typing
   if (d.running) setTimeout(async function follow() {
     if (location.hash !== "#/baseline") return;

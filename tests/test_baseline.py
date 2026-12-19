@@ -69,6 +69,16 @@ class RulesTest(unittest.TestCase):
         nothing = b.decode({F["netmask"]["oid"]: zero, F["gateway"]["oid"]: zero, b.SYSLOG_ON: 1}, {})
         self.assertEqual([k for k in b.MANAGEMENT if k in nothing], [], "0.0.0.0 is not a value")
 
+    def test_other_syslog_hosts_stay_and_avsms_is_added(self):
+        values = {baseline.RECEIVER: '{"enabled": true, "address": "192.0.2.7", "port": 5514}'}
+        want = baseline.expected({"global": {"ssh": "on"}}, [], values)
+        self.assertEqual(want["syslog_hosts"], ["192.0.2.7:5514 udp"])
+        scalars, tables = answers()
+        rows = baseline.compare(want, baseline.decode(scalars, tables), {})
+        steps = baseline.plan(rows, ["syslog_hosts"], True, tables, scalars)
+        self.assertEqual([w.split(":")[0] for w, _ in steps], ["add Syslog servers"], "the other host is not removed")
+        self.assertEqual(baseline.expected({}, [], {}), {})
+
     def test_the_syslog_transport(self):
         scalars, tables = answers()
         rows = baseline.compare({"syslog_hosts": ["192.0.2.99:514 tls"]}, baseline.decode(scalars, tables), {})
@@ -91,7 +101,7 @@ class RulesTest(unittest.TestCase):
         self.assertIn(baseline.LOG_HOST + "3.2", written, "the next free row")
         self.assertNotIn(baseline.LOG_HOST + "7.1", written, "additional entries stay")
         self.assertNotIn(F["gateway"]["oid"], written)
-        removing = [o for _, b in baseline.plan(rows, list(want), True, tables, scalars) for o, v in b if v == 6]
+        removing = [o for _, b in baseline.plan(rows, list(want), True, tables, scalars, True) for o, v in b if v == 6]
         self.assertEqual(removing, [baseline.LOG_HOST + "7.1"])
         self.assertEqual(baseline.plan(rows, [], True, tables, scalars), [], "only what is ticked")
         with self.assertRaises(ValueError):

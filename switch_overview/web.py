@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
-from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
+from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -419,6 +419,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         state["baseline"] = baseline.Checker(state, cfg, worker.wrap(baseline.fetch), worker.wrap(baseline.send),
                                               worker.wrap(baseline.read_back))
         app.state.baseline = lambda: state["baseline"]        # for the tests
+        state["switchlog"] = syslogin.Receiver(state, cfg)
+        await state["switchlog"].apply()
         await state["baseline"].start()
         app.state.writes_poller = lambda: state["poller"]   # for the tests
         state["patch"] = patching.Patcher(state, cfg, state["poe"], worker.wrap(patch_fn or patching.on_device))
@@ -450,6 +452,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             await state["clients_stop"]()
             await state["patch"].stop()
             await state["baseline"].stop()
+            await state["switchlog"].stop()
             await state["poe"].stop()          # before the worker: it may still have to switch power on
             await state["traps"].stop()
             await poller.stop()

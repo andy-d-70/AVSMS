@@ -2256,5 +2256,18 @@
  "{} change(s), read back. Nothing was saved on the switch.": "{} Änderung(en), zurückgelesen. Auf dem Switch wurde nichts gespeichert.",
  "{} change(s). Still open: {}": "{} Änderung(en). Noch offen: {}",
  "← STP advisor": "← STP-Berater",
- "Advice from the last polls: bridge priority, root and blocked ports of the NETGEAR table (its meaning is inferred, not verified), and the LLDP links; for client ports also edge, Root Guard, TCN Guard BPDU Guard, Auto Edge, BPDU Filter and the BPDUs received (MSTP, RSTP, STP; places from the NETGEAR MIBs). The client port checks follow one baseline (edge, Root Guard and TCN Guard on, unused ports shut). This list changes nothing on a switch.": "Hinweise aus den letzten Abfragen: Bridge-Priorität, Root und blockierte Ports aus der NETGEAR-Tabelle (ihre Bedeutung ist abgeleitet, nicht bestätigt) und die LLDP-Verbindungen; für Client-Ports außerdem Edge, Root Guard, TCN Guard, BPDU Guard, Auto Edge, BPDU Filter und die empfangenen BPDUs (MSTP, RSTP, STP; Stellen aus den NETGEAR-MIBs). Die Prüfung der Client-Ports folgt einer Vorgabe (Edge, Root Guard und TCN Guard ein, unbenutzte Ports abgeschaltet). Diese Liste ändert nichts an einem Switch."
+ "Advice from the last polls: bridge priority, root and blocked ports of the NETGEAR table (its meaning is inferred, not verified), and the LLDP links; for client ports also edge, Root Guard, TCN Guard BPDU Guard, Auto Edge, BPDU Filter and the BPDUs received (MSTP, RSTP, STP; places from the NETGEAR MIBs). The client port checks follow one baseline (edge, Root Guard and TCN Guard on, unused ports shut). This list changes nothing on a switch.": "Hinweise aus den letzten Abfragen: Bridge-Priorität, Root und blockierte Ports aus der NETGEAR-Tabelle (ihre Bedeutung ist abgeleitet, nicht bestätigt) und die LLDP-Verbindungen; für Client-Ports außerdem Edge, Root Guard, TCN Guard, BPDU Guard, Auto Edge, BPDU Filter und die empfangenen BPDUs (MSTP, RSTP, STP; Stellen aus den NETGEAR-MIBs). Die Prüfung der Client-Ports folgt einer Vorgabe (Edge, Root Guard und TCN Guard ein, unbenutzte Ports abgeschaltet). Diese Liste ändert nichts an einem Switch.",
+ "Address the switches send to": "Adresse, an die die Switches senden",
+ "also remove other syslog servers": "auch andere Syslog-Server entfernen",
+ "AVSMS adds {} by itself: its syslog receiver is on. Other servers stay.": "AVSMS fügt {} selbst hinzu: sein Syslog-Empfang ist an. Andere Server bleiben.",
+ "For debugging: AVSMS takes the messages of your switches (UDP, known switches only) and keeps them for a few hours. While it is on, its address is part of the baseline's syslog servers. Open the port in the firewall of this server.": "Zur Fehlersuche: AVSMS nimmt die Meldungen deiner Switches an (UDP, nur bekannte Switches) und behält sie einige Stunden. Solange der Empfang an ist, gehört seine Adresse zu den Syslog-Servern der Baseline. Den Port in der Firewall dieses Servers öffnen.",
+ "Keep lines for (hours)": "Zeilen aufbewahren (Stunden)",
+ "Listening, {} lines received, {} refused": "Empfängt, {} Zeilen erhalten, {} abgewiesen",
+ "Messages of {}": "Meldungen von {}",
+ "Nothing received yet.": "Noch nichts empfangen.",
+ "Receive syslog": "Syslog empfangen",
+ "Switch messages": "Meldungen des Switches",
+ "Syslog receiver": "Syslog-Empfang",
+ "Syslog receiver changed": "Syslog-Empfang geändert",
+ "enter the IPv4 address the switches reach this server at": "die IPv4-Adresse angeben, unter der die Switches diesen Server erreichen"
 }
