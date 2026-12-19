@@ -191,7 +191,7 @@ let panelCount = 0;
 // PoE load: green below 70 %, amber up to 90 %, red above
 const poePercent = (used, total) => Math.round((100 * used) / total);
 const poeColor = (pct) => (pct > 90 ? "#e5484d" : pct >= 70 ? "#e5a000" : "#2fbf71");
-function panel(model, ports, { mini = false, onSelect = null, poe = null } = {}) {
+function panel(model, ports, { mini = false, onSelect = null, poe = null, oneRow = false } = {}) {
   // consecutive ports of the same media form one block; odd above, even below
   const blocks = [];
   for (const p of ports) {
@@ -199,7 +199,7 @@ function panel(model, ports, { mini = false, onSelect = null, poe = null } = {})
     if (last && last.fiber === p.fiber) last.ports.push(p);
     else blocks.push({ fiber: p.fiber, ports: [p] });
   }
-  const flat = SINGLE_ROW.has(model);
+  const flat = oneRow || SINGLE_ROW.has(model);      // a router's interfaces sit in one row
   const left = mini ? 28 : 160, top = mini ? 24 : 38, bot = mini ? 70 : 96;
   const H = flat ? (mini ? 72 : 112) : (mini ? 118 : 168);
   let x = left;
@@ -362,7 +362,7 @@ function tile(sw, here, mayAck = false) {
     ({ port, fiber: !!fiber, up: s === 2, disabled: s === 0, vid, tagged }));
   const router = sw.kind === "router";
   const picture = ports.length ? panel(sum.model, ports, { mini: true }).node
-    : router && sum.ifaces?.length ? panel(sum.model, sum.ifaces.map((up, i) => ({ port: i + 1, fiber: false, up: !!up, vid: null, tagged: [], fill: up ? "#3ddc84" : null })), { mini: true }).node
+    : router && sum.ifaces?.length ? panel(sum.model, sum.ifaces.map((up, i) => ({ port: i + 1, fiber: false, up: !!up, vid: null, tagged: [], fill: up ? "#3ddc84" : null })), { mini: true, oneRow: true }).node
     : el("div", { class: "nopanel" }, router ? "⬡" : "no port data yet");
   const note = sw.disabled ? `disabled ${age(sw.disabled)}`
     : sw.error ? (sw.last_ok ? `unreachable · data from ${age(sw.last_ok)}` : `unreachable: ${sw.error}`) + (sw.last_poll ? ` · checked ${age(sw.last_poll)}` : "")
@@ -388,7 +388,7 @@ function routerPanel(d) {
   const ports = (d.interfaces || []).filter((i) => /^(ether|wlan|wifi)/.test(i.type || "")).map((i, n) => ({ port: n + 1, fiber: false,
     up: i.oper === "up", vid: null, tagged: [], fill: i.oper === "up" ? "#3ddc84" : null, hint: [i.name, i.oper || "–"] }));
   return ports.length ? el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "one port per interface, green: link up")),
-    el("div", { class: "panel-wrap" }, panel(d.model, ports).node)) : null;
+    el("div", { class: "panel-wrap" }, panel(d.model, ports, { oneRow: true }).node)) : null;
 }
 
 // a router: its front panel and what its interface tables say, for administrators

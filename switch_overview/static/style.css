@@ -1023,3 +1023,4 @@ html.working::after { content:""; position:fixed; top:0; left:0; width:100%; hei
 .turning { cursor:progress; }
 .turning::after { content:""; display:inline-block; width:12px; height:12px; margin-left:8px; vertical-align:-1px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; }
 .dtype { white-space:nowrap; font-size:12px; border:1px solid var(--line); border-radius:999px; padding:1px 8px; }
+.find-row .search { margin-left:0; width:min(480px, 100%); }

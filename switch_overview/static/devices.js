@@ -148,8 +148,9 @@ function deviceInventory(devices, hiddenMacs = []) {
   draw();
   // FreeRADIUS: the ticked devices, or all that are listed when none is ticked
   const radius = me.admin ? radiusControls(() => { const rows = shown(), ticked = rows.filter((r) => picked.has(r.mac)); return ticked.length ? ticked : rows; }) : null;
-  return el("div", {}, el("div", { class: "toolbar" }, el("h1", {}, "Devices"), el("a", { class: "nlink", href: "#/" }, "← Sites"), search,
+  return el("div", {}, el("div", { class: "toolbar" }, el("h1", {}, "Devices"), el("a", { class: "nlink", href: "#/" }, "← Sites"), el("span", { class: "spacer" }),
     el("button", { type: "button", class: "btn light", onclick: async () => { try { await downloadList(spec(), await handoutChoice()); } catch (e) { window.alert(e.message); } } }, "Handout (PDF)"),
     el("button", { type: "button", class: "btn light", onclick: () => { try { downloadCSV(spec()); } catch (e) { window.alert(e.message); } } }, "Export CSV")),
-    radius ? el("div", { class: "filter-row" }, el("b", {}, "FreeRADIUS"), radius, el("span", { class: "muted" }, " ticked devices, or all listed")) : "", body);
+    radius ? el("div", { class: "filter-row" }, el("b", {}, "FreeRADIUS"), radius, el("span", { class: "muted" }, " ticked devices, or all listed")) : "",
+    el("div", { class: "filter-row find-row" }, search), body);      // right above the count and the list it filters
 }

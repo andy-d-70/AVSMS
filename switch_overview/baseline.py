@@ -230,6 +230,9 @@ def _syslog_row(host: str, tables: dict[str, dict[str, Any]], index: str) -> str
 # counts is the address the switch is polled at. 0.0.0.0 means "this one is not used", never a value.
 IP_IF, IP_MASK = "1.3.6.1.2.1.4.20.1.2", "1.3.6.1.2.1.4.20.1.3"      # .{address}
 VLAN_IF = NG + "2.2.5.1.2"                                          # .{vlan} -> ifIndex of its routing interface
+# agentSwitchIpInterfaceTable, .{ifIndex}: how the address was set (1 manual, 2 DHCP), address, mask
+RIF_METHOD, RIF_IP, RIF_MASK = NG + "2.2.3.1.2", NG + "2.2.3.1.3", NG + "2.2.3.1.4"
+RIF_METHODS = {1: "static", 2: "DHCP"}
 GATEWAYS = (NG + "1.2.3.3.0", NG + "2.2.2.0", NG + "1.2.4.3.0",     # network interface, IP default, service port
             "1.3.6.1.2.1.4.21.1.7.0.0.0.0")                         # the next hop of the default route
 PORT_MASK = NG + "1.2.4.2.0"
@@ -252,7 +255,14 @@ def management(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> di
         found["netmask"] = mask or classic or service
     if gateway := next((g for oid in GATEWAYS if (g := _ip(scalars.get(oid)))), ""):
         found["gateway"] = gateway
-    ifindex = tables.get(IP_IF, {}).get(here)
+    # the switch's own table of routing interfaces: the row that has the polled address says it all
+    row = next((i for i, a in tables.get(RIF_IP, {}).items() if here and _ip(a) == here), None)
+    if row is not None:
+        if own_mask := _ip(tables.get(RIF_MASK, {}).get(row)):
+            found["netmask"] = own_mask
+        if (how := tables.get(RIF_METHOD, {}).get(row)) in RIF_METHODS:
+            found["addressing"] = RIF_METHODS[how]
+    ifindex = int(row) if row is not None and row.isdigit() else tables.get(IP_IF, {}).get(here)
     vlan = next((v for v, i in tables.get(VLAN_IF, {}).items() if ifindex is not None and i == ifindex), None)
     if vlan:                                        # a routing interface: the classic VLAN and protocol do not count
         found["mgmt_vlan"] = str(vlan)
@@ -319,7 +329,7 @@ async def fetch(sw: config.SwitchCfg) -> tuple[dict[str, Any], dict[str, dict[st
         for i in range(0, len(oids), 10):
             scalars.update(await s.get(oids[i:i + 10]))
         tables = {t: await s.walk(t, limit=64) for t in TABLES}
-        for table in (IP_IF, IP_MASK, VLAN_IF):
+        for table in (IP_IF, IP_MASK, VLAN_IF, RIF_METHOD, RIF_IP, RIF_MASK):
             tables[table] = await s.walk(table, limit=512)
         try:                                        # the address it is polled at, also when the config has a name
             found_ip = await asyncio.get_running_loop().getaddrinfo(sw.host, None, family=socket.AF_INET)
@@ -457,6 +467,7 @@ def described(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> lis
     names.update({SSH_KEYS: "SSH host keys", PORT_MASK: "service port mask", GATEWAYS[1]: "IP default gateway",
                   GATEWAYS[2]: "service port gateway", GATEWAYS[3]: "next hop of the default route",
                   IP_IF: "address -> interface", IP_MASK: "address -> mask", VLAN_IF: "routing VLAN -> interface",
+                  RIF_METHOD: "routing interface: address set by", RIF_IP: "routing interface: address", RIF_MASK: "routing interface: mask",
                   LOG_HOST + "2": "syslog address type", LOG_HOST + "3": "syslog address", LOG_HOST + "4": "syslog port",
                   LOG_HOST + "8": "syslog TLS", NTP + "2": "NTP address type", NTP + "3": "NTP address",
                   DNS_STATUS: "DNS servers"})

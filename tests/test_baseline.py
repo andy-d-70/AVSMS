@@ -69,6 +69,17 @@ class RulesTest(unittest.TestCase):
         nothing = b.decode({F["netmask"]["oid"]: zero, F["gateway"]["oid"]: zero, b.SYSLOG_ON: 1}, {})
         self.assertEqual([k for k in b.MANAGEMENT if k in nothing], [], "0.0.0.0 is not a value")
 
+    def test_the_routing_interface_table(self):
+        b = baseline
+        scalars = {F["netmask"]["oid"]: bytes(4), "polled": "192.0.2.11", b.SYSLOG_ON: 1, b.PORT_MASK: bytes([255, 0, 0, 0])}
+        tables = {b.VLAN_IF: {"1": 26}, b.RIF_IP: {"26": bytes([192, 0, 2, 11]), "27": bytes([198, 51, 100, 1])},
+                  b.RIF_MASK: {"26": bytes([255, 255, 254, 0])}, b.RIF_METHOD: {"26": 1}}
+        found = b.decode(scalars, tables)
+        self.assertEqual({k: found.get(k) for k in ("netmask", "mgmt_vlan", "addressing")},
+                         {"netmask": "255.255.254.0", "mgmt_vlan": "1", "addressing": "static"})
+        tables[b.RIF_METHOD]["26"] = 2
+        self.assertEqual(b.decode(scalars, tables)["addressing"], "DHCP")
+
     def test_without_address_tables_and_classic_fields(self):
         zero, b = bytes(4), baseline
         scalars = {F["netmask"]["oid"]: zero, F["mgmt_vlan"]["oid"]: 1, b.PORT_MASK: bytes([255, 255, 255, 0]),

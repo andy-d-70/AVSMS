@@ -19,6 +19,9 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + STP advisor, switch view: uplinks and downlinks listed (advice only), and a Refresh button
 ~ Every refresh by hand turns at its button until it is done
 + STP advisor: a switch search on top
+- Buttons on the Baseline, STP advisor, VLAN links and Syslog pages were almost invisible
+- Baseline: management mask, address method and VLAN are read from the switch's routing interface table (not yet verified on hardware)
+~ A router's interfaces are drawn in one row; the filter of Inventory > Devices sits right above the list
 + Device types (AP, switch, phone ...): set for many at once in Inventory > Devices, shown on the STP view and the switch page; a port with a switch behind it is advice only
 + Debug popup and switch messages: a Copy button
 ~ Syslog has its own page, Admin > Syslog: the receiver (moved from Baseline) and the messages of any switch

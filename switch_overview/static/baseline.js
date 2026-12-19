@@ -125,7 +125,7 @@ function receiverCard() {
     };
     card.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Syslog receiver"),
       el("span", { class: "muted" }, r.error ? `Not listening: ${r.error}` : r.listening ? `Listening, ${r.received} lines received, ${r.rejected} refused` : "Off"),
-      el("span", { class: "spacer" }), el("button", { type: "button", class: "btn", onclick: save }, "Save")),
+      el("span", { class: "spacer" }), el("button", { type: "button", class: "btn primary", onclick: save }, "Save")),
       el("p", { class: "muted pad" }, "For debugging: AVSMS takes the messages of your switches (UDP, known switches only) and keeps them for a few hours. While it is on, its address is part of the baseline's syslog servers. Open the port in the firewall of this server."),
       el("div", { class: "card-row" }, el("label", {}, on, " ", el("span", {}, "Receive syslog"))),
       el("div", { class: "card-row" }, el("span", { class: "muted" }, "Address the switches send to"), address),
@@ -210,7 +210,7 @@ function renderBaseline(d) {
   scope.addEventListener("change", () => { baselineScope = scope.value; renderBaseline(d); });
   const save = () => post("/api/baseline", { site: baselineScope, values: Object.fromEntries(inputs.map(({ f, typed }) => [f.name, typed()])) });
   const editor = el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Baseline"), scope,
-    el("span", { class: "spacer" }), el("button", { type: "button", class: "btn", onclick: save }, "Save")),
+    el("span", { class: "spacer" }), el("button", { type: "button", class: "btn primary", onclick: save }, "Save")),
     el("p", { class: "muted pad" }, "An empty entry is not checked. A site's entry replaces the one for all sites. Lists take one entry per line."),
     ...inputs.flatMap(({ f, input, help, wrong }) => [f.name === "tz_hours" ? zoneRow : null, el("div", { class: "card-row" },
       el("span", { class: "muted" }, el("span", {}, BASELINE_LABELS[f.name] || f.label), ...(f.write ? [] : [" ", el("span", {}, "(compared only)")])), input, help, wrong)]));
@@ -261,9 +261,9 @@ function renderBaseline(d) {
         : open.length ? `${open.length} to look at` : "As in the baseline"),
       el("span", { class: "spacer" }),
       sw.rows.filter((r) => r.state === "differs" || r.state === "extra").length > 1
-        ? el("button", { type: "button", class: "btn ghost", onclick: acceptAll }, "Accept all") : null,
-      el("button", { type: "button", class: "btn ghost", onclick: checkOne }, "Check now"),
-      d.receiver ? el("button", { type: "button", class: "btn ghost", onclick: () => switchMessages(sw) }, "Switch messages") : null),
+        ? el("button", { type: "button", class: "btn light", onclick: acceptAll }, "Accept all") : null,
+      el("button", { type: "button", class: "btn light", onclick: checkOne }, "Check now"),
+      d.receiver ? el("button", { type: "button", class: "btn light", onclick: () => switchMessages(sw) }, "Switch messages") : null),
       sw.rows.length ? el("div", { class: "tables" }, el("table", { class: "ports" },
         el("thead", {}, el("tr", {}, ...["", "Setting", "State", "Baseline", "On the switch", ""].map((h) => el("th", {}, h)))),
         el("tbody", {}, ...sw.rows.map((r) => el("tr", {},
@@ -272,17 +272,17 @@ function renderBaseline(d) {
           el("td", {}, r.state === "ok" ? el("span", { class: "fits", title: "As in the baseline", "aria-label": "As in the baseline" }, "✔") : el("span", {}, BASELINE_STATES[r.state]), ...(r.comment ? [" ", el("span", { class: "muted", translate: "no" }, `${r.comment} (${r.by})`)] : [])),
           el("td", { translate: "no" }, shown(r.want)),
           el("td", { translate: "no" }, shown(r.have)),
-          el("td", {}, r.state === "unreadable" || r.state === "ok" ? "" : el("button", { type: "button", class: "btn ghost", onclick: () => accept(r) },
+          el("td", {}, r.state === "unreadable" || r.state === "ok" ? "" : el("button", { type: "button", class: "btn light", onclick: () => accept(r) },
             r.state === "accepted" ? "Check again" : "Accept")))))))
         : null,
       fixable.length ? el("div", { class: "card-row" },
         el("label", {}, extra, " ", el("span", {}, "also remove additional entries")),
         picks.has("syslog_hosts") ? el("label", {}, others, " ", el("span", {}, "also remove other syslog servers")) : null,
         picks.has("telnet") ? el("label", {}, ssh, " ", el("span", {}, "I have logged in by SSH")) : null,
-        el("button", { type: "button", class: "btn", onclick: correct }, "Correct the ticked settings")) : null,
-      !sw.writable ? null : may ? el("div", { class: "card-row" }, el("button", { type: "button", class: "btn ghost", onclick: keep }, "Save on the switch"),
-          el("button", { type: "button", class: "btn ghost", onclick: () => allow(false) }, "Stop allowing corrections"))
-        : el("div", { class: "card-row" }, el("button", { type: "button", class: "btn ghost", onclick: () => allow(true) }, "Allow corrections")));
+        el("button", { type: "button", class: "btn primary", onclick: correct }, "Correct the ticked settings")) : null,
+      !sw.writable ? null : may ? el("div", { class: "card-row" }, el("button", { type: "button", class: "btn light", onclick: keep }, "Save on the switch"),
+          el("button", { type: "button", class: "btn light", onclick: () => allow(false) }, "Stop allowing corrections"))
+        : el("div", { class: "card-row" }, el("button", { type: "button", class: "btn light", onclick: () => allow(true) }, "Allow corrections")));
   };
   const checkAll = () => post("/api/baseline/check", { switch_id: "" });
   // no switch is opened by itself: it is searched for, as for "Measure one switch"
@@ -303,8 +303,8 @@ function renderBaseline(d) {
     el("span", { class: "muted" }, d.running ? "Checking…" : "Switches are checked once a day"),
     d.running ? el("span", { class: "spin", role: "img", "aria-label": "Reading the switches" }) : null,
     el("span", { class: "spacer" }),
-    el("button", { type: "button", class: "btn ghost refresh", onclick: reload }, "Refresh"),
-    el("button", { type: "button", class: "btn", onclick: checkAll }, "Check all now")),
+    el("button", { type: "button", class: "btn light refresh", onclick: reload }, "Refresh"),
+    el("button", { type: "button", class: "btn primary", onclick: checkAll }, "Check all now")),
     editor, finder, chosen));
   // "Check all now" runs on the server: look again until it is done, without redrawing under somebody typing
   if (d.running) setTimeout(async function follow() {

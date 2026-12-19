@@ -222,10 +222,10 @@ function renderStpSwitch(found, id) {
   };
   const head = el("div", { class: "toolbar" }, el("h1", { translate: "no" }, sw ? sw.name : id),
     el("span", { class: "muted" }, el("a", { href: "#/stp" }, "← STP advisor")), el("span", { class: "spacer" }),
-    el("button", { class: "btn ghost refresh", type: "button", title: "Read the switch again", onclick: async () => {
+    el("button", { class: "btn light refresh", type: "button", title: "Read the switch again", onclick: async () => {
       try { await api("/api/stp/refresh", { method: "POST", body: JSON.stringify({ switch_id: id }) }); await reload(); } catch (e) { if (!(e instanceof LoginRequired)) alert(e.message); }
     } }, "↻ Refresh"),
-    el("a", { class: "btn ghost", href: `#/switch/${encodeURIComponent(id)}` }, "Open the switch page"));
+    el("a", { class: "btn light", href: `#/switch/${encodeURIComponent(id)}` }, "Open the switch page"));
   if (!sw) {
     $("#sites").replaceChildren(el("div", { class: "status" }, head, el("p", { class: "pad" }, "No spanning tree issues on this switch.")));
     return;
@@ -245,9 +245,9 @@ function renderStpSwitch(found, id) {
   };
   const all = el("input", { type: "checkbox", "aria-label": "Select all ports", onchange: (e) => { for (const box of picks.values()) box.checked = e.target.checked; } });
   const acks = spare.length || acked.length ? el("div", { class: "card-row" },
-    spare.length ? el("button", { type: "button", class: "btn ghost", onclick: () => acknowledge(picked().filter((n) => spare.includes(n)), true) }, "Acknowledge selected ports") : null,
-    spare.length ? el("button", { type: "button", class: "btn ghost", onclick: () => acknowledge(spare, true) }, "Acknowledge all ports without a link") : null,
-    acked.length ? el("button", { type: "button", class: "btn ghost", onclick: () => acknowledge(picked().filter((n) => acked.includes(n)), false) }, "Undo acknowledgement") : null) : null;
+    spare.length ? el("button", { type: "button", class: "btn light", onclick: () => acknowledge(picked().filter((n) => spare.includes(n)), true) }, "Acknowledge selected ports") : null,
+    spare.length ? el("button", { type: "button", class: "btn light", onclick: () => acknowledge(spare, true) }, "Acknowledge all ports without a link") : null,
+    acked.length ? el("button", { type: "button", class: "btn light", onclick: () => acknowledge(picked().filter((n) => acked.includes(n)), false) }, "Undo acknowledgement") : null) : null;
   const priority = el("input", { type: "checkbox" }), guard = el("input", { type: "checkbox" });
   const resolve = async (ports) => {
     if (ports && !ports.length && !priority.checked && !guard.checked) return;
@@ -270,16 +270,16 @@ function renderStpSwitch(found, id) {
       el("td", {}, ...p.issues.map((i) => el("div", {}, i.title)), p.uplink ? el("div", { class: "muted" }, "Link to a switch: advice only") : p.issues.length ? null : "–",
         p.ack ? el("div", { class: "muted" }, el("span", {}, "✓ acknowledged"), " ", el("span", { translate: "no" }, `${p.ack.by}: ${p.ack.reason}`)) : null))))));
   const actions = !sw.writable ? el("p", { class: "muted pad" }, "No write access to this switch: advice only.")
-    : !may ? el("div", { class: "card-row" }, el("button", { type: "button", class: "btn ghost", onclick: () => {
+    : !may ? el("div", { class: "card-row" }, el("button", { type: "button", class: "btn light", onclick: () => {
       if (confirm(`Allow configuration changes on ${sw.name}?`)) post("/api/baseline/allow", { switch_id: sw.id, allowed: true });
     } }, "Allow corrections"))
       : el("div", {},
         sw.priority ? el("div", { class: "card-row" }, el("label", {}, priority, " ", el("span", {}, `also set the bridge priority to ${sw.priority.want} (the network recalculates)`))) : null,
         sw.bpdu_guard ? el("div", { class: "card-row" }, el("label", {}, guard, " ", el("span", {}, "also switch BPDU Guard on (whole switch)"))) : null,
         el("div", { class: "card-row" },
-          el("button", { type: "button", class: "btn", onclick: () => resolve(null) }, "Resolve all but uplinks"),
-          el("button", { type: "button", class: "btn ghost", onclick: () => resolve([...picks].filter(([, box]) => box.checked).map(([port]) => port)) }, "Resolve selected ports"),
-          el("button", { type: "button", class: "btn ghost", onclick: () => {
+          el("button", { type: "button", class: "btn primary", onclick: () => resolve(null) }, "Resolve all but uplinks"),
+          el("button", { type: "button", class: "btn light", onclick: () => resolve([...picks].filter(([, box]) => box.checked).map(([port]) => port)) }, "Resolve selected ports"),
+          el("button", { type: "button", class: "btn light", onclick: () => {
             if (confirm(`Save the configuration on ${sw.name}? This keeps every unsaved change on the switch.`)) post("/api/baseline/save", { switch_id: sw.id });
           } }, "Save on the switch")));
   $("#sites").replaceChildren(el("div", { class: "status" }, head,
@@ -322,8 +322,8 @@ function renderVlanLinks(d) {
         ...picks.map((p) => el("label", {}, sw.writable && sw.allowed ? p.box : "", " ", el("span", {}, `VLAN ${p.vlan}`)))),
         ...list.filter((a) => a.why_not).map((a) => el("p", { class: "muted pad" }, `VLAN ${a.vlan}: ${a.why_not}`)),
         !ok.length || !sw.writable ? null : el("div", { class: "card-row" }, sw.allowed
-          ? el("button", { type: "button", class: "btn", onclick: () => resolve(id, list[0].port, picks.filter((p) => p.box.checked).map((p) => p.vlan)) }, "Add the ticked VLANs")
-          : el("button", { type: "button", class: "btn ghost", onclick: () => {
+          ? el("button", { type: "button", class: "btn primary", onclick: () => resolve(id, list[0].port, picks.filter((p) => p.box.checked).map((p) => p.vlan)) }, "Add the ticked VLANs")
+          : el("button", { type: "button", class: "btn light", onclick: () => {
             if (confirm(`Allow configuration changes on ${sw.name}?`)) post("/api/baseline/allow", { switch_id: id, allowed: true });
           } }, "Allow corrections")));
     });
