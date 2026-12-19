@@ -2301,5 +2301,6 @@
  "{} change(s). Unconfirmed: the switch did not answer the last read, press Refresh.": "{} Änderung(en). Unbestätigt: Der Switch hat beim letzten Lesen nicht geantwortet, bitte aktualisieren.",
  "✓ acknowledged": "✓ quittiert",
  "a reason is needed": "ein Grund ist erforderlich",
- "only ports with issues that are not shut down and have no link can be acknowledged": "quittieren lassen sich nur Ports mit Problemen, die nicht abgeschaltet sind und keinen Link haben"
+ "only ports with issues that are not shut down and have no link can be acknowledged": "quittieren lassen sich nur Ports mit Problemen, die nicht abgeschaltet sind und keinen Link haben",
+ "Selected: press Ctrl+C": "Markiert: Strg+C drücken"
 }

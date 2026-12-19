@@ -246,8 +246,10 @@ def management(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> di
     found: dict[str, str] = {}
     mask = _ip(tables.get(IP_MASK, {}).get(here))
     classic = _ip(scalars.get(FIELDS["netmask"]["oid"]))
-    if mask or classic or _ip(scalars.get(PORT_MASK)):
-        found["netmask"] = mask or classic or _ip(scalars.get(PORT_MASK))
+    # the service port's mask is the management mask only where the service port is what is in use (its gateway is set)
+    service = _ip(scalars.get(PORT_MASK)) if _ip(scalars.get(GATEWAYS[2])) else ""
+    if mask or classic or service:
+        found["netmask"] = mask or classic or service
     if gateway := next((g for oid in GATEWAYS if (g := _ip(scalars.get(oid)))), ""):
         found["gateway"] = gateway
     ifindex = tables.get(IP_IF, {}).get(here)
@@ -259,6 +261,11 @@ def management(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> di
             found["mgmt_vlan"] = str(v)
         if (v := scalars.get(FIELDS["addressing"]["oid"])) in FIELDS["addressing"]["map"]:
             found["addressing"] = FIELDS["addressing"]["map"][v]
+    elif not tables.get(IP_IF):
+        # no address table to go by: the VLAN the switch names counts when it also has a routing interface
+        v = scalars.get(FIELDS["mgmt_vlan"]["oid"])
+        if isinstance(v, int) and str(v) in tables.get(VLAN_IF, {}):
+            found["mgmt_vlan"] = str(v)
     return found
 
 

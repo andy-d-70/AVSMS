@@ -69,6 +69,16 @@ class RulesTest(unittest.TestCase):
         nothing = b.decode({F["netmask"]["oid"]: zero, F["gateway"]["oid"]: zero, b.SYSLOG_ON: 1}, {})
         self.assertEqual([k for k in b.MANAGEMENT if k in nothing], [], "0.0.0.0 is not a value")
 
+    def test_without_address_tables_and_classic_fields(self):
+        zero, b = bytes(4), baseline
+        scalars = {F["netmask"]["oid"]: zero, F["mgmt_vlan"]["oid"]: 1, b.PORT_MASK: bytes([255, 255, 255, 0]),
+                   b.GATEWAYS[1]: bytes([192, 0, 2, 1]), b.GATEWAYS[2]: zero, "polled": "198.51.100.11", b.SYSLOG_ON: 1}
+        found = b.decode(scalars, {b.VLAN_IF: {"1": 26}})
+        self.assertEqual((found.get("mgmt_vlan"), found.get("netmask")), ("1", None), "the service port's mask is not borrowed")
+        self.assertIsNone(b.decode(scalars, {b.VLAN_IF: {"20": 26}}).get("mgmt_vlan"), "no routing interface to agree with")
+        in_use = {**scalars, b.GATEWAYS[2]: bytes([192, 0, 2, 1])}
+        self.assertEqual(b.decode(in_use, {}).get("netmask"), "255.255.255.0")
+
     def test_other_syslog_hosts_stay_and_avsms_is_added(self):
         values = {baseline.RECEIVER: '{"enabled": true, "address": "192.0.2.7", "port": 5514}'}
         want = baseline.expected({"global": {"ssh": "on"}}, [], values)

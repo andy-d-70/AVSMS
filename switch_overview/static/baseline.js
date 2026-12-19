@@ -52,6 +52,22 @@ const BASELINE_ZONES = [
 ];
 let baselineScope = "";                         // "" = all sites
 let baselineSwitch = "";                        // the switch looked at: none until one is searched for
+// Copies what a log window shows. Without HTTPS the browser has no clipboard: then the text is selected and copied the old way
+function copyButton(box) {
+  const button = el("button", { class: "btn light", type: "button" }, "Copy");
+  button.onclick = async () => {
+    let done = false;
+    try { await navigator.clipboard.writeText(box.textContent); done = true; }
+    catch {
+      getSelection().selectAllChildren(box);           // stays selected, so Ctrl+C works if the copy does not
+      done = document.execCommand("copy");
+    }
+    button.textContent = done ? "Copied" : "Selected: press Ctrl+C";
+    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+  };
+  return button;
+}
+
 // The popup with everything read and written, filled while the server works. finish(text) shows the outcome.
 function debugLog(title, sid) {
   const lines = el("pre", { class: "livelog", translate: "no", tabindex: "0" });
@@ -69,7 +85,7 @@ function debugLog(title, sid) {
   };
   const tick = async () => { await fetchLog(); if (open) timer = setTimeout(tick, 700); };
   dialog.append(el("h2", {}, title, " ", busy), lines, said,
-    el("div", { class: "admin-form" }, el("button", { class: "btn light", type: "button", onclick: () => dialog.close() }, "Close")));
+    el("div", { class: "admin-form" }, copyButton(lines), el("button", { class: "btn light", type: "button", onclick: () => dialog.close() }, "Close")));
   dialog.addEventListener("close", () => { open = false; clearTimeout(timer); dialog.remove(); });
   document.body.append(dialog);
   dialog.showModal();

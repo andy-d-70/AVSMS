@@ -1509,6 +1509,7 @@
  "Select this message": "Select this message",
  "Select {}": "Select {}",
  "Selected part:": "Selected part:",
+ "Selected: press Ctrl+C": "Selected: press Ctrl+C",
  "SELF: you signed in this way; a mistake here can lock you out (a local administrator of config.yaml still gets in)": "SELF: you signed in this way; a mistake here can lock you out (a local administrator of config.yaml still gets in)",
  "Send": "Send",
  "Send a test": "Send a test",

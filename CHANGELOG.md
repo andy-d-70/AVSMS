@@ -19,6 +19,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + STP advisor, switch view: uplinks and downlinks listed (advice only), and a Refresh button
 ~ Every refresh by hand turns at its button until it is done
 + STP advisor: a switch search on top
++ Debug popup: a Copy button
+- Baseline: management VLAN read also when the switch gives no address table; the service port's mask is no longer shown as the management mask
 + STP advisor: issues of ports without a link can be acknowledged, until the port gets a link or you take it back
 - STP advisor: after a write a slow switch is asked again; without an answer the result is called unconfirmed
 + Routers in Sites look like switches; "Declare standby link" in their menu, not only on the map
