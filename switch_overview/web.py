@@ -5,6 +5,8 @@ Meant to run on 127.0.0.1 behind Caddy (HTTPS). Every API call except
 """
 from __future__ import annotations
 
+from functools import partial
+
 import asyncio
 import dataclasses
 import hashlib
@@ -26,7 +28,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
-from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, subsites, sso as ssomod, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
+from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, stpfix, subsites, sso as ssomod, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -408,6 +410,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         state["traps"] = app.state.traps = monitor = traps.Monitor(state, cfg)
         poller.on_poll, poller.on_forget = monitor.on_poll, monitor.forget
         poller.after_poll = warm_names
+        poller.on_ports = partial(stpfix.expire_acks, store)
         await monitor.start()              # before the polls: it learns from the stored ones first
         await poller.start()
         real = poe_fn is None and led_fn is None            # tests give their own functions: nothing real is opened then

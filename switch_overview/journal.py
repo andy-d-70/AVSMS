@@ -34,6 +34,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/baseline/save"): "baseline_store",
     ("POST", "/api/baseline/allow"): "baseline_allow",
     ("POST", "/api/stp/fix"): "stp_fix",
+    ("POST", "/api/stp/ack"): "stp_ack",
     ("POST", "/api/syslog"): "syslog_receiver",
     ("POST", "/api/vlan-links/fix"): "vlan_link_fix",
     ("POST", "/api/intercom/requests"): "request",

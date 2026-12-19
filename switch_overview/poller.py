@@ -41,6 +41,7 @@ class Poller:
         self.on_forget: Callable[[str], None] | None = None
         self.after_poll: Callable[[dict[str, Any]], None] | None = None    # a quick, non-blocking look at a good snapshot (warms caches)
         self.on_poll: Callable[[str, dict[str, Any], float], Awaitable[None]] | None = None    # traps.Monitor
+        self.on_ports: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None    # STP acknowledgements end with a link
 
     # --- one poll ------------------------------------------------------------
     async def poll(self, sw: SwitchCfg) -> bool:
@@ -75,6 +76,11 @@ class Poller:
                         await self.on_poll(sw.id, snap, when)
                     except Exception:            # the poll itself succeeded
                         log.exception("poll %s: looking for changes failed", sw.id)
+                if self.on_ports:
+                    try:
+                        await self.on_ports(sw.id, snap)
+                    except Exception:
+                        log.exception("poll %s: looking at the ports failed", sw.id)
                 if self.after_poll:
                     try:
                         self.after_poll(snap)

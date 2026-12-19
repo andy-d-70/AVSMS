@@ -15,6 +15,7 @@ ORIGIN = {"Origin": "https://testserver"}
 class StpFixTest(unittest.TestCase):
     def setUp(self):
         self.sent, self.values, self.refuse, self.lost = [], {}, False, False
+        self.silent, self.spare = 0, "down"
 
         def port(number, neighbor=None, **stpx):
             return {"port": number, "ifindex": number, "oper": "up", "admin": "up", "stp": "forwarding",
@@ -22,10 +23,13 @@ class StpFixTest(unittest.TestCase):
                     "stpx": {"edge": False, "admin_edge": False, "root_guard": False, "tcn_guard": True, **stpx}}
 
         async def poll(sw):
+            if self.silent:
+                self.silent -= 1
+                raise ConnectionError("no answer")
             if sw.name == "two":
                 return {"sys": {"name": "two"}, "rstp": {"priority": 32768, "root": False}, "ports": [port(1, "one")]}
             return {"sys": {"name": "one"}, "rstp": {"priority": 32768, "root": False},
-                    "ports": [port(1, "two"), port(2), port(3)]}
+                    "ports": [port(1, "two"), port(2), {**port(3), "oper": self.spare}]}
 
         async def send(sw, creds, steps):
             if self.refuse:
@@ -40,7 +44,7 @@ class StpFixTest(unittest.TestCase):
                 raise ConnectionError("no answer")
             return [self.values[o] for o in oids]
 
-        for target, name, fn in ((baseline, "send", send), (baseline, "read_back", read_back), (stpfix, "SETTLE_S", 0)):
+        for target, name, fn in ((baseline, "send", send), (baseline, "read_back", read_back), (stpfix, "SETTLE_S", 0), (stpfix, "REREAD_WAIT_S", 0)):
             patcher = mock.patch.object(target, name, fn)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -122,6 +126,43 @@ class StpFixTest(unittest.TestCase):
         self.assertEqual((len(self.sent), got["written"]), (1, 0))
         self.lost, self.refuse = False, True
         self.assertIn("refused", self.fix()["failed"])
+
+    def ack(self, code=200, who=None, **body):
+        r = (who or self.admin).post("/api/stp/ack", json={"switch_id": self.sid, **body})
+        self.assertEqual(r.status_code, code, r.text)
+
+    def port(self, number):
+        return next(p for p in self.one()["ports"] if p["port"] == number)
+
+    def test_a_spare_is_acknowledged_until_it_gets_a_link_or_is_taken_back(self):
+        self.ack(403, self.viewer, ports=[3], reason="spare")
+        self.ack(400, ports=[3], reason=" ")
+        self.ack(400, ports=[2], reason="spare")                    # it has a link
+        self.ack(ports=[2, 3], reason="spare")
+        self.assertEqual((self.port(3)["ack"]["reason"], self.port(2)["ack"]), ("spare", None))
+        self.ack(ports=[3], ack=False)
+        self.assertIsNone(self.port(3)["ack"])
+        self.ack(ports=[3], reason="spare")
+        self.allow()
+        self.fix()                                                  # "all" leaves an acknowledged port alone
+        self.assertFalse([o for _, binds in self.sent for o, _ in binds if o.endswith(".3")])
+        self.spare = "up"
+        self.assertEqual(self.admin.post("/api/stp/refresh", json={"switch_id": self.sid}).status_code, 200)
+        self.spare = "down"                                         # gone again: the acknowledgement stays ended
+        self.admin.post("/api/stp/refresh", json={"switch_id": self.sid})
+        self.assertIsNone(self.port(3)["ack"])
+
+    def test_a_slow_switch_is_asked_again_and_silence_is_called_unconfirmed(self):
+        self.allow()
+        self.silent = 1
+        got = self.fix(ports=[2])
+        self.assertEqual((got["written"], got["failed"], got["unconfirmed"]), (1, "", False))
+        self.silent = 99
+        got = self.fix(ports=[2])
+        self.assertTrue(got["unconfirmed"])
+        text = "\n".join(self.admin.get("/api/baseline/log", params={"switch_id": self.sid}).json()["lines"])
+        self.assertIn("UNCONFIRMED", text)
+        self.assertNotIn("nothing left open", text.split("summary:")[-1])
 
 
 if __name__ == "__main__":

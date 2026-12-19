@@ -1922,7 +1922,7 @@ function stpMark(sw) {
   stpKnown.asked.then((found) => {
     const entry = found?.switches.find((s) => s.id === sw.id);
     if (!entry) return;
-    const ports = entry.ports.filter((p) => p.fix.length).length;
+    const ports = entry.ports.filter((p) => p.fix.length && !p.ack).length;
     if (!ports && !entry.priority && !entry.bpdu_guard) return;
     mark.textContent = ports ? `STP: ${ports} port(s) to change` : "STP: settings to change";
     mark.hidden = false;

@@ -2289,5 +2289,17 @@
  "STP: settings to change": "STP: Einstellungen zu ändern",
  "STP: {} port(s) to change": "STP: {} Port(s) zu ändern",
  "Read the switch again": "Switch neu einlesen",
- "Not yet released": "Noch nicht veröffentlicht"
+ "Not yet released": "Noch nicht veröffentlicht",
+ "Acknowledge all ports without a link": "Alle Ports ohne Link quittieren",
+ "Acknowledge selected ports": "Ausgewählte Ports quittieren",
+ "Select all ports": "Alle Ports auswählen",
+ "Spanning tree issues acknowledged or taken back": "Spanning-Tree-Probleme quittiert oder zurückgenommen",
+ "Tick a port without a link first.": "Zuerst einen Port ohne Link ankreuzen.",
+ "Tick an acknowledged port first.": "Zuerst einen quittierten Port ankreuzen.",
+ "Undo acknowledgement": "Quittierung aufheben",
+ "Why can this wait? (for example: spare)": "Warum kann das warten? (zum Beispiel: Reserve)",
+ "{} change(s). Unconfirmed: the switch did not answer the last read, press Refresh.": "{} Änderung(en). Unbestätigt: Der Switch hat beim letzten Lesen nicht geantwortet, bitte aktualisieren.",
+ "✓ acknowledged": "✓ quittiert",
+ "a reason is needed": "ein Grund ist erforderlich",
+ "only ports with issues that are not shut down and have no link can be acknowledged": "quittieren lassen sich nur Ports mit Problemen, die nicht abgeschaltet sind und keinen Link haben"
 }

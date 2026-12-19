@@ -3,11 +3,16 @@
 What counts as an issue comes from stpadvice. Links between switches are only advised, never written. Every port is
 written, read back (which also proves the switch still answers) and only then the next one; the first failure stops.
 Nothing is saved on the switch: a power cycle brings the old settings back. NOT verified on hardware yet.
+
+Issues of a port without a link (a spare) can be acknowledged: they stop counting until the port gets a link or the
+acknowledgement is taken back. Nothing is written to the switch for that.
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import time
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -20,6 +25,9 @@ VENDOR = "1.3.6.1.4.1.4526.10.1.2.15."
 CST_PRIORITY = VENDOR + "8.11.0"                # agentStpCstBridgePriority
 BPDU_GUARD_MODE = VENDOR + "13.0"               # agentStpBpduGuardMode, whole switch: 1 on
 SETTLE_S = 5                                    # after a priority change, before going on
+REREAD_TRIES, REREAD_WAIT_S = 3, 5              # a switch that was just written may be slow to answer
+ACKS = "stp_acks"                               # setting: switch -> port -> who, why, when
+_acks_lock = threading.Lock()
 # issue of a client port -> (per port column, value, what is said)
 FIXES = {"edge": (snmp.STP_ADMIN_EDGE, 1, "edge port on"), "autoedge": (snmp.STP_AUTO_EDGE, 1, "auto edge on"),
          "filter": (snmp.STP_BPDU_FILTER, 2, "BPDU filter off"), "root": (snmp.STP_ROOT_GUARD, 1, "Root Guard on"),
@@ -38,7 +46,35 @@ def link_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], links: list[dict[st
     return found
 
 
-def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+def load_acks(values: dict[str, str]) -> dict[str, dict[str, dict[str, Any]]]:
+    try:
+        found = json.loads(values.get(ACKS) or "{}")
+        return found if isinstance(found, dict) else {}
+    except ValueError:
+        return {}
+
+
+def change_acks(store, sid: str, add: dict[int, dict[str, Any]], drop: list[int]) -> None:
+    """Blocking. Written only when something changes."""
+    with _acks_lock:
+        acks = load_acks(store.settings_get())
+        mine = dict(acks.get(sid) or {})
+        for number in drop:
+            mine.pop(str(number), None)
+        mine.update({str(number): entry for number, entry in add.items()})
+        if mine == (acks.get(sid) or {}):
+            return
+        acks[sid] = mine
+        store.settings_set({ACKS: json.dumps({k: v for k, v in acks.items() if v})})
+
+
+async def expire_acks(store, sid: str, snap: dict[str, Any]) -> None:
+    """After every good poll: a port that got a link is to be looked at again."""
+    up = [p["port"] for p in snap.get("ports") or [] if p.get("oper") == "up"]
+    await asyncio.to_thread(change_acks, store, sid, {}, up)
+
+
+def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]], acks: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Every switch (the search finds them all): its issues by port, the priority it should have, BPDU Guard."""
     advised = stpadvice.advise(cfg, rows)
     links = topology.build(cfg, rows)["links"]
@@ -67,14 +103,16 @@ def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> list[dict[str, Any
             if "bpdu_now" in kinds or (port.get("stpx") or {}).get("admin_edge"):
                 fix = [k for k in fix if k != "edge"]
             seen = neighbors.of(port)
+            spare = bool(issues) and port.get("admin") != "down" and port.get("oper") != "up"
             listed.append({"port": number, "name": port.get("alias") or port.get("name") or "",
                            "neighbor": (seen[0].get("sys_name") or seen[0].get("chassis") or "") if seen else "",
-                           "stp": port.get("stp"), "uplink": number in uplinks, "issues": issues, "fix": fix})
+                           "stp": port.get("stp"), "uplink": number in uplinks, "issues": issues, "fix": fix, "can_ack": spare,
+                           "ack": ((acks or {}).get(sw.id) or {}).get(str(number)) if spare else None})
         have, want = priority.get(sw.id, (None, None))
         site = cfg.site(sw.site_id)
         out.append({"id": sw.id, "name": sw.name, "site": cfg.label(site) if site else "", "ports": listed,
                     "priority": None if want is None else {"have": have, "want": want},
-                    "bpdu_guard": any(i["kind"] == "guard" for p in listed for i in p["issues"])})
+                    "bpdu_guard": any(i["kind"] == "guard" for p in listed if not p["ack"] for i in p["issues"])})
     return out
 
 
@@ -83,6 +121,14 @@ class Fix(BaseModel):
     ports: list[int] | None = Field(None, max_length=600)       # None: every client port with an issue
     priority: bool = False
     bpdu_guard: bool = False
+    model_config = {"extra": "forbid"}
+
+
+class Ack(BaseModel):
+    switch_id: str = Field(max_length=255)
+    ports: list[int] = Field(max_length=600)
+    reason: str = Field("", max_length=200)
+    ack: bool = True
     model_config = {"extra": "forbid"}
 
 
@@ -99,7 +145,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, same_origi
     run = asyncio.to_thread
 
     async def current() -> list[dict[str, Any]]:
-        return await run(overview, cfg, await run(state["store"].snapshots_all))
+        acks = load_acks(await run(state["store"].settings_get))
+        return await run(overview, cfg, await run(state["store"].snapshots_all), acks)
 
     @app.get("/api/stp/switches")
     async def switches(user=Depends(admin)):
@@ -120,6 +167,27 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, same_origi
         if not await state["poller"].poll(sw):
             raise HTTPException(502, "the switch does not answer the poll")
         return {"ok": True}
+
+    @app.post("/api/stp/ack", dependencies=[Depends(same_origin)])
+    async def ack(body: Ack, request: Request, user=Depends(admin)):
+        entry = next((s for s in await current() if s["id"] == body.switch_id), None)
+        if not entry:
+            raise HTTPException(404, "unknown switch")
+        add, drop = {}, []
+        if body.ack:
+            reason = body.reason.strip()
+            if not reason:
+                raise HTTPException(400, "a reason is needed")
+            known = {p["port"] for p in entry["ports"] if p["can_ack"]}
+            add = {n: {"by": user["username"], "reason": reason, "at": int(time.time())} for n in body.ports if n in known}
+            if not add:
+                raise HTTPException(400, "only ports with issues that are not shut down and have no link can be acknowledged")
+        else:
+            drop = body.ports
+        await run(change_acks, state["store"], body.switch_id, add, drop)
+        done = sorted(add) if body.ack else sorted(drop)
+        request.state.journal_detail = f"{body.switch_id}: port(s) {', '.join(map(str, done))} {'acknowledged' if body.ack else 'back'}"[:200]
+        return {"ok": True, "ports": done}
 
     @app.post("/api/stp/fix", dependencies=[Depends(same_origin)])
     async def fix(body: Fix, request: Request, user=Depends(admin)):
@@ -150,8 +218,13 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, same_origi
 
         async def reread() -> dict[str, Any]:
             note("reading the switch again")
-            if not await state["poller"].poll(sw):
-                raise _Stop("the switch does not answer the poll")
+            for attempt in range(1, REREAD_TRIES + 1):
+                if await state["poller"].poll(sw):
+                    break
+                if attempt == REREAD_TRIES:
+                    raise _Stop("the switch does not answer the poll")
+                note(f"no answer, trying again in {REREAD_WAIT_S} seconds ({attempt + 1} of {REREAD_TRIES})")
+                await asyncio.sleep(REREAD_WAIT_S)
             found = next((s for s in await current() if s["id"] == sw.id), None)
             return found or {"ports": [], "priority": None, "bpdu_guard": False}
 
@@ -185,7 +258,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, same_origi
                      ((await run(state["store"].snapshots_all)).get(sw.id, {}).get("snapshot") or {}).get("ports") or []
                      if p.get("ifindex")}
             for port in entry["ports"]:
-                if not port["fix"] or (body.ports is not None and port["port"] not in body.ports):
+                if not port["fix"] or (port["ack"] if body.ports is None else port["port"] not in body.ports):
                     continue
                 columns = [FIXES[k] for k in port["fix"]]
                 await change(f"port {port['port']}: {', '.join(c[2] for c in columns)}",
@@ -202,14 +275,17 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, same_origi
             failed = str(exc)
             note(f"STOPPED: {failed}")
         left: list[str] = []
+        unconfirmed = False
         try:
             entry = await reread()                              # the proof: what is still to be said
-            left = [f"port {p['port']}" for p in entry["ports"] if p["fix"] and (body.ports is None or p["port"] in body.ports)]
+            left = [f"port {p['port']}" for p in entry["ports"] if p["fix"] and (not p["ack"] if body.ports is None else p["port"] in body.ports)]
             if body.priority and entry["priority"]:
                 left.append("bridge priority")
         except _Stop as exc:
             failed = failed or str(exc)
+            unconfirmed = True                                  # what is open is not known then
             note(f"STOPPED: {exc}")
-        note(f"summary: {len(done)} change(s), " + (f"still open: {', '.join(left)}" if left else "nothing left open of what was chosen"),
-             "nothing was saved on the switch")
-        return {"written": len(done), "done": done, "failed": failed, "left": left}
+        said = ("UNCONFIRMED: the switch did not answer the last read, press Refresh" if unconfirmed
+                else f"still open: {', '.join(left)}" if left else "nothing left open of what was chosen")
+        note(f"summary: {len(done)} change(s), {said}", "nothing was saved on the switch")
+        return {"written": len(done), "done": done, "failed": failed, "left": left, "unconfirmed": unconfirmed}

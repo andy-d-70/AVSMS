@@ -166,6 +166,8 @@ function switchPicker(choices, label, picked, chosen = "") {
 // STP advisor (administrators only, read only): per linked network the switches as a tree with their place and
 // priority, then the spanning tree advice
 const STP_ROLES = { core: "Core (root)", backup: "Backup root", distribution: "Distribution", access: "Access switch" };
+const stpOpen = (p) => p.issues.length && !p.ack;         // an acknowledged port does not count
+
 function renderStpAdvisor(d) {
   const num = (v) => (v === null ? "–" : String(v));
   const network = (n) => el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", { translate: "no" }, n.name),
@@ -183,10 +185,10 @@ function renderStpAdvisor(d) {
   const search = switchPicker(choices, "Switch to look at", (id) => { if (id) location.hash = `#/stp/${encodeURIComponent(id)}`; });
   const finder = el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Switches")), el("div", { class: "pick-row" }, search.picker));
   api("/api/stp/switches").then((found) => {
-    choices.push(...found.switches.map((s) => ({ id: s.id, site: s.site, name: s.name, note: s.ports.some((p) => p.issues.length) ? `(${s.ports.filter((p) => p.issues.length).length})` : "" }))
+    choices.push(...found.switches.map((s) => ({ id: s.id, site: s.site, name: s.name, note: s.ports.some(stpOpen) ? `(${s.ports.filter(stpOpen).length})` : "" }))
       .sort((a, b) => a.site.localeCompare(b.site)));
     search.drawList();
-    const open = found.switches.filter((s) => s.priority || s.ports.some((p) => p.issues.length));
+    const open = found.switches.filter((s) => s.priority || s.ports.some(stpOpen));
     if (!open.length) return;
     stpIssues.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Issues per switch"),
       el("span", { class: "muted" }, "Click a switch to see and resolve them")),
@@ -194,7 +196,7 @@ function renderStpAdvisor(d) {
         el("thead", {}, el("tr", {}, ...["Switch", "Site", "Ports with issues", "Can be resolved", "Priority"].map((h) => el("th", {}, h)))),
         el("tbody", {}, ...open.map((s) => el("tr", { onclick: () => { location.hash = `#/stp/${encodeURIComponent(s.id)}`; } },
           el("td", {}, el("a", { href: `#/stp/${encodeURIComponent(s.id)}`, translate: "no" }, s.name)), el("td", { translate: "no" }, s.site),
-          el("td", { class: "num" }, String(s.ports.filter((p) => p.issues.length).length)), el("td", { class: "num" }, String(s.ports.filter((p) => p.fix.length).length)),
+          el("td", { class: "num" }, String(s.ports.filter(stpOpen).length)), el("td", { class: "num" }, String(s.ports.filter((p) => p.fix.length).length)),
           el("td", { class: "num" }, s.priority ? `${s.priority.have ?? "–"} → ${s.priority.want}` : "✓")))))));
   }).catch(() => {});
   $("#sites").replaceChildren(el("div", { class: "status" }, ...[
@@ -229,7 +231,23 @@ function renderStpSwitch(found, id) {
     return;
   }
   const may = sw.writable && sw.allowed;
-  const picks = new Map(sw.ports.filter((p) => may && p.fix.length).map((p) => [p.port, el("input", { type: "checkbox", "aria-label": `Port ${p.port}` })]));
+  const picks = new Map(sw.ports.filter((p) => p.can_ack || (may && p.fix.length)).map((p) => [p.port, el("input", { type: "checkbox", "aria-label": `Port ${p.port}` })]));
+  const picked = () => [...picks].filter(([, box]) => box.checked).map(([port]) => port);
+  const spare = sw.ports.filter((p) => p.can_ack && !p.ack).map((p) => p.port), acked = sw.ports.filter((p) => p.ack).map((p) => p.port);
+  const acknowledge = async (ports, ack) => {
+    if (!ports.length) { alert(ack ? "Tick a port without a link first." : "Tick an acknowledged port first."); return; }
+    const reason = ack ? (prompt("Why can this wait? (for example: spare)") || "").trim() : "";
+    if (ack && !reason) return;
+    try {
+      await api("/api/stp/ack", { method: "POST", body: JSON.stringify({ switch_id: sw.id, ports, reason, ack }) });
+      await reload();
+    } catch (e) { if (!(e instanceof LoginRequired)) alert(e.message); }
+  };
+  const all = el("input", { type: "checkbox", "aria-label": "Select all ports", onchange: (e) => { for (const box of picks.values()) box.checked = e.target.checked; } });
+  const acks = spare.length || acked.length ? el("div", { class: "card-row" },
+    spare.length ? el("button", { type: "button", class: "btn ghost", onclick: () => acknowledge(picked().filter((n) => spare.includes(n)), true) }, "Acknowledge selected ports") : null,
+    spare.length ? el("button", { type: "button", class: "btn ghost", onclick: () => acknowledge(spare, true) }, "Acknowledge all ports without a link") : null,
+    acked.length ? el("button", { type: "button", class: "btn ghost", onclick: () => acknowledge(picked().filter((n) => acked.includes(n)), false) }, "Undo acknowledgement") : null) : null;
   const priority = el("input", { type: "checkbox" }), guard = el("input", { type: "checkbox" });
   const resolve = async (ports) => {
     if (ports && !ports.length && !priority.checked && !guard.checked) return;
@@ -237,7 +255,7 @@ function renderStpSwitch(found, id) {
     const log = debugLog(`Resolving on ${sw.name}`, sw.id);
     try {
       const r = await api("/api/stp/fix", { method: "POST", body: JSON.stringify({ switch_id: sw.id, ports, priority: priority.checked, bpdu_guard: guard.checked }) });
-      await log.finish(r.failed ? `Stopped: ${r.failed}` : r.left.length ? `${r.written} change(s). Still open: ${r.left.join(", ")}` : `${r.written} change(s), read back. Nothing was saved on the switch.`);
+      await log.finish(r.unconfirmed ? `${r.written} change(s). Unconfirmed: the switch did not answer the last read, press Refresh.` : r.failed ? `Stopped: ${r.failed}` : r.left.length ? `${r.written} change(s). Still open: ${r.left.join(", ")}` : `${r.written} change(s), read back. Nothing was saved on the switch.`);
     } catch (e) { if (!(e instanceof LoginRequired)) await log.finish(e.message); }
     await reload();
   };
@@ -245,11 +263,12 @@ function renderStpSwitch(found, id) {
     try { await api(path, { method: "POST", body: JSON.stringify(body) }); await reload(); } catch (e) { if (!(e instanceof LoginRequired)) alert(e.message); }
   };
   const table = el("div", { class: "tables" }, el("table", { class: "ports" },
-    el("thead", {}, el("tr", {}, ...["", "Port", "Name", "Neighbour", "Spanning tree", "Issues"].map((h) => el("th", {}, h)))),
+    el("thead", {}, el("tr", {}, el("th", {}, picks.size ? all : ""), ...["Port", "Name", "Neighbour", "Spanning tree", "Issues"].map((h) => el("th", {}, h)))),
     el("tbody", {}, ...sw.ports.map((p) => el("tr", {},
       el("td", {}, picks.get(p.port) || ""), el("td", { class: "num" }, String(p.port)), el("td", { translate: "no" }, p.name),
       el("td", { translate: "no" }, p.neighbor), el("td", {}, p.stp || "–"),
-      el("td", {}, ...p.issues.map((i) => el("div", {}, i.title)), p.uplink ? el("div", { class: "muted" }, "Link to a switch: advice only") : p.issues.length ? null : "–"))))));
+      el("td", {}, ...p.issues.map((i) => el("div", {}, i.title)), p.uplink ? el("div", { class: "muted" }, "Link to a switch: advice only") : p.issues.length ? null : "–",
+        p.ack ? el("div", { class: "muted" }, el("span", {}, "✓ acknowledged"), " ", el("span", { translate: "no" }, `${p.ack.by}: ${p.ack.reason}`)) : null))))));
   const actions = !sw.writable ? el("p", { class: "muted pad" }, "No write access to this switch: advice only.")
     : !may ? el("div", { class: "card-row" }, el("button", { type: "button", class: "btn ghost", onclick: () => {
       if (confirm(`Allow configuration changes on ${sw.name}?`)) post("/api/baseline/allow", { switch_id: sw.id, allowed: true });
@@ -267,7 +286,7 @@ function renderStpSwitch(found, id) {
     el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Spanning tree issues"),
       el("span", { class: "muted", translate: "no" }, sw.site),
       el("span", { class: "muted" }, sw.priority ? `Priority ${sw.priority.have ?? "–"}, recommended ${sw.priority.want}` : "Priority as recommended")),
-      sw.ports.some((p) => p.issues.length) ? null : el("p", { class: "pad muted" }, "No port issues."), sw.ports.length ? table : null, actions,
+      sw.ports.some((p) => p.issues.length) ? null : el("p", { class: "pad muted" }, "No port issues."), sw.ports.length ? table : null, acks, actions,
       el("p", { class: "muted pad" }, "Ports are written one at a time and read back; the first failure stops. Writing is not verified on hardware yet."))));
 }
 

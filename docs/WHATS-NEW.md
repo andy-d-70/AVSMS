@@ -19,7 +19,8 @@ all hardware: look at the popup that shows every value read and written.
 Admin, STP advisor: each linked network as a tree with recommended priorities, and the issues of
 every switch. Search a switch on top, or click the amber STP mark next to a switch's name. On a
 switch you may write to, client ports can be set one at a time. Links between switches are shown
-as advice only. Nothing is saved on the switch until you save.
+as advice only. Ports without a link, such as spares, can be acknowledged with a reason: they stop
+counting until a link comes up or you take it back. Nothing is saved on the switch until you save.
 
 ### VLAN links
 Admin, VLAN links: where the two ends of a link carry different VLANs. Missing tagged VLANs can be
