@@ -383,16 +383,74 @@ function tile(sw, here, mayAck = false) {
 // switches and routers of a site in one order: as arranged, else switches first
 const devicesOf = (site) => [...site.switches, ...(site.routers || [])].sort((x, y) => (x.pos ?? 1e6) - (y.pos ?? 1e6));
 
-// the physical interfaces of a router drawn like the ports of a switch, as on its tile in Sites
-function routerPanel(d) {
-  const ports = (d.interfaces || []).filter((i) => /^(ether|wlan|wifi)/.test(i.type || "")).map((i, n) => ({ port: n + 1, fiber: false,
-    up: i.oper === "up", vid: null, tagged: [], fill: i.oper === "up" ? "#3ddc84" : null, hint: [i.name, i.oper || "–"] }));
-  return ports.length ? el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "one port per interface, green: link up")),
-    el("div", { class: "panel-wrap" }, panel(d.model, ports, { oneRow: true }).node)) : null;
+// the physical interfaces of a router drawn like the ports of a switch: a port's facts on mouse-over or click, the
+// uplinks coloured. "sw" and "menu" are given to administrators looking at an added router
+const UPLINK_FILL = "#4c8dff", STANDBY_FILL = "#e8a33d";
+function routerPanel(d, sw, menu, tools = []) {
+  const list = (d.interfaces || []).filter((i) => /^(ether|wlan|wifi)/.test(i.type || ""));
+  if (!list.length) return null;
+  const box = el("div", {}), vlans = (d.interfaces || []).filter((i) => i.type === "vlan" && i.vlan).sort((x, y) => x.vlan - y.vlan);
+  // the router's VLANs: the interface it has in each, with its address
+  const legend = () => (vlans.length ? el("div", { class: "legend" }, ...vlans.map((i) => {
+    const mark = el("span", { class: "box" }); mark.style.background = color(i.vlan);
+    return el("span", { class: "item" }, mark, el("b", { translate: "no" }, `${i.vlan} ${i.comment || i.name}`), el("span", { class: "muted", translate: "no" }, (i.ips || []).join(", ")));
+  })) : null);
+  const draw = (uplinks) => {
+    const of = (i) => uplinks.filter((u) => u.interface === i.name);
+    const where = (u) => `${u.switch}, port ${u.port}`;
+    const detail = el("div", { class: "detail router" });
+    const row = (label, value) => (value ? el("div", { class: "row" }, el("span", {}, label), el("span", {}, value)) : null);
+    let front = null, pinned = null;
+    const show = (number, keep) => {
+      if (keep) pinned = number;
+      const i = list[number - 1];
+      detail.replaceChildren(...[el("h4", { translate: "no" }, i.name), row("Link", i.oper === "up" && i.speed ? speed(i) : i.oper || "–"),
+        row("Type", i.type), row("VLAN", i.vlan ? String(i.vlan) : ""), row("IP address", (i.ips || []).join(", ")), row("MAC address", i.mac),
+        row("MTU", i.mtu ? String(i.mtu) : ""), row("Comment", i.comment),
+        ...of(i).map((u) => row(u.declared ? "Standby link" : "Uplink", where(u)))].filter(Boolean));
+    };
+    const ports = list.map((i, n) => {
+      const mine = of(i), up = i.oper === "up";
+      const fill = mine.some((u) => !u.declared) ? UPLINK_FILL : mine.length ? STANDBY_FILL : up ? "#3ddc84" : null;
+      return { port: n + 1, fiber: false, up: up || mine.length > 0, vid: null, tagged: [], fill, hint: [i.name, i.oper || "–", ...mine.map((u) => `→ ${where(u)}`)] };
+    });
+    front = panel(d.model, ports, { oneRow: true, onSelect: show });
+    front.node.addEventListener("mouseleave", () => { if (pinned) show(pinned); else detail.replaceChildren(); });
+    show(Math.max(1, list.findIndex((i) => i.oper === "up") + 1), true);
+    const kind = (u) => (u.declared ? "declared standby link" : "detected (LLDP)");
+    const remove = (u) => el("button", { type: "button", class: "btn light", onclick: async () => {
+      if (!window.confirm("Remove this declared link?")) return;
+      try { await api(`/api/declared-links/${u.declared}`, { method: "DELETE" }); await render(); } catch (e) { window.alert(e.message); }
+    } }, "Remove");
+    box.replaceChildren(el("div", { class: "card" },
+      el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "blue: uplink · amber: standby"),
+        el("span", { class: "spacer" }), ...tools, ...(menu ? burger(menu, sw.name) : [])),
+      el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), ...[legend()].filter(Boolean)),
+    ...(sw ? [el("div", { class: "card discovered" }, el("div", { class: "card-head" }, el("h2", {}, "Uplinks")),
+      uplinks.length ? el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...["Interface", "Switch", "Port", "How it is known", "Link", ""].map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...uplinks.map((u) => el("tr", {}, el("td", { translate: "no" }, u.interface || "–"),
+          el("td", {}, el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(u.switch_id)}`, translate: "no" }, u.switch)),
+          el("td", { class: "num" }, String(u.port)), el("td", {}, kind(u)),
+          el("td", {}, dot(u.up ? "ok" : "none"), ` ${u.up ? (u.blocked ? "blocked (STP)" : "up") : "down"}`),
+          el("td", {}, u.declared ? remove(u) : "")))))
+        : el("p", { class: "muted empty" }, "No uplink detected or declared."))] : []));
+  };
+  draw([]);
+  if (sw) api(`/api/routers/${encodeURIComponent(sw.id)}/uplinks`).then((found) => draw(found.uplinks)).catch(() => {});
+  return box;
+}
+
+// a router in the shape of a switch's data, for the handout
+function asSwitch(d) {
+  const vlans = Object.fromEntries((d.interfaces || []).filter((i) => i.type === "vlan" && i.vlan).map((i) => [i.vlan, i.comment || i.name]));
+  const ports = (d.interfaces || []).filter((i) => /^(ether|wlan|wifi)/.test(i.type || "")).map((i, n) => ({ port: n + 1, name: i.name,
+    alias: [i.name, i.comment, ...(i.ips || [])].filter(Boolean).join(" · "), media: "copper", oper: i.oper || "down", admin: "up", speed: i.speed || 0,
+    untagged: [], tagged: [], neighbors: [] }));
+  return { ...d, ports, vlans, own_vlans: Object.keys(vlans).map(Number) };
 }
 
 // a router: its front panel and what its interface tables say, for administrators
-function routerCard(d) {
+function routerCard(d, sw = null, menu = null, tools = []) {
   const head = el("div", { class: "card-head" }, el("h2", {}, "Interfaces"), me.admin ? el("span", { class: "muted" }, d.sys?.descr || "") : null);
   if (!me.admin) return el("div", { class: "card discovered" }, head, el("p", { class: "muted empty" }, "Intentionally left blank."));
   const row = (i) => el("tr", { class: i.oper && i.oper !== "up" ? "down" : "" },
@@ -404,7 +462,7 @@ function routerCard(d) {
   const table = el("div", { class: "card discovered" }, head,
     rows.length ? el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...["Name", "Type", "VLAN", "Link", "IP address", "MAC address", "MTU", "Comment"].map((h) => el("th", {}, h)))), el("tbody", {}, ...rows))
       : el("p", { class: "muted empty" }, "No interfaces to show."));
-  return el("div", {}, routerPanel(d), table);
+  return el("div", {}, routerPanel(d, sw, menu, tools), table);
 }
 
 // --- arranging (admins): drag with mouse or finger ---------------------------------
@@ -1939,6 +1997,33 @@ function stpMark(sw) {
   return mark;
 }
 
+// handout button with its format and colour choices, and the live view choice: the same for switches and routers
+function handoutControls(sw) {
+  const handout = el("button", { class: "btn light", type: "button", title: "Print sheet of this switch: front panel, VLANs and port lines",
+    onclick: async () => {
+      try { await downloadHandout(sw, await handoutChoice()); } catch (e) { window.alert(e.message); }
+    } }, "⤓ Handout");
+  const handoutPick = el("select", { class: "pick", "aria-label": "Handout format", title: "Format of the handout, for this browser",
+    onchange: (e) => { try { if (e.target.value) localStorage.setItem("handout", e.target.value); else localStorage.removeItem("handout"); } catch { /* not kept */ } } },
+    el("option", { value: "" }, "Handout: default"),
+    ...Object.entries(HANDOUT_FORMATS).map(([value, label]) => el("option", { value }, label)));
+  const inkPick = el("select", { class: "pick", "aria-label": "Handout colours", title: "Colour or black and white, for this browser",
+    onchange: (e) => { try { if (e.target.value) localStorage.setItem("handoutInk", e.target.value); else localStorage.removeItem("handoutInk"); } catch { /* not kept */ } } },
+    el("option", { value: "" }, "Ink: default"), el("option", { value: "colour" }, "Colour"), el("option", { value: "mono" }, "Black and white"));
+  try { inkPick.value = ["colour", "mono"].includes(localStorage.getItem("handoutInk")) ? localStorage.getItem("handoutInk") : ""; } catch { /* storage blocked */ }
+  try { handoutPick.value = HANDOUT_FORMATS[localStorage.getItem("handout")] ? localStorage.getItem("handout") : ""; } catch { /* storage blocked */ }
+  return [handoutPick, inkPick, handout];
+}
+
+function liveControl(sites, sw, peek = null) {
+  if (peek || sw.preview || sw.disabled) return null;
+  const choice = el("select", { class: "pick", "aria-label": "Live view", title: "Read the switch again and again",
+    onchange: (e) => { liveSeconds = Number(e.target.value); e.target.blur(); live(sites, sw); } },
+    ...[0, 10, 30, 60].map((s) => el("option", { value: String(s) }, s ? `Live: every ${s} s` : "Live: off")));
+  choice.value = String(liveSeconds);
+  return choice;
+}
+
 function renderSwitch(sites, sw, peek = null) {
   colors = sw.vlan_colors || {};
   const d = sw.data;
@@ -2000,7 +2085,15 @@ function renderSwitch(sites, sw, peek = null) {
   }
   if (!d) { content.append(el("p", {}, "No data from this switch yet.")); return; }
   if (peek && !sw.preview && otherSites(sw, sw.site.id).length) content.append(el("p", {}, alsoMark(sw, sw.site.id)));
-  if (d.kind === "router") { content.append(routerCard(d)); return; }
+  if (d.kind === "router") {
+    const at = !peek && !sw.preview && me.admin ? sites.sites.find((s) => s.id === sw.site.id) : null;
+    const listed = at && [...at.switches, ...(at.routers || [])].find((s) => s.id === sw.id);
+    const tools = !listed ? [] : [
+      liveControl(sites, sw, peek) && el("button", { class: "btn light panel-refresh", type: "button", title: "Refresh", onclick: render }, "↻ Refresh"),
+      liveControl(sites, sw, peek), ...handoutControls({ ...sw, data: asSwitch(d) })].filter(Boolean);
+    content.append(routerCard(d, listed ? sw : null, listed ? switchMenu(listed, at, sites.sites, { onPage: true }) : null, tools));
+    return;
+  }
   const mayAck = !peek && !sw.preview && canOn(sites.sites.find((s) => s.id === sw.site.id), "switches");
   if (d.health || d.poe_budget) content.append(healthCard(d.health || { temp: null, fans: [], psus: [], problems: [] }, d.poe_budget, sw.acked || {},
     mayAck ? (problem, ack) => acknowledge(sw.id, problem, ack).then(render) : null));
@@ -2153,26 +2246,8 @@ function renderSwitch(sites, sw, peek = null) {
   };
   drawLegend();
 
-  const handout = el("button", { class: "btn light", type: "button", title: "Print sheet of this switch: front panel, VLANs and port lines",
-    onclick: async () => {
-      try { await downloadHandout(sw, await handoutChoice()); } catch (e) { window.alert(e.message); }
-    } }, "⤓ Handout");
-  const handoutPick = el("select", { class: "pick", "aria-label": "Handout format", title: "Format of the handout, for this browser",
-    onchange: (e) => { try { if (e.target.value) localStorage.setItem("handout", e.target.value); else localStorage.removeItem("handout"); } catch { /* not kept */ } } },
-    el("option", { value: "" }, "Handout: default"),
-    ...Object.entries(HANDOUT_FORMATS).map(([value, label]) => el("option", { value }, label)));
-  const inkPick = el("select", { class: "pick", "aria-label": "Handout colours", title: "Colour or black and white, for this browser",
-    onchange: (e) => { try { if (e.target.value) localStorage.setItem("handoutInk", e.target.value); else localStorage.removeItem("handoutInk"); } catch { /* not kept */ } } },
-    el("option", { value: "" }, "Ink: default"), el("option", { value: "colour" }, "Colour"), el("option", { value: "mono" }, "Black and white"));
-  try { inkPick.value = ["colour", "mono"].includes(localStorage.getItem("handoutInk")) ? localStorage.getItem("handoutInk") : ""; } catch { /* storage blocked */ }
-  try { handoutPick.value = HANDOUT_FORMATS[localStorage.getItem("handout")] ? localStorage.getItem("handout") : ""; } catch { /* storage blocked */ }
-  let liveChoice = null;
-  if (!peek && !sw.preview && !sw.disabled) {
-    liveChoice = el("select", { class: "pick", "aria-label": "Live view", title: "Read the switch again and again",
-      onchange: (e) => { liveSeconds = Number(e.target.value); e.target.blur(); live(sites, sw); } },
-      ...[0, 10, 30, 60].map((s) => el("option", { value: String(s) }, s ? `Live: every ${s} s` : "Live: off")));
-    liveChoice.value = String(liveSeconds);
-  }
+  const [handoutPick, inkPick, handout] = handoutControls(sw);
+  const liveChoice = liveControl(sites, sw, peek);
   content.append(el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN"),
       el("span", { class: "spacer" }), patch ? patch.tools : null, poe ? poe.tools : null,

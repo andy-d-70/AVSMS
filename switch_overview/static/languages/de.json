@@ -2303,7 +2303,6 @@
  "a reason is needed": "ein Grund ist erforderlich",
  "only ports with issues that are not shut down and have no link can be acknowledged": "quittieren lassen sich nur Ports mit Problemen, die nicht abgeschaltet sind und keinen Link haben",
  "Selected: press Ctrl+C": "Markiert: Strg+C drücken",
- "one port per interface, green: link up": "ein Port je Schnittstelle, grün: Link aktiv",
  "what a switch sent to AVSMS": "was ein Switch an AVSMS gesendet hat",
  "AV device": "AV-Gerät",
  "Device type": "Gerätetyp",
@@ -2313,5 +2312,14 @@
  "Set type": "Typ setzen",
  "unknown device type": "unbekannter Gerätetyp",
  "{} of them say over LLDP that they are a switch": "{} davon melden über LLDP, dass sie ein Switch sind",
- "{}. Set the type anyway?": "{}. Typ trotzdem setzen?"
+ "{}. Set the type anyway?": "{}. Typ trotzdem setzen?",
+ "blue: uplink · amber: standby": "blau: Uplink · gelb: Reserve",
+ "declared standby link": "eingetragene Reserve-Verbindung",
+ "detected (LLDP)": "erkannt (LLDP)",
+ "How it is known": "Woher bekannt",
+ "Interface": "Schnittstelle",
+ "No uplink detected or declared.": "Kein Uplink erkannt oder eingetragen.",
+ "Standby link": "Reserve-Verbindung",
+ "Uplink": "Uplink",
+ "Uplinks": "Uplinks"
 }

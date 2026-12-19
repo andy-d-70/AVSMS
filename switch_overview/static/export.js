@@ -111,7 +111,7 @@ function handoutSheet(sw, mono = false, when = new Date()) {
   let y = 70 + ph * scale + 22;
 
   // legend: only the VLANs that exist on this switch, by ID, at most three lines
-  const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
+  const used = [...new Set([...(d.own_vlans || []), ...d.ports.flatMap((p) => [...p.untagged, ...p.tagged])])].sort((a, b) => a - b);   // own_vlans: a router's
   const LEGEND_LINES = 3;
   let x = M, row = 0, shown = 0;
   text(M, y, "VLANs", 12, { "font-weight": 700 });

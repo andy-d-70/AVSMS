@@ -310,6 +310,33 @@ def add_declared(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, An
             "off": a in cfg.disabled or b in cfg.disabled})
 
 
+def router_uplinks(cfg: AppCfg, rows: dict[str, dict[str, Any]], declared: list[dict[str, Any]], rid: str) -> list[dict[str, Any]]:
+    """Where a router hangs: switch ports that see it over LLDP, and the links declared for it (a standby uplink).
+    "interface" is the router's name for its end, empty where the switch does not learn it."""
+    sys_names = neighbors.names_of(rows)
+    names = [i.get("name") or "" for i in ((rows.get(rid) or {}).get("snapshot") or {}).get("interfaces") or []]
+    found = []
+    for sw in cfg.all_switches():
+        if sw.kind == "router":
+            continue
+        for port in ((rows.get(sw.id) or {}).get("snapshot") or {}).get("ports") or []:
+            for n in neighbors.of(port):
+                if neighbors.known_switch(cfg, sw.id, n, sys_names) != rid:
+                    continue
+                said = [str(n.get(k) or "") for k in ("port_id", "port_desc")]
+                mine = next((x for s in said for x in (s, s.rsplit("/", 1)[-1]) if x in names), "")
+                found.append({"switch_id": sw.id, "switch": sw.name, "port": port["port"], "interface": mine, "declared": None,
+                              "up": port.get("oper") == "up", "blocked": port.get("stp") == "blocked"})
+    for d in declared:
+        sw = cfg.switch(d["switch_id"])
+        if d["router_id"] != rid or not sw:
+            continue
+        port = _port_of(rows, sw.id, d["switch_port"]) or {}
+        found.append({"switch_id": sw.id, "switch": sw.name, "port": d["switch_port"], "interface": d["router_port"],
+                      "declared": d["id"], "up": port.get("oper") == "up", "blocked": port.get("stp") == "blocked"})
+    return found
+
+
 class Declared(BaseModel):
     """A link SNMP cannot see: router interface to switch port."""
     model_config = {"extra": "forbid"}
@@ -392,6 +419,15 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         if not user["admin"]:
             raise HTTPException(403, "only administrators declare links")
         return user
+
+    @app.get("/api/routers/{router_id}/uplinks")
+    async def uplinks(router_id: str, user=Depends(administrator)):
+        router = cfg.switch(router_id)
+        if not router or router.kind != "router":
+            raise HTTPException(404, "unknown switch")
+        store = state["store"]
+        return {"uplinks": router_uplinks(cfg, await asyncio.to_thread(store.snapshots_all),
+                                          await asyncio.to_thread(store.links_declared), router_id)}
 
     @app.post("/api/declared-links", dependencies=[Depends(same_origin)])
     async def declare(body: Declared, request: Request, user=Depends(administrator)):

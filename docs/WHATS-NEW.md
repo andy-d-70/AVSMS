@@ -38,7 +38,8 @@ While it is on it is part of the baseline, next to your other syslog servers.
 
 ### Routers and racks
 A router looks like a switch, in Sites and on its own page: one port per interface, green where
-the link is up. Its
+the link is up. On its page, point at a port for its details; uplinks are blue, standby links amber,
+and both are listed below. The router's menu is on the front panel. Its
 menu offers "Declare standby link" (administrators), for a link SNMP cannot see. In a rack, a
 device can be copied.
 

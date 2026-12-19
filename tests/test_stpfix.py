@@ -6,7 +6,7 @@ from unittest import mock
 
 from starlette.testclient import TestClient
 
-from switch_overview import auth, baseline, config, devicetypes, snmp, stpfix, store, web
+from switch_overview import auth, baseline, config, devicetypes, snmp, topology, stpfix, store, web
 
 PASSWORD = "correct-horse-battery"
 ORIGIN = {"Origin": "https://testserver"}
@@ -151,6 +151,17 @@ class StpFixTest(unittest.TestCase):
         self.spare = "down"                                         # gone again: the acknowledgement stays ended
         self.admin.post("/api/stp/refresh", json={"switch_id": self.sid})
         self.assertIsNone(self.port(3)["ack"])
+
+    def test_where_a_router_hangs(self):
+        rows = {"gate": {"snapshot": {"interfaces": [{"name": "ether1"}, {"name": "ether2"}]}},
+                self.sid: {"snapshot": {"ports": [{"port": 1, "oper": "up", "neighbors": [{"address": "192.0.2.1", "port_id": "bridge/ether1"}]},
+                                                  {"port": 5, "oper": "down"}]}}}
+        cfg = config.parse({"sites": [{"name": "Hall", "switches": [{"name": "one", "host": "192.0.2.11"}],
+                                       "routers": [{"name": "gate", "host": "192.0.2.1"}]}]})
+        got = topology.router_uplinks(cfg, rows, [{"id": 3, "router_id": "gate", "router_port": "ether2", "switch_id": "one", "switch_port": 5}], "gate")
+        self.assertEqual([(u["interface"], u["port"], u["declared"], u["up"]) for u in got], [("ether1", 1, None, True), ("ether2", 5, 3, False)])
+        self.assertEqual(self.viewer.get("/api/routers/gate/uplinks").status_code, 403)
+        self.assertEqual(self.admin.get(f"/api/routers/{self.sid}/uplinks").status_code, 404)
 
     def test_device_types(self):
         mac = "02:00:00:00:00:21"
