@@ -146,7 +146,7 @@ function rackMenu(rack, data) {
     menu.append(item("Edit rack", () => openRackForm(rack, data.sites)), item("Add device", () => openRackAdd(rack)),
       item("Add other device", () => openRackOther(rack)), item("Batch add", () => openRackBatch(rack)));
     if (rack.devices.some((d) => d.other)) menu.append(item("Edit other device", () => openRackOther(rack, rack.devices.find((d) => d.other))));
-    if (rack.devices.length) menu.append(item("Place device", () => openRackPlace(rack)), item("Remove device", () => openRackRemove(rack)));
+    if (rack.devices.length) menu.append(item("Copy device", () => openRackCopy(rack)), item("Place device", () => openRackPlace(rack)), item("Remove device", () => openRackRemove(rack)));
   }
   menu.append(item("Export CSV", () => rackCSV(rack)));
   if (data.may_edit) menu.append(el("hr"), item("Delete rack", async () => {
@@ -168,9 +168,32 @@ function rackCSV(rack) {
 const placeRack = (id, body) => api(`/api/switches/${encodeURIComponent(id)}/rack`, { method: "POST", body: JSON.stringify(body) });
 const layoutRack = (rack, items) => api(`/api/racks/${encodeURIComponent(rack.id)}/layout`, { method: "POST", body: JSON.stringify({ items }) });
 
+// A browser's list only offers what matches the text in the field, so a chosen kind would hide all others: a kind from
+// the list is taken out of the field while it has the focus, and comes back unless another one is chosen or typed
 function kindInput(value = "") {
-  return [el("input", { type: "text", maxlength: "40", value, list: "rack-kinds" }),
-    el("datalist", { id: "rack-kinds" }, ...RACK_KINDS.map((k) => el("option", { value: k })))];
+  const input = el("input", { type: "text", maxlength: "40", value, list: "rack-kinds" });
+  let before = "", hint = "";
+  const open = () => {
+    if (!RACK_KINDS.includes(input.value)) return;
+    before = input.value;
+    hint = input.placeholder;
+    input.placeholder = before;
+    input.value = "";
+  };
+  const close = () => {
+    if (!before) return;
+    if (!input.value) input.value = before;
+    input.placeholder = hint;
+    before = "";
+  };
+  input.addEventListener("focus", open);
+  input.addEventListener("click", open);
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") close();                                     // Enter saves before the field is left
+    else if ((e.key === "Backspace" || e.key === "Delete") && !input.value) { before = ""; input.placeholder = hint; }  // no kind
+  });
+  return [input, el("datalist", { id: "rack-kinds" }, ...RACK_KINDS.map((k) => el("option", { value: k })))];
 }
 
 // the switches that could go into this rack, by site; a switch shown at two sites is listed once
@@ -267,6 +290,46 @@ function openRackPlace(rack) {
   rackDialog(`Place device in ${rack.name}`, [el("label", {}, "Device", device), el("label", {}, "Place (lowest unit, may stay empty)", position),
     el("label", {}, "Units it takes", units)], "Save",
   () => layoutRack(rack, [{ ...itemOf(rack.devices.find((d) => d.id === device.value)), position: Number(position.value) || null, units: Number(units.value) || 1 }]));
+}
+
+// What copying writes. to: "new" (name, position), "switch" (id, position) or "device" (target of this rack).
+// A polled switch has a height only; kind and note go from one other device to another. A switch is in one place.
+function copyItem(source, to, { name, id, position, target }) {
+  if (to === "switch") return { switch_id: id, position, units: source.units };
+  if (to === "new") return { name, kind: source.other ? source.kind : "", note: source.other ? source.note : "", position, units: source.units };
+  const item = { ...itemOf(target), position: target.position || null, units: source.units };
+  if (!target.other) return item;
+  return { ...item, name: target.name, kind: source.other ? source.kind : target.kind, note: source.other ? source.note : target.note };
+}
+
+async function openRackCopy(rack) {
+  let sites;
+  try { sites = await rackCandidates(rack); } catch (e) { if (!(e instanceof LoginRequired)) window.alert(e.message); return; }
+  const inRack = () => rack.devices.map((d) => el("option", { value: d.id, translate: "no" }, d.name));
+  const source = el("select", { required: "" }, el("option", { value: "" }, "Choose a device"), ...inRack());
+  const to = el("select", {}, el("option", { value: "new" }, "A new device"), el("option", { value: "switch" }, "A detected switch"),
+    el("option", { value: "device" }, "A device of this rack"));
+  const name = el("input", { type: "text", maxlength: "64" });
+  const found = el("select", {}, el("option", { value: "" }, "Choose a device"),
+    ...sites.map((s) => el("optgroup", { label: s.name, translate: "no" }, ...s.free.map((w) => el("option", { value: w.id }, w.label)))));
+  const target = el("select", {}, el("option", { value: "" }, "Choose a device"), ...inRack());
+  const position = numberIn();
+  const rows = [[el("label", {}, "Name", name), name, ["new"]], [el("label", {}, "Switch", found), found, ["switch"]],
+    [el("label", {}, "Device to overwrite", target), target, ["device"]],
+    [el("label", {}, "Place (lowest unit, may stay empty)", position), position, ["new", "switch"]]];
+  const show = () => rows.forEach(([row, field, when]) => {
+    row.hidden = !when.includes(to.value);
+    if (field !== position) field.required = !row.hidden;
+  });
+  to.addEventListener("change", show);
+  show();
+  rackDialog(`Copy device in ${rack.name}`, [el("label", {}, "Copy from", source), el("label", {}, "Copy to", to), ...rows.map(([row]) => row),
+    el("p", { class: "muted" }, "Copied are the units, and between other devices also kind and note.")], "Save", async () => {
+    const from = rack.devices.find((d) => d.id === source.value);
+    const onto = rack.devices.find((d) => d.id === target.value);
+    if (to.value === "device" && onto.id === from.id) throw new Error("Choose another device.");
+    await layoutRack(rack, [copyItem(from, to.value, { name: name.value, id: found.value, position: Number(position.value) || null, target: onto })]);
+  });
 }
 
 function openRackRemove(rack) {

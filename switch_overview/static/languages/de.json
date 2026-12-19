@@ -2213,5 +2213,15 @@
  "Australia": "Australien",
  "Switch to look at": "Switch zum Ansehen",
  "{} of {} to look at": "{} von {} zu prüfen",
- "One per line: IP address. Compared only for now": "Eine pro Zeile: IP-Adresse. Vorerst nur Vergleich"
+ "One per line: IP address. Compared only for now": "Eine pro Zeile: IP-Adresse. Vorerst nur Vergleich",
+ "A detected switch": "Ein erkannter Switch",
+ "A device of this rack": "Ein Gerät dieses Racks",
+ "A new device": "Ein neues Gerät",
+ "Choose another device.": "Ein anderes Gerät wählen.",
+ "Copied are the units, and between other devices also kind and note.": "Kopiert werden die Höheneinheiten, zwischen anderen Geräten auch Art und Notiz.",
+ "Copy device": "Gerät kopieren",
+ "Copy device in {}": "Gerät kopieren in {}",
+ "Copy from": "Kopieren von",
+ "Copy to": "Kopieren nach",
+ "Device to overwrite": "Zu überschreibendes Gerät"
 }
