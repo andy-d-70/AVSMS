@@ -35,7 +35,26 @@ const UI_BUILD = new URL(document.currentScript.src).searchParams.get("v");
 let uiStale = false;
 window.addEventListener("hashchange", (e) => { if (uiStale) { e.stopImmediatePropagation(); location.reload(); } });
 
+// Something runs: a bar at the top, for every request of somebody's doing that takes noticeably long
+let pending = 0, busyTimer = 0;
+function busy(step) {
+  pending += step;
+  clearTimeout(busyTimer);
+  if (pending > 0) busyTimer = setTimeout(() => document.documentElement.classList.add("working"), 350);
+  else document.documentElement.classList.remove("working");
+}
+
 async function api(path, opts = {}) {
+  const shown = !background;
+  if (shown) busy(1);
+  try {
+    return await request(path, opts);
+  } finally {
+    if (shown) busy(-1);
+  }
+}
+
+async function request(path, opts) {
   if (opts.method && opts.method !== "GET" && path !== "/api/session") seenChanges = null;     // what I change myself is drawn already
   const r = await fetch(path, { credentials: "same-origin", ...opts,
     headers: { "Content-Type": "application/json", ...(background ? { "x-background": "1" } : {}), ...(opts.headers || {}) } });

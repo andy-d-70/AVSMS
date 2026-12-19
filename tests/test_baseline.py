@@ -172,6 +172,12 @@ class PageTest(unittest.TestCase):
         self.post("/accept", {"switch_id": self.sid, "item": "telnet", "comment": "old tool"})
         self.assertEqual(self.rows()["telnet"], "accepted")
         self.post("/accept", {"switch_id": self.sid, "item": "telnet", "accept": False})
+        self.post("/accept-all", {"switch_id": self.sid, "comment": "lab"}, 403, self.viewer)
+        self.post("/accept-all", {"switch_id": self.sid, "comment": "lab"})
+        self.assertEqual(self.rows(), {"ssh": "accepted", "telnet": "accepted", "location": "ok"})
+        self.post("/accept-all", {"switch_id": self.sid}, 409)
+        for item in ("ssh", "telnet"):
+            self.post("/accept", {"switch_id": self.sid, "item": item, "accept": False})
 
         apply = {"switch_id": self.sid, "items": ["ssh"]}
         self.post("/apply", apply, 403)                       # writing is not switched on for this switch
@@ -189,6 +195,14 @@ class PageTest(unittest.TestCase):
         self.post("/allow", {"switch_id": self.sid, "allowed": True})
         got = self.post("/apply", apply)
         self.assertEqual((got["written"], got["failed"], got["still"]), (1, [], []))
+        seen = self.admin.get("/api/baseline/log", params={"switch_id": self.sid}).json()
+        text = "\n".join(seen["lines"])
+        for part in ("read SSH", "write SSH: on", "set [", "accepted by the switch", "reading back", "done:"):
+            self.assertIn(part, text)
+        for secret in ("authentication-1", "privacy-pass-1", "writer\n"):
+            self.assertNotIn(secret, text)
+        self.assertFalse(seen["running"])
+        self.assertEqual(self.viewer.get("/api/baseline/log", params={"switch_id": self.sid}).status_code, 403)
         self.post("/apply", {"switch_id": self.sid, "items": ["telnet"]}, 409)                              # not confirmed
         self.post("/apply", {"switch_id": self.sid, "items": ["telnet"], "ssh_login_checked": True})
         self.assertEqual(self.rows(), {"ssh": "ok", "telnet": "ok", "location": "ok"})

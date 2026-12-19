@@ -52,6 +52,31 @@ const BASELINE_ZONES = [
 ];
 let baselineScope = "";                         // "" = all sites
 let baselineSwitch = "";                        // the switch looked at: none until one is searched for
+// The popup with everything read and written, filled while the server works. finish(text) shows the outcome.
+function debugLog(title, sid) {
+  const lines = el("pre", { class: "livelog", translate: "no", tabindex: "0" });
+  const busy = el("span", { class: "spin", role: "img", "aria-label": "Working" });
+  const said = el("p", { class: "muted", role: "status" }, "Working …");
+  const dialog = el("dialog", { class: "dialog wide" });
+  let open = true, timer = 0;
+  const fetchLog = async () => {
+    try {
+      const log = await api(`/api/baseline/log?switch_id=${encodeURIComponent(sid)}`);
+      const atEnd = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
+      lines.textContent = log.lines.join("\n");
+      if (atEnd) lines.scrollTop = lines.scrollHeight;
+    } catch { /* the outcome is shown anyway */ }
+  };
+  const tick = async () => { await fetchLog(); if (open) timer = setTimeout(tick, 700); };
+  dialog.append(el("h2", {}, title, " ", busy), lines, said,
+    el("div", { class: "admin-form" }, el("button", { class: "btn light", type: "button", onclick: () => dialog.close() }, "Close")));
+  dialog.addEventListener("close", () => { open = false; clearTimeout(timer); dialog.remove(); });
+  document.body.append(dialog);
+  dialog.showModal();
+  timer = setTimeout(tick, 200);
+  return { finish: async (text) => { open = false; clearTimeout(timer); await fetchLog(); busy.hidden = true; said.textContent = text; } };
+}
+
 function renderBaseline(d) {
   const reload = async () => {
     const data = await api("/api/baseline");
@@ -132,8 +157,24 @@ function renderBaseline(d) {
     const correct = async () => {
       const items = [...picks].filter(([, box]) => box.checked).map(([item]) => item);
       if (!items.length || !confirm(`Write ${items.length} setting(s) to ${sw.name}?`)) return;
-      const r = await post("/api/baseline/apply", { switch_id: sw.id, items, remove_extra: extra.checked, ssh_login_checked: ssh.checked });
-      if (r && (r.failed.length || r.still.length)) alert([...r.failed, ...(r.still.length ? [`Still differs: ${r.still.join(", ")}`] : [])].join("\n"));
+      const log = debugLog(`Correcting ${sw.name}`, sw.id);
+      try {
+        const r = await api("/api/baseline/apply", { method: "POST", body: JSON.stringify({ switch_id: sw.id, items, remove_extra: extra.checked, ssh_login_checked: ssh.checked }) });
+        await log.finish([...r.failed, ...(r.still.length ? [`Still differs: ${r.still.join(", ")}`] : [])].join(" · ") || "Written and read back.");
+      } catch (e) { if (!(e instanceof LoginRequired)) await log.finish(e.message); }
+      await reload();
+    };
+    const checkOne = async () => {
+      const log = debugLog(`Reading ${sw.name}`, sw.id);
+      try {
+        await api("/api/baseline/check", { method: "POST", body: JSON.stringify({ switch_id: sw.id }) });
+        await log.finish("Read.");
+      } catch (e) { if (!(e instanceof LoginRequired)) await log.finish(e.message); }
+      await reload();
+    };
+    const acceptAll = () => {
+      const comment = prompt("Why is this intended?");
+      if (comment !== null) post("/api/baseline/accept-all", { switch_id: sw.id, comment });
     };
     const keep = () => { if (confirm(`Save the configuration on ${sw.name}? This keeps every unsaved change on the switch.`)) post("/api/baseline/save", { switch_id: sw.id }); };
     const accept = (r) => {
@@ -147,7 +188,9 @@ function renderBaseline(d) {
       el("span", { class: "muted" }, sw.error ? `Not reached: ${sw.error}` : !sw.rows.length ? "Not checked yet"
         : open.length ? `${open.length} to look at` : "As in the baseline"),
       el("span", { class: "spacer" }),
-      el("button", { type: "button", class: "btn ghost", onclick: () => post("/api/baseline/check", { switch_id: sw.id }) }, "Check now")),
+      sw.rows.filter((r) => r.state === "differs" || r.state === "extra").length > 1
+        ? el("button", { type: "button", class: "btn ghost", onclick: acceptAll }, "Accept all") : null,
+      el("button", { type: "button", class: "btn ghost", onclick: checkOne }, "Check now")),
       sw.rows.length ? el("div", { class: "tables" }, el("table", { class: "ports" },
         el("thead", {}, el("tr", {}, ...["", "Setting", "State", "Baseline", "On the switch", ""].map((h) => el("th", {}, h)))),
         el("tbody", {}, ...sw.rows.map((r) => el("tr", {},
@@ -184,8 +227,18 @@ function renderBaseline(d) {
   show(baselineSwitch);
   $("#sites").replaceChildren(el("div", { class: "status" }, el("div", { class: "toolbar" }, el("h1", {}, "Baseline"),
     el("span", { class: "muted" }, d.running ? "Checking…" : "Switches are checked once a day"),
+    d.running ? el("span", { class: "spin", role: "img", "aria-label": "Reading the switches" }) : null,
     el("span", { class: "spacer" }),
     el("button", { type: "button", class: "btn ghost", onclick: reload }, "Refresh"),
     el("button", { type: "button", class: "btn", onclick: checkAll }, "Check all now")),
     editor, finder, chosen));
+  // "Check all now" runs on the server: look again until it is done, without redrawing under somebody typing
+  if (d.running) setTimeout(async function follow() {
+    if (location.hash !== "#/baseline") return;
+    try {
+      const data = await api("/api/baseline");
+      if (data.running || editor.contains(document.activeElement)) setTimeout(follow, 3000);
+      else if (location.hash === "#/baseline") renderBaseline(data);
+    } catch { /* signed out or the server is away */ }
+  }, 3000);
 }

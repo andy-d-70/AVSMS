@@ -1011,3 +1011,10 @@ table.ports td.col-cut input { width:100%; min-width:0; }
 [aria-invalid="true"] { outline:2px solid var(--bad); }
 .fits { color:var(--ok); font-weight:700; }
 .dialog label[hidden] { display:none; }
+.dialog.wide { width:min(1000px, 96vw); }
+.livelog { height:min(56vh, 520px); overflow:auto; margin:0; padding:10px 12px; border-radius:6px; background:#10151f; color:#d7deea; font:12px/1.45 ui-monospace, monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+html.working::after { content:""; position:fixed; top:0; left:0; width:100%; height:3px; z-index:1000; background:linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 40% 100% no-repeat var(--line); animation:working 1.1s linear infinite; }
+@keyframes working { from { background-position:-60% 0; } to { background-position:160% 0; } }
+@media (prefers-reduced-motion: reduce) { html.working::after { animation:none; background:var(--accent); } }
+/* Select all, Acknowledge and Delete stay in sight while the messages scroll */
+.filter-row.bulk-messages { position:sticky; top:var(--top, 56px); z-index:3; padding-top:8px; padding-bottom:8px; background:var(--bg); }

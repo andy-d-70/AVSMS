@@ -2223,5 +2223,12 @@
  "Copy device in {}": "Gerät kopieren in {}",
  "Copy from": "Kopieren von",
  "Copy to": "Kopieren nach",
- "Device to overwrite": "Zu überschreibendes Gerät"
+ "Device to overwrite": "Zu überschreibendes Gerät",
+ "Accept all": "Alle akzeptieren",
+ "Correcting {}": "{} wird korrigiert",
+ "Read.": "Gelesen.",
+ "Reading {}": "{} wird gelesen",
+ "Working": "Läuft",
+ "Working …": "Läuft …",
+ "Written and read back.": "Geschrieben und zurückgelesen."
 }

@@ -402,6 +402,45 @@ async def send(sw: config.SwitchCfg, creds: dict[str, str], steps: list[tuple[st
     return failed
 
 
+# --- the debug log ---------------------------------------------------------------
+# What was asked, what came back and what was written, kept in memory per switch for the popup. No credentials:
+# only object numbers and values of settings pass through here.
+LOG_LINES, LOG_ROWS = 1500, 40
+
+
+def raw_text(v: Any) -> str:
+    """An SNMP value as it came: text where it is text, else bytes in hex (4 bytes also as an address)."""
+    if v is None:
+        return "(no answer)"
+    if isinstance(v, tuple):
+        return str(v[1])
+    if isinstance(v, bytes):
+        shown = v.decode("ascii", "replace")
+        if v and all(32 <= c < 127 for c in v):
+            return f'"{shown}"'
+        return "0x" + v.hex() + (f" ({ipaddress.IPv4Address(v)})" if len(v) == 4 else "")
+    return snmp.text(str(v)) if isinstance(v, str) else str(v)
+
+
+def described(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> list[str]:
+    """Every value read, raw, and what was made of it."""
+    names = {f["oid"]: f["label"] for f in FIELDS.values() if f.get("oid")}
+    names.update({SSH_KEYS: "SSH host keys", PORT_MASK: "service port mask", GATEWAYS[1]: "IP default gateway",
+                  GATEWAYS[2]: "service port gateway", GATEWAYS[3]: "next hop of the default route",
+                  IP_IF: "address -> interface", IP_MASK: "address -> mask", VLAN_IF: "routing VLAN -> interface",
+                  LOG_HOST + "2": "syslog address type", LOG_HOST + "3": "syslog address", LOG_HOST + "4": "syslog port",
+                  LOG_HOST + "8": "syslog TLS", NTP + "2": "NTP address type", NTP + "3": "NTP address",
+                  DNS_STATUS: "DNS servers"})
+    lines = [f"read {names[o]} [{o}] = {raw_text(scalars.get(o))}" for o in names if o not in tables]
+    for base, found in tables.items():
+        lines.append(f"read table {names.get(base, base)} [{base}]: {len(found)} row(s)")
+        lines += [f"    .{i} = {raw_text(v)}" for i, v in list(found.items())[:LOG_ROWS]]
+    lines.append(f"polled address: {scalars.get('polled') or '(unknown)'}")
+    lines += [f"result {FIELDS[k]['label']}: {', '.join(v) if isinstance(v, list) else v}"
+              for k, v in decode(scalars, tables).items()]
+    return lines
+
+
 # --- running ---------------------------------------------------------------------
 class Checker:
     """Keeps what each switch answered; writes to the database only when that changes."""
@@ -413,6 +452,21 @@ class Checker:
         self.lock = asyncio.Lock()
         self.task: asyncio.Task | None = None
         self.manual: asyncio.Task | None = None
+        self.logs: dict[str, dict[str, Any]] = {}
+
+    def start_log(self, sid: str) -> None:
+        self.logs[sid] = {"lines": [], "running": True}
+
+    def note(self, sid: str, *lines: str) -> None:
+        """Adds to the log of a running action; without one nothing is kept."""
+        entry = self.logs.get(sid)
+        if entry and entry["running"] and len(entry["lines"]) < LOG_LINES:
+            now = time.strftime("%H:%M:%S")
+            entry["lines"] += [f"{now}  {line}" for line in lines]
+
+    def end_log(self, sid: str) -> None:
+        if sid in self.logs:
+            self.logs[sid]["running"] = False
 
     def switches(self) -> list[config.SwitchCfg]:
         return [s for s in self.cfg.all_switches() if s.kind == "switch" and s.id not in self.cfg.disabled]
@@ -432,11 +486,14 @@ class Checker:
         """Reads one switch and keeps the answer; -> the raw answers, None when it did not answer."""
         store = self.state["store"]
         self.times[sw.id] = time.time()
+        self.note(sw.id, f"reading {sw.name} ({sw.host}) with the polling access")
         try:
             scalars, tables = await self.fetch_io(sw)
         except Exception as exc:
             self.errors[sw.id] = str(exc) or type(exc).__name__
+            self.note(sw.id, f"no answer: {self.errors[sw.id]}")
             return None
+        self.note(sw.id, *described(scalars, tables))
         self.errors.pop(sw.id, None)
         async with self.lock:
             values = await asyncio.to_thread(store.settings_get)
@@ -498,6 +555,12 @@ class Accept(BaseModel):
     item: str = Field(max_length=40)
     comment: str = Field("", max_length=200)
     accept: bool = True
+    model_config = {"extra": "forbid"}
+
+
+class AcceptAll(BaseModel):
+    switch_id: str = Field(max_length=255)
+    comment: str = Field("", max_length=200)
     model_config = {"extra": "forbid"}
 
 
@@ -608,10 +671,19 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         if cfg.demo:
             raise HTTPException(409, "demo mode: there are no switches to read")
         if body.switch_id:
-            await checker.check(switch(body.switch_id))
+            sw = switch(body.switch_id)
+            checker.start_log(sw.id)
+            try:
+                await checker.check(sw)
+            finally:
+                checker.end_log(sw.id)
         elif not (checker.manual and not checker.manual.done()):
             checker.manual = asyncio.create_task(checker.check_all())
         return {"ok": True}
+
+    @app.get("/api/baseline/log")
+    async def read_log(switch_id: str, user=Depends(admin)):
+        return state["baseline"].logs.get(switch(switch_id).id) or {"lines": [], "running": False}
 
     @app.post("/api/baseline/accept", dependencies=[Depends(same_origin)])
     async def accept(body: Accept, request: Request, user=Depends(admin)):
@@ -632,29 +704,64 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         request.state.journal_detail = f"{sw.id}: {body.item} {'accepted' if body.accept else 'checked again'}"
         return {"rows": checker.rows(sw, await run(state["store"].settings_get))}
 
+    @app.post("/api/baseline/accept-all", dependencies=[Depends(same_origin)])
+    async def accept_all(body: AcceptAll, request: Request, user=Depends(admin)):
+        sw, checker = switch(body.switch_id), state["baseline"]
+        async with saving:
+            values = await run(state["store"].settings_get)
+            todo = [r["item"] for r in checker.rows(sw, values) if r["state"] in ("differs", "extra")]
+            if not todo:
+                raise HTTPException(409, "there is nothing to accept")
+            found = load(values, RESULTS)[sw.id]["found"]
+            accepted = load(values, ACCEPTED)
+            for item in todo:
+                accepted.setdefault(sw.id, {})[item] = {"have": found[item], "comment": snmp.text(body.comment),
+                                                        "by": user["username"], "at": time.time()}
+            await run(state["store"].settings_set, {ACCEPTED: json.dumps(accepted)})
+        request.state.journal_detail = f"{sw.id}: {', '.join(todo)} accepted"
+        return {"rows": checker.rows(sw, await run(state["store"].settings_get))}
+
     @app.post("/api/baseline/apply", dependencies=[Depends(same_origin)])
     async def apply(body: Apply, request: Request, user=Depends(admin)):
         sw, creds = await ready(body.switch_id)
         async with writing.setdefault(sw.id, asyncio.Lock()):
             checker = state["baseline"]
-            raw = await checker.check(sw)                     # decide on what the switch says now
-            if raw is None:
-                raise HTTPException(502, checker.errors.get(sw.id) or "no answer")
-            rows = checker.rows(sw, await run(state["store"].settings_get))
-            by = {r["item"]: r for r in rows}
-            if "telnet" in body.items and by.get("telnet", {}).get("want") == "off":
-                if decode(*raw).get("ssh") != "on" or not body.ssh_login_checked:
-                    raise HTTPException(409, "Telnet: first switch SSH on, log in by SSH and confirm that it works")
+            checker.start_log(sw.id)
             try:
-                steps = plan(rows, body.items, body.remove_extra, raw[1], raw[0])
-            except ValueError as exc:
-                raise HTTPException(409, str(exc)) from None
-            failed = await checker.send_io(sw, creds, steps)
-            await checker.check(sw)                           # read back: what counts is what the switch says
-            rows = checker.rows(sw, await run(state["store"].settings_get))
-            request.state.journal_detail = f"{sw.id}: {', '.join(body.items)}{f' ({len(failed)} refused)' if failed else ''}"
-            return {"written": len(steps) - len(failed), "failed": failed, "rows": rows,
-                    "still": [r["label"] for r in rows if r["item"] in body.items and r["state"] == "differs"]}
+                return await correct(checker, sw, creds, body, request)
+            except HTTPException as exc:
+                checker.note(sw.id, f"stopped: {exc.detail}")
+                raise
+            finally:
+                checker.end_log(sw.id)
+
+    async def correct(checker, sw, creds, body: Apply, request: Request) -> dict[str, Any]:
+        raw = await checker.check(sw)                         # decide on what the switch says now
+        if raw is None:
+            raise HTTPException(502, checker.errors.get(sw.id) or "no answer")
+        rows = checker.rows(sw, await run(state["store"].settings_get))
+        by = {r["item"]: r for r in rows}
+        if "telnet" in body.items and by.get("telnet", {}).get("want") == "off":
+            if decode(*raw).get("ssh") != "on" or not body.ssh_login_checked:
+                raise HTTPException(409, "Telnet: first switch SSH on, log in by SSH and confirm that it works")
+        try:
+            steps = plan(rows, body.items, body.remove_extra, raw[1], raw[0])
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        checker.note(sw.id, f"{len(steps)} write(s) with the SNMPv3 write user")
+        failed: list[str] = []
+        for what, binds in steps:
+            checker.note(sw.id, f"write {what}", *[f"    set [{o}] = {raw_text(v)}" for o, v in binds])
+            refused = await checker.send_io(sw, creds, [(what, binds)])
+            failed += refused
+            checker.note(sw.id, f"    refused: {refused[0]}" if refused else "    accepted by the switch")
+        checker.note(sw.id, "reading back")
+        await checker.check(sw)                               # what counts is what the switch says
+        rows = checker.rows(sw, await run(state["store"].settings_get))
+        still = [r["label"] for r in rows if r["item"] in body.items and r["state"] == "differs"]
+        checker.note(sw.id, f"still differs: {', '.join(still)}" if still else "done: the switch says what was written")
+        request.state.journal_detail = f"{sw.id}: {', '.join(body.items)}{f' ({len(failed)} refused)' if failed else ''}"
+        return {"written": len(steps) - len(failed), "failed": failed, "rows": rows, "still": still}
 
     @app.post("/api/baseline/save", dependencies=[Depends(same_origin)])
     async def save_on_switch(body: Save, request: Request, user=Depends(admin)):

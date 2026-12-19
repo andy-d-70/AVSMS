@@ -29,6 +29,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/writes/switch"): "switch_writes",
     ("POST", "/api/baseline"): "baseline_save",
     ("POST", "/api/baseline/accept"): "baseline_accept",
+    ("POST", "/api/baseline/accept-all"): "baseline_accept",
     ("POST", "/api/baseline/apply"): "baseline_apply",
     ("POST", "/api/baseline/save"): "baseline_store",
     ("POST", "/api/baseline/allow"): "baseline_allow",
