@@ -23,6 +23,33 @@ const BASELINE_LABELS = {
   ecdsa_key: "SSH ECDSA key",
   dsa_key: "SSH DSA key",
 };
+// how each entry is written: [hint, example]
+const BASELINE_HINTS = {
+  syslog_hosts: ["One per line: address:port udp or tls. Without them: port 514, udp. tls runs over TCP (port 6514); plain TCP is not offered by the switches", "192.0.2.10:514 udp\nlog.example.org:6514 tls"],
+  ntp: ["One per line: address or name", "192.0.2.20\nntp.example.org"],
+  dns: ["One per line: IP address", "192.0.2.53"],
+  domain: ["A domain name", "av.example.org"],
+  tz_hours: ["Hours from UTC, -12 to 13", "1"],
+  tz_minutes: ["Minutes, 0 to 59", "0"],
+  tz_name: ["Short name of the time zone", "CET"],
+  location: ["Plain letters and digits, up to 64, no umlauts", "Rack 1"],
+  contact: ["Plain letters and digits, up to 64, no umlauts", "it@example.org"],
+  netmask: ["A subnet mask", "255.255.255.0"],
+  gateway: ["An IPv4 address", "192.0.2.1"],
+  mgmt_vlan: ["A VLAN ID, 1 to 4094", "10"],
+};
+// well known time zones: [tzdata name, hours, minutes, short name, summer time rule of the switch]
+const BASELINE_ZONES = [
+  ["UTC", 0, 0, "UTC", "none"], ["Europe/London", 0, 0, "GMT", "EU"], ["Europe/Lisbon", 0, 0, "WET", "EU"],
+  ["Europe/Berlin", 1, 0, "CET", "EU"], ["Europe/Vienna", 1, 0, "CET", "EU"], ["Europe/Zurich", 1, 0, "CET", "EU"],
+  ["Europe/Paris", 1, 0, "CET", "EU"], ["Europe/Athens", 2, 0, "EET", "EU"], ["Europe/Helsinki", 2, 0, "EET", "EU"],
+  ["Africa/Johannesburg", 2, 0, "SAST", "none"], ["Europe/Istanbul", 3, 0, "TRT", "none"], ["Europe/Moscow", 3, 0, "MSK", "none"],
+  ["Asia/Dubai", 4, 0, "GST", "none"], ["Asia/Kolkata", 5, 30, "IST", "none"], ["Asia/Bangkok", 7, 0, "ICT", "none"],
+  ["Asia/Singapore", 8, 0, "SGT", "none"], ["Asia/Shanghai", 8, 0, "CST", "none"], ["Asia/Tokyo", 9, 0, "JST", "none"],
+  ["Australia/Sydney", 10, 0, "AEST", "Australia"], ["America/Sao_Paulo", -3, 0, "BRT", "none"],
+  ["America/New_York", -5, 0, "EST", "USA"], ["America/Chicago", -6, 0, "CST", "USA"], ["America/Denver", -7, 0, "MST", "USA"],
+  ["America/Phoenix", -7, 0, "MST", "none"], ["America/Los_Angeles", -8, 0, "PST", "USA"],
+];
 let baselineScope = "";                         // "" = all sites
 function renderBaseline(d) {
   const reload = async () => {
@@ -46,19 +73,49 @@ function renderBaseline(d) {
       ? el("select", {}, ...["", ...f.choices].map((c) => el("option", { value: c }, c || "–")))
       : f.kind === "list" ? el("textarea", { rows: "2" }) : el("input", { type: "text" });
     input.value = Array.isArray(value) ? value.join("\n") : value ?? "";
-    return { f, input };
+    const [hint, example] = BASELINE_HINTS[f.name] || [];
+    if (hint) { input.setAttribute("title", hint); input.setAttribute("placeholder", example); }
+    const wrong = el("span", { class: "warn-text" });
+    const typed = () => (f.kind === "list" ? input.value.split(/[\n,]+/).map((v) => v.trim()).filter(Boolean) : input.value.trim());
+    let wait = 0;
+    if (hint) input.addEventListener("input", () => {
+      clearTimeout(wait);
+      wait = setTimeout(async () => {
+        const text = input.value;
+        try {
+          const { error } = await api("/api/baseline/syntax", { method: "POST", body: JSON.stringify({ values: { [f.name]: typed() } }) });
+          if (text !== input.value) return;               // typed on since: the next answer counts
+          wrong.textContent = error ? "Not valid" : "";
+          wrong.setAttribute("title", error);
+          input.setAttribute("aria-invalid", error ? "true" : "false");
+        } catch { /* Save checks again */ }
+      }, 400);
+    });
+    return { f, input, typed, help: hint ? el("span", { class: "muted" }, hint) : null, wrong };
   });
+  // choosing a time zone fills the four entries it stands for
+  const byName = Object.fromEntries(inputs.map(({ f, input }) => [f.name, input]));
+  const zoneFields = ["tz_hours", "tz_minutes", "tz_name", "summer_time"];
+  const zone = el("select", {}, el("option", { value: "" }, "–"),
+    ...BASELINE_ZONES.map(([name]) => el("option", { value: name, translate: "no" }, name)));
+  const match = BASELINE_ZONES.find(([, h, m, short, summer]) => [h, m, short, summer].every((v, i) => byName[zoneFields[i]]?.value === String(v)));
+  zone.value = match ? match[0] : "";
+  zone.addEventListener("change", () => {
+    const [, ...values] = BASELINE_ZONES.find(([name]) => name === zone.value) || [null, "", "", "", ""];
+    zoneFields.forEach((name, i) => { if (byName[name]) byName[name].value = String(values[i]); });
+  });
+  const zoneRow = el("div", { class: "card-row" }, el("span", { class: "muted" }, "Time zone"), zone,
+    el("span", { class: "muted" }, "Fills the four entries below"));
   const scope = el("select", {}, el("option", { value: "" }, "All sites"),
     ...d.sites.map((s) => el("option", { value: s.id, translate: "no" }, s.name)));
   scope.value = baselineScope;
   scope.addEventListener("change", () => { baselineScope = scope.value; renderBaseline(d); });
-  const save = () => post("/api/baseline", { site: baselineScope, values: Object.fromEntries(inputs.map(({ f, input }) =>
-    [f.name, f.kind === "list" ? input.value.split(/[\n,]+/).map((v) => v.trim()).filter(Boolean) : input.value.trim()])) });
+  const save = () => post("/api/baseline", { site: baselineScope, values: Object.fromEntries(inputs.map(({ f, typed }) => [f.name, typed()])) });
   const editor = el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Baseline"), scope,
     el("span", { class: "spacer" }), el("button", { type: "button", class: "btn", onclick: save }, "Save")),
     el("p", { class: "muted pad" }, "An empty entry is not checked. A site's entry replaces the one for all sites. Lists take one entry per line."),
-    ...inputs.map(({ f, input }) => el("div", { class: "card-row" },
-      el("span", { class: "muted" }, el("span", {}, BASELINE_LABELS[f.name] || f.label), ...(f.write ? [] : [" ", el("span", {}, "(compared only)")])), input)));
+    ...inputs.flatMap(({ f, input, help, wrong }) => [f.name === "tz_hours" ? zoneRow : null, el("div", { class: "card-row" },
+      el("span", { class: "muted" }, el("span", {}, BASELINE_LABELS[f.name] || f.label), ...(f.write ? [] : [" ", el("span", {}, "(compared only)")])), input, help, wrong)]));
 
   // --- the differences -----------------------------------------------------
   const one = (sw) => {

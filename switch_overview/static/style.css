@@ -1007,3 +1007,5 @@ button.rack-dev.other { cursor:pointer; }
 table.ports .col-cut { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 table.ports td.col-cut input { width:100%; min-width:0; }
 .toolbar .col-restore { margin-left:auto; }
+.warn-text { color:var(--bad); }
+[aria-invalid="true"] { outline:2px solid var(--bad); }

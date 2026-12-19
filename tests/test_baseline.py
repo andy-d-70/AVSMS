@@ -27,11 +27,14 @@ def answers(**more):
 
 class RulesTest(unittest.TestCase):
     def test_what_is_typed(self):
-        got = baseline.clean({"syslog_hosts": ["192.0.2.5", "Log.Example.org:1514", " "], "tz_hours": "01", "location": " ",
+        got = baseline.clean({"syslog_hosts": ["192.0.2.5", "Log.Example.org:1514 TLS", " "], "tz_hours": "01", "location": " ",
                               "ssh": "on"})
-        self.assertEqual(got, {"syslog_hosts": ["192.0.2.5:514", "log.example.org:1514"], "tz_hours": "1", "ssh": "on"})
-        for bad in ({"tz_hours": "20"}, {"ssh": "yes"}, {"dns": ["name.example"]}, {"ntp": ["999.1.1.1"]}, {"x": "1"},
-                    {"location": "Büro"}, {"syslog_hosts": ["a:70000"]}):
+        self.assertEqual(got, {"syslog_hosts": ["192.0.2.5:514 udp", "log.example.org:1514 tls"], "tz_hours": "1", "ssh": "on"})
+        self.assertEqual(baseline.clean({"netmask": "255.255.254.0", "domain": "av.example.org"}),
+                         {"netmask": "255.255.254.0", "domain": "av.example.org"})
+        for bad in ({"netmask": "192.0.2.1"}, {"domain": "two words"}, {"ntp": ["a..b"]}, {"tz_hours": "20"}, {"ssh": "yes"}, {"dns": ["name.example"]}, {"ntp": ["999.1.1.1"]}, {"x": "1"},
+                    {"location": "Büro"}, {"syslog_hosts": ["a:70000"]},
+                    {"syslog_hosts": ["192.0.2.5:514 tcp"]}):
             with self.assertRaises(ValueError, msg=str(bad)):
                 baseline.clean(bad)
 
@@ -43,8 +46,8 @@ class RulesTest(unittest.TestCase):
     def test_compare(self):
         found = baseline.decode(*answers())
         self.assertEqual((found["syslog_hosts"], found["dns"], found["gateway"], found["ecdsa_key"], found["dsa_key"]),
-                         (["192.0.2.99:514"], ["192.0.2.53"], "192.0.2.1", "yes", "no"))
-        want = {"syslog_hosts": ["192.0.2.5:514"], "dns": [], "ssh": "on", "domain": "example.org", "gateway": "192.0.2.254",
+                         (["192.0.2.99:514 udp"], ["192.0.2.53"], "192.0.2.1", "yes", "no"))
+        want = {"syslog_hosts": ["192.0.2.5:514 udp"], "dns": [], "ssh": "on", "domain": "example.org", "gateway": "192.0.2.254",
                 "location": "Hall", "dsa_key": "no"}
         rows = {r["item"]: r for r in baseline.compare(want, found, {})}
         self.assertEqual({k: r["state"] for k, r in rows.items()},
@@ -55,13 +58,20 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(baseline.compare({"ssh": "on"}, found, note)[0]["state"], "accepted")
         self.assertEqual(baseline.compare({"ssh": "on"}, found, {"ssh": {"have": "on"}})[0]["state"], "differs")
 
+    def test_the_syslog_transport(self):
+        scalars, tables = answers()
+        rows = baseline.compare({"syslog_hosts": ["192.0.2.99:514 tls"]}, baseline.decode(scalars, tables), {})
+        steps = baseline.plan(rows, ["syslog_hosts"], False, tables, scalars)
+        self.assertEqual(steps[0][1], [(baseline.LOG_HOST + "7.1", 6)], "the same server over UDP goes first")
+        self.assertIn((baseline.LOG_HOST + "8.1", 1), steps[1][1])
+
     def test_a_switch_without_vendor_objects_has_no_lists(self):
         self.assertNotIn("ntp", baseline.decode({F["location"]["oid"]: b"x", baseline.SYSLOG_ON: None}, {}))
 
     def test_what_is_written(self):
         scalars, tables = answers()
         found = baseline.decode(scalars, tables)
-        want = {"syslog_hosts": ["192.0.2.5:1514"], "dns": ["192.0.2.54"], "ssh": "on", "gateway": "192.0.2.254"}
+        want = {"syslog_hosts": ["192.0.2.5:1514 udp"], "dns": ["192.0.2.54"], "ssh": "on", "gateway": "192.0.2.254"}
         rows = baseline.compare(want, found, {})
         steps = baseline.plan(rows, list(want), False, tables, scalars)
         written = [o for _, binds in steps for o, _ in binds]
@@ -134,6 +144,9 @@ class PageTest(unittest.TestCase):
         self.assertEqual(self.viewer.get("/api/baseline").status_code, 403)
         self.post("", {"values": {"ssh": "on"}}, 403, self.viewer)
         self.post("", {"values": {"tz_hours": "99"}}, 422)
+        self.assertIn("-12 to 13", self.post("/syntax", {"values": {"tz_hours": "99"}})["error"])
+        self.assertEqual(self.post("/syntax", {"values": {"ntp": ["192.0.2.1"]}})["error"], "")
+        self.post("/syntax", {"values": {}}, 403, self.viewer)
         self.post("", {"values": {"ssh": "on", "telnet": "off", "location": "Hall"}})
         self.post("/check", {"switch_id": self.sid})
         self.assertEqual(self.rows(), {"ssh": "differs", "telnet": "differs", "location": "ok"})

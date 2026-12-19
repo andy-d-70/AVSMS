@@ -26,12 +26,12 @@ from . import config, snmp, writes
 log = logging.getLogger("switch_overview.baseline")
 
 KEY, RESULTS, ACCEPTED, ALLOWED = "baseline", "baseline_results", "baseline_accepted", "baseline_writes"
-EVERY_S, TICK_S, FIRST_S, MAX_LIST, SYSLOG_PORT = 86400, 3600, 90, 8, 514
+EVERY_S, TICK_S, FIRST_S, MAX_LIST, SYSLOG_PORT, TLS_PORT = 86400, 3600, 90, 8, 514, 6514
 
 NG = "1.3.6.1.4.1.4526.10."
 ON_OFF = {1: "on", 2: "off"}
 SYSLOG_ON = NG + "14.1.4.1.0"
-LOG_HOST = NG + "14.1.4.5.1."                 # .2 address type, .3 address, .4 port, .7 row status
+LOG_HOST = NG + "14.1.4.5.1."                 # .2 address type, .3 address, .4 port, .7 row status, .8 TLS (1 on)
 NTP = NG + "168.1.1.8.1."                     # .2 address type, .3 address, .11 row status
 DNS_STATUS = NG + "37.1.2.1.1.3"              # index: address type, length, address
 SSH_KEYS = NG + "11.2.6.0"
@@ -64,7 +64,8 @@ FIELDS: dict[str, dict[str, Any]] = {
     "ecdsa_key": {"label": "SSH ECDSA key", "kind": "choice", "map": YES_NO, "write": False},
     "dsa_key": {"label": "SSH DSA key", "kind": "choice", "map": YES_NO, "write": False},
 }
-HOST = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,62}[A-Za-z0-9])?$")
+LABEL = r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+HOST = re.compile(rf"^(?=.{{1,253}}$){LABEL}(\.{LABEL})*$")     # labels joined by single dots
 
 
 # --- the baseline ----------------------------------------------------------------
@@ -79,13 +80,21 @@ def _address(value: str) -> str:
 
 
 def _server(value: str) -> str:
-    """'host' or 'host:port' of a syslog server -> 'host:port'."""
-    host, port = value, str(SYSLOG_PORT)
-    if m := re.fullmatch(r"\[(.+)\](?::(\d+))?|([^:]+):(\d+)", value):
+    """'host[:port] [udp|tls]' of a syslog server -> 'host:port udp' or 'host:port tls'.
+    The switches send UDP, or TLS (over TCP); plain TCP is not offered by them."""
+    *first, mode = value.lower().split()
+    if mode not in ("udp", "tls"):
+        if mode == "tcp" or len(first):
+            raise ValueError(f"'{value}': the transport is udp or tls (plain TCP is not offered by the switches)")
+        first, mode = [mode], "udp"
+    if len(first) != 1:
+        raise ValueError(f"'{value}': write address:port and then udp or tls")
+    host, port = first[0], str(TLS_PORT if mode == "tls" else SYSLOG_PORT)
+    if m := re.fullmatch(r"\[(.+)\](?::(\d+))?|([^:]+):(\d+)", host):
         host, port = m.group(1) or m.group(3), m.group(2) or m.group(4) or port
     if not 1 <= int(port) <= 65535:
         raise ValueError(f"'{value}': the port is 1-65535")
-    return f"{_address(host)}:{int(port)}"
+    return f"{_address(host)}:{int(port)} {mode}"
 
 
 def clean(values: dict[str, Any]) -> dict[str, Any]:
@@ -120,6 +129,10 @@ def clean(values: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{field['label']}: {', '.join(field['map'].values())}")
         elif field["kind"] == "ip":
             text = str(ipaddress.IPv4Address(text))
+            if name == "netmask" and not re.fullmatch(r"1+0*", f"{int(ipaddress.IPv4Address(text)):032b}"):
+                raise ValueError(f"'{text}' is not a subnet mask")
+        elif name == "domain" and not HOST.match(text):
+            raise ValueError(f"'{text}' is not a domain name")
         elif field["kind"] == "text" and (len(text) > 64 or not text.isascii() or not text.isprintable()):
             raise ValueError(f"{field['label']}: up to 64 plain characters")
         out[name] = text
@@ -187,6 +200,11 @@ def _dns_text(index: str) -> str | None:
     return str(ipaddress.ip_address(raw)) if len(raw) in (4, 16) else None
 
 
+def _syslog_row(host: str, tables: dict[str, dict[str, Any]], index: str) -> str:
+    port = tables.get(LOG_HOST + "4", {}).get(index, SYSLOG_PORT)
+    return f"{host}:{port} {'tls' if tables.get(LOG_HOST + '8', {}).get(index) == 1 else 'udp'}"
+
+
 def decode(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """What the switch answered -> {setting: value}; a setting it says nothing about is left out."""
     found: dict[str, Any] = {}
@@ -216,13 +234,13 @@ def decode(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> dict[s
             host = _host_text(kinds.get(index), raw)
             if host:
                 port = tables.get(LOG_HOST + "4", {}).get(index, SYSLOG_PORT)
-                rows.append(f"{host}:{port}" if name == "syslog_hosts" else host)
+                rows.append(_syslog_row(host, tables, index) if name == "syslog_hosts" else host)
         found[name] = rows
     found["dns"] = [t for i in sorted(tables.get(DNS_STATUS, {})) if (t := _dns_text(i))]
     return found
 
 
-TABLES = (LOG_HOST + "2", LOG_HOST + "3", LOG_HOST + "4", NTP + "2", NTP + "3", DNS_STATUS)
+TABLES = (LOG_HOST + "2", LOG_HOST + "3", LOG_HOST + "4", LOG_HOST + "8", NTP + "2", NTP + "3", DNS_STATUS)
 
 
 async def fetch(sw: config.SwitchCfg) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
@@ -298,17 +316,22 @@ def plan(rows: list[dict[str, Any]], items: list[str], remove_extra: bool,
             if not index.isdigit():
                 continue
             host = _host_text(tables.get(base + "2", {}).get(index), raw)
-            shown = f"{host}:{tables.get(LOG_HOST + '4', {}).get(index, SYSLOG_PORT)}" if name == "syslog_hosts" else host
-            if shown in extra:
+            shown = _syslog_row(host, tables, index) if name == "syslog_hosts" else host
+            # the same server with the other transport is replaced, also without "remove additional entries"
+            replaced = name == "syslog_hosts" and shown.split()[0] in [v.split()[0] for v in row.get("missing", [])]
+            if shown in extra or replaced:
                 steps.append((f"remove {field['label']}: {shown}", [(f"{base}{status}.{index}", 6)]))     # destroy
                 used.discard(int(index))
         for entry in row.get("missing", []):
-            host, _, port = entry.rpartition(":") if name == "syslog_hosts" else (entry, "", "")
+            server, _, mode = entry.partition(" ")
+            host, _, port = server.rpartition(":") if name == "syslog_hosts" else (entry, "", "")
             index = _free(used, highest)
             kind, raw = _inet(host)
             binds: list[tuple[str, Any]] = [(f"{base}2.{index}", kind), (f"{base}3.{index}", raw)]
             if name == "syslog_hosts":
                 binds.append((f"{base}4.{index}", ("unsigned", int(port))))
+                if mode == "tls":
+                    binds.append((f"{base}8.{index}", 1))
             binds.append((f"{base}{status}.{index}", 4))
             steps.append((f"add {field['label']}: {entry}", binds))
     return steps
@@ -528,6 +551,14 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
             await run(state["store"].settings_set, {KEY: "" if empty else json.dumps(stored)})
         request.state.journal_detail = body.site or "all sites"
         return {"values": values}
+
+    @app.post("/api/baseline/syntax", dependencies=[Depends(same_origin)])
+    async def syntax(body: Baseline, user=Depends(admin)):      # while typing: the same rules as saving, stores nothing
+        try:
+            clean(body.values)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return {"error": ""}
 
     @app.post("/api/baseline/check", dependencies=[Depends(same_origin)])
     async def check_now(body: Check, user=Depends(admin)):
