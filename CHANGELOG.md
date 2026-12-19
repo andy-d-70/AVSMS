@@ -6,6 +6,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
 ```
 + Switch baseline: compare switch settings with a baseline, correct them over SNMPv3 (not yet verified on hardware)
+~ Installer: the version menu can be left with q, without running anything
 + Admin > STP advisor: each linked network as a tree with every switch's role, priority and recommended priority; long chains are reported
 ~ Spanning tree advice moved from the Network page to the STP advisor; suggested priorities are now 0 for the core and 8192 for the backup
 ```

@@ -108,16 +108,17 @@ class PageTest(unittest.TestCase):
             "auth": {"htpasswd": str(ht), "otp": "off"}, "admins": ["boss"],
             "sites": [{"name": "Hall", "switches": [{"name": "one", "host": "192.0.2.11"}]}]})
         app = web.create_app(self.cfg, poll_fn=poll, poe_fn=poll, led_fn=poll)
-        self.admin = self.client(app, "boss")
-        self.viewer = self.client(app, "viewer")
+        self.admin = self.client(app, "boss", start=True)
+        self.viewer = self.client(app, "viewer")     # the same running app: it is started once
         self.sid = self.cfg.all_switches()[0].id
         self.store = store.Store(self.cfg.database)
         self.addCleanup(self.store.close)
 
-    def client(self, app, name):
+    def client(self, app, name, start=False):
         c = TestClient(app, headers=ORIGIN, client=("192.0.2.50", 1))
-        c.__enter__()
-        self.addCleanup(c.__exit__, None, None, None)
+        if start:
+            c.__enter__()
+            self.addCleanup(c.__exit__, None, None, None)
         self.assertEqual(c.post("/api/login", json={"username": name, "password": PASSWORD}).status_code, 200)
         return c
 

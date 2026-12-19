@@ -76,6 +76,16 @@ class ReleaseOfferTest(unittest.TestCase):
         self.assertIn("switched to the development version (main)", out)
         self.assertEqual(self.git(self.app, "log", "-1", "--format=%s"), "unreleased work")
 
+    def test_quit_is_possible_when_something_newer_is_offered(self):
+        self.release("v0.2.0-beta", 2)
+        before = self.installed()
+        done = self.offer("q\n")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("q) quit, change nothing", done.stdout)
+        self.assertIn("Stopped, nothing was changed", done.stdout)
+        self.assertNotIn("switched to", done.stdout)
+        self.assertEqual(self.installed(), before)
+
     def test_a_release_stays_the_default_when_main_is_ahead_too(self):
         self.release("v0.2.0", 2)
         self.release("unreleased work", 3)

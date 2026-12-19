@@ -546,11 +546,14 @@ offer_release() {
         done
         ((!dev)) || echo "  d) development version: $dev newer commit(s) on the main branch - not a release, may be unfinished"
         echo "  0) stay on the installed one$( ((default == 0)) && echo "   <- recommended")"
+        echo "  q) quit, change nothing (0 still runs the installation checks)"
         while true; do
             ask choice "Install which one" "$default"
             [[ $choice =~ ^(0|[1-9][0-9]?)$ ]] && ((choice <= ${#tags[@]})) && break
             ((dev)) && [[ $choice =~ ^[dD]$ ]] && break
+            [[ $choice =~ ^[qQ]$ ]] && break
         done
+        [[ ! $choice =~ ^[qQ]$ ]] || { echo "Stopped, nothing was changed."; exit 0; }
         [[ $choice != 0 ]] || return 0
         if [[ $choice =~ ^[dD]$ ]]; then tag=main; else tag=${tags[choice - 1]}; fi
     fi
