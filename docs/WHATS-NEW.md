@@ -5,6 +5,34 @@ for developers: how to find and use what is new. Per release only things that ne
 explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading of a release
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
+Notes for what is not released yet go under `Unreleased`; rename it to the version at the release.
+
+## Unreleased
+
+### Switch baseline
+Admin, Baseline: say what every switch should be set to (NTP, syslog, time zone, contact and so
+on), then search a switch and compare. With SNMPv3 write access and "Allow corrections" the
+differences can be written; they can also be accepted with a reason. New and not yet verified on
+all hardware: look at the popup that shows every value read and written.
+
+### STP advisor
+Admin, STP advisor: each linked network as a tree with recommended priorities, and the issues of
+every switch. Search a switch on top, or click the amber STP mark next to a switch's name. On a
+switch you may write to, client ports can be set one at a time. Links between switches are shown
+as advice only. Nothing is saved on the switch until you save.
+
+### VLAN links
+Admin, VLAN links: where the two ends of a link carry different VLANs. Missing tagged VLANs can be
+added on ports in general mode.
+
+### Syslog for debugging
+Off by default. The program receives the messages of your switches and keeps the last 2 hours.
+While it is on it is part of the baseline, next to your other syslog servers.
+
+### Routers and racks
+A router in Sites looks like a switch, one port per interface, green where the link is up. Its
+menu offers "Declare standby link" (administrators), for a link SNMP cannot see. In a rack, a
+device can be copied.
 
 ## 0.2.5-beta
 Released: 2026-12-18

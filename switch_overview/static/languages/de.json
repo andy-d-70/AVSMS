@@ -2288,5 +2288,6 @@
  "VLANs added to a link": "VLANs zu einer Verbindung hinzugefügt",
  "STP: settings to change": "STP: Einstellungen zu ändern",
  "STP: {} port(s) to change": "STP: {} Port(s) zu ändern",
- "Read the switch again": "Switch neu einlesen"
+ "Read the switch again": "Switch neu einlesen",
+ "Not yet released": "Noch nicht veröffentlicht"
 }

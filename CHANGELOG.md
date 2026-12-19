@@ -19,6 +19,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + STP advisor, switch view: uplinks and downlinks listed (advice only), and a Refresh button
 ~ Every refresh by hand turns at its button until it is done
 + STP advisor: a switch search on top
++ Routers in Sites look like switches; "Declare standby link" in their menu, not only on the map
++ What's new shows what is not released yet
 + VLAN links: differences between the two ends of a link; missing tagged VLANs can be added on general-mode ports (not yet verified on hardware)
 + Syslog receiver for debugging (off by default): messages of the switches, kept 2 hours; part of the baseline while on
 ~ Baseline: other syslog servers are removed only when asked for by itself

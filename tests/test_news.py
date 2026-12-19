@@ -20,7 +20,8 @@ class NewsTest(unittest.TestCase):
         found = news.releases()
         self.assertIn(__version__, [r["version"] for r in found], "write the notes for this release in docs/WHATS-NEW.md")
         for release in found:
-            self.assertRegex(release["date"], r"^\d{4}-\d{2}-\d{2}$", release["version"])
+            if release["version"] != "Unreleased":
+                self.assertRegex(release["date"], r"^\d{4}-\d{2}-\d{2}$", release["version"])
             self.assertTrue(release["topics"], release["version"])
             for topic in release["topics"]:
                 self.assertTrue(topic["text"], topic["title"])

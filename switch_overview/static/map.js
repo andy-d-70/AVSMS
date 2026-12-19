@@ -437,25 +437,11 @@ function renderMap(full, chosen, extra) {
     item(mapCentre && mapCentre.id === n.id ? "Show the whole map again" : "Centre here", () => centreOn(mapCentre && mapCentre.id === n.id ? null : n.id));
     const siteData = extra.sites.find((s) => s.id === n.site_id), sw = siteData && [...siteData.switches, ...(siteData.routers || [])].find((s) => s.id === n.id);
     if (canDiscover(n.site_id) && n.state !== "disabled") item("Discover from here …", () => explore(`Discover from ${n.name}`, { nodes: [n.id] }));
-    if (n.kind === "router" && me.admin) item("Declare standby link …", () => declareLink(n));
     if (n.kind === "router") item("Open this router", () => { location.hash = `#/switch/${encodeURIComponent(n.id)}`; }); else item("Look at this switch", () => peek(n.id));
     if (sw && (canOn(siteData, "switches") || canDiscover(n.site_id) || me.admin)) {
       menu.append(el("hr"));
       switchMenu(sw, siteData, extra.sites, { onPage: true, into: menu });
     }
-  };
-  // a link SNMP cannot see (a standby uplink): router interface to switch port
-  const declareLink = async (n) => {
-    let d;
-    try { d = (await api(`/api/switches/${encodeURIComponent(n.id)}`)).data; } catch (e) { window.alert(e.message); return; }
-    const port = el("select", { required: "" }, el("option", { value: "" }, "–"),
-      ...(d?.interfaces || []).filter((i) => i.type !== "vlan").map((i) => el("option", { value: i.name, translate: "no" }, i.name)));
-    const sw = el("select", { required: "" }, el("option", { value: "" }, "–"),
-      ...data.nodes.filter((x) => x.kind !== "router" && !x.found && !x.bare).map((x) => el("option", { value: x.id, translate: "no" }, x.name)));
-    const number = el("input", { type: "number", min: "1", max: "10000", required: "" });
-    rackDialog(`Standby link of ${n.name}`, [el("label", {}, "Router interface", port), el("label", {}, "Switch", sw),
-      el("label", {}, "Switch port", number)], "Save", () => api("/api/declared-links", { method: "POST",
-      body: JSON.stringify({ router_id: n.id, router_port: port.value, switch_id: sw.value, switch_port: Number(number.value) }) }));
   };
   const foundItems = (n) => (menu, item) => {
     const entry = extra.entries.find((e) => e.host === n.host);

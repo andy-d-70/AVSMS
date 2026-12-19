@@ -238,7 +238,7 @@ function panel(model, ports, { mini = false, onSelect = null, poe = null } = {})
   for (const { p, x: px, y, isTop } of places) {
     const w = p.fiber ? 46 : 36, h = p.fiber ? 24 : 30, py = p.fiber ? y + 3 : y;
     const g = svg("g", { class: "port" }, root);
-    const fill = p.vid !== null ? color(p.vid) : p.tagged.length ? `url(#${hatch})` : "#4b5059";
+    const fill = p.fill || (p.vid !== null ? color(p.vid) : p.tagged.length ? `url(#${hatch})` : "#4b5059");
     const body = svg("g", { opacity: p.locked === "outside" ? 0.18 : p.locked ? 0.45 : p.up ? 1 : 0.4 }, g);
     if (p.locked) svg("title", {}, g).textContent = LOCKED[p.locked];
     else if (p.hint) svg("title", {}, g).append(...p.hint.flatMap((t, i) => (i ? ["\n", t] : [t])));    // a text each: translated one by one
@@ -362,7 +362,7 @@ function tile(sw, here, mayAck = false) {
     ({ port, fiber: !!fiber, up: s === 2, disabled: s === 0, vid, tagged }));
   const router = sw.kind === "router";
   const picture = ports.length ? panel(sum.model, ports, { mini: true }).node
-    : sum.ifaces?.length ? interfaceRow(sum.ifaces)
+    : router && sum.ifaces?.length ? panel(sum.model, sum.ifaces.map((up, i) => ({ port: i + 1, fiber: false, up: !!up, vid: null, tagged: [], fill: up ? "#3ddc84" : null })), { mini: true }).node
     : el("div", { class: "nopanel" }, router ? "⬡" : "no port data yet");
   const note = sw.disabled ? `disabled ${age(sw.disabled)}`
     : sw.error ? (sw.last_ok ? `unreachable · data from ${age(sw.last_ok)}` : `unreachable: ${sw.error}`) + (sw.last_poll ? ` · checked ${age(sw.last_poll)}` : "")
@@ -378,16 +378,6 @@ function tile(sw, here, mayAck = false) {
     el("div", { class: "t3" }, el("span", {}, note),
       el("span", {}, sum.ports_total ? `${sum.ports_up}/${sum.ports_total} up`
         : sum.ifaces?.length ? `${sum.ifaces.filter(Boolean).length}/${sum.ifaces.length} up` : "")));
-}
-
-// a router has no front panel: one square per physical interface, green = up
-function interfaceRow(ifaces) {
-  const root = svg("svg", { viewBox: "0 0 330 66", role: "img" });
-  svg("rect", { x: 1, y: 1, width: 328, height: 64, rx: 6, fill: "#24272d", stroke: "#3a3e46", "stroke-width": 2 }, root);
-  const step = Math.min(30, 300 / ifaces.length), size = step * 0.75, left = (330 - step * ifaces.length) / 2;
-  ifaces.forEach((up, i) => svg("rect", { x: left + i * step + (step - size) / 2, y: 33 - size / 2, width: size, height: size, rx: 2,
-    fill: up ? "#3ddc84" : "#4b5059" }, root));
-  return root;
 }
 
 // switches and routers of a site in one order: as arranged, else switches first
@@ -874,6 +864,20 @@ async function readAgain(sw) {
 }
 
 // "☰" of a switch, on its tile and on its page: only what is possible for this one
+// a link SNMP cannot see (a standby uplink): router interface to switch port
+async function declareLink(n, switches) {
+  let d;
+  try { d = (await api(`/api/switches/${encodeURIComponent(n.id)}`)).data; } catch (e) { window.alert(e.message); return; }
+  const port = el("select", { required: "" }, el("option", { value: "" }, "–"),
+    ...(d?.interfaces || []).filter((i) => i.type !== "vlan").map((i) => el("option", { value: i.name, translate: "no" }, i.name)));
+  const sw = el("select", { required: "" }, el("option", { value: "" }, "–"),
+    ...switches.map((x) => el("option", { value: x.id, translate: "no" }, x.name)));
+  const number = el("input", { type: "number", min: "1", max: "10000", required: "" });
+  rackDialog(`Standby link of ${n.name}`, [el("label", {}, "Router interface", port), el("label", {}, "Switch", sw),
+    el("label", {}, "Switch port", number)], "Save", () => api("/api/declared-links", { method: "POST",
+    body: JSON.stringify({ router_id: n.id, router_port: port.value, switch_id: sw.value, switch_port: Number(number.value) }) }));
+}
+
 function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   const menu = into || el("div", { class: "menu", popover: "auto" });
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
@@ -899,6 +903,10 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
     menu.append(item(sw.disabled ? "Enable (poll again)" : "Disable (stop polling)", () => setEnabled(sw, !!sw.disabled)));
   }
   if (me.admin || canOn(site, "discover")) menu.append(item("Rack …", () => openPlace(sw)));
+  if (sw.kind === "router" && me.admin) {
+    const switches = [...new Map(sites.flatMap((s) => s.switches).map((x) => [x.id, x])).values()];
+    menu.append(item("Declare standby link …", () => declareLink(sw, switches)));
+  }
   const removing = me.admin && !sw.added ? [item("Remove from overview", () => removeSwitch(sw))] : [];
   if (!me.can_discover || !canOn(site, "discover")) {
     showIn();
@@ -3784,6 +3792,7 @@ $("#news").addEventListener("click", async () => {
     const n = await api("/api/whats-new");
     const topics = (r) => r.topics.map((t) => el("div", { class: "news-topic" }, el("h3", {}, t.title), ...t.text.map((p) => el("p", {}, p))));
     const parts = [], dated = (r) => (r.date ? `${r.version} · ${r.date}` : r.version);
+    if (n.unreleased) parts.push(el("h2", { class: "news-version" }, "Not yet released"), ...topics(n.unreleased));
     if (n.running) parts.push(el("h2", { class: "news-version" }, `Release ${dated(n.running)}`), ...topics(n.running));
     else parts.push(el("p", { class: "muted" }, "No notes for this release."));
     if (n.older.length) parts.push(el("h2", { class: "news-version" }, "Earlier releases"),

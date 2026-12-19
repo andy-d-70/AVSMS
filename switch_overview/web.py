@@ -876,8 +876,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     async def whats_new(user=Depends(require_user)):
         """The notes of the running release first, then older ones (for everybody who is logged in)."""
         found = await asyncio.to_thread(news.releases)
+        ahead = [r for r in found if r["version"] == "Unreleased"]       # renamed to the version at a release
+        found = [r for r in found if r not in ahead]
         running = [r for r in found if r["version"] == __version__]
-        return {"version": __version__, "running": running[0] if running else (found[0] if found else None),
+        return {"version": __version__, "unreleased": ahead[0] if ahead else None, "running": running[0] if running else (found[0] if found else None),
                 "older": [r for r in found if r not in running][: 10]}
 
     @app.post("/api/session", dependencies=[Depends(same_origin)])
