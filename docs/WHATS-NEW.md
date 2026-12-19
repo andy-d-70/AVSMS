@@ -6,6 +6,24 @@ explanation; bug fixes and small changes are in CHANGELOG.md. Keep the heading o
 exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the running one.
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 
+## 0.2.5-beta
+Released: 2026-12-18
+
+### The project has a new address
+It is now at **github.com/andy-d-70/AVSMS**. The update check of this version asks there.
+
+### Map: standby links and shared addresses
+A link that SNMP cannot see, such as a standby uplink, can be declared by an administrator: menu of the router, **Declare standby link …**. It is dashed, and red when one of its two ports has no link. A shared VRRP or CARP address is no longer taken for a device of its own. A router that sits between switches is drawn on its own level, below the core.
+
+### Lists and tables
+**Inventory > Vendors** shows vendors and neighbours as a list with site filter, columns, sorting, PDF and CSV. In large tables a column can be narrower than its text; double-click a heading to fold it, **Restore default view** brings everything back.
+
+### Racks
+A rack can also hold devices that are not polled (server, firewall, patch panel …). **Batch add** puts several in at once, and a rack made smaller lets you move what no longer fits in the same step. Every rack has a ☰ menu.
+
+### Intercom
+Tick several messages to acknowledge or delete them together.
+
 ## 0.2.4-beta
 Released: 2026-12-17
 

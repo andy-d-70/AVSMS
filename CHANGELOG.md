@@ -2,7 +2,7 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.2.5-beta (2026-12-18)
 
 ```
 ~ The project moved to github.com/andy-d-70/AVSMS; existing installations change their address once (INSTALL.md)

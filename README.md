@@ -8,7 +8,7 @@ switch and port at hand, and which VLAN is patched where. Switches report a lost
 (SNMP traps), and if you allow it you can patch a port, restart a camera over PoE, or blink a
 switch's LEDs to find it in the rack. Small footprint: a modest VM is enough. No Docker, never runs as root.
 
-> **Status: BETA 0.2.0. Well tested on Debian 13.** The list below starts with what has been verified on real hardware.
+> **Status: BETA 0.2.5. Well tested on Debian 13.** The list below starts with what has been verified on real hardware.
 
 ## Tested on real hardware
 
