@@ -21,7 +21,7 @@ def answers(**more):
     tables[baseline.LOG_HOST + "2"] = {"1": 1}
     tables[baseline.LOG_HOST + "3"] = {"1": b"192.0.2.99"}
     tables[baseline.LOG_HOST + "4"] = {"1": 514}
-    tables[baseline.DNS_STATUS] = {"1.4.192.0.2.53": 1}
+    tables[baseline.DNS_STATUS] = {"1.4.53.2.0.192": 1}
     return scalars, tables
 
 
@@ -58,6 +58,17 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(baseline.compare({"ssh": "on"}, found, note)[0]["state"], "accepted")
         self.assertEqual(baseline.compare({"ssh": "on"}, found, {"ssh": {"have": "on"}})[0]["state"], "differs")
 
+    def test_the_management_address_on_a_vlan_interface(self):
+        zero, b = bytes(4), baseline
+        scalars = {F["netmask"]["oid"]: zero, F["gateway"]["oid"]: zero, F["mgmt_vlan"]["oid"]: 1, F["addressing"]["oid"]: 1,
+                   b.GATEWAYS[3]: bytes([192, 0, 2, 1]), "polled": "192.0.2.11", b.SYSLOG_ON: 1}
+        tables = {b.IP_IF: {"192.0.2.11": 55}, b.IP_MASK: {"192.0.2.11": bytes([255, 255, 255, 0])}, b.VLAN_IF: {"20": 55}}
+        found = b.decode(scalars, tables)
+        self.assertEqual({k: found.get(k) for k in b.MANAGEMENT},
+                         {"netmask": "255.255.255.0", "gateway": "192.0.2.1", "mgmt_vlan": "20", "addressing": None})
+        nothing = b.decode({F["netmask"]["oid"]: zero, F["gateway"]["oid"]: zero, b.SYSLOG_ON: 1}, {})
+        self.assertEqual([k for k in b.MANAGEMENT if k in nothing], [], "0.0.0.0 is not a value")
+
     def test_the_syslog_transport(self):
         scalars, tables = answers()
         rows = baseline.compare({"syslog_hosts": ["192.0.2.99:514 tls"]}, baseline.decode(scalars, tables), {})
@@ -75,12 +86,13 @@ class RulesTest(unittest.TestCase):
         rows = baseline.compare(want, found, {})
         steps = baseline.plan(rows, list(want), False, tables, scalars)
         written = [o for _, binds in steps for o, _ in binds]
-        self.assertEqual(len(steps), 3)
+        self.assertEqual(len(steps), 2)
+        self.assertFalse([o for o in written if o.startswith(baseline.DNS_STATUS)], "DNS is compared only")
         self.assertIn(baseline.LOG_HOST + "3.2", written, "the next free row")
         self.assertNotIn(baseline.LOG_HOST + "7.1", written, "additional entries stay")
         self.assertNotIn(F["gateway"]["oid"], written)
         removing = [o for _, b in baseline.plan(rows, list(want), True, tables, scalars) for o, v in b if v == 6]
-        self.assertEqual(sorted(removing), sorted([baseline.LOG_HOST + "7.1", baseline.DNS_STATUS + ".1.4.192.0.2.53"]))
+        self.assertEqual(removing, [baseline.LOG_HOST + "7.1"])
         self.assertEqual(baseline.plan(rows, [], True, tables, scalars), [], "only what is ticked")
         with self.assertRaises(ValueError):
             baseline.plan(rows, ["ssh"], False, tables, {**scalars, baseline.SSH_KEYS: 4})

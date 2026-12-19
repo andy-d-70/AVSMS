@@ -27,7 +27,7 @@ const BASELINE_LABELS = {
 const BASELINE_HINTS = {
   syslog_hosts: ["One per line: address:port udp or tls. Without them: port 514, udp. tls runs over TCP (port 6514); plain TCP is not offered by the switches", "192.0.2.10:514 udp\nlog.example.org:6514 tls"],
   ntp: ["One per line: address or name", "192.0.2.20\nntp.example.org"],
-  dns: ["One per line: IP address", "192.0.2.53"],
+  dns: ["One per line: IP address. Compared only for now", "192.0.2.53"],
   domain: ["A domain name", "av.example.org"],
   tz_hours: ["Hours from UTC, -12 to 13", "1"],
   tz_minutes: ["Minutes, 0 to 59", "0"],
@@ -51,6 +51,7 @@ const BASELINE_ZONES = [
   ["America/Phoenix", -7, 0, "MST", "none"], ["America/Los_Angeles", -8, 0, "PST", "USA"],
 ];
 let baselineScope = "";                         // "" = all sites
+let baselineSwitch = "";                        // the switch looked at: none until one is searched for
 function renderBaseline(d) {
   const reload = async () => {
     const data = await api("/api/baseline");
@@ -167,10 +168,24 @@ function renderBaseline(d) {
         : el("div", { class: "card-row" }, el("button", { type: "button", class: "btn ghost", onclick: () => allow(true) }, "Allow corrections")));
   };
   const checkAll = () => post("/api/baseline/check", { switch_id: "" });
+  // no switch is opened by itself: it is searched for, as for "Measure one switch"
+  const toLook = (sw) => sw.rows.filter((r) => r.state === "differs" || r.state === "unreadable" || r.state === "extra").length;
+  const choices = d.switches.map((sw) => ({ id: sw.id, site: sw.site, name: sw.name, note: toLook(sw) ? `(${toLook(sw)})` : "" }))
+    .sort((a, b) => a.site.localeCompare(b.site));
+  const chosen = el("div", {});
+  const show = (id) => {
+    baselineSwitch = id;
+    const sw = d.switches.find((s) => s.id === id);
+    chosen.replaceChildren(...(sw ? [one(sw)] : []));
+  };
+  const finder = el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Switches"),
+    el("span", { class: "muted" }, `${d.switches.filter(toLook).length} of ${d.switches.length} to look at`)),
+    el("div", { class: "pick-row" }, switchPicker(choices, "Switch to look at", show, baselineSwitch).picker));
+  show(baselineSwitch);
   $("#sites").replaceChildren(el("div", { class: "status" }, el("div", { class: "toolbar" }, el("h1", {}, "Baseline"),
     el("span", { class: "muted" }, d.running ? "Checking…" : "Switches are checked once a day"),
     el("span", { class: "spacer" }),
     el("button", { type: "button", class: "btn ghost", onclick: reload }, "Refresh"),
     el("button", { type: "button", class: "btn", onclick: checkAll }, "Check all now")),
-    editor, ...d.switches.map(one)));
+    editor, finder, chosen));
 }

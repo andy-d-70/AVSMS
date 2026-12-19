@@ -2156,7 +2156,6 @@
  "Minutes, 0 to 59": "Minuten, 0 bis 59",
  "Not valid": "Ungültig",
  "One per line: address or name": "Eine pro Zeile: Adresse oder Name",
- "One per line: IP address": "Eine pro Zeile: IP-Adresse",
  "Plain letters and digits, up to 64, no umlauts": "Buchstaben und Ziffern ohne Umlaute, bis zu 64",
  "Short name of the time zone": "Kurzname der Zeitzone",
  "192.0.2.20 ntp.example.org": "192.0.2.20 ntp.example.org",
@@ -2211,5 +2210,8 @@
  "USA": "USA",
  "UTC": "UTC",
  "WET": "WET",
- "Australia": "Australien"
+ "Australia": "Australien",
+ "Switch to look at": "Switch zum Ansehen",
+ "{} of {} to look at": "{} von {} zu prüfen",
+ "One per line: IP address. Compared only for now": "Eine pro Zeile: IP-Adresse. Vorerst nur Vergleich"
 }

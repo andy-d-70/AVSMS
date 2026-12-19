@@ -13,6 +13,7 @@ import ipaddress
 import json
 import logging
 import re
+import socket
 import time
 from typing import Any
 
@@ -45,7 +46,7 @@ FIELDS: dict[str, dict[str, Any]] = {
     "syslog_on": {"label": "Syslog", "oid": SYSLOG_ON, "kind": "choice", "map": ON_OFF, "write": True},
     "syslog_hosts": {"label": "Syslog servers", "kind": "list", "write": True},
     "ntp": {"label": "NTP servers", "kind": "list", "write": True},
-    "dns": {"label": "DNS servers", "kind": "list", "write": True},
+    "dns": {"label": "DNS servers", "kind": "list", "write": False},   # until the byte order is tested
     "domain": {"label": "DNS domain", "oid": NG + "37.1.1.2.0", "kind": "text", "write": True},
     "tz_hours": {"label": "Time zone: hours", "oid": NG + "42.2.1.0", "kind": "int", "range": (-12, 13), "write": True},
     "tz_minutes": {"label": "Time zone: minutes", "oid": NG + "42.2.2.0", "kind": "int", "range": (0, 59), "write": True},
@@ -65,6 +66,7 @@ FIELDS: dict[str, dict[str, Any]] = {
     "dsa_key": {"label": "SSH DSA key", "kind": "choice", "map": YES_NO, "write": False},
 }
 LABEL = r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+MANAGEMENT = ("netmask", "gateway", "mgmt_vlan", "addressing")
 HOST = re.compile(rf"^(?=.{{1,253}}$){LABEL}(\.{LABEL})*$")     # labels joined by single dots
 
 
@@ -195,8 +197,12 @@ def _host_text(kind: Any, raw: Any) -> str:
 
 
 def _dns_text(index: str) -> str | None:
+    """Index of the DNS server table: address type, length, address. Seen on a switch: an IPv4 address comes with
+    its bytes in reverse order (so 192.0.2.53 reads 53.2.0.192); IPv6 is untested and taken as it is."""
     parts = [int(p) for p in index.split(".")]
     raw = bytes(parts[2:]) if len(parts) > 2 and parts[1] == len(parts) - 2 else b""
+    if len(raw) == 4:
+        raw = raw[::-1]
     return str(ipaddress.ip_address(raw)) if len(raw) in (4, 16) else None
 
 
@@ -205,12 +211,48 @@ def _syslog_row(host: str, tables: dict[str, dict[str, Any]], index: str) -> str
     return f"{host}:{port} {'tls' if tables.get(LOG_HOST + '8', {}).get(index) == 1 else 'udp'}"
 
 
+# The management address can sit on the network interface, the service port or a VLAN routing interface: what
+# counts is the address the switch is polled at. 0.0.0.0 means "this one is not used", never a value.
+IP_IF, IP_MASK = "1.3.6.1.2.1.4.20.1.2", "1.3.6.1.2.1.4.20.1.3"      # .{address}
+VLAN_IF = NG + "2.2.5.1.2"                                          # .{vlan} -> ifIndex of its routing interface
+GATEWAYS = (NG + "1.2.3.3.0", NG + "2.2.2.0", NG + "1.2.4.3.0",     # network interface, IP default, service port
+            "1.3.6.1.2.1.4.21.1.7.0.0.0.0")                         # the next hop of the default route
+PORT_MASK = NG + "1.2.4.2.0"
+
+
+def _ip(v: Any) -> str:
+    text = str(ipaddress.IPv4Address(v)) if isinstance(v, bytes) and len(v) == 4 else snmp.text(v)
+    return "" if text in ("", "0.0.0.0") else text
+
+
+def management(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Mask, gateway, VLAN and how the address was given, as far as the switch says them."""
+    here = str(scalars.get("polled") or "")
+    found: dict[str, str] = {}
+    mask = _ip(tables.get(IP_MASK, {}).get(here))
+    classic = _ip(scalars.get(FIELDS["netmask"]["oid"]))
+    if mask or classic or _ip(scalars.get(PORT_MASK)):
+        found["netmask"] = mask or classic or _ip(scalars.get(PORT_MASK))
+    if gateway := next((g for oid in GATEWAYS if (g := _ip(scalars.get(oid)))), ""):
+        found["gateway"] = gateway
+    ifindex = tables.get(IP_IF, {}).get(here)
+    vlan = next((v for v, i in tables.get(VLAN_IF, {}).items() if ifindex is not None and i == ifindex), None)
+    if vlan:                                        # a routing interface: the classic VLAN and protocol do not count
+        found["mgmt_vlan"] = str(vlan)
+    elif classic:
+        if isinstance(v := scalars.get(FIELDS["mgmt_vlan"]["oid"]), int):
+            found["mgmt_vlan"] = str(v)
+        if (v := scalars.get(FIELDS["addressing"]["oid"])) in FIELDS["addressing"]["map"]:
+            found["addressing"] = FIELDS["addressing"]["map"][v]
+    return found
+
+
 def decode(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """What the switch answered -> {setting: value}; a setting it says nothing about is left out."""
     found: dict[str, Any] = {}
     for name, field in FIELDS.items():
         v = scalars.get(field.get("oid", ""))
-        if v is None:
+        if v is None or name in MANAGEMENT:
             continue
         if field["kind"] == "choice":
             if v in field["map"]:
@@ -221,6 +263,7 @@ def decode(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> dict[s
             found[name] = str(ipaddress.IPv4Address(v)) if isinstance(v, bytes) and len(v) == 4 else snmp.text(v)
         else:
             found[name] = snmp.text(v)
+    found.update(management(scalars, tables))
     keys = KEY_SETS.get(scalars.get(SSH_KEYS))
     if keys is not None:
         found["ecdsa_key"] = "yes" if "ecdsa" in keys else "no"
@@ -243,16 +286,24 @@ def decode(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> dict[s
 TABLES = (LOG_HOST + "2", LOG_HOST + "3", LOG_HOST + "4", LOG_HOST + "8", NTP + "2", NTP + "3", DNS_STATUS)
 
 
+
 async def fetch(sw: config.SwitchCfg) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     """The raw answers of one switch (read only)."""
     try:
         s = snmp.Session(sw)
         await s.open()
-        oids = [f["oid"] for f in FIELDS.values() if f.get("oid")] + [SSH_KEYS]
+        oids = [f["oid"] for f in FIELDS.values() if f.get("oid")] + [SSH_KEYS, PORT_MASK, *GATEWAYS[1:]]
         scalars: dict[str, Any] = {}
         for i in range(0, len(oids), 10):
             scalars.update(await s.get(oids[i:i + 10]))
         tables = {t: await s.walk(t, limit=64) for t in TABLES}
+        for table in (IP_IF, IP_MASK, VLAN_IF):
+            tables[table] = await s.walk(table, limit=512)
+        try:                                        # the address it is polled at, also when the config has a name
+            found_ip = await asyncio.get_running_loop().getaddrinfo(sw.host, None, family=socket.AF_INET)
+            scalars["polled"] = found_ip[0][4][0]
+        except OSError:
+            pass
     except (ConnectionError, OSError) as exc:
         raise ConnectionError(snmp.explain(exc)) from None
     return scalars, tables
@@ -301,15 +352,6 @@ def plan(rows: list[dict[str, Any]], items: list[str], remove_extra: bool,
             steps.append((f"{field['label']}: {want}", [(field["oid"], value)]))
             continue
         extra = row.get("extra", []) if remove_extra else []
-        if name == "dns":
-            for host in row.get("missing", []):
-                kind, raw = _inet(host)
-                index = ".".join(map(str, [kind, len(raw), *raw]))
-                steps.append((f"add DNS server {host}", [(f"{DNS_STATUS}.{index}", 4)]))       # createAndGo
-            for index in tables.get(DNS_STATUS, {}):
-                if _dns_text(index) in extra:
-                    steps.append((f"remove DNS server {_dns_text(index)}", [(f"{DNS_STATUS}.{index}", 6)]))
-            continue
         base, status, highest = (LOG_HOST, "7", 64) if name == "syslog_hosts" else (NTP, "11", 8)
         used = {int(i) for i in tables.get(base + "3", {}) if i.isdigit()}
         for index, raw in tables.get(base + "3", {}).items():          # first the removals: they free places

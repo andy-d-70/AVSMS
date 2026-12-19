@@ -56,7 +56,7 @@ NETGEAR AV Line switches:
 - **Switch baseline** (administrators, menu Admin > Baseline): say how switches should be set (syslog, NTP, DNS, time zone,
   location, SSH, Telnet, management network), per site where needed. Switches are read once a day and the differences listed;
   a difference can be accepted with a comment. Where writing is switched on for a switch (SNMPv3 write user) and corrections are
-  allowed for it, ticked settings can be corrected; the management address is only compared. **Not yet verified on hardware**, except SSH on/off.
+  allowed for it, ticked settings can be corrected; the management address and DNS servers are only compared. **Not yet verified on hardware**, except SSH on/off.
 - IGMP snooping advice, switch warnings and polling status on the Network page (administrators)
 
 **Inventory and export**

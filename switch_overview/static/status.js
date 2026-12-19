@@ -133,6 +133,36 @@ function adviceBody(a) {
     a.switches.length ? el("p", { class: "stp-switches" }, ...a.switches.flatMap((w, i) => [i ? " · " : "", to(w)])) : null];
 }
 
+// "Find a switch": a list of our own, not a native drop-down (that one opened at the top left of the page and could
+// not be used). choices: [{id, site, name, note?}], may be filled later; picked(id): "" while somebody types again
+function switchPicker(choices, label, picked, chosen = "") {
+  const filter = el("input", { class: "search", type: "search", placeholder: "Find a switch", "aria-label": "Find a switch", autocomplete: "off" });
+  const list = el("div", { class: "pick-list", role: "listbox", "aria-label": label });
+  list.hidden = true;
+  let typed = "";                                      // the field shows the chosen switch until somebody types
+  const drawList = () => {
+    const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+    let site = "";
+    list.replaceChildren(...choices.filter((c) => words.every((w) => `${c.site} ${c.name}`.toLowerCase().includes(w))).flatMap((c) => {
+      const head = c.site === site ? null : el("h4", { translate: "no" }, site = c.site);
+      return [head, el("button", { type: "button", role: "option", class: c.id === chosen ? "pick-item on" : "pick-item", translate: "no",
+        "aria-selected": String(c.id === chosen), onclick: () => { chosen = c.id; filter.value = `${c.site} › ${c.name}`; typed = ""; list.hidden = true; picked(c.id); } },
+      c.name, c.note ? el("span", { class: "muted" }, ` ${c.note}`) : "")].filter(Boolean);
+    }));
+  };
+  const openList = () => { typed = ""; filter.select(); drawList(); list.hidden = false; };
+  filter.addEventListener("focus", openList);
+  filter.addEventListener("click", () => { if (list.hidden) openList(); });
+  filter.addEventListener("input", () => { typed = filter.value; chosen = ""; picked(""); drawList(); list.hidden = false; });
+  const picker = el("div", { class: "picker" }, filter, list);
+  list.addEventListener("mousedown", (e) => e.preventDefault());       // the field keeps the focus while picking
+  picker.addEventListener("focusout", (e) => { if (!picker.contains(e.relatedTarget)) list.hidden = true; });
+  picker.addEventListener("keydown", (e) => { if (e.key === "Escape") list.hidden = true; });
+  const now = choices.find((c) => c.id === chosen);
+  if (now) filter.value = `${now.site} › ${now.name}`;
+  return { picker, filter, list, drawList };
+}
+
 // STP advisor (administrators only, read only): per linked network the switches as a tree with their place and
 // priority, then the spanning tree advice
 const STP_ROLES = { core: "Core (root)", backup: "Backup root", distribution: "Distribution", access: "Access switch" };
@@ -247,32 +277,11 @@ function renderStatus(data) {
     tableNote, el("div", { class: "scroll" }, el("table", { class: "ports" },
       el("thead", {}, el("tr", {}, ...["Table", "Switches", "Rows (average)", "Time, average (ms)", "Time, slowest (ms)", "Share of all"].map((h) => el("th", {}, h)))), tableBody)));
   // one switch, its tables one after the other: tells a slow switch from a slow program
-  // a list of our own, not a native drop-down: that one opened at the top left of the page and could not be used
   let chosen = "";
   const choices = [];
-  const filter = el("input", { class: "search", type: "search", placeholder: "Find a switch", "aria-label": "Find a switch", autocomplete: "off" });
-  const list = el("div", { class: "pick-list", role: "listbox", "aria-label": "Switch to measure" });
-  list.hidden = true;
   const run = el("button", { class: "btn light", type: "button" }, "Measure");
   const result = el("div", {}), said = el("p", { class: "muted pad", role: "status" });
-  let typed = "";                                      // the field shows the chosen switch until somebody types
-  const drawList = () => {
-    const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
-    let site = "";
-    list.replaceChildren(...choices.filter((c) => words.every((w) => `${c.site} ${c.name}`.toLowerCase().includes(w))).flatMap((c) => {
-      const head = c.site === site ? null : el("h4", { translate: "no" }, site = c.site);
-      return [head, el("button", { type: "button", role: "option", class: c.id === chosen ? "pick-item on" : "pick-item", translate: "no",
-        "aria-selected": String(c.id === chosen), onclick: () => { chosen = c.id; filter.value = `${c.site} › ${c.name}`; typed = ""; list.hidden = true; said.textContent = ""; } }, c.name)].filter(Boolean);
-    }));
-  };
-  const openList = () => { typed = ""; filter.select(); drawList(); list.hidden = false; };
-  filter.addEventListener("focus", openList);
-  filter.addEventListener("click", () => { if (list.hidden) openList(); });
-  filter.addEventListener("input", () => { typed = filter.value; chosen = ""; drawList(); list.hidden = false; });
-  const picker = el("div", { class: "picker" }, filter, list);
-  list.addEventListener("mousedown", (e) => e.preventDefault());       // the field keeps the focus while picking
-  picker.addEventListener("focusout", (e) => { if (!picker.contains(e.relatedTarget)) list.hidden = true; });
-  picker.addEventListener("keydown", (e) => { if (e.key === "Escape") list.hidden = true; });
+  const { picker, filter, list, drawList } = switchPicker(choices, "Switch to measure", (id) => { chosen = id; if (id) said.textContent = ""; });
   api("/api/sites").then((d) => {
     for (const site of d.sites) for (const sw of [...site.switches, ...(site.routers || [])]) if (!sw.disabled) choices.push({ id: sw.id, site: site.name, name: sw.name });
     drawList();
