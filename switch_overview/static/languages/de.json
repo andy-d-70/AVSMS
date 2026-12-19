@@ -2269,5 +2269,21 @@
  "Switch messages": "Meldungen des Switches",
  "Syslog receiver": "Syslog-Empfang",
  "Syslog receiver changed": "Syslog-Empfang geändert",
- "enter the IPv4 address the switches reach this server at": "die IPv4-Adresse angeben, unter der die Switches diesen Server erreichen"
+ "enter the IPv4 address the switches reach this server at": "die IPv4-Adresse angeben, unter der die Switches diesen Server erreichen",
+ "Add the ticked VLANs": "Angehakte VLANs hinzufügen",
+ "Add {} VLAN(s) tagged to port {} of {}?": "{} VLAN(s) tagged zu Port {} von {} hinzufügen?",
+ "Added and read back. Nothing was saved on the switch.": "Hinzugefügt und zurückgelesen. Auf dem Switch wurde nichts gespeichert.",
+ "Adding VLANs on {}": "VLANs werden auf {} hinzugefügt",
+ "Both ends of every link carry the same VLANs.": "Beide Enden jeder Verbindung führen dieselben VLANs.",
+ "Links whose two ends do not carry the same VLANs": "Verbindungen, deren Enden nicht dieselben VLANs führen",
+ "Missing, tagged on the other end": "Fehlt, am anderen Ende tagged",
+ "not there": "nicht vorhanden",
+ "Only missing tagged VLANs are added, on ports in general mode; nothing is removed, so the management VLAN stays. Trunk ports (also Auto-Trunks) are advice only. Writing is not verified on hardware yet.": "Nur fehlende Tagged-VLANs werden hinzugefügt, auf Ports im Modus General; nichts wird entfernt, das Management-VLAN bleibt also. Trunk-Ports (auch Auto-Trunks) nur als Hinweis. Das Schreiben ist noch nicht an Hardware geprüft.",
+ "something else is running on this switch: wait for it": "auf diesem Switch läuft gerade etwas anderes: bitte warten",
+ "Still missing: {}": "Fehlt noch: {}",
+ "the switch does not answer the poll": "der Switch antwortet nicht auf die Abfrage",
+ "VLAN links": "VLAN-Verbindungen",
+ "VLAN {}: {}": "VLAN {}: {}",
+ "VLAN {}: {} / {} (advice only)": "VLAN {}: {} / {} (nur Hinweis)",
+ "VLANs added to a link": "VLANs zu einer Verbindung hinzugefügt"
 }

@@ -259,6 +259,53 @@ function renderStpSwitch(found, id) {
       el("p", { class: "muted pad" }, "Ports are written one at a time and read back; the first failure stops. Writing is not verified on hardware yet."))));
 }
 
+// VLANs that the two ends of a link carry differently; what is missing can be added where the switch may be written
+function renderVlanLinks(d) {
+  const reload = async () => {
+    const data = await api("/api/vlan-links");
+    if (location.hash === "#/vlan-links") renderVlanLinks(data);
+  };
+  const name = (id) => d.switches[id]?.name || id;
+  const resolve = async (switchId, port, vlans) => {
+    if (!vlans.length || !confirm(`Add ${vlans.length} VLAN(s) tagged to port ${port} of ${name(switchId)}?`)) return;
+    const log = debugLog(`Adding VLANs on ${name(switchId)}`, switchId);
+    try {
+      const r = await api("/api/vlan-links/fix", { method: "POST", body: JSON.stringify({ switch_id: switchId, port, vlans }) });
+      await log.finish(r.failed ? `Stopped: ${r.failed}` : r.left.length ? `Still missing: ${r.left.join(", ")}` : "Added and read back. Nothing was saved on the switch.");
+    } catch (e) { if (!(e instanceof LoginRequired)) await log.finish(e.message); }
+    await reload();
+  };
+  const post = async (path, body) => {
+    try { await api(path, { method: "POST", body: JSON.stringify(body) }); await reload(); } catch (e) { if (!(e instanceof LoginRequired)) alert(e.message); }
+  };
+  const WAY = { untagged: "untagged", tagged: "tagged", none: "not there" };
+  const card = (l) => {
+    const ends = new Map();                                        // the end that lacks something -> what
+    for (const a of l.add) ends.set(a.switch_id, [...(ends.get(a.switch_id) || []), a]);
+    const fixes = [...ends].map(([id, list]) => {
+      const sw = d.switches[id], ok = list.filter((a) => !a.why_not);
+      const picks = ok.map((a) => ({ vlan: a.vlan, box: el("input", { type: "checkbox" }) }));
+      for (const p of picks) p.box.checked = true;
+      return el("div", {}, el("div", { class: "card-row" }, el("span", { class: "muted" }, "Missing, tagged on the other end"),
+        el("a", { href: `#/switch/${encodeURIComponent(id)}`, translate: "no" }, `${sw.name} · ${list[0].port}`),
+        ...picks.map((p) => el("label", {}, sw.writable && sw.allowed ? p.box : "", " ", el("span", {}, `VLAN ${p.vlan}`)))),
+        ...list.filter((a) => a.why_not).map((a) => el("p", { class: "muted pad" }, `VLAN ${a.vlan}: ${a.why_not}`)),
+        !ok.length || !sw.writable ? null : el("div", { class: "card-row" }, sw.allowed
+          ? el("button", { type: "button", class: "btn", onclick: () => resolve(id, list[0].port, picks.filter((p) => p.box.checked).map((p) => p.vlan)) }, "Add the ticked VLANs")
+          : el("button", { type: "button", class: "btn ghost", onclick: () => {
+            if (confirm(`Allow configuration changes on ${sw.name}?`)) post("/api/baseline/allow", { switch_id: id, allowed: true });
+          } }, "Allow corrections")));
+    });
+    return el("section", { class: "card stp-card" }, el("div", { class: "card-head" },
+      el("h2", { translate: "no" }, `${name(l.a)} · ${l.a_port ?? "?"} ↔ ${name(l.b)} · ${l.b_port ?? "?"}`)), ...fixes,
+      ...l.advice.map((v) => el("p", { class: "muted pad" }, `VLAN ${v.vlan}: ${WAY[v.a]} / ${WAY[v.b]} (advice only)`)));
+  };
+  $("#sites").replaceChildren(el("div", { class: "status" }, el("div", { class: "toolbar" }, el("h1", {}, "VLAN links"),
+    el("span", { class: "muted" }, "Links whose two ends do not carry the same VLANs")),
+    el("p", { class: "muted pad" }, "Only missing tagged VLANs are added, on ports in general mode; nothing is removed, so the management VLAN stays. Trunk ports (also Auto-Trunks) are advice only. Writing is not verified on hardware yet."),
+    ...(d.links.length ? d.links.map(card) : [el("p", { class: "pad" }, "Both ends of every link carry the same VLANs.")])));
+}
+
 // what concerns the switches: their warnings, IGMP and how each answers
 function renderNetwork(data) {
   const { polling, switch_warnings: warnings = [] } = data;

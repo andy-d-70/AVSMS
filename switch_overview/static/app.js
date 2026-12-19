@@ -1006,7 +1006,7 @@ function topNav() {
   $("#events-nav").hidden = !me.events;
   navGroup($("#assets-nav"), "Inventory", [["inventory", "Switches", "#/inventory"], ["vendors", "Vendors", "#/devices"], ["inventory", "Devices", "#/clients"], ["inventory", "Racks", "#/racks"]]
     .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
-  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], ["STP advisor", "#/stp"], ["Baseline", "#/baseline"], "hr", ["Users", "#/users"],
+  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], ["STP advisor", "#/stp"], ["VLAN links", "#/vlan-links"], ["Baseline", "#/baseline"], "hr", ["Users", "#/users"],
     ["Alerting", "#/alerting"], ["Security", "#/security"], ["Settings", "#/settings"], ["Journal", "#/journal"], ["Setup check", "#/setup"]] : []);
 }
 placeUnder($("#account-menu"), $("#account"));
@@ -3362,6 +3362,11 @@ async function render() {
     if (location.hash.startsWith("#/stp/") && me.admin) {
       const data = await api("/api/stp/switches");
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderStpSwitch(data, decodeURIComponent(location.hash.slice(6))); }
+      return;
+    }
+    if (location.hash === "#/vlan-links" && me.admin) {
+      const data = await api("/api/vlan-links");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderVlanLinks(data); }
       return;
     }
     if (location.hash === "#/baseline" && me.admin) {
