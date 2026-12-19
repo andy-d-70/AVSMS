@@ -19,7 +19,11 @@ from . import neighbors, topology
 from .config import AppCfg
 
 DEFAULT_PRIORITY = 32768
-CORE_PRIORITY, BACKUP_PRIORITY = 4096, 8192
+CORE_PRIORITY, BACKUP_PRIORITY = 0, 8192
+# distribution: anything from here to below the default is right; the second value is the one suggested
+DISTRIBUTION_LOWEST, DISTRIBUTION_PRIORITY = 12288, 16384
+PRIORITY_STEP, HIGHEST_PRIORITY = 4096, 61440
+MAX_DIAMETER = 7              # switches in a row that the default timers (Max Age 20) are meant for
 
 
 def _components(ids: set[str], links: list[dict[str, Any]]) -> list[set[str]]:
@@ -54,6 +58,99 @@ def _listed(found: dict[str, list[int]], names: dict[str, str]) -> list[dict[str
     """Per switch: the ports an advice is about; the page counts them and links each."""
     return [{"id": i, "name": names.get(i, i), "ports": sorted(v)}
             for i, v in sorted(found.items(), key=lambda x: names.get(x[0], x[0]))[:50]]
+
+
+def _walk(start: str, group: set[str], links: list[dict[str, Any]]) -> dict[str, str | None]:
+    """{switch: the one it hangs from}, going out from `start`, nearest first. Links spanning tree holds back are
+    used only for what cannot be reached without them."""
+    parent: dict[str, str | None] = {start: None}
+    for usable in ([l for l in links if not l.get("blocked")], links):
+        near: dict[str, set[str]] = defaultdict(set)
+        for link in usable:
+            near[link["a"]].add(link["b"])
+            near[link["b"]].add(link["a"])
+        queue = list(parent)
+        for at in queue:
+            for other in sorted(near[at]):
+                if other in group and other not in parent:
+                    parent[other] = at
+                    queue.append(other)
+    return parent
+
+
+def _diameter(parent: dict[str, str | None]) -> int:
+    """Switches on the longest way through the tree."""
+    deepest: dict[str, int] = {}                     # switch -> switches in the longest chain below and including it
+    longest = 0
+    for sid in reversed(list(parent)):               # children come after their parents
+        mine = deepest.setdefault(sid, 1)
+        up = parent[sid]
+        if up is None:
+            longest = max(longest, mine)
+            continue
+        other = deepest.get(up, 1)
+        longest = max(longest, other + mine)
+        deepest[up] = max(other, mine + 1)
+    return longest
+
+
+def plan_network(group: set[str], info: dict[str, dict[str, Any]], links: list[dict[str, Any]],
+                 names: dict[str, str]) -> dict[str, Any]:
+    """One linked network: each switch's place, its priority and the recommended one. The configured root is the
+    core and the next lowest priority below the default the backup; only what is missing is suggested."""
+    prio = {i: info[i]["priority"] if info[i]["priority"] is not None else DEFAULT_PRIORITY for i in group}
+    best = sorted(group, key=lambda i: (prio[i], -info[i]["degree"], names.get(i, i)))
+    chosen = prio[best[0]] < DEFAULT_PRIORITY
+    roots = [i for i in best if info[i]["root"]]
+    if chosen:
+        core = roots[0] if roots else best[0]
+    else:                                            # nobody chose: suggest the best connected
+        core = min(group, key=lambda i: (-info[i]["degree"], names.get(i, i)))
+    parent = _walk(core, group, links)
+    lower = [i for i in best if i != core and prio[i] < DEFAULT_PRIORITY]
+    if lower:
+        backup, backup_set = lower[0], True
+    else:
+        backup = min((i for i in group if i != core), key=lambda i: (parent.get(i) != core, -info[i]["degree"], names.get(i, i)))
+        backup_set = False
+    children: dict[str, list[str]] = defaultdict(list)
+    for sid, up in parent.items():
+        if up is not None:
+            children[up].append(sid)
+
+    role: dict[str, str] = {}
+    wanted: dict[str, int] = {}
+    level: dict[str, int] = {}                       # distribution or access switches above, itself not counted
+    rows: list[dict[str, Any]] = []
+
+    def visit(sid: str, depth: int) -> None:
+        p, up = prio[sid], parent[sid]
+        below = len(children[sid])
+        if sid == core:
+            role[sid], wanted[sid] = "core", CORE_PRIORITY
+            ok = chosen and all(p < prio[o] for o in group if o != sid)
+        elif sid == backup:
+            role[sid], wanted[sid] = "backup", BACKUP_PRIORITY
+            ok = backup_set and prio[core] < p and all(p < prio[o] for o in group if o not in (core, sid))
+        elif below > 1 or (below == 1 and p < DEFAULT_PRIORITY):
+            role[sid] = "distribution"
+            level[sid] = level[up] + 1 if role.get(up) == "distribution" else 0
+            wanted[sid] = min(DISTRIBUTION_PRIORITY + level[sid] * PRIORITY_STEP, DEFAULT_PRIORITY - PRIORITY_STEP)
+            floor = max(prio[backup] if backup_set else BACKUP_PRIORITY, DISTRIBUTION_LOWEST - 1)
+            ok = floor < p < DEFAULT_PRIORITY
+        else:
+            role[sid] = "access"
+            level[sid] = level[up] + 1 if role.get(up) == "access" else 0
+            wanted[sid] = min(DEFAULT_PRIORITY + level[sid] * PRIORITY_STEP, HIGHEST_PRIORITY)
+            ok = p == wanted[sid]
+        rows.append({"id": sid, "name": names.get(sid, sid), "role": role[sid], "depth": depth,
+                     "priority": info[sid]["priority"], "recommended": None if ok else wanted[sid],
+                     "suggested": (sid == core and not chosen) or (sid == backup and not backup_set)})
+        for child in sorted(children[sid], key=lambda i: (i != backup, names.get(i, i))):
+            visit(child, depth + 1)
+
+    visit(core, 0)
+    return {"name": names.get(core, core), "switches": rows, "diameter": _diameter(parent)}
 
 
 def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, str]) -> tuple[list[dict[str, Any]], int]:
@@ -131,7 +228,8 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
         snap = (rows.get(sw.id) or {}).get("snapshot")
         if snap and sw.id not in cfg.disabled:
             rstp = snap.get("rstp") or {}
-            info[sw.id] = {"priority": rstp.get("priority"), "root": bool(rstp.get("root")), "read": bool(rstp)}
+            info[sw.id] = {"priority": rstp.get("priority"), "root": bool(rstp.get("root")), "read": bool(rstp),
+                           "router": sw.kind == "router"}
     links = [l for l in topology.build(cfg, rows)["links"] if l["a"] in info and l["b"] in info and not l["off"]]
     upper = [l for l in links if l["up"]]
     for sid, i in info.items():
@@ -146,7 +244,7 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
     if info and len(unread) == len(info):
         add("info", "No spanning tree data yet", "None of the polled switches gave a spanning tree priority, so there is nothing to judge. "
             "Run the diagnostic (diag) against a switch to see whether the NETGEAR table is readable.", [])
-        return {"advice": advice, "networks": 0, "checked": len(info), "note": NOTE}
+        return {"advice": advice, "networks": 0, "plan": [], "checked": len(info), "note": NOTE}
     if unread:
         add("info", "Spanning tree not read on some switches", "These answered, but without a bridge priority; they are left out of the advice.", unread)
 
@@ -178,6 +276,13 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
             second = members[1]
             add("info", "No backup root", f"Only {len(tuned)} switch{'es have' if len(tuned) != 1 else ' has'} a lowered priority in {label}. "
                 f"If the root fails, any switch may take over. Give {names.get(second, second)} priority {BACKUP_PRIORITY} as the second choice.", [second])
+    rated = {i for i, v in info.items() if v["read"] and not v["router"]}
+    plan = [plan_network(g, info, upper, names) for g in sorted(_components(rated, upper), key=min) if len(g) > 1]
+    for network in plan:
+        if network["diameter"] > MAX_DIAMETER:
+            add("warn", "A long chain of switches", f"The longest way through the network around {network['name']} passes {network['diameter']} "
+                f"switches. The default spanning tree timers are meant for {MAX_DIAMETER}: shorten the chain or connect switches nearer the core.",
+                [network["switches"][0]["id"]])
     for link in links:
         if not link["blocked"]:
             continue
@@ -203,7 +308,7 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
     advice += client_ports(cfg, rows, names)[0]
     order = {"warn": 0, "info": 1}
     advice.sort(key=lambda a: order[a["level"]])
-    return {"advice": advice, "networks": len(networks), "checked": len(info), "note": NOTE}
+    return {"advice": advice, "networks": len(networks), "plan": plan, "checked": len(info), "note": NOTE}
 
 
 NOTE = ("Advice from the last polls: bridge priority, root and blocked ports of the NETGEAR table (its meaning is inferred, not verified), "

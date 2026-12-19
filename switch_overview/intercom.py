@@ -66,6 +66,8 @@ def visible(store, cfg, user: dict[str, Any], alerted=None, types: list[str] | N
         ours = bool(user["admin"] and alerted and alerted(routing.columns_of(cfg, m, seen)))
         if m["kind"] == "system":
             want = m["topic"] in wanted
+            if m["topic"] == "baseline" and not user["admin"]:
+                continue
             if m["topic"] == "server":
                 if not (user["admin"] and want and (ours or prefs["system"])):
                     continue

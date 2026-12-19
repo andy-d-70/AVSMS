@@ -725,8 +725,17 @@ html { scrollbar-gutter:stable; }      /* pages with and without a scrollbar are
   .status svg { max-width:100%; height:auto; }
 }
 
-/* spanning tree advice on the Status page */
+/* STP advisor page and the IGMP card */
 .stp-card { margin-bottom:16px; }
+.status table.stp-tree td.stp-d1 { padding-left:30px; }
+.status table.stp-tree td.stp-d2 { padding-left:50px; }
+.status table.stp-tree td.stp-d3 { padding-left:70px; }
+.status table.stp-tree td.stp-d4 { padding-left:90px; }
+.status table.stp-tree td.stp-d5 { padding-left:110px; }
+.status table.stp-tree td.stp-d6 { padding-left:130px; }
+.status table.stp-tree td.stp-d7 { padding-left:150px; }
+.status table.stp-tree td.stp-d8 { padding-left:170px; }
+table.stp-tree td.stp-change { color:#b26b00; font-weight:700; }
 .stp-card .pad { padding:10px 20px; margin:0; }
 .stp-list { padding:6px 20px; display:grid; gap:10px; }
 .stp-item { border:1px solid var(--line); border-left:4px solid #8da2c8; border-radius:6px; padding:8px 12px; }

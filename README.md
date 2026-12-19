@@ -20,6 +20,7 @@ NETGEAR AV Line switches:
   - restart the device on a PoE port (some series): [docs/POE.md](docs/POE.md)
   - patch an access port into another untagged VLAN and save the switch configuration (some series, beta): [docs/PATCHING.md](docs/PATCHING.md)
   - **Locate** (blink a switch's LEDs to find it in the rack) and **Dark mode** (LEDs off), on firmware with LED control
+  - correct settings that differ from your **switch baseline** and save the configuration, allowed per switch on its own (not yet verified on hardware)
   - nothing else is written to a switch
 
 ## Features
@@ -51,7 +52,12 @@ NETGEAR AV Line switches:
 **Alerts and messages**
 - Optional SNMP traps (SNMPv3, encrypted): link and PoE changes at once, alerts for an uplink that stays down or a port that flaps, event log
 - Intercom: requests to the administrators, announcements, alerts also by mail or Microsoft Teams webhook; several messages acknowledged or deleted together
-- Spanning tree and IGMP snooping advice, switch warnings and polling status on the Network page (administrators)
+- STP advisor (administrators): each linked network as a tree with core, backup, distribution and access, the priority now and the recommended one, plus spanning tree advice; read only
+- **Switch baseline** (administrators, menu Admin > Baseline): say how switches should be set (syslog, NTP, DNS, time zone,
+  location, SSH, Telnet, management network), per site where needed. Switches are read once a day and the differences listed;
+  a difference can be accepted with a comment. Where writing is switched on for a switch (SNMPv3 write user) and corrections are
+  allowed for it, ticked settings can be corrected; the management address is only compared. **Not yet verified on hardware**, except SSH on/off.
+- IGMP snooping advice, switch warnings and polling status on the Network page (administrators)
 
 **Inventory and export**
 - Inventory menu: *Switches* (administrators): switches of all or chosen sites with vendor, IP, model, serial number, firmware, MAC, uptime, status; sortable, filter by vendor; PDF handout and CSV. *Vendors*: client devices by vendor. *Devices*: all client devices with comments, sort, PDF, CSV and the FreeRADIUS export for MAC authentication

@@ -1,0 +1,178 @@
+"""Switch baseline: what is checked, what is listed, and what may be written."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from starlette.testclient import TestClient
+
+from switch_overview import auth, baseline, config, store, web
+
+PASSWORD = "correct-horse-battery"
+ORIGIN = {"origin": "http://testserver"}
+F = baseline.FIELDS
+
+
+def answers(**more):
+    """What a switch with everything says."""
+    scalars = {baseline.SYSLOG_ON: 2, F["location"]["oid"]: b"Hall", F["gateway"]["oid"]: bytes([192, 0, 2, 1]),
+               F["ssh"]["oid"]: 2, F["telnet"]["oid"]: 1, baseline.SSH_KEYS: 8, **more}
+    tables = {t: {} for t in baseline.TABLES}
+    tables[baseline.LOG_HOST + "2"] = {"1": 1}
+    tables[baseline.LOG_HOST + "3"] = {"1": b"192.0.2.99"}
+    tables[baseline.LOG_HOST + "4"] = {"1": 514}
+    tables[baseline.DNS_STATUS] = {"1.4.192.0.2.53": 1}
+    return scalars, tables
+
+
+class RulesTest(unittest.TestCase):
+    def test_what_is_typed(self):
+        got = baseline.clean({"syslog_hosts": ["192.0.2.5", "Log.Example.org:1514", " "], "tz_hours": "01", "location": " ",
+                              "ssh": "on"})
+        self.assertEqual(got, {"syslog_hosts": ["192.0.2.5:514", "log.example.org:1514"], "tz_hours": "1", "ssh": "on"})
+        for bad in ({"tz_hours": "20"}, {"ssh": "yes"}, {"dns": ["name.example"]}, {"ntp": ["999.1.1.1"]}, {"x": "1"},
+                    {"location": "Büro"}, {"syslog_hosts": ["a:70000"]}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                baseline.clean(bad)
+
+    def test_the_site_wins(self):
+        base = {"global": {"location": "a", "ssh": "on"}, "sites": {"s": {"location": "b"}, "s/x": {"location": "c"}}}
+        self.assertEqual(baseline.wanted(base, ["s", "s/x"]), {"location": "c", "ssh": "on"})
+        self.assertEqual(baseline.wanted(base, ["other"]), {"location": "a", "ssh": "on"})
+
+    def test_compare(self):
+        found = baseline.decode(*answers())
+        self.assertEqual((found["syslog_hosts"], found["dns"], found["gateway"], found["ecdsa_key"], found["dsa_key"]),
+                         (["192.0.2.99:514"], ["192.0.2.53"], "192.0.2.1", "yes", "no"))
+        want = {"syslog_hosts": ["192.0.2.5:514"], "dns": [], "ssh": "on", "domain": "example.org", "gateway": "192.0.2.254",
+                "location": "Hall", "dsa_key": "no"}
+        rows = {r["item"]: r for r in baseline.compare(want, found, {})}
+        self.assertEqual({k: r["state"] for k, r in rows.items()},
+                         {"syslog_hosts": "differs", "dns": "extra", "ssh": "differs", "domain": "unreadable",
+                          "gateway": "differs", "location": "ok", "dsa_key": "ok"})
+        self.assertFalse(rows["gateway"]["fix"], "the management gateway is never written")
+        note = {"ssh": {"have": "off", "comment": "lab", "by": "boss"}}
+        self.assertEqual(baseline.compare({"ssh": "on"}, found, note)[0]["state"], "accepted")
+        self.assertEqual(baseline.compare({"ssh": "on"}, found, {"ssh": {"have": "on"}})[0]["state"], "differs")
+
+    def test_a_switch_without_vendor_objects_has_no_lists(self):
+        self.assertNotIn("ntp", baseline.decode({F["location"]["oid"]: b"x", baseline.SYSLOG_ON: None}, {}))
+
+    def test_what_is_written(self):
+        scalars, tables = answers()
+        found = baseline.decode(scalars, tables)
+        want = {"syslog_hosts": ["192.0.2.5:1514"], "dns": ["192.0.2.54"], "ssh": "on", "gateway": "192.0.2.254"}
+        rows = baseline.compare(want, found, {})
+        steps = baseline.plan(rows, list(want), False, tables, scalars)
+        written = [o for _, binds in steps for o, _ in binds]
+        self.assertEqual(len(steps), 3)
+        self.assertIn(baseline.LOG_HOST + "3.2", written, "the next free row")
+        self.assertNotIn(baseline.LOG_HOST + "7.1", written, "additional entries stay")
+        self.assertNotIn(F["gateway"]["oid"], written)
+        removing = [o for _, b in baseline.plan(rows, list(want), True, tables, scalars) for o, v in b if v == 6]
+        self.assertEqual(sorted(removing), sorted([baseline.LOG_HOST + "7.1", baseline.DNS_STATUS + ".1.4.192.0.2.53"]))
+        self.assertEqual(baseline.plan(rows, [], True, tables, scalars), [], "only what is ticked")
+        with self.assertRaises(ValueError):
+            baseline.plan(rows, ["ssh"], False, tables, {**scalars, baseline.SSH_KEYS: 4})
+
+
+class PageTest(unittest.TestCase):
+    def setUp(self):
+        self.scalars, self.tables = answers()
+        self.sent = []
+
+        async def fetch(sw):
+            return dict(self.scalars), dict(self.tables)
+
+        async def send(sw, creds, steps):
+            self.sent += steps
+            for _, binds in steps:
+                self.scalars.update({o: v for o, v in binds if o in self.scalars})
+            return []
+
+        async def poll(sw):
+            return {"sys": {"name": sw.id}, "ports": []}
+
+        for name, fn in (("fetch", fetch), ("send", send)):
+            patcher = mock.patch.object(baseline, name, fn)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ht = Path(tmp.name) / "htpasswd"
+        for name in ("boss", "viewer"):
+            auth.set_htpasswd_user(ht, name, PASSWORD, rounds=4)
+        self.cfg = config.parse({
+            "web": {"allowed_clients": ["192.0.2.0/24"], "secure_cookies": False},
+            "database": str(Path(tmp.name) / "o.db"),
+            "auth": {"htpasswd": str(ht), "otp": "off"}, "admins": ["boss"],
+            "sites": [{"name": "Hall", "switches": [{"name": "one", "host": "192.0.2.11"}]}]})
+        app = web.create_app(self.cfg, poll_fn=poll, poe_fn=poll, led_fn=poll)
+        self.admin = self.client(app, "boss")
+        self.viewer = self.client(app, "viewer")
+        self.sid = self.cfg.all_switches()[0].id
+        self.store = store.Store(self.cfg.database)
+        self.addCleanup(self.store.close)
+
+    def client(self, app, name):
+        c = TestClient(app, headers=ORIGIN, client=("192.0.2.50", 1))
+        c.__enter__()
+        self.addCleanup(c.__exit__, None, None, None)
+        self.assertEqual(c.post("/api/login", json={"username": name, "password": PASSWORD}).status_code, 200)
+        return c
+
+    def post(self, path, body, code=200, who=None):
+        r = (who or self.admin).post("/api/baseline" + path, json=body)
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()
+
+    def rows(self):
+        return {r["item"]: r["state"] for r in self.admin.get("/api/baseline").json()["switches"][0]["rows"]}
+
+    def test_check_accept_and_correct(self):
+        self.assertEqual(self.viewer.get("/api/baseline").status_code, 403)
+        self.post("", {"values": {"ssh": "on"}}, 403, self.viewer)
+        self.post("", {"values": {"tz_hours": "99"}}, 422)
+        self.post("", {"values": {"ssh": "on", "telnet": "off", "location": "Hall"}})
+        self.post("/check", {"switch_id": self.sid})
+        self.assertEqual(self.rows(), {"ssh": "differs", "telnet": "differs", "location": "ok"})
+        told = [m for m in self.store.messages_all() if m["topic"] == "baseline"]
+        self.post("/check", {"switch_id": self.sid})
+        self.assertEqual(len([m for m in self.store.messages_all() if m["topic"] == "baseline"]), len(told))
+        self.assertEqual(len(told), 1)
+
+        self.post("/accept", {"switch_id": self.sid, "item": "telnet", "comment": "old tool"})
+        self.assertEqual(self.rows()["telnet"], "accepted")
+        self.post("/accept", {"switch_id": self.sid, "item": "telnet", "accept": False})
+
+        apply = {"switch_id": self.sid, "items": ["ssh"]}
+        self.post("/apply", apply, 403)                       # writing is not switched on for this switch
+        self.assertEqual(self.sent, [])
+        r = self.admin.post("/api/writes", json={"user": "writer", "auth_key": "authentication-1",
+                                                 "priv_key": "privacy-pass-1", "own_password": PASSWORD})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.admin.post("/api/writes/switch", json={"switch_id": self.sid, "enabled": True, "own_password": PASSWORD})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.post("/allow", {"switch_id": self.sid, "allowed": True})
+        self.post("/apply", {"switch_id": self.sid, "items": ["telnet"], "ssh_login_checked": True}, 409)   # SSH is off
+        self.post("/allow", {"switch_id": self.sid, "allowed": False})
+        self.post("/apply", apply, 403)                       # PoE writing alone does not allow configuration changes
+        self.post("/allow", {"switch_id": self.sid, "allowed": True}, 403, self.viewer)
+        self.post("/allow", {"switch_id": self.sid, "allowed": True})
+        got = self.post("/apply", apply)
+        self.assertEqual((got["written"], got["failed"], got["still"]), (1, [], []))
+        self.post("/apply", {"switch_id": self.sid, "items": ["telnet"]}, 409)                              # not confirmed
+        self.post("/apply", {"switch_id": self.sid, "items": ["telnet"], "ssh_login_checked": True})
+        self.assertEqual(self.rows(), {"ssh": "ok", "telnet": "ok", "location": "ok"})
+        self.post("/save", {"switch_id": self.sid})
+        self.assertEqual(self.sent[-1], ("save configuration", [(baseline.SAVE, 1)]))
+
+        # the differences are for administrators only, also for a user who has system messages on
+        self.assertTrue([m for m in self.store.messages_all() if m["topic"] == "baseline"])
+        r = self.viewer.post("/api/intercom/prefs", json={"system": True})
+        seen = self.viewer.get("/api/intercom").json()["items"]
+        self.assertEqual([m for m in seen if m.get("topic") == "baseline"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

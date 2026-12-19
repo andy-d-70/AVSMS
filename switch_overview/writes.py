@@ -7,6 +7,9 @@ with a user of its own. The only objects ever set are pethPsePortAdminEnable and
 A switch is bound to the address it had when writes were switched on. PoE is refused on links to known
 switches and on link aggregations.
 
+The baseline page (baseline.py) writes through the same user and the same per-switch switch: the settings an
+administrator ticks to be corrected, and "save configuration".
+
 Nothing must stay off by accident: before power goes off or LEDs start to blink, that is noted as
 pending, "on" (for LEDs: what was set before) is retried and read back, and what is still pending
 after a crash or restart is put back.

@@ -44,7 +44,7 @@ class AdviceTest(unittest.TestCase):
         result = stpadvice.advise(ring(), star(core_prio=4096, root="two"))
         found = next(a for a in result["advice"] if a["title"] == "The root is not the best connected switch")
         self.assertEqual([s["name"] for s in found["switches"]], ["two", "core"])
-        self.assertIn("4096", found["text"])
+        self.assertIn("priority 0 ", found["text"])
 
     def test_a_good_setup_has_nothing_to_say(self):
         rows = star(core_prio=4096, root="core")
@@ -76,6 +76,62 @@ class AdviceTest(unittest.TestCase):
         result = stpadvice.advise(ring(), rows)
         self.assertEqual(titles(result), ["No spanning tree data yet"])
         self.assertEqual(stpadvice.advise(ring(), {})["advice"], [])
+
+
+def chain(priorities, links):
+    """priorities: {name: priority}; links: pairs of names. The lowest priority is the root."""
+    ids = list(priorities)
+    cfg = config.parse({"sites": [{"name": "A", "switches": [{"name": n, "host": f"192.0.2.{i + 1}"} for i, n in enumerate(ids)]}]})
+    ports = {n: [] for n in ids}
+    for a, b in links:
+        na, nb = len(ports[a]) + 1, len(ports[b]) + 1
+        ports[a].append(port(na, [], b, f"0/{nb}"))
+        ports[b].append(port(nb, [], a, f"0/{na}"))
+    root = min(ids, key=lambda n: priorities[n])
+    return stpadvice.advise(cfg, {n: row(n, priorities[n], n == root, *ports[n]) for n in ids})
+
+
+class PlanTest(unittest.TestCase):
+    LINKS = [("core", "back"), ("core", "dist"), ("dist", "one"), ("dist", "two"), ("two", "behind")]
+
+    def plan(self, **priorities):
+        base = dict(core=0, back=8192, dist=16384, one=32768, two=32768, behind=36864)
+        result = chain({**base, **priorities}, self.LINKS)
+        return {s["name"]: s for s in result["plan"][0]["switches"]}
+
+    def test_a_configured_network_needs_no_change(self):
+        got = self.plan(two=28672, behind=32768)
+        self.assertEqual({n: s["role"] for n, s in got.items()},
+                         {"core": "core", "back": "backup", "dist": "distribution", "one": "access", "two": "distribution", "behind": "access"})
+        self.assertEqual([s["recommended"] for s in got.values()], [None] * 6)
+        self.assertFalse(any(s["suggested"] for s in got.values()))
+        self.assertIsNone(self.plan(core=4096)["core"]["recommended"])                  # clearly the lowest is enough
+
+    def test_access_behind_access_steps_up(self):
+        links = [("core", "back"), ("core", "a"), ("a", "b"), ("b", "c")]
+        result = chain(dict(core=0, back=8192, a=32768, b=32768, c=32768), links)
+        got = {s["name"]: (s["role"], s["recommended"], s["depth"]) for s in result["plan"][0]["switches"]}
+        self.assertEqual((got["a"], got["b"], got["c"]), (("access", None, 1), ("access", 36864, 2), ("access", 40960, 3)))
+
+    def test_nothing_set_is_suggested(self):
+        got = self.plan(**dict.fromkeys(["core", "back", "dist", "one", "two", "behind"], 32768))
+        core = next(s for s in got.values() if s["role"] == "core")
+        backup = next(s for s in got.values() if s["role"] == "backup")
+        self.assertEqual((core["name"], core["recommended"], core["suggested"]), ("dist", 0, True))
+        self.assertEqual((backup["recommended"], backup["suggested"]), (8192, True))
+
+    def test_distribution_outside_its_range_and_a_tie(self):
+        self.assertEqual(self.plan(dist=4096)["dist"]["role"], "backup")                 # the next lowest is the backup
+        self.assertEqual(self.plan(dist=32768)["dist"]["recommended"], 16384)
+        self.assertEqual(self.plan(back=0)["core"]["recommended"], 0)                    # a tie is not right
+
+    def test_long_chain_and_routers_left_out(self):
+        names = [f"s{i}" for i in range(9)]
+        links = list(zip(names, names[1:]))
+        result = chain({n: (0 if n == "s0" else 32768) for n in names}, links)
+        self.assertEqual(result["plan"][0]["diameter"], 9)
+        self.assertIn("A long chain of switches", titles(result))
+        self.assertNotIn("A long chain of switches", titles(chain(dict(core=0, back=8192, dist=16384), [("core", "back"), ("core", "dist")])))
 
 
 class ApiTest(unittest.TestCase):

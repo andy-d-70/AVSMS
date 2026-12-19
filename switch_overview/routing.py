@@ -22,8 +22,8 @@ TEAMS, REST, KEEP = "teams", "rest", "__keep__"
 EVERY_S = 60                 # how often new messages are sent on
 REPEAT_S = 3600              # the same switch and event again: not mailed for this long
 MAX_LINES = 30               # in one mail or Teams post
-SYSTEM_TYPES = ("offline", "online", "restart", "hardware", "port", "discovered", "server")
-ADMIN_TYPES = ("restart", "discovered", "server")           # only administrators get these
+SYSTEM_TYPES = ("offline", "online", "restart", "hardware", "port", "discovered", "server", "baseline")
+ADMIN_TYPES = ("restart", "discovered", "server", "baseline")           # only administrators get these
 MAIL_TYPES = (*SYSTEM_TYPES, "announce")                    # what a user may also have by mail
 SHARED = tuple(t for t in SYSTEM_TYPES if t != "discovered")     # to Teams and alert mails, unless changed
 TOPICS = {"site": "access to a site", "vlan": "a VLAN", "ports": "ports on a switch", "right": "a right on a site",

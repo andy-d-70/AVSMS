@@ -1,0 +1,593 @@
+"""Switch baseline: administrators say how a switch should be set; the switches are read in the background and the
+differences listed. Corrections need writing to be switched on for the switch (writes.py: SNMPv3 with authentication and
+encryption) AND, separately, corrections to be allowed for it here (a decision of its own): the permission to
+restart a PoE port does not include changing a switch's configuration.
+
+Reading uses the switch's polling credential. Management address, mask, gateway and VLAN are only ever compared,
+never written. Objects from the published NETGEAR MIBs; apart from SSH on/off NOT verified on hardware.
+"""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import logging
+import re
+import time
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel, Field
+from pysnmp.hlapi.v3arch import asyncio as hl
+from pysnmp.proto.api import v2c
+
+from . import config, snmp, writes
+
+log = logging.getLogger("switch_overview.baseline")
+
+KEY, RESULTS, ACCEPTED, ALLOWED = "baseline", "baseline_results", "baseline_accepted", "baseline_writes"
+EVERY_S, TICK_S, FIRST_S, MAX_LIST, SYSLOG_PORT = 86400, 3600, 90, 8, 514
+
+NG = "1.3.6.1.4.1.4526.10."
+ON_OFF = {1: "on", 2: "off"}
+SYSLOG_ON = NG + "14.1.4.1.0"
+LOG_HOST = NG + "14.1.4.5.1."                 # .2 address type, .3 address, .4 port, .7 row status
+NTP = NG + "168.1.1.8.1."                     # .2 address type, .3 address, .11 row status
+DNS_STATUS = NG + "37.1.2.1.1.3"              # index: address type, length, address
+SSH_KEYS = NG + "11.2.6.0"
+SAVE = NG + "1.3.1.0"
+KEY_SETS = {1: {"dsa"}, 2: {"rsa"}, 3: {"dsa", "rsa"}, 4: set(), 5: {"ecdsa"}, 6: {"dsa", "rsa", "ecdsa"},
+            7: {"rsa", "dsa"}, 8: {"rsa", "ecdsa"}, 9: {"dsa", "ecdsa"}}
+YES_NO = {1: "yes", 2: "no"}
+
+# name -> label, oid, kind, what can be chosen or typed, whether it can be corrected
+FIELDS: dict[str, dict[str, Any]] = {
+    "syslog_on": {"label": "Syslog", "oid": SYSLOG_ON, "kind": "choice", "map": ON_OFF, "write": True},
+    "syslog_hosts": {"label": "Syslog servers", "kind": "list", "write": True},
+    "ntp": {"label": "NTP servers", "kind": "list", "write": True},
+    "dns": {"label": "DNS servers", "kind": "list", "write": True},
+    "domain": {"label": "DNS domain", "oid": NG + "37.1.1.2.0", "kind": "text", "write": True},
+    "tz_hours": {"label": "Time zone: hours", "oid": NG + "42.2.1.0", "kind": "int", "range": (-12, 13), "write": True},
+    "tz_minutes": {"label": "Time zone: minutes", "oid": NG + "42.2.2.0", "kind": "int", "range": (0, 59), "write": True},
+    "tz_name": {"label": "Time zone: name", "oid": NG + "42.2.3.0", "kind": "text", "write": True},
+    "summer_time": {"label": "Summer time", "oid": NG + "42.3.1.0", "kind": "choice", "write": True,
+                    "map": {0: "none", 1: "recurring", 2: "EU", 3: "USA", 4: "once", 5: "Australia"}},
+    "location": {"label": "Location", "oid": "1.3.6.1.2.1.1.6.0", "kind": "text", "write": True},
+    "contact": {"label": "Contact", "oid": "1.3.6.1.2.1.1.4.0", "kind": "text", "write": True},
+    "netmask": {"label": "Management subnet mask", "oid": NG + "1.2.3.2.0", "kind": "ip", "write": False},
+    "gateway": {"label": "Management gateway", "oid": NG + "1.2.3.3.0", "kind": "ip", "write": False},
+    "mgmt_vlan": {"label": "Management VLAN", "oid": NG + "1.2.3.11.0", "kind": "int", "range": (1, 4094), "write": False},
+    "addressing": {"label": "Management address by", "oid": NG + "1.2.3.7.0", "kind": "choice", "write": False,
+                   "map": {1: "static", 2: "BootP", 3: "DHCP"}},
+    "ssh": {"label": "SSH", "oid": NG + "11.2.1.0", "kind": "choice", "map": ON_OFF, "write": True},
+    "telnet": {"label": "Telnet", "oid": NG + "1.2.1.2.3.0", "kind": "choice", "map": ON_OFF, "write": True},
+    "ecdsa_key": {"label": "SSH ECDSA key", "kind": "choice", "map": YES_NO, "write": False},
+    "dsa_key": {"label": "SSH DSA key", "kind": "choice", "map": YES_NO, "write": False},
+}
+HOST = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,62}[A-Za-z0-9])?$")
+
+
+# --- the baseline ----------------------------------------------------------------
+def _address(value: str) -> str:
+    """An IP address or a host name, written one way."""
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        if not HOST.match(value) or re.fullmatch(r"[0-9.]+", value):
+            raise ValueError(f"'{value}' is not an address or a name") from None
+        return value.lower()
+
+
+def _server(value: str) -> str:
+    """'host' or 'host:port' of a syslog server -> 'host:port'."""
+    host, port = value, str(SYSLOG_PORT)
+    if m := re.fullmatch(r"\[(.+)\](?::(\d+))?|([^:]+):(\d+)", value):
+        host, port = m.group(1) or m.group(3), m.group(2) or m.group(4) or port
+    if not 1 <= int(port) <= 65535:
+        raise ValueError(f"'{value}': the port is 1-65535")
+    return f"{_address(host)}:{int(port)}"
+
+
+def clean(values: dict[str, Any]) -> dict[str, Any]:
+    """What was typed -> what is stored; empty entries are left out (= not checked). Raises ValueError."""
+    out: dict[str, Any] = {}
+    for name, value in values.items():
+        field = FIELDS.get(name)
+        if not field:
+            raise ValueError(f"unknown setting '{name}'")
+        if field["kind"] == "list":
+            if not isinstance(value, list):
+                raise ValueError(f"{field['label']}: a list is needed")
+            items = [str(v).strip() for v in value if str(v).strip()]
+            items = [_server(v) if name == "syslog_hosts" else _address(v) for v in items]
+            if name == "dns":
+                for v in items:
+                    ipaddress.ip_address(v)
+            if len(items) > MAX_LIST:
+                raise ValueError(f"{field['label']}: at most {MAX_LIST}")
+            if items:
+                out[name] = list(dict.fromkeys(items))
+            continue
+        text = str(value).strip()
+        if not text:
+            continue
+        if field["kind"] == "int":
+            low, high = field["range"]
+            if not re.fullmatch(r"-?\d+", text) or not low <= int(text) <= high:
+                raise ValueError(f"{field['label']}: {low} to {high}")
+            text = str(int(text))
+        elif field["kind"] == "choice" and text not in field["map"].values():
+            raise ValueError(f"{field['label']}: {', '.join(field['map'].values())}")
+        elif field["kind"] == "ip":
+            text = str(ipaddress.IPv4Address(text))
+        elif field["kind"] == "text" and (len(text) > 64 or not text.isascii() or not text.isprintable()):
+            raise ValueError(f"{field['label']}: up to 64 plain characters")
+        out[name] = text
+    return out
+
+
+def load(values: dict[str, str], key: str = KEY) -> dict[str, Any]:
+    try:
+        stored = json.loads(values.get(key) or "{}")
+    except ValueError:
+        stored = {}
+    return stored if isinstance(stored, dict) else {}
+
+
+def wanted(baseline: dict[str, Any], sites: list[str]) -> dict[str, Any]:
+    """The baseline for a switch; sites: its site and the parents, the outermost first. The nearer one wins."""
+    out = dict(baseline.get("global") or {})
+    for sid in sites:
+        out.update((baseline.get("sites") or {}).get(sid) or {})
+    return out
+
+
+def compare(want: dict[str, Any], found: dict[str, Any], accepted: dict[str, Any]) -> list[dict[str, Any]]:
+    """One row per checked setting. state: ok, differs, extra, unreadable, accepted."""
+    rows = []
+    for name, field in FIELDS.items():
+        if name not in want:
+            continue
+        have, expected = found.get(name), want[name]
+        row = {"item": name, "label": field["label"], "want": expected, "have": have, "fix": False}
+        if have is None:
+            row["state"] = "unreadable"
+        elif field["kind"] == "list":
+            row["missing"] = [v for v in expected if v not in have]
+            row["extra"] = [v for v in have if v not in expected]
+            row["state"] = "differs" if row["missing"] else "extra" if row["extra"] else "ok"
+        else:
+            same = have.casefold() == expected.casefold() if name == "domain" else have == expected
+            row["state"] = "ok" if same else "differs"
+        if row["state"] in ("differs", "extra"):
+            row["fix"] = field["write"]
+            note = accepted.get(name)
+            if note and note.get("have") == have:          # accepted as long as the switch says the same
+                row.update(state="accepted", comment=note.get("comment", ""), by=note.get("by", ""), fix=False)
+        rows.append(row)
+    return rows
+
+
+# --- reading ---------------------------------------------------------------------
+def _host_text(kind: Any, raw: Any) -> str:
+    if isinstance(raw, bytes) and len(raw) == 4 and kind == 1:
+        return str(ipaddress.IPv4Address(raw))
+    if isinstance(raw, bytes) and len(raw) == 16 and kind == 2:
+        return str(ipaddress.IPv6Address(raw))
+    text = snmp.text(raw)
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        return text.lower()
+
+
+def _dns_text(index: str) -> str | None:
+    parts = [int(p) for p in index.split(".")]
+    raw = bytes(parts[2:]) if len(parts) > 2 and parts[1] == len(parts) - 2 else b""
+    return str(ipaddress.ip_address(raw)) if len(raw) in (4, 16) else None
+
+
+def decode(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """What the switch answered -> {setting: value}; a setting it says nothing about is left out."""
+    found: dict[str, Any] = {}
+    for name, field in FIELDS.items():
+        v = scalars.get(field.get("oid", ""))
+        if v is None:
+            continue
+        if field["kind"] == "choice":
+            if v in field["map"]:
+                found[name] = field["map"][v]
+        elif field["kind"] == "int":
+            found[name] = str(v)
+        elif field["kind"] == "ip":
+            found[name] = str(ipaddress.IPv4Address(v)) if isinstance(v, bytes) and len(v) == 4 else snmp.text(v)
+        else:
+            found[name] = snmp.text(v)
+    keys = KEY_SETS.get(scalars.get(SSH_KEYS))
+    if keys is not None:
+        found["ecdsa_key"] = "yes" if "ecdsa" in keys else "no"
+        found["dsa_key"] = "yes" if "dsa" in keys else "no"
+    if not any(k.startswith(NG) and v is not None for k, v in scalars.items()):
+        return found                    # no vendor objects at all: an empty table would say nothing
+    for name, table, address in (("syslog_hosts", LOG_HOST, "3"), ("ntp", NTP, "3")):
+        kinds = tables.get(table + "2", {})
+        rows = []
+        for index, raw in sorted(tables.get(table + address, {}).items()):
+            host = _host_text(kinds.get(index), raw)
+            if host:
+                port = tables.get(LOG_HOST + "4", {}).get(index, SYSLOG_PORT)
+                rows.append(f"{host}:{port}" if name == "syslog_hosts" else host)
+        found[name] = rows
+    found["dns"] = [t for i in sorted(tables.get(DNS_STATUS, {})) if (t := _dns_text(i))]
+    return found
+
+
+TABLES = (LOG_HOST + "2", LOG_HOST + "3", LOG_HOST + "4", NTP + "2", NTP + "3", DNS_STATUS)
+
+
+async def fetch(sw: config.SwitchCfg) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """The raw answers of one switch (read only)."""
+    try:
+        s = snmp.Session(sw)
+        await s.open()
+        oids = [f["oid"] for f in FIELDS.values() if f.get("oid")] + [SSH_KEYS]
+        scalars: dict[str, Any] = {}
+        for i in range(0, len(oids), 10):
+            scalars.update(await s.get(oids[i:i + 10]))
+        tables = {t: await s.walk(t, limit=64) for t in TABLES}
+    except (ConnectionError, OSError) as exc:
+        raise ConnectionError(snmp.explain(exc)) from None
+    return scalars, tables
+
+
+async def read(sw: config.SwitchCfg) -> dict[str, Any]:
+    return decode(*await fetch(sw))
+
+
+# --- correcting ------------------------------------------------------------------
+def _inet(host: str) -> tuple[int, bytes]:
+    """InetAddressType and value: ipv4, ipv6 or a DNS name."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return 16, host.encode()
+    return (1 if ip.version == 4 else 2), ip.packed
+
+
+def _free(used: set[int], highest: int) -> int:
+    for i in range(1, highest + 1):
+        if i not in used:
+            used.add(i)
+            return i
+    raise ValueError("the table on the switch is full")
+
+
+def plan(rows: list[dict[str, Any]], items: list[str], remove_extra: bool,
+         tables: dict[str, dict[str, Any]], scalars: dict[str, Any]) -> list[tuple[str, list[tuple[str, Any]]]]:
+    """The writes for the chosen settings: [(what, [(oid, value)])], one request each.
+    value: int, str, bytes, or ("unsigned", n). Raises ValueError where a write must not happen."""
+    steps: list[tuple[str, list[tuple[str, Any]]]] = []
+    by = {r["item"]: r for r in rows}
+    for name in items:
+        row = by.get(name)
+        if not row or not row["fix"]:
+            continue
+        field, want = FIELDS[name], row["want"]
+        if field["kind"] != "list":
+            if name == "ssh" and want == "on" and not KEY_SETS.get(scalars.get(SSH_KEYS), set()) & {"rsa", "ecdsa"}:
+                raise ValueError("SSH: the switch has no host key yet, create one first")
+            if field["kind"] == "choice":
+                value: Any = next(k for k, v in field["map"].items() if v == want)
+            else:
+                value = int(want) if field["kind"] == "int" else want
+            steps.append((f"{field['label']}: {want}", [(field["oid"], value)]))
+            continue
+        extra = row.get("extra", []) if remove_extra else []
+        if name == "dns":
+            for host in row.get("missing", []):
+                kind, raw = _inet(host)
+                index = ".".join(map(str, [kind, len(raw), *raw]))
+                steps.append((f"add DNS server {host}", [(f"{DNS_STATUS}.{index}", 4)]))       # createAndGo
+            for index in tables.get(DNS_STATUS, {}):
+                if _dns_text(index) in extra:
+                    steps.append((f"remove DNS server {_dns_text(index)}", [(f"{DNS_STATUS}.{index}", 6)]))
+            continue
+        base, status, highest = (LOG_HOST, "7", 64) if name == "syslog_hosts" else (NTP, "11", 8)
+        used = {int(i) for i in tables.get(base + "3", {}) if i.isdigit()}
+        for index, raw in tables.get(base + "3", {}).items():          # first the removals: they free places
+            if not index.isdigit():
+                continue
+            host = _host_text(tables.get(base + "2", {}).get(index), raw)
+            shown = f"{host}:{tables.get(LOG_HOST + '4', {}).get(index, SYSLOG_PORT)}" if name == "syslog_hosts" else host
+            if shown in extra:
+                steps.append((f"remove {field['label']}: {shown}", [(f"{base}{status}.{index}", 6)]))     # destroy
+                used.discard(int(index))
+        for entry in row.get("missing", []):
+            host, _, port = entry.rpartition(":") if name == "syslog_hosts" else (entry, "", "")
+            index = _free(used, highest)
+            kind, raw = _inet(host)
+            binds: list[tuple[str, Any]] = [(f"{base}2.{index}", kind), (f"{base}3.{index}", raw)]
+            if name == "syslog_hosts":
+                binds.append((f"{base}4.{index}", ("unsigned", int(port))))
+            binds.append((f"{base}{status}.{index}", 4))
+            steps.append((f"add {field['label']}: {entry}", binds))
+    return steps
+
+
+def _value(v: Any):
+    if isinstance(v, tuple):
+        return v2c.Gauge32(v[1])
+    if isinstance(v, int):
+        return v2c.Integer32(v)
+    return v2c.OctetString(v.encode() if isinstance(v, str) else v)
+
+
+async def send(sw: config.SwitchCfg, creds: dict[str, str], steps: list[tuple[str, list[tuple[str, Any]]]]) -> list[str]:
+    """Writes the steps with the write user; -> what the switch refused."""
+    failed = []
+    await writes.warm(sw, creds)        # one harmless read: a kept session that went stale is replaced here
+    for what, binds in steps:
+        try:
+            link = await writes._link(sw, creds)
+            async with link.lock:
+                await link.ask(hl.set_cmd, *[hl.ObjectType(hl.ObjectIdentity(o), _value(v)) for o, v in binds])
+        except ConnectionError as exc:
+            writes._drop(sw.id)
+            failed.append(f"{what}: {exc}")
+    return failed
+
+
+# --- running ---------------------------------------------------------------------
+class Checker:
+    """Keeps what each switch answered; writes to the database only when that changes."""
+
+    def __init__(self, state: dict[str, Any], cfg: config.AppCfg, fetch_io, send_io):
+        self.state, self.cfg, self.fetch_io, self.send_io = state, cfg, fetch_io, send_io
+        self.times: dict[str, float] = {}
+        self.errors: dict[str, str] = {}
+        self.lock = asyncio.Lock()
+        self.task: asyncio.Task | None = None
+        self.manual: asyncio.Task | None = None
+
+    def switches(self) -> list[config.SwitchCfg]:
+        return [s for s in self.cfg.all_switches() if s.kind == "switch" and s.id not in self.cfg.disabled]
+
+    def sites_of(self, sw: config.SwitchCfg) -> list[str]:
+        site = self.cfg.site(sw.site_id)
+        return [i for i in (getattr(site, "parent", None), sw.site_id) if i]
+
+    def rows(self, sw: config.SwitchCfg, values: dict[str, str], parsed: tuple | None = None) -> list[dict[str, Any]]:
+        base, results, accepted = parsed or (load(values), load(values, RESULTS), load(values, ACCEPTED))
+        found = (results.get(sw.id) or {}).get("found")
+        if found is None:
+            return []
+        return compare(wanted(base, self.sites_of(sw)), found, accepted.get(sw.id) or {})
+
+    async def check(self, sw: config.SwitchCfg) -> tuple[dict, dict] | None:
+        """Reads one switch and keeps the answer; -> the raw answers, None when it did not answer."""
+        store = self.state["store"]
+        self.times[sw.id] = time.time()
+        try:
+            scalars, tables = await self.fetch_io(sw)
+        except Exception as exc:
+            self.errors[sw.id] = str(exc) or type(exc).__name__
+            return None
+        self.errors.pop(sw.id, None)
+        async with self.lock:
+            values = await asyncio.to_thread(store.settings_get)
+            results = load(values, RESULTS)
+            before = results.get(sw.id) or {}
+            found = decode(scalars, tables)
+            accepted = load(values, ACCEPTED).get(sw.id) or {}
+            rows = compare(wanted(load(values), self.sites_of(sw)), found, accepted)
+            differs = sorted(r["item"] for r in rows if r["state"] == "differs")
+            if found != before.get("found") or differs != before.get("differs"):
+                new = [FIELDS[i]["label"] for i in differs if i not in (before.get("differs") or [])]
+                if new:
+                    await asyncio.to_thread(store.message_add, {
+                        "kind": "system", "topic": "baseline", "switch_id": sw.id,
+                        "text": f"differs from the baseline: {', '.join(new)}"[:300]})
+                results[sw.id] = {"found": found, "differs": differs, "at": time.time()}
+                await asyncio.to_thread(store.settings_set, {RESULTS: json.dumps(results)})
+        return scalars, tables
+
+    async def check_all(self, older_than: float = 0) -> None:
+        for sw in self.switches():
+            if time.time() - self.times.get(sw.id, 0) >= older_than:
+                try:
+                    await self.check(sw)
+                except Exception:
+                    log.exception("baseline check of %s", sw.id)
+
+    async def _loop(self) -> None:
+        await asyncio.sleep(FIRST_S)
+        while True:
+            if load(await asyncio.to_thread(self.state["store"].settings_get)):
+                await self.check_all(EVERY_S - TICK_S / 2)
+            await asyncio.sleep(TICK_S)
+
+    async def start(self) -> None:
+        if not self.cfg.demo:
+            self.task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        tasks = [t for t in (self.task, self.manual) if t]
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+class Baseline(BaseModel):
+    site: str = Field("", max_length=255)               # "" = for all sites
+    values: dict[str, str | list[str]] = Field(max_length=64)
+    model_config = {"extra": "forbid"}
+
+
+class Check(BaseModel):
+    switch_id: str = Field("", max_length=255)
+    model_config = {"extra": "forbid"}
+
+
+class Accept(BaseModel):
+    switch_id: str = Field(max_length=255)
+    item: str = Field(max_length=40)
+    comment: str = Field("", max_length=200)
+    accept: bool = True
+    model_config = {"extra": "forbid"}
+
+
+class Apply(BaseModel):
+    switch_id: str = Field(max_length=255)
+    items: list[str] = Field(min_length=1, max_length=40)
+    remove_extra: bool = False
+    ssh_login_checked: bool = False                     # Telnet is only switched off after this
+    model_config = {"extra": "forbid"}
+
+
+class Allow(BaseModel):
+    switch_id: str = Field(max_length=255)
+    allowed: bool
+    model_config = {"extra": "forbid"}
+
+
+class Save(BaseModel):
+    switch_id: str = Field(max_length=255)
+    model_config = {"extra": "forbid"}
+
+
+def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, same_origin) -> None:
+    run = asyncio.to_thread
+    saving = asyncio.Lock()
+    writing: dict[str, asyncio.Lock] = {}               # one correction per switch at a time: no row added twice
+
+    def switch(sid: str) -> config.SwitchCfg:
+        sw = cfg.switch(sid)
+        if not sw or sw.kind != "switch":
+            raise HTTPException(404, "unknown switch")
+        return sw
+
+    async def ready(sid: str):
+        try:
+            sw, creds = await state["poe"].ready(sid)    # the same rules as for every write
+        except writes.Refused as exc:
+            raise HTTPException(exc.code, exc.text) from None
+        if load(await run(state["store"].settings_get), ALLOWED).get(sid) != sw.host:
+            raise HTTPException(403, "corrections are not allowed for this switch")
+        return sw, creds
+
+    @app.post("/api/baseline/allow", dependencies=[Depends(same_origin)])
+    async def allow(body: Allow, request: Request, user=Depends(admin)):
+        sw = switch(body.switch_id)
+        async with saving:
+            allowed = load(await run(state["store"].settings_get), ALLOWED)
+            if body.allowed:
+                allowed[sw.id] = sw.host                  # for this address only
+            else:
+                allowed.pop(sw.id, None)
+            await run(state["store"].settings_set, {ALLOWED: json.dumps(allowed) if allowed else ""})
+        request.state.journal_detail = f"{sw.id}: {'on' if body.allowed else 'off'}"
+        return {"allowed": body.allowed}
+
+    @app.get("/api/baseline")
+    async def shown(user=Depends(admin)):
+        checker = state["baseline"]
+        values = await run(state["store"].settings_get)
+        may_write = writes.load(values)
+        allowed = load(values, ALLOWED)
+        parsed = (load(values), load(values, RESULTS), load(values, ACCEPTED))
+        switches = []
+        for sw in checker.switches():
+            site = cfg.site(sw.site_id)
+            switches.append({"id": sw.id, "name": sw.name, "site": cfg.label(site) if site else "",
+                             "checked": checker.times.get(sw.id), "error": checker.errors.get(sw.id),
+                             "writable": may_write["switches"].get(sw.id) == sw.host and bool(may_write["sealed"]),
+                             "allowed": allowed.get(sw.id) == sw.host, "rows": checker.rows(sw, values, parsed)})
+        fields = [{"name": n, "label": f["label"], "kind": f["kind"], "write": f["write"],
+                   "choices": list(f["map"].values()) if f["kind"] == "choice" else None} for n, f in FIELDS.items()]
+        return {"fields": fields, "baseline": load(values), "sites": [{"id": s.id, "name": cfg.label(s)} for s in cfg.sites],
+                "switches": switches, "running": bool(checker.manual and not checker.manual.done()), "demo": cfg.demo}
+
+    @app.post("/api/baseline", dependencies=[Depends(same_origin)])
+    async def save_baseline(body: Baseline, request: Request, user=Depends(admin)):
+        if body.site and not cfg.site(body.site):
+            raise HTTPException(404, "unknown site")
+        try:
+            values = clean(body.values)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        async with saving:
+            stored = load(await run(state["store"].settings_get))
+            if body.site:
+                sites = stored.setdefault("sites", {})
+                sites[body.site] = values
+                if not values:
+                    del sites[body.site]
+            else:
+                stored["global"] = values
+            empty = not stored.get("global") and not stored.get("sites")
+            await run(state["store"].settings_set, {KEY: "" if empty else json.dumps(stored)})
+        request.state.journal_detail = body.site or "all sites"
+        return {"values": values}
+
+    @app.post("/api/baseline/check", dependencies=[Depends(same_origin)])
+    async def check_now(body: Check, user=Depends(admin)):
+        checker = state["baseline"]
+        if cfg.demo:
+            raise HTTPException(409, "demo mode: there are no switches to read")
+        if body.switch_id:
+            await checker.check(switch(body.switch_id))
+        elif not (checker.manual and not checker.manual.done()):
+            checker.manual = asyncio.create_task(checker.check_all())
+        return {"ok": True}
+
+    @app.post("/api/baseline/accept", dependencies=[Depends(same_origin)])
+    async def accept(body: Accept, request: Request, user=Depends(admin)):
+        sw, checker = switch(body.switch_id), state["baseline"]
+        async with saving:
+            values = await run(state["store"].settings_get)
+            found = (load(values, RESULTS).get(sw.id) or {}).get("found") or {}
+            if body.item not in found:
+                raise HTTPException(409, "there is nothing to accept")
+            accepted = load(values, ACCEPTED)
+            mine = accepted.setdefault(sw.id, {})
+            if body.accept:
+                mine[body.item] = {"have": found[body.item], "comment": snmp.text(body.comment),
+                                   "by": user["username"], "at": time.time()}
+            else:
+                mine.pop(body.item, None)
+            await run(state["store"].settings_set, {ACCEPTED: json.dumps(accepted)})
+        request.state.journal_detail = f"{sw.id}: {body.item} {'accepted' if body.accept else 'checked again'}"
+        return {"rows": checker.rows(sw, await run(state["store"].settings_get))}
+
+    @app.post("/api/baseline/apply", dependencies=[Depends(same_origin)])
+    async def apply(body: Apply, request: Request, user=Depends(admin)):
+        sw, creds = await ready(body.switch_id)
+        async with writing.setdefault(sw.id, asyncio.Lock()):
+            checker = state["baseline"]
+            raw = await checker.check(sw)                     # decide on what the switch says now
+            if raw is None:
+                raise HTTPException(502, checker.errors.get(sw.id) or "no answer")
+            rows = checker.rows(sw, await run(state["store"].settings_get))
+            by = {r["item"]: r for r in rows}
+            if "telnet" in body.items and by.get("telnet", {}).get("want") == "off":
+                if decode(*raw).get("ssh") != "on" or not body.ssh_login_checked:
+                    raise HTTPException(409, "Telnet: first switch SSH on, log in by SSH and confirm that it works")
+            try:
+                steps = plan(rows, body.items, body.remove_extra, raw[1], raw[0])
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from None
+            failed = await checker.send_io(sw, creds, steps)
+            await checker.check(sw)                           # read back: what counts is what the switch says
+            rows = checker.rows(sw, await run(state["store"].settings_get))
+            request.state.journal_detail = f"{sw.id}: {', '.join(body.items)}{f' ({len(failed)} refused)' if failed else ''}"
+            return {"written": len(steps) - len(failed), "failed": failed, "rows": rows,
+                    "still": [r["label"] for r in rows if r["item"] in body.items and r["state"] == "differs"]}
+
+    @app.post("/api/baseline/save", dependencies=[Depends(same_origin)])
+    async def save_on_switch(body: Save, request: Request, user=Depends(admin)):
+        sw, creds = await ready(body.switch_id)
+        failed = await state["baseline"].send_io(sw, creds, [("save configuration", [(SAVE, 1)])])
+        if failed:
+            raise HTTPException(502, failed[0])
+        request.state.journal_detail = sw.id
+        return {"ok": True}

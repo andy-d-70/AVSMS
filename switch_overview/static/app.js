@@ -979,7 +979,7 @@ function topNav() {
   $("#events-nav").hidden = !me.events;
   navGroup($("#assets-nav"), "Inventory", [["inventory", "Switches", "#/inventory"], ["vendors", "Vendors", "#/devices"], ["inventory", "Devices", "#/clients"], ["inventory", "Racks", "#/racks"]]
     .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
-  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], "hr", ["Users", "#/users"],
+  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], ["STP advisor", "#/stp"], ["Baseline", "#/baseline"], "hr", ["Users", "#/users"],
     ["Alerting", "#/alerting"], ["Security", "#/security"], ["Settings", "#/settings"], ["Journal", "#/journal"], ["Setup check", "#/setup"]] : []);
 }
 placeUnder($("#account-menu"), $("#account"));
@@ -3325,6 +3325,16 @@ async function render() {
     if ((location.hash === "#/status" || location.hash === "#/network") && me.admin) {
       const data = await api("/api/status");
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); (location.hash === "#/network" ? renderNetwork : renderStatus)(data); }
+      return;
+    }
+    if (location.hash === "#/stp" && me.admin) {
+      const data = await api("/api/stp");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderStpAdvisor(data); }
+      return;
+    }
+    if (location.hash === "#/baseline" && me.admin) {
+      const data = await api("/api/baseline");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderBaseline(data); }
       return;
     }
     if (location.hash === "#/setup" && me.admin) {

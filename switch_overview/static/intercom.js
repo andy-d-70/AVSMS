@@ -22,8 +22,8 @@ $("#report").addEventListener("click", () => {
 });
 const NEWS = { offline: "Switch stopped answering", online: "Switch answers again", hardware: "Hardware problem", port: "Port", restart: "Switch restarted" };
 const SYSTEM_TYPES = { offline: "Switch stopped answering", online: "Switch answers again", hardware: "Hardware problem",
-  port: "Port events", restart: "Switch restarted", discovered: "New switch found", server: "Server warnings" };
-const ADMIN_TYPES = ["restart", "discovered", "server"];
+  port: "Port events", restart: "Switch restarted", discovered: "New switch found", server: "Server warnings", baseline: "Differs from the baseline" };
+const ADMIN_TYPES = ["restart", "discovered", "server", "baseline"];
 const APPLIES = ["site", "vlan", "ports", "right", "feature", "otp"];
 
 // the badge at the envelope in the top bar

@@ -27,6 +27,11 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/port-marks"): "port_marks",
     ("POST", "/api/writes"): "write_user",
     ("POST", "/api/writes/switch"): "switch_writes",
+    ("POST", "/api/baseline"): "baseline_save",
+    ("POST", "/api/baseline/accept"): "baseline_accept",
+    ("POST", "/api/baseline/apply"): "baseline_apply",
+    ("POST", "/api/baseline/save"): "baseline_store",
+    ("POST", "/api/baseline/allow"): "baseline_allow",
     ("POST", "/api/intercom/requests"): "request",
     ("POST", "/api/intercom/announce"): "announcement",
     ("POST", "/api/intercom/{message_id}/approve"): "request_approved",
@@ -117,6 +122,7 @@ OWN = {
 }
 # looking, signing in (recorded in auth.py) and view settings
 NOT_A_CHANGE = {
+    ("POST", "/api/baseline/check"),           # reads the switches again
     ("POST", "/api/login"), ("POST", "/api/login/otp"), ("POST", "/api/session"),
     ("POST", "/api/me/otp/setup"), ("POST", "/api/reset/request"), ("POST", "/api/update-check"),
     ("POST", "/api/layout"), ("DELETE", "/api/layout"), ("POST", "/api/discovered/{host}/dns"),
