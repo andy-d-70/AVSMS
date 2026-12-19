@@ -161,9 +161,9 @@ function renderBaseline(d) {
       }, 400);
     });
     const help = hint ? el("span", { class: "muted" }, hint) : null;
-    const own = f.name === "syslog_hosts" && d.receiver
+    const mine = f.name === "syslog_hosts" && d.receiver
       ? el("span", { class: "muted" }, `AVSMS adds ${d.receiver} by itself: its syslog receiver is on. Other servers stay.`) : null;
-    return { f, input, typed, help: own ? el("span", {}, help, " ", own) : help, wrong };
+    return { f, input, typed, help: mine ? el("span", {}, help, " ", mine) : help, wrong };
   });
   // choosing a time zone fills the four entries it stands for
   const byName = Object.fromEntries(inputs.map(({ f, input }) => [f.name, input]));
