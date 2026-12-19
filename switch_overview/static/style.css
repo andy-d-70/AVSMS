@@ -1009,3 +1009,4 @@ table.ports td.col-cut input { width:100%; min-width:0; }
 .toolbar .col-restore { margin-left:auto; }
 .warn-text { color:var(--bad); }
 [aria-invalid="true"] { outline:2px solid var(--bad); }
+.fits { color:var(--ok); font-weight:700; }
