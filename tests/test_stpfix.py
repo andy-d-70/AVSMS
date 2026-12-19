@@ -1,0 +1,124 @@
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from starlette.testclient import TestClient
+
+from switch_overview import auth, baseline, config, snmp, stpfix, store, web
+
+PASSWORD = "correct-horse-battery"
+ORIGIN = {"Origin": "https://testserver"}
+
+
+class StpFixTest(unittest.TestCase):
+    def setUp(self):
+        self.sent, self.values, self.refuse, self.lost = [], {}, False, False
+
+        def port(number, neighbor=None, **stpx):
+            return {"port": number, "ifindex": number, "oper": "up", "admin": "up", "stp": "forwarding",
+                    "neighbors": [{"sys_name": neighbor}] if neighbor else [],
+                    "stpx": {"edge": False, "admin_edge": False, "root_guard": False, "tcn_guard": True, **stpx}}
+
+        async def poll(sw):
+            if sw.name == "two":
+                return {"sys": {"name": "two"}, "rstp": {"priority": 32768, "root": False}, "ports": [port(1, "one")]}
+            return {"sys": {"name": "one"}, "rstp": {"priority": 32768, "root": False},
+                    "ports": [port(1, "two"), port(2), port(3)]}
+
+        async def send(sw, creds, steps):
+            if self.refuse:
+                return ["port: refused"]
+            self.sent += steps
+            for _, binds in steps:
+                self.values.update({o: v[1] if isinstance(v, tuple) else v for o, v in binds})
+            return []
+
+        async def read_back(sw, creds, oids):
+            if self.lost:
+                raise ConnectionError("no answer")
+            return [self.values[o] for o in oids]
+
+        for target, name, fn in ((baseline, "send", send), (baseline, "read_back", read_back), (stpfix, "SETTLE_S", 0)):
+            patcher = mock.patch.object(target, name, fn)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ht = Path(tmp.name) / "htpasswd"
+        for name in ("boss", "viewer"):
+            auth.set_htpasswd_user(ht, name, PASSWORD, rounds=4)
+        self.cfg = config.parse({
+            "web": {"allowed_clients": ["192.0.2.0/24"], "secure_cookies": False},
+            "database": str(Path(tmp.name) / "o.db"),
+            "auth": {"htpasswd": str(ht), "otp": "off"}, "admins": ["boss"],
+            "sites": [{"name": "Hall", "switches": [{"name": "one", "host": "192.0.2.11"}, {"name": "two", "host": "192.0.2.12"}]}]})
+        app = web.create_app(self.cfg, poll_fn=poll, poe_fn=poll, led_fn=poll)
+        self.admin = self.client(app, "boss", start=True)
+        self.viewer = self.client(app, "viewer")
+        self.sid = self.cfg.all_switches()[0].id
+        self.store = store.Store(self.cfg.database)
+        self.addCleanup(self.store.close)
+        for sw in self.cfg.all_switches():
+            self.store.save_ok(sw.id, time.time(), __import__("asyncio").run(poll(sw)), 0.1)
+
+    def client(self, app, name, start=False):
+        c = TestClient(app, headers=ORIGIN, client=("192.0.2.50", 1))
+        if start:
+            c.__enter__()
+            self.addCleanup(c.__exit__, None, None, None)
+        self.assertEqual(c.post("/api/login", json={"username": name, "password": PASSWORD}).status_code, 200)
+        return c
+
+    def fix(self, code=200, who=None, **more):
+        r = (who or self.admin).post("/api/stp/fix", json={"switch_id": self.sid, **more})
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()
+
+    def allow(self):
+        r = self.admin.post("/api/writes", json={"user": "writer", "auth_key": "authentication-1",
+                                                 "priv_key": "privacy-pass-1", "own_password": PASSWORD})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.admin.post("/api/writes/switch", json={"switch_id": self.sid, "enabled": True, "own_password": PASSWORD})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.admin.post("/api/baseline/allow", json={"switch_id": self.sid, "allowed": True})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def one(self):
+        return next(s for s in self.admin.get("/api/stp/switches").json()["switches"] if s["id"] == self.sid)
+
+    def test_only_client_ports_of_an_allowed_switch(self):
+        self.assertEqual(self.viewer.get("/api/stp/switches").status_code, 403)
+        ports = {p["port"]: p for p in self.one()["ports"]}
+        self.assertEqual(ports[2]["fix"], ["edge", "root"])
+        self.assertEqual(ports.get(1, {}).get("fix", []), [], "a link to a switch is never written")
+        self.fix(403, self.viewer)
+        self.fix(403)                                   # not allowed yet
+        self.assertEqual(self.sent, [])
+        self.allow()
+        got = self.fix(ports=[1, 2])                    # the uplink is asked for and still left alone
+        self.assertEqual((got["written"], got["failed"]), (1, ""))
+        self.assertEqual([o for _, binds in self.sent for o, _ in binds], [f"{snmp.STP_ADMIN_EDGE}.2", f"{snmp.STP_ROOT_GUARD}.2"])
+        text = "\n".join(self.admin.get("/api/baseline/log", params={"switch_id": self.sid}).json()["lines"])
+        for part in ("write port 2", "read [", "says what was written", "summary:", "nothing was saved"):
+            self.assertIn(part, text)
+        self.assertNotIn("privacy-pass-1", text)
+
+    def test_priority_first_and_the_first_failure_stops(self):
+        self.allow()
+        want = self.one()["priority"]
+        got = self.fix(priority=True)
+        if want:
+            self.assertEqual(self.sent[0][1], [(stpfix.CST_PRIORITY, ("unsigned", want["want"]))])
+        self.sent.clear()
+        self.lost = True                                # the switch stops answering after the first write
+        got = self.fix()
+        self.assertIn("no answer after writing", got["failed"])
+        self.assertEqual((len(self.sent), got["written"]), (1, 0))
+        self.lost, self.refuse = False, True
+        self.assertIn("refused", self.fix()["failed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

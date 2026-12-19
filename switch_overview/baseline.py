@@ -402,6 +402,11 @@ async def send(sw: config.SwitchCfg, creds: dict[str, str], steps: list[tuple[st
     return failed
 
 
+async def read_back(sw: config.SwitchCfg, creds: dict[str, str], oids: list[str]) -> list[Any]:
+    """Reads with the write user: what was written, and that the switch still answers."""
+    return await writes._exchange(sw, creds, oids, None)
+
+
 # --- the debug log ---------------------------------------------------------------
 # What was asked, what came back and what was written, kept in memory per switch for the popup. No credentials:
 # only object numbers and values of settings pass through here.
@@ -445,8 +450,9 @@ def described(scalars: dict[str, Any], tables: dict[str, dict[str, Any]]) -> lis
 class Checker:
     """Keeps what each switch answered; writes to the database only when that changes."""
 
-    def __init__(self, state: dict[str, Any], cfg: config.AppCfg, fetch_io, send_io):
-        self.state, self.cfg, self.fetch_io, self.send_io = state, cfg, fetch_io, send_io
+    def __init__(self, state: dict[str, Any], cfg: config.AppCfg, fetch_io, send_io, read_io=None):
+        self.state, self.cfg, self.fetch_io, self.send_io, self.read_io = state, cfg, fetch_io, send_io, read_io
+        self.writing: dict[str, asyncio.Lock] = {}      # one correction per switch at a time
         self.times: dict[str, float] = {}
         self.errors: dict[str, str] = {}
         self.lock = asyncio.Lock()
@@ -586,7 +592,6 @@ class Save(BaseModel):
 def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, same_origin) -> None:
     run = asyncio.to_thread
     saving = asyncio.Lock()
-    writing: dict[str, asyncio.Lock] = {}               # one correction per switch at a time: no row added twice
 
     def switch(sid: str) -> config.SwitchCfg:
         sw = cfg.switch(sid)
@@ -724,7 +729,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
     @app.post("/api/baseline/apply", dependencies=[Depends(same_origin)])
     async def apply(body: Apply, request: Request, user=Depends(admin)):
         sw, creds = await ready(body.switch_id)
-        async with writing.setdefault(sw.id, asyncio.Lock()):
+        async with state["baseline"].writing.setdefault(sw.id, asyncio.Lock()):
             checker = state["baseline"]
             checker.start_log(sw.id)
             try:

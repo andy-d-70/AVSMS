@@ -52,7 +52,7 @@ NETGEAR AV Line switches:
 **Alerts and messages**
 - Optional SNMP traps (SNMPv3, encrypted): link and PoE changes at once, alerts for an uplink that stays down or a port that flaps, event log
 - Intercom: requests to the administrators, announcements, alerts also by mail or Microsoft Teams webhook; several messages acknowledged or deleted together
-- STP advisor (administrators): each linked network as a tree with core, backup, distribution and access, the priority now and the recommended one, plus spanning tree advice; read only
+- STP advisor (administrators): each linked network as a tree with core, backup, distribution and access, the priority now and the recommended one, plus spanning tree advice. Issues are listed per switch; on a switch with write access and corrections allowed, client ports (and on request bridge priority and BPDU Guard) can be set one at a time, each read back, with a log. Links between switches are only advised, nothing is saved on the switch. **Writing is not yet verified on hardware**
 - **Switch baseline** (administrators, menu Admin > Baseline): say how switches should be set (syslog, NTP, DNS, time zone,
   location, SSH, Telnet, management network), per site where needed. Switches are read once a day and the differences listed;
   a difference can be accepted with a comment. Where writing is switched on for a switch (SNMPv3 write user) and corrections are

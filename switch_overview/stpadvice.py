@@ -1,9 +1,9 @@
-"""Spanning tree advice (administrators only, read only).
+"""Spanning tree advice (administrators only).
 
 Looks at what the last polls read of spanning tree (bridge priority, whether a switch is the root, which ports are
 blocked) and of the links between the switches, and says what could be better: the root should be the best
 connected switch, there should be a backup root, equal priorities leave the root to a MAC address, a blocked link
-should not be the faster one. It never changes anything on a switch; the figures are advice to act on by hand.
+should not be the faster one. The advice itself changes nothing (stpfix.py resolves client ports on request).
 The NETGEAR spanning tree tables are read as "inferred, unverified" (see the README): treat the advice accordingly.
 """
 from __future__ import annotations
@@ -199,7 +199,7 @@ def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, 
 
     def add(level: str, title: str, text: str, kind: str) -> None:
         if found[kind]:
-            out.append({"level": level, "title": title, "text": text, "switches": [],
+            out.append({"level": level, "title": title, "text": text, "kind": kind, "switches": [],
                         "ports": _listed({i: v[0][1] for i, v in found[kind].items()}, names)})
 
     add("warn", "Client ports that are not acting as edge ports", "A device is plugged in, but spanning tree does not treat the port as an edge "
@@ -305,6 +305,7 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "uplink into the discarding state as soon as the root bridge sends better information, and cut the switch off. "
             "(The root port is inferred: a forwarding port whose segment is led by another bridge.)", [])
         advice[-1]["ports"] = _listed(root_guarded, names)
+        advice[-1]["kind"] = "rootport"
     advice += client_ports(cfg, rows, names)[0]
     order = {"warn": 0, "info": 1}
     advice.sort(key=lambda a: order[a["level"]])
@@ -313,7 +314,7 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 NOTE = ("Advice from the last polls: bridge priority, root and blocked ports of the NETGEAR table (its meaning is inferred, not verified), "
         "and the LLDP links; for client ports also edge, Root Guard, TCN Guard BPDU Guard, Auto Edge, BPDU Filter and the BPDUs received (MSTP, RSTP, STP; places from the NETGEAR MIBs). "
-        "The client port checks follow one baseline (edge, Root Guard and TCN Guard on, unused ports shut). Nothing is changed on any switch.")
+        "The client port checks follow one baseline (edge, Root Guard and TCN Guard on, unused ports shut). This list changes nothing on a switch.")
 
 
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user) -> None:

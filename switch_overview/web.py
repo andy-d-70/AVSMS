@@ -416,7 +416,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                                       worker.wrap(writes.led_flip) if real else None,
                                       worker.wrap(writes.warm) if real else None)
         await state["poe"].start()         # switches on again what a crash left off
-        state["baseline"] = baseline.Checker(state, cfg, worker.wrap(baseline.fetch), worker.wrap(baseline.send))
+        state["baseline"] = baseline.Checker(state, cfg, worker.wrap(baseline.fetch), worker.wrap(baseline.send),
+                                              worker.wrap(baseline.read_back))
         app.state.baseline = lambda: state["baseline"]        # for the tests
         await state["baseline"].start()
         app.state.writes_poller = lambda: state["poller"]   # for the tests

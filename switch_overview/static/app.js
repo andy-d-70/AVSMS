@@ -3359,6 +3359,11 @@ async function render() {
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderStpAdvisor(data); }
       return;
     }
+    if (location.hash.startsWith("#/stp/") && me.admin) {
+      const data = await api("/api/stp/switches");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderStpSwitch(data, decodeURIComponent(location.hash.slice(6))); }
+      return;
+    }
     if (location.hash === "#/baseline" && me.admin) {
       const data = await api("/api/baseline");
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderBaseline(data); }

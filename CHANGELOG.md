@@ -13,6 +13,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 - Racks: the kind of a device can be changed again after one was chosen from the list
 + Racks: copy a device, to a new one, a detected switch or another device of the rack
 + After an update, open tabs load the new pages by themselves at the next change of page
++ STP advisor: issues per switch; resolve client ports one at a time on writable switches, with a log (not yet verified on hardware)
 + Baseline: a popup shows every value read and written; accept all differences of a switch with one reason
 ~ A bar at the top shows that something is running
 ~ Intercom: select all, acknowledge and delete stay on top of the messages

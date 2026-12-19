@@ -1,0 +1,199 @@
+"""Resolving spanning tree issues (administrators): client ports, one at a time, on switches that may be written.
+
+What counts as an issue comes from stpadvice. Links between switches are only advised, never written. Every port is
+written, read back (which also proves the switch still answers) and only then the next one; the first failure stops.
+Nothing is saved on the switch: a power cycle brings the old settings back. NOT verified on hardware yet.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from . import baseline, neighbors, snmp, stpadvice, topology, writes
+from .config import AppCfg
+
+VENDOR = "1.3.6.1.4.1.4526.10.1.2.15."
+CST_PRIORITY = VENDOR + "8.11.0"                # agentStpCstBridgePriority
+BPDU_GUARD_MODE = VENDOR + "13.0"               # agentStpBpduGuardMode, whole switch: 1 on
+SETTLE_S = 5                                    # after a priority change, before going on
+# issue of a client port -> (per port column, value, what is said)
+FIXES = {"edge": (snmp.STP_ADMIN_EDGE, 1, "edge port on"), "autoedge": (snmp.STP_AUTO_EDGE, 1, "auto edge on"),
+         "filter": (snmp.STP_BPDU_FILTER, 2, "BPDU filter off"), "root": (snmp.STP_ROOT_GUARD, 1, "Root Guard on"),
+         "tcn": (snmp.STP_TCN_GUARD, 1, "TCN Guard on")}
+
+
+def link_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], links: list[dict[str, Any]], sid: str) -> set[int]:
+    """Every port that may lead to another switch: in doubt it counts as one and is left alone."""
+    found = {l[end + "_port"] for l in links for end in ("a", "b") if l[end] == sid and l[end + "_port"] is not None}
+    sys_names = neighbors.names_of(rows)
+    for port in ((rows.get(sid) or {}).get("snapshot") or {}).get("ports") or []:
+        sw = cfg.switch(sid)
+        if (port.get("lag") or port.get("stp") == "blocked" or (port.get("stpx") or {}).get("root_port")
+                or any(neighbors.known_switch(cfg, sw.id, n, sys_names) for n in neighbors.of(port))):
+            found.add(port["port"])
+    return found
+
+
+def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per switch with something to say: its issues by port, the priority it should have, BPDU Guard."""
+    advised = stpadvice.advise(cfg, rows)
+    links = topology.build(cfg, rows)["links"]
+    priority = {s["id"]: (s["priority"], s["recommended"]) for n in advised["plan"] for s in n["switches"] if s["recommended"] is not None}
+    ports: dict[str, dict[int, list[dict[str, str]]]] = {}
+    for advice in advised["advice"]:
+        for entry in advice.get("ports") or []:
+            for number in entry["ports"]:
+                ports.setdefault(entry["id"], {}).setdefault(number, []).append(
+                    {"kind": advice.get("kind", ""), "title": advice["title"]})
+    out = []
+    for sw in cfg.all_switches():
+        if sw.id not in ports and sw.id not in priority:
+            continue
+        snap = (rows.get(sw.id) or {}).get("snapshot") or {}
+        by_number = {p["port"]: p for p in snap.get("ports") or []}
+        uplinks = link_ports(cfg, rows, links, sw.id)
+        listed = []
+        for number, issues in sorted(ports.get(sw.id, {}).items()):
+            port = by_number.get(number) or {}
+            kinds = [i["kind"] for i in issues]
+            fix = [k for k in kinds if k in FIXES and number not in uplinks and port.get("ifindex")]
+            # something behind the port sends BPDUs: calling it an edge port could close a loop
+            if "bpdu_now" in kinds or (port.get("stpx") or {}).get("admin_edge"):
+                fix = [k for k in fix if k != "edge"]
+            seen = neighbors.of(port)
+            listed.append({"port": number, "name": port.get("alias") or port.get("name") or "",
+                           "neighbor": (seen[0].get("sys_name") or seen[0].get("chassis") or "") if seen else "",
+                           "stp": port.get("stp"), "uplink": number in uplinks, "issues": issues, "fix": fix})
+        have, want = priority.get(sw.id, (None, None))
+        site = cfg.site(sw.site_id)
+        out.append({"id": sw.id, "name": sw.name, "site": cfg.label(site) if site else "", "ports": listed,
+                    "priority": None if want is None else {"have": have, "want": want},
+                    "bpdu_guard": any(i["kind"] == "guard" for p in listed for i in p["issues"])})
+    return out
+
+
+class Fix(BaseModel):
+    switch_id: str = Field(max_length=255)
+    ports: list[int] | None = Field(None, max_length=600)       # None: every client port with an issue
+    priority: bool = False
+    bpdu_guard: bool = False
+    model_config = {"extra": "forbid"}
+
+
+class _Stop(Exception):
+    pass
+
+
+def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, same_origin) -> None:
+    run = asyncio.to_thread
+
+    async def current() -> list[dict[str, Any]]:
+        return await run(overview, cfg, await run(state["store"].snapshots_all))
+
+    @app.get("/api/stp/switches")
+    async def switches(user=Depends(admin)):
+        values = await run(state["store"].settings_get)
+        may_write, allowed = writes.load(values), baseline.load(values, baseline.ALLOWED)
+        found = await current()
+        for entry in found:
+            sw = cfg.switch(entry["id"])
+            entry["writable"] = may_write["switches"].get(sw.id) == sw.host and bool(may_write["sealed"])
+            entry["allowed"] = allowed.get(sw.id) == sw.host
+        return {"switches": found}
+
+    @app.post("/api/stp/fix", dependencies=[Depends(same_origin)])
+    async def fix(body: Fix, request: Request, user=Depends(admin)):
+        sw = cfg.switch(body.switch_id)
+        if not sw or sw.kind != "switch":
+            raise HTTPException(404, "unknown switch")
+        try:
+            sw, creds = await state["poe"].ready(sw.id)         # the same rules as for every write
+        except writes.Refused as exc:
+            raise HTTPException(exc.code, exc.text) from None
+        if baseline.load(await run(state["store"].settings_get), baseline.ALLOWED).get(sw.id) != sw.host:
+            raise HTTPException(403, "corrections are not allowed for this switch")
+        checker = state["baseline"]
+        async with checker.writing.setdefault(sw.id, asyncio.Lock()):
+            checker.start_log(sw.id)
+            try:
+                result = await resolve(checker, sw, creds, body)
+            finally:
+                checker.end_log(sw.id)
+        request.state.journal_detail = (f"{sw.id}: {result['written']} change(s)" + (" , stopped" if result["failed"] else ""))[:200]
+        return result
+
+    async def resolve(checker, sw, creds, body: Fix) -> dict[str, Any]:
+        done: list[str] = []
+
+        def note(*lines: str) -> None:
+            checker.note(sw.id, *lines)
+
+        async def reread() -> dict[str, Any]:
+            note("reading the switch again")
+            if not await state["poller"].poll(sw):
+                raise _Stop("the switch does not answer the poll")
+            found = next((s for s in await current() if s["id"] == sw.id), None)
+            return found or {"ports": [], "priority": None, "bpdu_guard": False}
+
+        async def change(what: str, binds: list[tuple[str, Any]]) -> None:
+            note(f"write {what}", *[f"    set [{o}] = {baseline.raw_text(v)}" for o, v in binds])
+            if refused := await checker.send_io(sw, creds, [(what, binds)]):
+                raise _Stop(refused[0])
+            oids = [o for o, _ in binds]
+            try:
+                got = await checker.read_io(sw, creds, oids)
+            except ConnectionError as exc:
+                raise _Stop(f"{what}: no answer after writing ({exc})") from None
+            note(*[f"    read [{o}] = {baseline.raw_text(v)}" for o, v in zip(oids, got)])
+            wrong = [o for (o, v), g in zip(binds, got) if g != (v[1] if isinstance(v, tuple) else v)]
+            if wrong or len(got) != len(oids):
+                raise _Stop(f"{what}: the switch does not say what was written")
+            note("    the switch answers and says what was written")
+            done.append(what)
+
+        failed = ""
+        try:
+            entry = await reread()                              # decide on what the switch says now
+            if body.priority and entry["priority"]:
+                want = entry["priority"]["want"]
+                await change(f"bridge priority {want}", [(CST_PRIORITY, ("unsigned", want))])
+                await reread()
+                note(f"waiting {SETTLE_S} seconds")
+                await asyncio.sleep(SETTLE_S)
+                entry = await reread()
+            index = {p["port"]: p["ifindex"] for p in
+                     ((await run(state["store"].snapshots_all)).get(sw.id, {}).get("snapshot") or {}).get("ports") or []
+                     if p.get("ifindex")}
+            for port in entry["ports"]:
+                if not port["fix"] or (body.ports is not None and port["port"] not in body.ports):
+                    continue
+                columns = [FIXES[k] for k in port["fix"]]
+                await change(f"port {port['port']}: {', '.join(c[2] for c in columns)}",
+                             [(f"{column}.{index[port['port']]}", value) for column, value, _ in columns])
+            if body.bpdu_guard and entry["bpdu_guard"]:
+                rows = await run(state["store"].snapshots_all)
+                uplinks = link_ports(cfg, rows, topology.build(cfg, rows)["links"], sw.id)
+                edge = [p["port"] for p in (rows[sw.id]["snapshot"].get("ports") or [])
+                        if p["port"] in uplinks and (p.get("stpx") or {}).get("admin_edge")]
+                if edge:
+                    raise _Stop(f"BPDU Guard left alone: link port(s) {', '.join(map(str, edge))} are set as edge ports")
+                await change("BPDU Guard on (whole switch)", [(BPDU_GUARD_MODE, 1)])
+        except _Stop as exc:
+            failed = str(exc)
+            note(f"STOPPED: {failed}")
+        left: list[str] = []
+        try:
+            entry = await reread()                              # the proof: what is still to be said
+            left = [f"port {p['port']}" for p in entry["ports"] if p["fix"] and (body.ports is None or p["port"] in body.ports)]
+            if body.priority and entry["priority"]:
+                left.append("bridge priority")
+        except _Stop as exc:
+            failed = failed or str(exc)
+            note(f"STOPPED: {exc}")
+        note(f"summary: {len(done)} change(s), " + (f"still open: {', '.join(left)}" if left else "nothing left open of what was chosen"),
+             "nothing was saved on the switch")
+        return {"written": len(done), "done": done, "failed": failed, "left": left}

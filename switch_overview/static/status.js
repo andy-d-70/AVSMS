@@ -177,15 +177,86 @@ function renderStpAdvisor(d) {
         el("td", {}, el("span", {}, STP_ROLES[s.role]), ...(s.suggested ? [" ", el("span", { class: "muted" }, "(suggested)")] : [])),
         el("td", { class: "num" }, num(s.priority)),
         el("td", { class: s.recommended === null ? "num" : "num stp-change" }, s.recommended === null ? "✓" : `→ ${s.recommended}`)))))));
+  // the issues once more, per switch: a click opens that switch
+  const stpIssues = el("section", { class: "card stp-card" });
+  api("/api/stp/switches").then((found) => {
+    if (!found.switches.length) return;
+    stpIssues.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Issues per switch"),
+      el("span", { class: "muted" }, "Click a switch to see and resolve them")),
+      el("div", { class: "tables" }, el("table", { class: "ports" },
+        el("thead", {}, el("tr", {}, ...["Switch", "Site", "Ports with issues", "Can be resolved", "Priority"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...found.switches.map((s) => el("tr", { onclick: () => { location.hash = `#/stp/${encodeURIComponent(s.id)}`; } },
+          el("td", {}, el("a", { href: `#/stp/${encodeURIComponent(s.id)}`, translate: "no" }, s.name)), el("td", { translate: "no" }, s.site),
+          el("td", { class: "num" }, String(s.ports.length)), el("td", { class: "num" }, String(s.ports.filter((p) => p.fix.length).length)),
+          el("td", { class: "num" }, s.priority ? `${s.priority.have ?? "–"} → ${s.priority.want}` : "✓")))))));
+  }).catch(() => {});
   $("#sites").replaceChildren(el("div", { class: "status" }, ...[
     el("div", { class: "toolbar" }, el("h1", {}, "STP advisor"),
       el("span", { class: "muted" }, `${d.checked} switches read, ${d.networks} linked network${d.networks === 1 ? "" : "s"}`)),
     ...d.plan.map(network),
+    stpIssues,
     // "nothing to improve" must not stand under a tree that recommends a change
     !d.advice.length && d.plan.some((n) => n.switches.some((s) => s.recommended !== null)) ? null : el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice")),
       el("div", { class: "stp-list" }, ...(d.advice.length ? warnFirst(d.advice).map((a) => el("div", { class: `stp-item ${a.level}` }, ...adviceBody(a)))
         : [el("p", { class: "pad" }, d.networks === 0 ? "No linked switches found (links come from LLDP), so there is no spanning tree to judge." : "Nothing to improve in what is read: the root is the best connected switch, there is a backup, and no faster link is blocked.")])),
       el("p", { class: "muted pad" }, d.note))].filter(Boolean)));
+}
+
+// one switch of the STP advisor: its ports with issues, and resolving them where the switch may be written
+function renderStpSwitch(found, id) {
+  const sw = found.switches.find((s) => s.id === id);
+  const reload = async () => {
+    const data = await api("/api/stp/switches");
+    if (location.hash === `#/stp/${encodeURIComponent(id)}`) renderStpSwitch(data, id);
+  };
+  const head = el("div", { class: "toolbar" }, el("h1", { translate: "no" }, sw ? sw.name : id),
+    el("span", { class: "muted" }, el("a", { href: "#/stp" }, "← STP advisor")), el("span", { class: "spacer" }),
+    el("a", { class: "btn ghost", href: `#/switch/${encodeURIComponent(id)}` }, "Open the switch page"));
+  if (!sw) {
+    $("#sites").replaceChildren(el("div", { class: "status" }, head, el("p", { class: "pad" }, "No spanning tree issues on this switch.")));
+    return;
+  }
+  const may = sw.writable && sw.allowed;
+  const picks = new Map(sw.ports.filter((p) => may && p.fix.length).map((p) => [p.port, el("input", { type: "checkbox", "aria-label": `Port ${p.port}` })]));
+  const priority = el("input", { type: "checkbox" }), guard = el("input", { type: "checkbox" });
+  const resolve = async (ports) => {
+    if (ports && !ports.length && !priority.checked && !guard.checked) return;
+    if (!confirm(`Change the spanning tree settings of ${sw.name}? Links between switches are not touched.`)) return;
+    const log = debugLog(`Resolving on ${sw.name}`, sw.id);
+    try {
+      const r = await api("/api/stp/fix", { method: "POST", body: JSON.stringify({ switch_id: sw.id, ports, priority: priority.checked, bpdu_guard: guard.checked }) });
+      await log.finish(r.failed ? `Stopped: ${r.failed}` : r.left.length ? `${r.written} change(s). Still open: ${r.left.join(", ")}` : `${r.written} change(s), read back. Nothing was saved on the switch.`);
+    } catch (e) { if (!(e instanceof LoginRequired)) await log.finish(e.message); }
+    await reload();
+  };
+  const post = async (path, body) => {
+    try { await api(path, { method: "POST", body: JSON.stringify(body) }); await reload(); } catch (e) { if (!(e instanceof LoginRequired)) alert(e.message); }
+  };
+  const table = el("div", { class: "tables" }, el("table", { class: "ports" },
+    el("thead", {}, el("tr", {}, ...["", "Port", "Name", "Neighbour", "Spanning tree", "Issues"].map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...sw.ports.map((p) => el("tr", {},
+      el("td", {}, picks.get(p.port) || ""), el("td", { class: "num" }, String(p.port)), el("td", { translate: "no" }, p.name),
+      el("td", { translate: "no" }, p.neighbor), el("td", {}, p.stp || "–"),
+      el("td", {}, ...p.issues.map((i) => el("div", {}, i.title)), p.uplink ? el("div", { class: "muted" }, "Link to a switch: advice only") : null))))));
+  const actions = !sw.writable ? el("p", { class: "muted pad" }, "No write access to this switch: advice only.")
+    : !may ? el("div", { class: "card-row" }, el("button", { type: "button", class: "btn ghost", onclick: () => {
+      if (confirm(`Allow configuration changes on ${sw.name}?`)) post("/api/baseline/allow", { switch_id: sw.id, allowed: true });
+    } }, "Allow corrections"))
+      : el("div", {},
+        sw.priority ? el("div", { class: "card-row" }, el("label", {}, priority, " ", el("span", {}, `also set the bridge priority to ${sw.priority.want} (the network recalculates)`))) : null,
+        sw.bpdu_guard ? el("div", { class: "card-row" }, el("label", {}, guard, " ", el("span", {}, "also switch BPDU Guard on (whole switch)"))) : null,
+        el("div", { class: "card-row" },
+          el("button", { type: "button", class: "btn", onclick: () => resolve(null) }, "Resolve all but uplinks"),
+          el("button", { type: "button", class: "btn ghost", onclick: () => resolve([...picks].filter(([, box]) => box.checked).map(([port]) => port)) }, "Resolve selected ports"),
+          el("button", { type: "button", class: "btn ghost", onclick: () => {
+            if (confirm(`Save the configuration on ${sw.name}? This keeps every unsaved change on the switch.`)) post("/api/baseline/save", { switch_id: sw.id });
+          } }, "Save on the switch")));
+  $("#sites").replaceChildren(el("div", { class: "status" }, head,
+    el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Spanning tree issues"),
+      el("span", { class: "muted", translate: "no" }, sw.site),
+      el("span", { class: "muted" }, sw.priority ? `Priority ${sw.priority.have ?? "–"}, recommended ${sw.priority.want}` : "Priority as recommended")),
+      sw.ports.length ? table : el("p", { class: "pad muted" }, "No port issues."), actions,
+      el("p", { class: "muted pad" }, "Ports are written one at a time and read back; the first failure stops. Writing is not verified on hardware yet."))));
 }
 
 // what concerns the switches: their warnings, IGMP and how each answers

@@ -33,6 +33,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/baseline/apply"): "baseline_apply",
     ("POST", "/api/baseline/save"): "baseline_store",
     ("POST", "/api/baseline/allow"): "baseline_allow",
+    ("POST", "/api/stp/fix"): "stp_fix",
     ("POST", "/api/intercom/requests"): "request",
     ("POST", "/api/intercom/announce"): "announcement",
     ("POST", "/api/intercom/{message_id}/approve"): "request_approved",
