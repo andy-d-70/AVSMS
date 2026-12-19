@@ -6,7 +6,7 @@ from unittest import mock
 
 from starlette.testclient import TestClient
 
-from switch_overview import auth, baseline, config, snmp, stpfix, store, web
+from switch_overview import auth, baseline, config, devicetypes, snmp, stpfix, store, web
 
 PASSWORD = "correct-horse-battery"
 ORIGIN = {"Origin": "https://testserver"}
@@ -151,6 +151,28 @@ class StpFixTest(unittest.TestCase):
         self.spare = "down"                                         # gone again: the acknowledgement stays ended
         self.admin.post("/api/stp/refresh", json={"switch_id": self.sid})
         self.assertIsNone(self.port(3)["ack"])
+
+    def test_device_types(self):
+        mac = "02:00:00:00:00:21"
+        self.store.clients_save(self.sid, {"macs": [(1, mac.replace(":", ""), 2)]}, time.time())
+        post = lambda who=None, **body: (who or self.admin).post("/api/device-types", json={"macs": [mac], **body})
+        self.assertEqual(post(self.viewer, type="AP").status_code, 403)
+        self.assertEqual(post(type="toaster").status_code, 422)
+        self.assertEqual(post(type="AP").status_code, 200)
+        self.assertEqual((self.port(2)["types"], self.port(2)["uplink"]), (["AP"], False))
+        self.assertEqual(post(type="switch").status_code, 200)
+        self.assertEqual((self.port(2)["types"], self.port(2)["uplink"], self.port(2)["fix"]), (["switch"], True, []))
+        self.assertEqual(post(type="").status_code, 200)
+        self.assertEqual(self.port(2)["types"], [])
+
+    def test_an_access_point_that_says_it_is_a_switch(self):
+        self.assertEqual(devicetypes.bridges({"a": {"snapshot": {"ports": [{"neighbors": [{"chassis": "02:00:00:00:00:21", "bridge": True}]}]}}},
+                                             {"020000000021", "020000000022"}), ["020000000021"])
+        w = {c: {} for c in snmp.COLUMNS}
+        for n, caps in ((1, bytes([0x28])), (2, bytes([0x30])), (3, bytes([0x24]))):      # switch+router, AP, phone
+            w[snmp.LLDP_REM_SYS_NAME][f"0.{n}.1"] = b"x"
+            w[snmp.LLDP_REM_CAPS][f"0.{n}.1"] = caps
+        self.assertEqual([bool(snmp.lldp_neighbors(w)[n][0].get("bridge")) for n in (1, 2, 3)], [True, False, False])
 
     def test_a_slow_switch_is_asked_again_and_silence_is_called_unconfirmed(self):
         self.allow()

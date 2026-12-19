@@ -383,7 +383,15 @@ function tile(sw, here, mayAck = false) {
 // switches and routers of a site in one order: as arranged, else switches first
 const devicesOf = (site) => [...site.switches, ...(site.routers || [])].sort((x, y) => (x.pos ?? 1e6) - (y.pos ?? 1e6));
 
-// a router has no front panel here: what its interface tables say, for administrators
+// the physical interfaces of a router drawn like the ports of a switch, as on its tile in Sites
+function routerPanel(d) {
+  const ports = (d.interfaces || []).filter((i) => /^(ether|wlan|wifi)/.test(i.type || "")).map((i, n) => ({ port: n + 1, fiber: false,
+    up: i.oper === "up", vid: null, tagged: [], fill: i.oper === "up" ? "#3ddc84" : null, hint: [i.name, i.oper || "–"] }));
+  return ports.length ? el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "one port per interface, green: link up")),
+    el("div", { class: "panel-wrap" }, panel(d.model, ports).node)) : null;
+}
+
+// a router: its front panel and what its interface tables say, for administrators
 function routerCard(d) {
   const head = el("div", { class: "card-head" }, el("h2", {}, "Interfaces"), me.admin ? el("span", { class: "muted" }, d.sys?.descr || "") : null);
   if (!me.admin) return el("div", { class: "card discovered" }, head, el("p", { class: "muted empty" }, "Intentionally left blank."));
@@ -393,9 +401,10 @@ function routerCard(d) {
     el("td", { class: "mono" }, (i.ips || []).join(", ")), el("td", { class: "mono" }, i.mac || ""), el("td", {}, i.mtu ? String(i.mtu) : ""),
     el("td", { class: "muted" }, i.comment));
   const rows = (d.interfaces || []).map(row);
-  return el("div", { class: "card discovered" }, head,
+  const table = el("div", { class: "card discovered" }, head,
     rows.length ? el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...["Name", "Type", "VLAN", "Link", "IP address", "MAC address", "MTU", "Comment"].map((h) => el("th", {}, h)))), el("tbody", {}, ...rows))
       : el("p", { class: "muted empty" }, "No interfaces to show."));
+  return el("div", {}, routerPanel(d), table);
 }
 
 // --- arranging (admins): drag with mouse or finger ---------------------------------
@@ -1025,7 +1034,7 @@ function topNav() {
   $("#events-nav").hidden = !me.events;
   navGroup($("#assets-nav"), "Inventory", [["inventory", "Switches", "#/inventory"], ["vendors", "Vendors", "#/devices"], ["inventory", "Devices", "#/clients"], ["inventory", "Racks", "#/racks"]]
     .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
-  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], ["STP advisor", "#/stp"], ["VLAN links", "#/vlan-links"], ["Baseline", "#/baseline"], "hr", ["Users", "#/users"],
+  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], ["STP advisor", "#/stp"], ["VLAN links", "#/vlan-links"], ["Baseline", "#/baseline"], ["Syslog", "#/syslog"], "hr", ["Users", "#/users"],
     ["Alerting", "#/alerting"], ["Security", "#/security"], ["Settings", "#/settings"], ["Journal", "#/journal"], ["Setup check", "#/setup"]] : []);
 }
 placeUnder($("#account-menu"), $("#account"));
@@ -2373,7 +2382,7 @@ function devicesCard(sw, showPort, portRows) {
           onclick: () => { if (!here.openPorts.delete(r.port)) here.openPorts.add(r.port); draw(); } }, r.open ? "Hide" : "Show")), el("td", {}))
       : el("tr", { onclick: (ev) => { if (!ev.target.closest("a")) showPort(r.port); }, title: "Show the port" },
         el("td", { class: "num" }, String(r.port)),
-        el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name,
+        el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name, r.type ? " " : null, typeMark(r.type),
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
         el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? vendorLink(r.vendor, "All devices of this vendor") : ""),
         el("td", {}, r.vlan !== null ? String(r.vlan) : r.trunk ? `trunk (${r.trunk} VLANs)` : ""), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
@@ -3406,6 +3415,11 @@ async function render() {
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderVlanLinks(data); }
       return;
     }
+    if (location.hash === "#/syslog" && me.admin) {
+      const data = await api("/api/sites");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSyslog(data); }
+      return;
+    }
     if (location.hash === "#/baseline" && me.admin) {
       const data = await api("/api/baseline");
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderBaseline(data); }
@@ -3732,7 +3746,7 @@ async function showTroubles() {
 }
 // not on pages where settings are edited, and never under the hands of the user
 function mayRedraw() {
-  if (/^#\/(users|settings|setup|security|journal|status|network|reset|welcome|look)/.test(location.hash)) return false;
+  if (/^#\/(users|settings|setup|security|journal|status|network|reset|welcome|look|syslog)/.test(location.hash)) return false;
   if (pointerHeld || arranging || sortingSide || sortingTags || hasUnsaved() || dragSw || discChosen.size || (liveSeconds && location.hash.startsWith("#/switch/"))) return false;
   if (document.querySelector("dialog[open], :popover-open, body > .menu, .snap")) return false;
   return !document.activeElement?.matches("input, select, textarea");

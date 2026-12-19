@@ -13,7 +13,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from . import access, comments, features
+from . import access, comments, features, devicetypes
 from .config import AppCfg
 
 
@@ -102,4 +102,7 @@ def register(app: FastAPI, state: dict, cfg: AppCfg, require_user, same_origin) 
     @app.get("/api/inventory/devices")
     async def devices(user=Depends(require_user)):
         features.need(user, "inventory")
-        return await asyncio.to_thread(device_listing, state["store"], cfg, access.view(cfg, user), user)
+        found = await asyncio.to_thread(device_listing, state["store"], cfg, access.view(cfg, user), user)
+        if user["admin"]:
+            await asyncio.to_thread(devicetypes.paint, state["store"], found["devices"])
+        return found

@@ -53,8 +53,9 @@ NETGEAR AV Line switches:
 - Optional SNMP traps (SNMPv3, encrypted): link and PoE changes at once, alerts for an uplink that stays down or a port that flaps, event log
 - Intercom: requests to the administrators, announcements, alerts also by mail or Microsoft Teams webhook; several messages acknowledged or deleted together
 - VLAN links (administrators): links whose two ends carry different VLANs. A missing tagged VLAN can be added on a general-mode port of a switch with corrections allowed; nothing is removed, trunk ports (also Auto-Trunks) are advice only. **Writing is not yet verified on hardware**
-- Syslog receiver (administrators, off by default): AVSMS takes the switches' messages for debugging changes, UDP on port 5514, from known switches only, kept 2 hours; open that port in the firewall
+- Syslog receiver (administrators, menu Admin > Syslog, off by default): AVSMS takes the switches' messages for debugging changes, UDP on port 5514, from known switches only, kept 2 hours; open that port in the firewall
 - STP advisor (administrators): each linked network as a tree with core, backup, distribution and access, the priority now and the recommended one, plus spanning tree advice. Issues are listed per switch; on a switch with write access and corrections allowed, client ports (and on request bridge priority and BPDU Guard) can be set one at a time, each read back, with a log. Links between switches are only advised, nothing is saved on the switch. **Writing is not yet verified on hardware**
+- Device types (administrators): set AP, switch, phone, camera and so on for many devices at once in Inventory > Devices; kept per MAC address and shown on the switch page and in the STP advisor, where a port with a switch or router behind it is advice only
 - **Switch baseline** (administrators, menu Admin > Baseline): say how switches should be set (syslog, NTP, DNS, time zone,
   location, SSH, Telnet, management network), per site where needed. Switches are read once a day and the differences listed;
   a difference can be accepted with a comment. Where writing is switched on for a switch (SNMPv3 write user) and corrections are

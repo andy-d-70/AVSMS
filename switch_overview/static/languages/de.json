@@ -2302,5 +2302,16 @@
  "✓ acknowledged": "✓ quittiert",
  "a reason is needed": "ein Grund ist erforderlich",
  "only ports with issues that are not shut down and have no link can be acknowledged": "quittieren lassen sich nur Ports mit Problemen, die nicht abgeschaltet sind und keinen Link haben",
- "Selected: press Ctrl+C": "Markiert: Strg+C drücken"
+ "Selected: press Ctrl+C": "Markiert: Strg+C drücken",
+ "one port per interface, green: link up": "ein Port je Schnittstelle, grün: Link aktiv",
+ "what a switch sent to AVSMS": "was ein Switch an AVSMS gesendet hat",
+ "AV device": "AV-Gerät",
+ "Device type": "Gerätetyp",
+ "Device type set": "Gerätetyp gesetzt",
+ "no type": "kein Typ",
+ "Set the type of {} device(s)?": "Typ von {} Gerät(en) setzen?",
+ "Set type": "Typ setzen",
+ "unknown device type": "unbekannter Gerätetyp",
+ "{} of them say over LLDP that they are a switch": "{} davon melden über LLDP, dass sie ein Switch sind",
+ "{}. Set the type anyway?": "{}. Typ trotzdem setzen?"
 }

@@ -62,6 +62,7 @@ LLDP_REM_PORT_ID_SUBTYPE = "1.0.8802.1.1.2.1.4.1.1.6"     # says whether the ID 
 LLDP_REM_PORT_ID = "1.0.8802.1.1.2.1.4.1.1.7"
 LLDP_REM_PORT_DESC = "1.0.8802.1.1.2.1.4.1.1.8"
 LLDP_REM_SYS_NAME = "1.0.8802.1.1.2.1.4.1.1.9"
+LLDP_REM_CAPS = "1.0.8802.1.1.2.1.4.1.1.12"               # lldpRemSysCapEnabled: BITS, first bit is the highest
 # lldpRemManAddrIfSubtype.{timeMark}.{localPort}.{index}.{addrSubtype}.{length}.{address}
 # The management address is part of the index. UNVERIFIED on NETGEAR.
 LLDP_REM_MAN_ADDR = "1.0.8802.1.1.2.1.4.2.1.3"
@@ -139,7 +140,7 @@ COLUMNS = [IF_IN_ERRORS, IF_OUT_ERRORS, LAG_ATTACHED, PETH_MAIN_POWER, PETH_MAIN
            BASEPORT_IFINDEX, Q_PVID, Q_VLAN_NAME, Q_CUR_EGRESS, Q_CUR_UNTAGGED,
            Q_STATIC_EGRESS, Q_STATIC_UNTAGGED, PETH_DETECT, PETH_CLASS,
            LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID, LLDP_REM_PORT_ID_SUBTYPE,
-           LLDP_REM_MAN_ADDR, LLDP_REM_CHASSIS_ID, NETGEAR_STP_STATE, *STP_COLUMNS, *HEALTH_COLUMNS,
+           LLDP_REM_MAN_ADDR, LLDP_REM_CHASSIS_ID, LLDP_REM_CAPS, NETGEAR_STP_STATE, *STP_COLUMNS, *HEALTH_COLUMNS,
            SNOOP_ON, SNOOP_ROUTER, SNOOP_VLAN, SNOOP_QUERIER_ON, SNOOP_QUERIER_VLAN]
 
 ETHERNET_IFTYPES = {6, 62, 69, 117}
@@ -366,6 +367,10 @@ def lldp_neighbors(w: dict[str, dict[str, Any]]) -> dict[int, list[dict[str, Any
         entry = entries[index]
         if index in addresses:
             entry["address"] = addresses[index]
+        caps = w.get(LLDP_REM_CAPS, {}).get(".".join(index))
+        # a bridge that is not an access point (0x10) or a telephone (0x04, they have a small switch)
+        if isinstance(caps, bytes) and caps and caps[0] & 0x20 and not caps[0] & 0x14:
+            entry["bridge"] = True
         who: set = set()
         if chassis.get(".".join(index)):
             who.add(("chassis", chassis[".".join(index)]))

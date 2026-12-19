@@ -101,7 +101,7 @@ async function switchMessages(sw) {
   const lines = el("pre", { class: "livelog", translate: "no", tabindex: "0" });
   lines.textContent = found.lines.join("\n");
   dialog.append(el("h2", {}, `Messages of ${sw.name}`), found.lines.length ? lines : el("p", { class: "muted" }, "Nothing received yet."),
-    el("div", { class: "admin-form" }, el("button", { class: "btn light", type: "button", onclick: () => dialog.close() }, "Close")));
+    el("div", { class: "admin-form" }, found.lines.length ? copyButton(lines) : null, el("button", { class: "btn light", type: "button", onclick: () => dialog.close() }, "Close")));
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
@@ -134,6 +134,16 @@ function receiverCard() {
   };
   api("/api/syslog").then(draw).catch(() => {});
   return card;
+}
+
+// Admin > Syslog: switching the receiver on, and the messages of one switch
+function renderSyslog(sites) {
+  const all = new Map(sites.sites.flatMap((s) => s.switches.map((sw) => [sw.id, { id: sw.id, site: s.name, name: sw.name }])));
+  const choices = [...all.values()];
+  const search = switchPicker(choices, "Switch to look at", (id) => { if (id) switchMessages(all.get(id)); });
+  $("#sites").replaceChildren(el("div", { class: "status" }, el("div", { class: "toolbar" }, el("h1", {}, "Syslog")), receiverCard(),
+    el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Switch messages"), el("span", { class: "muted" }, "what a switch sent to AVSMS")),
+      el("div", { class: "pick-row" }, search.picker))));
 }
 
 function renderBaseline(d) {
@@ -295,7 +305,7 @@ function renderBaseline(d) {
     el("span", { class: "spacer" }),
     el("button", { type: "button", class: "btn ghost refresh", onclick: reload }, "Refresh"),
     el("button", { type: "button", class: "btn", onclick: checkAll }, "Check all now")),
-    editor, receiverCard(), finder, chosen));
+    editor, finder, chosen));
   // "Check all now" runs on the server: look again until it is done, without redrawing under somebody typing
   if (d.running) setTimeout(async function follow() {
     if (location.hash !== "#/baseline") return;

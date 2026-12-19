@@ -26,12 +26,19 @@ counting until a link comes up or you take it back. Nothing is saved on the swit
 Admin, VLAN links: where the two ends of a link carry different VLANs. Missing tagged VLANs can be
 added on ports in general mode.
 
+### Device types
+Administrators, Inventory, Devices: filter by vendor, check the number, select them and set a type,
+for example AP. The type stays with the device when it moves and is shown on the switch page and in
+the STP advisor.
+
 ### Syslog for debugging
-Off by default. The program receives the messages of your switches and keeps the last 2 hours.
+Admin, Syslog: off by default. The program receives the messages of your switches and keeps the
+last 2 hours; search a switch there to read and copy what it sent.
 While it is on it is part of the baseline, next to your other syslog servers.
 
 ### Routers and racks
-A router in Sites looks like a switch, one port per interface, green where the link is up. Its
+A router looks like a switch, in Sites and on its own page: one port per interface, green where
+the link is up. Its
 menu offers "Declare standby link" (administrators), for a link SNMP cannot see. In a rack, a
 device can be copied.
 

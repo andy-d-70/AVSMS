@@ -1,6 +1,9 @@
 "use strict";
 // Devices as assets: comments (one or many at once) and the FreeRADIUS export. Uses el(), api(), me of app.js. No innerHTML.
 
+const DEVICE_TYPES = { AP: "📶", switch: "🔀", router: "🌐", phone: "☎", camera: "📷", "AV device": "🔊", printer: "🖨", server: "🖥", other: "●" };   // devicetypes.py
+const typeMark = (type) => (type ? el("span", { class: "dtype" }, `${DEVICE_TYPES[type] || "●"} `, el("span", {}, type)) : null);
+
 const picked = new Set();                      // MAC addresses ticked in the list on screen
 const colonMac = (m) => m.replace(/(..)(?=.)/g, "$1:");
 const randomMac = (m) => "26ae".includes(m[1]);      // a private address: it may change
@@ -49,9 +52,26 @@ function bulkBar(rows, hidden = null, setHidden = null) {
   const macs = chosen.map((r) => r.mac);
   return el("div", { class: "filter-row bulk" }, el("b", {}, `${chosen.length} selected`), canComment() ? input : null,
     canComment() ? el("button", { type: "button", class: "btn light", onclick: apply }, "Set comment") : null,
+    me.admin ? typeControls(chosen) : null,
     setHidden ? el("button", { type: "button", class: "btn light", onclick: () => setHidden(macs, true) }, "Hide") : null,
     setHidden && macs.some((m) => hidden.has(m)) ? el("button", { type: "button", class: "btn light", onclick: () => setHidden(macs, false) }, "Show") : null,
     me.admin ? radiusControls(chosen) : null);
+}
+
+// the type of everything ticked; an access point that says it is a switch is asked about
+function typeControls(chosen) {
+  const select = el("select", { class: "pick", "aria-label": "Device type" }, el("option", { value: "" }, "no type"), ...Object.keys(DEVICE_TYPES).map((t) => el("option", { value: t }, t)));
+  const set = async (anyway) => {
+    try { await api("/api/device-types", { method: "POST", body: JSON.stringify({ macs: chosen.map((r) => r.mac), type: select.value, anyway }) }); await render(); }
+    catch (e) {
+      if (!anyway && /over LLDP that they are a switch/.test(e.message)) { if (window.confirm(`${e.message}. Set the type anyway?`)) await set(true); }
+      else window.alert(e.message);
+    }
+  };
+  return el("span", { class: "radius" }, select, el("button", { type: "button", class: "btn light", onclick: () => {
+    if (chosen.length > 500) { window.alert("Select at most 500 at once."); return; }
+    if (window.confirm(`Set the type of ${chosen.length} device(s)?`)) set(false);
+  } }, "Set type"));
 }
 
 // FreeRADIUS "users" file for MAC authentication
@@ -81,7 +101,7 @@ function radiusControls(chosen) {      // the rows, or a function that gives the
 
 // the device part of the Inventory page
 const DEV_COLUMNS = [
-  ["mac", "MAC address", 11, (i) => colonMac(i.mac)], ["vendor", "Vendor", 14, (i) => i.vendor || ""], ["name", "Device", 14, (i) => clientName(i)],
+  ["mac", "MAC address", 11, (i) => colonMac(i.mac)], ["vendor", "Vendor", 14, (i) => i.vendor || ""], ["name", "Device", 14, (i) => clientName(i)], ["type", "Type", 8, (i) => i.type || ""],
   ["ip", "IP address", 10, (i) => (i.ips || []).join(", ")], ["site", "Site", 10, (i) => i.site || ""], ["switch", "Switch", 11, (i) => i.switch_name || ""],
   ["port", "Port", 4, (i) => String(i.port ?? ""), (i) => i.port || 0], ["vlan", "VLAN", 4, (i) => String(i.vlan ?? ""), (i) => i.vlan ?? 99999],
   ["seen", "Last seen", 9, (i) => invSeen(i.seen), (i) => i.seen || 0], ["comment", "Comment", 18, (i) => [i.comment, commentHint(i)].filter(Boolean).join(" · ")],
@@ -117,7 +137,7 @@ function deviceInventory(devices, hiddenMacs = []) {
     listed.length ? el("div", { class: "card scroll" }, el("table", { class: "ports" },
       el("thead", {}, el("tr", {}, el("th", {}, pickAll(listed, draw)), ...DEV_COLUMNS.map(head))),
       el("tbody", {}, ...listed.map((i) => el("tr", { class: hidden.has(i.mac) ? "down" : "" }, el("td", {}, pickBox(i.mac, draw)),
-        ...DEV_COLUMNS.map(([k, , , get]) => (k === "comment" ? commentCell(i)
+        ...DEV_COLUMNS.map(([k, , , get]) => (k === "comment" ? commentCell(i) : k === "type" ? el("td", {}, typeMark(i.type))
           : el("td", { class: k === "mac" ? "mono" : "", title: k === "mac" && randomMac(i.mac) ? "Private address: it may change" : "" },
             get(i), k === "mac" && randomMac(i.mac) ? el("small", { class: "muted" }, " private") : null)))))))) : el("p", { class: "muted" }, "No device to list."));
   };

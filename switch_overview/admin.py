@@ -15,7 +15,7 @@ from typing import Any, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from . import baseline, stpfix, syslogin, vlanfix, auth as authmod
+from . import baseline, devicetypes, stpfix, syslogin, vlanfix, auth as authmod
 from . import features, intercom, journal, mail, patching, reset, roles, routing, security, tags, traps, vlanrules, wizard, writes
 
 log = logging.getLogger("switch_overview.admin")
@@ -281,6 +281,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, cookie: str, require_user
     patching.register(app, state, cfg, admin, same_origin)
     baseline.register(app, state, cfg, admin, same_origin)
     stpfix.register(app, state, cfg, admin, same_origin)
+    devicetypes.register(app, state, cfg, admin, same_origin)
     syslogin.register(app, state, cfg, admin, same_origin)
     vlanfix.register(app, state, cfg, admin, same_origin)
 

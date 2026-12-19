@@ -18,7 +18,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import baseline, neighbors, snmp, stpadvice, topology, writes
+from . import baseline, devicetypes, neighbors, snmp, stpadvice, topology, writes
 from .config import AppCfg
 
 VENDOR = "1.3.6.1.4.1.4526.10.1.2.15."
@@ -74,7 +74,8 @@ async def expire_acks(store, sid: str, snap: dict[str, Any]) -> None:
     await asyncio.to_thread(change_acks, store, sid, {}, up)
 
 
-def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]], acks: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]], acks: dict[str, Any] | None = None,
+             types: dict[str, str] | None = None, sightings: dict[str, list] | None = None) -> list[dict[str, Any]]:
     """Every switch (the search finds them all): its issues by port, the priority it should have, BPDU Guard."""
     advised = stpadvice.advise(cfg, rows)
     links = topology.build(cfg, rows)["links"]
@@ -92,6 +93,8 @@ def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]], acks: dict[str, Any] 
         snap = (rows.get(sw.id) or {}).get("snapshot") or {}
         by_number = {p["port"]: p for p in snap.get("ports") or []}
         uplinks = link_ports(cfg, rows, links, sw.id)
+        kinds_on = devicetypes.on_ports(types or {}, rows, sightings or {}, sw.id, uplinks, time.time() - 2.5 * cfg.poll_interval_s)
+        uplinks |= {n for n, found in kinds_on.items() if devicetypes.NETWORK & set(found)}     # said to be a switch: a link
         listed = []
         issued = ports.get(sw.id, {})
         for number in sorted(set(issued) | (uplinks & set(by_number))):      # links are always shown, never written
@@ -106,7 +109,7 @@ def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]], acks: dict[str, Any] 
             spare = bool(issues) and port.get("admin") != "down" and port.get("oper") != "up"
             listed.append({"port": number, "name": port.get("alias") or port.get("name") or "",
                            "neighbor": (seen[0].get("sys_name") or seen[0].get("chassis") or "") if seen else "",
-                           "stp": port.get("stp"), "uplink": number in uplinks, "issues": issues, "fix": fix, "can_ack": spare,
+                           "stp": port.get("stp"), "uplink": number in uplinks, "issues": issues, "fix": fix, "can_ack": spare, "types": kinds_on.get(number, []),
                            "ack": ((acks or {}).get(sw.id) or {}).get(str(number)) if spare else None})
         have, want = priority.get(sw.id, (None, None))
         site = cfg.site(sw.site_id)
@@ -145,8 +148,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, same_origi
     run = asyncio.to_thread
 
     async def current() -> list[dict[str, Any]]:
-        acks = load_acks(await run(state["store"].settings_get))
-        return await run(overview, cfg, await run(state["store"].snapshots_all), acks)
+        values = await run(state["store"].settings_get)
+        sightings = (await run(state["store"].clients_all))[0] if cfg.client_search_days else {}
+        return await run(overview, cfg, await run(state["store"].snapshots_all), load_acks(values), devicetypes.load(values), sightings)
 
     @app.get("/api/stp/switches")
     async def switches(user=Depends(admin)):

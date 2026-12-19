@@ -266,7 +266,7 @@ function renderStpSwitch(found, id) {
     el("thead", {}, el("tr", {}, el("th", {}, picks.size ? all : ""), ...["Port", "Name", "Neighbour", "Spanning tree", "Issues"].map((h) => el("th", {}, h)))),
     el("tbody", {}, ...sw.ports.map((p) => el("tr", {},
       el("td", {}, picks.get(p.port) || ""), el("td", { class: "num" }, String(p.port)), el("td", { translate: "no" }, p.name),
-      el("td", { translate: "no" }, p.neighbor), el("td", {}, p.stp || "–"),
+      el("td", {}, el("span", { translate: "no" }, p.neighbor), ...(p.types || []).map((t) => el("div", {}, typeMark(t)))), el("td", {}, p.stp || "–"),
       el("td", {}, ...p.issues.map((i) => el("div", {}, i.title)), p.uplink ? el("div", { class: "muted" }, "Link to a switch: advice only") : p.issues.length ? null : "–",
         p.ack ? el("div", { class: "muted" }, el("span", {}, "✓ acknowledged"), " ", el("span", { translate: "no" }, `${p.ack.by}: ${p.ack.reason}`)) : null))))));
   const actions = !sw.writable ? el("p", { class: "muted pad" }, "No write access to this switch: advice only.")
