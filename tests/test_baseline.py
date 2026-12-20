@@ -96,7 +96,7 @@ class RulesTest(unittest.TestCase):
         in_use = {**scalars, b.GATEWAYS[2]: bytes([192, 0, 2, 1])}
         self.assertEqual(b.decode(in_use, {}).get("netmask"), "255.255.255.0")
 
-    def test_other_syslog_hosts_stay_and_avsms_is_added(self):
+    def test_other_syslog_hosts_stay_and_the_app_is_added(self):
         values = {baseline.RECEIVER: '{"enabled": true, "address": "192.0.2.7", "port": 5514}'}
         want = baseline.expected({"global": {"ssh": "on"}}, [], values)
         self.assertEqual(want["syslog_hosts"], ["192.0.2.7:5514 udp"])

@@ -22,7 +22,7 @@ from typing import Any
 
 log = logging.getLogger("switch_overview.syslog")
 
-APP = "avsms"
+APP = "av-switch"
 FACILITY = 16                    # local0
 ERROR, WARNING, INFO = 3, 4, 6
 TIMEOUT_S = 5

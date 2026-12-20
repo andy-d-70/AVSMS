@@ -2,6 +2,12 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
+~ Syslog export: the app name in each line is now av-switch (adjust filters on your log server)
+```
+
 ## 0.2.7-beta (2026-12-20)
 
 ```

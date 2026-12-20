@@ -104,7 +104,7 @@ def _smtp(s: dict[str, Any], to: str, subject: str, text: str) -> None:
     if html := getattr(text, "html", ""):
         message.add_alternative(html, subtype="html")
     if thread := getattr(text, "thread", ""):              # one request: the mail program keeps them together
-        ref = f"<avsms-{thread}@{s['sender'].rsplit('@', 1)[1]}>"
+        ref = f"<av-switch-{thread}@{s['sender'].rsplit('@', 1)[1]}>"
         message["References"] = message["In-Reply-To"] = ref
     context = ssl.create_default_context()
     try:

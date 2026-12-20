@@ -92,7 +92,7 @@ class RoutingTest(Base):
 
     def test_mail_and_teams_get_what_is_new_once(self):
         audio = self.login("audio")
-        self.post(self.admin, "/api/mail", {"method": "smtp", "base_url": "https://avsms.example.org", "sender": "a@example.org",
+        self.post(self.admin, "/api/mail", {"method": "smtp", "base_url": "https://av-switch.example.org", "sender": "a@example.org",
                                             "smtp_host": "mail.example.org", "own_password": PASSWORD})
         url = "https://flows.example.org/hook?sig=secret"
         shown = self.grid([{"key": "htpasswd:boss", "cols": ["requests"], "mail": True, "address": "boss@example.org"},
@@ -115,7 +115,7 @@ class RoutingTest(Base):
 
     def test_each_user_chooses_what_is_mailed(self):
         audio = self.login("audio")
-        self.post(self.admin, "/api/mail", {"method": "smtp", "base_url": "https://avsms.example.org", "sender": "a@example.org",
+        self.post(self.admin, "/api/mail", {"method": "smtp", "base_url": "https://av-switch.example.org", "sender": "a@example.org",
                                             "smtp_host": "mail.example.org", "own_password": PASSWORD})
         self.grid([{"key": "htpasswd:boss", "cols": [], "mail": True, "address": "boss@example.org"}])
         self.assertFalse(audio.get("/api/intercom").json()["can_mail"])              # no address
@@ -136,7 +136,7 @@ class RoutingTest(Base):
 
     def test_an_answer_goes_to_both_as_a_thread(self):
         audio = self.login("audio")
-        self.post(self.admin, "/api/mail", {"method": "smtp", "base_url": "https://avsms.example.org", "sender": "a@example.org",
+        self.post(self.admin, "/api/mail", {"method": "smtp", "base_url": "https://av-switch.example.org", "sender": "a@example.org",
                                             "smtp_host": "mail.example.org", "own_password": PASSWORD})
         self.grid([{"key": "htpasswd:boss", "cols": ["requests"], "mail": True, "address": "boss@example.org"}])
         self.store.user_put("local", "carl", "viewer", "x")
