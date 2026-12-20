@@ -12,11 +12,6 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
 ```
 ~ The project moved to github.com/andy-d-70/av-switch-management, the live demo with it
-```
-
-## 0.2.6-beta (2026-12-20)
-
-```
 + Server status: what the app has written to disk, and about how much per day
 ~ SNMP settings, "Copy from switch": sorted by site, found as you type
 - Locate: the button blinks while the switch does; no more status text that pushed the buttons around

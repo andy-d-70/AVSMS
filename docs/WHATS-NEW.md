@@ -13,9 +13,6 @@ Released: 2026-12-20
 ### New address
 The project is now at **github.com/andy-d-70/av-switch-management**.
 
-## 0.2.6-beta
-Released: 2026-12-20
-
 ### Routers, menus and messages
 The envelope opens Intercom in a window over the page you are on. Routers with VRRP: open the
 router, ☰, VRRP backup router. The ☰ menu is now on the front panel of every switch. The messages window lists messages only:
