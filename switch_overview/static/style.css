@@ -1027,6 +1027,11 @@ html.working::after { content:""; position:fixed; top:0; left:0; width:100%; hei
 .card + .card.discovered { margin-bottom:20px; }
 .detail.router { min-height:0; height:auto; }
 
+.led-tools { white-space:nowrap; }
+.btn.blinking:disabled { opacity:1; animation:locate-blink 1s steps(1, end) infinite; }
+@keyframes locate-blink { 50% { background:#e8a33d; color:#1b1b1b; border-color:#e8a33d; } }
+@media (prefers-reduced-motion: reduce) { .btn.blinking:disabled { animation:none; background:#e8a33d; color:#1b1b1b; } }
+
 /* failover pair of routers */
 .vrrp { font-size:11px; font-weight:700; padding:1px 7px; border-radius:9px; white-space:nowrap; background:#2f6fe0; color:#fff; }
 .vrrp.backup { background:#e8a33d; color:#1b1b1b; }
@@ -1041,6 +1046,7 @@ html.working::after { content:""; position:fixed; top:0; left:0; width:100%; hei
 .dialog.inbox-box .filter-row.bulk-messages { top:0; }        /* the window scrolls itself: no page bar above */
 .dialog.message-window { width:min(720px, 96vw); max-height:92vh; }
 .dialog.snmp-own { width:min(460px, 96vw); max-height:92vh; }
+.dialog.snmp-own .picker { margin-bottom:12px; }
 .dialog.inbox-box label.check, .dialog.message-window label.check { display:flex; align-items:center; gap:8px; }
 .dialog.inbox-box label.check input, .dialog.message-window label.check input { display:inline-block; flex:none; width:auto; margin:0; padding:0; }
 .dialog.inbox-box .filter-row.bulk-messages { border-bottom:1px solid var(--line); margin-top:0; }

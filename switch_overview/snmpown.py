@@ -67,10 +67,13 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
     async def shown(switch_id: str, user=Depends(administrator)):
         sw = known(switch_id)
         own = await asyncio.to_thread(state["store"].snmp_all)
+        sites = {site.id: site.title for site in cfg.sites}
         return {**{k: getattr(sw.snmp, k) for k in SHOWN},
                 "has": {k: bool(getattr(sw.snmp, k)) and (k != "community" or sw.snmp.version == "2c") for k in SECRETS},
                 "own": own.get(sw.id, {}).get("host") == sw.host,
-                "others": [{"id": s.id, "name": s.name} for s in cfg.all_switches() if s.id != sw.id]}
+                "others": sorted(({"id": s.id, "name": s.name, "site": sites.get(s.site_id, "")}
+                                  for s in cfg.all_switches() if s.id != sw.id),
+                                 key=lambda o: (o["site"].casefold(), o["name"].casefold()))}
 
     @app.post("/api/switches/{switch_id}/snmp", dependencies=[Depends(same_origin)])
     async def change(switch_id: str, body: Change, request: Request, user=Depends(administrator)):

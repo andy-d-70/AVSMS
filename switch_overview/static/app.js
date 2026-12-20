@@ -981,9 +981,10 @@ async function openSnmp(sw) {
     if (!secret) input.value = now[s.key] ?? (s.choices ? "none" : "");
     return { key: s.key, input, row: el("label", {}, s.label, input) };
   });
-  const from = el("select", {}, el("option", { value: "" }, "–"), ...now.others.map((o) => el("option", { value: o.id, translate: "no" }, o.name)));
+  let from = "";                                   // by site, found as you type
+  const picker = switchPicker(now.others, "Copy from switch", (id) => { from = id; typed.hidden = !!id; });
+  picker.filter.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
   const typed = el("div", {}, ...fields.map((f) => f.row));
-  from.addEventListener("change", () => { typed.hidden = !!from.value; });
   const version = fields.find((f) => f.key === "version").input;      // only the fields of that version
   const fit = () => { for (const f of fields) f.row.hidden = f.key === "community" ? version.value !== "2c" : /^(user|auth_|priv_)/.test(f.key) && version.value !== "3"; };
   version.addEventListener("change", fit);
@@ -991,8 +992,8 @@ async function openSnmp(sw) {
   const save = async (more) => {
     msg.textContent = "Asking the switch …";
     try {
-      await api(url, { method: "POST", body: JSON.stringify({ values: from.value ? {} : Object.fromEntries(fields.map((f) => [f.key, f.input.value])),
-        copy_from: from.value, ...more }) });
+      await api(url, { method: "POST", body: JSON.stringify({ values: from ? {} : Object.fromEntries(fields.map((f) => [f.key, f.input.value])),
+        copy_from: from, ...more }) });
       dialog.close();
       await render();
     } catch (e) {
@@ -1002,7 +1003,7 @@ async function openSnmp(sw) {
       } else msg.textContent = e.message;
     }
   };
-  const form = el("form", {}, el("label", {}, "Copy from switch", from), typed,
+  const form = el("form", {}, el("p", {}, el("b", {}, "Copy from switch")), picker.picker, typed,
     el("div", { class: "buttons" }, el("button", { type: "submit", class: "btn approve" }, "Save"),
       now.own ? el("button", { type: "button", class: "btn light", onclick: () => save({ reset: true }) }, "Back to the default") : null,
       el("button", { type: "button", class: "btn light", onclick: () => dialog.close() }, "Cancel")));

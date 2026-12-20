@@ -150,6 +150,7 @@ def record(cfg: config.AppCfg) -> dict:
         for vid in sorted({int(v) for i in ids for v in ((answers[f"/api/switches/{i}"]["data"] or {})
                                                          .get("vlans") or {})}):
             get(f"/api/vlans/{vid}")
+    answers["/api/health"]["changes"] = 1                # else every heartbeat looks like a change
     answers["/api/syslog"]["proposed"] = "192.0.2.50"    # not the address of the building machine
     answers["/api/me"].update(can_change_password=False, setup_pending=False)     # open on the sites, not the setup
     return answers

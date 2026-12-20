@@ -5,6 +5,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
+~ SNMP settings, "Copy from switch": sorted by site, found as you type
+- Locate: the button blinks while the switch does; no more status text that pushed the buttons around
 + Switch ☰ menu: SNMP settings for that switch, typed or copied from another one, tried before saving
 + Devices: all of them reachable, 10/25/50/100 per page, and a vendor field that finds while you type
 ~ Messages window: messages only; new request, report and announce open from buttons, your choices under your name > Message settings

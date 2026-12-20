@@ -3,7 +3,7 @@
 ## ▶ [**Try the live demo**](https://andy-d-70.github.io/AVSMS/)
 
 Click around in the real web interface on made-up data: nothing to install, nothing is saved. Patching, PoE
-restart, Locate and Dark mode are simulated, so try them.
+restart, Locate and Dark mode are simulated; acknowledge the alarms, write an announcement, add a found switch to a site.
 
 Formerly *Switch Overview*; folders, the service and the commands keep the name `switch-overview` for now.
 The interface is available in English and German.

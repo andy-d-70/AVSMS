@@ -87,21 +87,26 @@ function switchActions(sw, redraw) {
     try {
       await api(`/api/switches/${encodeURIComponent(sw.id)}/${what}`, { method: "POST", body: JSON.stringify(payload) });
       note = {};
-    } catch (e) { note = { leds: e.message }; }
+    } catch (e) {
+      note = { leds: e.message };
+      if (what !== "locate") window.alert(e.message);       // Locate says it in its popup
+    }
     await load();
     drawTools();
     if (locateBox) locateBox();
   };
   const drawTools = () => {
     if (!data.enabled || !data.leds) { tools.replaceChildren(); return; }
-    const dark = !data.leds.some((v) => v), job = data.jobs.leds, text = note.leds || (job && job.text);
-    const locate = el("button", { class: "btn light", type: "button", title: "Blink the LEDs of this switch for 10 seconds",
+    // no status text here: it would push the buttons around. The Locate button blinks while the switch does.
+    const dark = !data.leds.some((v) => v), blinking = data.jobs.leds?.state === "running";
+    const locate = el("button", { class: blinking ? "btn light blinking" : "btn light", type: "button", title: "Blink the LEDs of this switch for 10 seconds",
       onclick: () => act("locate", {}) }, "Locate");
     const toggle = el("button", { class: "btn light ml8", type: "button", onclick: () => {
       if (dark || window.confirm("Turn off the LEDs (system, port and PoE) of this switch?")) act("dark-mode", { on: !dark });
     } }, dark ? "LEDs on" : "Dark mode");
     locate.disabled = toggle.disabled = running() || note.leds === "…";
-    tools.replaceChildren(text ? el("span", { class: "muted", role: "status" }, text, " ") : "", locate, toggle);
+    tools.className = "led-tools";
+    tools.replaceChildren(locate, toggle);
   };
   const draw = () => {
     drawTools();
