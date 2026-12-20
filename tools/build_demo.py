@@ -25,7 +25,7 @@ import bcrypt                                           # noqa: E402
 import yaml                                             # noqa: E402
 from fastapi.testclient import TestClient               # noqa: E402
 
-from switch_overview import config, demo                # noqa: E402
+from switch_overview import baseline, config, demo      # noqa: E402
 from switch_overview.store import Store                 # noqa: E402
 from switch_overview.web import create_app              # noqa: E402
 
@@ -44,6 +44,7 @@ def settings(tmp: Path) -> config.AppCfg:
                discovery={"users": [USER], "networks": ["203.0.113.0/24"]},
                auth={"htpasswd": str(tmp / "htpasswd"), "idle_minutes": 0, "otp": "off"})     # no banner for visitors
     raw["web"].update(allowed_clients=["192.0.2.50"], secure_cookies=False)
+    raw["sites"][0]["routers"] = [{"name": "Gateway A", "host": "192.0.2.9"}, {"name": "Gateway B", "host": "192.0.2.10"}]
     cfg = config.parse(raw)
     cfg.demo_password = password
     return cfg
@@ -51,7 +52,7 @@ def settings(tmp: Path) -> config.AppCfg:
 
 def poller(cfg: config.AppCfg):
     """The demo data, plus uplinks to one core switch so that the map shows a network."""
-    others = [sw for sw in cfg.all_switches() if sw.id != CORE and not sw.host.endswith(".99")]
+    others = [sw for sw in cfg.all_switches() if sw.id != CORE and sw.kind == "switch" and not sw.host.endswith(".99")]
     core = cfg.switch(CORE)
 
     def link(port: dict, to, port_id: str) -> None:
@@ -60,11 +61,22 @@ def poller(cfg: config.AppCfg):
                     neighbors=[{"sys_name": to.name.replace(" ", "-"), "port_desc": port_id,
                                 "port_id": port_id, "address": to.host}])
 
+    def router(sw) -> dict:                             # a VRRP pair: both hold the same virtual address
+        last = sw.host.rsplit(".", 1)[1]
+        return {"sys": {"name": sw.name, "descr": "RouterOS (demo)"}, "model": "RouterOS", "kind": "router", "interfaces": [
+            {"name": "ether1", "type": "ether", "oper": "up", "speed": 1000},
+            {"name": "ether2", "type": "ether", "oper": "down"},
+            {"name": "vlan30", "type": "vlan", "comment": "office", "vlan": 30, "ips": [f"198.51.100.{last}/24"]},
+            {"name": "vrrp30", "type": "vrrp", "mac": "00:00:5e:00:01:1e", "ips": ["198.51.100.254/32"]}]}
+
     async def poll(sw):
+        if sw.kind == "router":
+            return router(sw)
         snap = await demo.poll_switch(sw)
         ports = snap["ports"]
         if sw.id == CORE:
-            for port, other in zip(ports, others):
+            gateways = [r for r in cfg.all_switches() if r.kind == "router"]
+            for port, other in zip(ports, others + gateways):
                 link(port, other, "uplink")
         elif sw in others:
             link(ports[-1], core, f"0/{others.index(sw) + 1}")
@@ -105,12 +117,27 @@ def record(cfg: config.AppCfg) -> dict:
         store.rack_add("Rack A2", "", "Room 2, row 2", 42, "")
         for n, i in enumerate(ids[:3]):
             store.rack_assign(i, rack, 2 + n * 3, 2 if n == 0 else 1)
+        def post(path: str, body: dict) -> None:
+            client.post(path, json=body).raise_for_status()
+
+        post("/api/router-pairs", {"router_id": "gateway-a", "backup_id": "gateway-b"})
+        for text in ("Rehearsal on Friday from 14:00: please do not patch in the Main Hall.",
+                     "New in this demo: patch ports, restart PoE, Locate and Dark mode (all simulated)."):
+            post("/api/intercom/announce", {"to": "all", "name": "", "text": text})
+        post("/api/baseline", {"site": "", "values": {"ntp": ["192.0.2.123"], "location": "Main building", "ssh": "on",
+                                                       "telnet": "off", "tz_hours": "1", "summer_time": "EU"}})
+        right = {"ntp": ["192.0.2.123"], "location": "Main building", "ssh": "on", "telnet": "off", "tz_hours": "1", "summer_time": "EU"}
+        read = {i: {"at": time.time(), "found": {**right, "tz_name": "CET"}} for i in ids if i not in ("gateway-a", "gateway-b")}
+        read["stage-left"]["found"].update(telnet="on", location="")       # something to look at
+        read["foh-rack"]["found"].update(ntp=["192.0.2.7"])
+        Store(cfg.database).settings_set({baseline.RESULTS: json.dumps(read)})   # the demo has no switch to read
         for i in ids:
             get(f"/api/switches/{i}")
             get(f"/api/switches/{i}/devices")
-        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/racks", "/api/security/features", "/api/settings", "/api/intercom", "/api/retention", "/api/routing", "/api/traps", "/api/writes", "/api/teams", "/api/setup", "/api/baseline", "/api/stp", "/api/stp/switches", "/api/vlan-links", "/api/events", "/api/journal?limit=500&who=&action=", "/api/syslog"):
+        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/racks", "/api/security/features", "/api/settings", "/api/intercom", "/api/retention", "/api/routing", "/api/traps", "/api/writes", "/api/teams", "/api/setup", "/api/baseline", "/api/stp", "/api/stp/switches", "/api/vlan-links", "/api/events", "/api/journal?limit=500&who=&action=", "/api/syslog", "/api/options"):
             get(path)
-        for path in [f"{p}" for i in ids for p in (f"/api/port-limits/{i}", f"/api/switches/{i}/snmp")]:
+        switches = [sw.id for sw in cfg.all_switches() if sw.kind == "switch"]
+        for path in [f"{p}" for i in switches for p in (f"/api/port-limits/{i}", f"/api/switches/{i}/snmp")]:
             get(path)
         get("/api/vendors")
         get("/api/vendors?by=maker&q=")
