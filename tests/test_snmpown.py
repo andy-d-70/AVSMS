@@ -1,8 +1,9 @@
-import dataclasses
+import os
+import tempfile
 import unittest
 from unittest import mock
 
-from switch_overview import config, inventory, snmp, snmpown
+from switch_overview import config, inventory, snmp, snmpown, status
 
 from tests import test_security
 
@@ -10,6 +11,15 @@ CFG = {"snmp_defaults": {"community": "test-only"}, "discovery": {"networks": ["
     {"name": "sw-1", "host": "192.0.2.1"}, {"name": "sw-2", "host": "192.0.2.2"}]}]}
 V3 = {"version": "3", "user": "reader", "auth_protocol": "SHA256", "auth_key": "test-auth-key",
       "priv_protocol": "AES", "priv_key": "test-priv-key"}
+
+
+class WrittenTest(unittest.TestCase):
+    def test_disk_writes_are_read_from_the_kernel_counter(self):
+        with tempfile.NamedTemporaryFile("w", delete=False) as f:
+            f.write("wchar: 7\nwrite_bytes: 4096\ncancelled_write_bytes: 0\n")
+        self.addCleanup(os.unlink, f.name)
+        self.assertEqual(status.bytes_written(f.name), 4096)
+        self.assertIsNone(status.bytes_written(f.name + ".none"))
 
 
 class CredsTest(unittest.TestCase):

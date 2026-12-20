@@ -382,6 +382,13 @@ function renderNetwork(data) {
     ...[switchWarnings, igmpFolder, perSwitch].filter(Boolean)));
 }
 
+// what the app itself made the disk write; a day's figure needs an hour to mean something
+function writtenText(written, ran) {
+  if (written === null) return "–";
+  const day = ran >= 3600 ? [" · ", el("span", {}, `about ${bytes((written / ran) * 86400)} per day`)] : [];
+  return el("span", {}, el("span", {}, `${bytes(written)} since the start`), ...day);
+}
+
 function renderStatus(data) {
   const { polling, host, app, access, history, warnings } = data;
   const cert = access.certificate;
@@ -407,6 +414,7 @@ function renderStatus(data) {
       facts("App", [
         ["Version", app.version], ["Running for", forHow(history.now - app.started)],
         ["Database", bytes(app.database)], ["Log files", app.log === null ? "no log file" : bytes(app.log)],
+        ["Written to disk", writtenText(app.written, history.now - app.started)],
         ["Errors, last 24 h", String(app.errors.length)]]),
       facts("Access", [
         ["Logged in now", String(access.sessions)], ["Failed logins, 24 h", String(access.failed)],

@@ -5,6 +5,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ Server status: what AVSMS has written to disk, and about how much per day
 ~ SNMP settings, "Copy from switch": sorted by site, found as you type
 - Locate: the button blinks while the switch does; no more status text that pushed the buttons around
 + Switch ☰ menu: SNMP settings for that switch, typed or copied from another one, tried before saving

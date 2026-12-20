@@ -146,6 +146,15 @@ def database_size(path: str) -> int:
     return sum(os.path.getsize(path + suffix) for suffix in ("", "-wal") if os.path.exists(path + suffix))
 
 
+def bytes_written(path: str = "/proc/self/io") -> int | None:
+    """What this process has caused to be written to disk since it started (the kernel counts it; reading is free)."""
+    try:
+        with open(path) as f:
+            return next((int(line.split()[1]) for line in f if line.startswith("write_bytes:")), None)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def log_size() -> int | None:
     """The log file and its rotated copies."""
     for handler in logging.getLogger().handlers:
@@ -301,7 +310,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
                         "disabled": len(cfg.disabled)},
             "host": found["host"],
             "app": {"version": __version__, "started": started, "database": database_size(cfg.database),
-                    "log": log_size(), "errors": errors.last_day()},
+                    "log": log_size(), "errors": errors.last_day(),
+                    "written": 6_000_000 if cfg.demo else bytes_written()},
             "access": {"sessions": store.session_count(now, auth.cfg.idle_minutes * 60),
                        "failed": auth.attempts("failed"), "blocked": auth.attempts("blocked"),
                        "certificate": found["certificate"]},
