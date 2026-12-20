@@ -272,6 +272,7 @@ def add_found(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, Any]]
             "vlans": sorted(_vlans(about)), "blocked": about.get("stp") == "blocked",
             "off": parent in cfg.disabled, "mismatch": False})
 
+    sys_names = neighbors.names_of(rows)
     for sw in cfg.all_switches():
         if sw.id not in nodes or nodes[sw.id]["external"]:
             continue
@@ -279,6 +280,13 @@ def add_found(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, Any]]
             for lldp in neighbors.of(port):
                 if lldp.get("address") in waiting:
                     link(sw.id, lldp["address"], port["port"], port)
+                elif lldp.get("chassis") and not neighbors.known_switch(cfg, sw.id, lldp, sys_names):
+                    # asked at another address of the same device (see neighbors.ask_address)
+                    name = (lldp.get("sys_name") or "").casefold()
+                    for host, e in waiting.items():
+                        if name and (e.get("found_name") or "").casefold() == name and e.get("seen_on") == sw.id \
+                                and e.get("seen_port") == port["port"]:
+                            link(sw.id, host, port["port"], port)
     more = True
     while more:                                     # chains behind found devices
         more = False
@@ -335,6 +343,24 @@ def router_uplinks(cfg: AppCfg, rows: dict[str, dict[str, Any]], declared: list[
         found.append({"switch_id": sw.id, "switch": sw.name, "port": d["switch_port"], "interface": d["router_port"],
                       "declared": d["id"], "up": port.get("oper") == "up", "blocked": port.get("stp") == "blocked"})
     return found
+
+
+def vrrp_roles(cfg: AppCfg, pairs: list, seen: AppCfg | None = None) -> dict[str, dict[str, str]]:
+    """{router id: {"role": "master" | "backup", "with": name of the other one, if the viewer sees it}}."""
+    out: dict[str, dict[str, str]] = {}
+    for master, backup in pairs:
+        if cfg.switch(master) and cfg.switch(backup):
+            for own, role, other in ((master, "master", backup), (backup, "backup", master)):
+                peer = (seen or cfg).switch(other)
+                out[own] = {"role": role, "with": peer.name if peer else ""}
+    return out
+
+
+class Pair(BaseModel):
+    """The failover router of a router; empty: none."""
+    model_config = {"extra": "forbid"}
+    router_id: str = Field(max_length=255)
+    backup_id: str = Field(max_length=255)
 
 
 class Declared(BaseModel):
@@ -401,6 +427,10 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
             add_spine(data, cfg, seen, rows, whole, chosen)
         add_found(data, seen, rows, await found_for(user))
         add_declared(data, seen, whole, await asyncio.to_thread(store.links_declared), bool(user["admin"]))
+        roles_ = vrrp_roles(cfg, await asyncio.to_thread(store.router_pairs), seen)
+        for node in data["nodes"]:
+            if node["id"] in roles_ and not node.get("bare"):
+                node["vrrp"] = roles_[node["id"]]
         data["sites"] = [{"id": s.id, "name": seen.label(s)} for s in seen.sites]
         data["vlan_colors"] = await vlan_colors(chosen[0] if len(chosen) == 1 else "", user)
         own = await asyncio.to_thread(store.own_layout_get, *owner(user), key)
@@ -443,6 +473,17 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
             raise HTTPException(422, "the switch has no port with this number")
         await asyncio.to_thread(store.link_declare, router.id, body.router_port, sw.id, body.switch_port)
         request.state.journal_detail = f"{router.id} {body.router_port} to {sw.id} port {body.switch_port}"
+        return {"ok": True}
+
+    @app.post("/api/router-pairs", dependencies=[Depends(same_origin)])
+    async def pair(body: Pair, request: Request, user=Depends(administrator)):
+        routers = [cfg.switch(i) for i in (body.router_id, body.backup_id) if i]
+        if not body.router_id or any(not r or r.kind != "router" for r in routers):
+            raise HTTPException(404, "unknown router")
+        if body.router_id == body.backup_id:
+            raise HTTPException(422, "a router cannot be its own backup")
+        await asyncio.to_thread(state["store"].router_pair_set, body.router_id, body.backup_id)
+        request.state.journal_detail = f"{body.router_id} backup {body.backup_id or 'none'}"
         return {"ok": True}
 
     @app.delete("/api/declared-links/{link_id}", dependencies=[Depends(same_origin)])

@@ -1002,6 +1002,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 status[sid] = {**status[sid], "summary": summarize(snapshot)}
 
         racks = await asyncio.to_thread(state["store"].racks)
+        vrrp = topology.vrrp_roles(cfg, await asyncio.to_thread(state["store"].router_pairs), seen)
 
         def can(site_id: str) -> list[str]:          # for the menus; every action checks again
             return [r for r in roles.RIGHTS if user["admin"] or site_id in user["rights"][r]]
@@ -1022,7 +1023,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "can": can(site.id), "tags": marks.get(("site", site.id), []),
                 **colored.get(site.id, {}),
                 **by_kind([{"id": sw.id, "name": sw.name, "kind": sw.kind, "host": sw.host, **placed(sw, seen), "guest": cfg.switch(sw.id).site_id != site.id,
-                              "tags": marks.get(("switch", sw.id), []), "rack": racks.get(sw.id, ""),
+                              "tags": marks.get(("switch", sw.id), []), "rack": racks.get(sw.id, ""), "vrrp": vrrp.get(sw.id),
                               **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id),
                               "pos": pos.get(("switch", sw.id)),             # one order for switches and routers
                               "offline_ack": (acks.get(sw.id) or {}).get(OFFLINE_ACK)}
@@ -1079,6 +1080,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         return {"id": sw.id, "name": sw.name, "host": sw.host,
                 "rack": (await asyncio.to_thread(state["store"].racks)).get(sw.id, ""),
                 "site": {"id": site.id, "name": site.title},
+                "vrrp": topology.vrrp_roles(cfg, await asyncio.to_thread(state["store"].router_pairs), seen).get(sw.id),
                 **placed(sw, seen),
                 "vlan_colors": await vlan_colors(site.id, user), "vlan_types": await vlan_types(site.id, user),
                 "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
@@ -1223,7 +1225,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     @app.get("/api/discovered")
     async def discovered(user=Depends(discoverer)):
         rows = await asyncio.to_thread(state["store"].discovered_all)
-        rows = [r for r in rows if visible(r, user)]
+        shared = await asyncio.to_thread(state["store"].virtual_addresses)
+        added = {s.host for s in cfg.all_switches()}
+        rows = [r for r in rows if visible(r, user) and (r["host"] in added or r["host"] not in shared)]
         polled = await seeing(rows)
         return {"entries": [describe(r, user, polled) for r in rows],
                 "snmp_sources": [{"id": inventory.DEFAULTS, "name": "Default SNMP settings"}] + [
@@ -1571,12 +1575,14 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                          {sid: (st.get("summary") or {}).get("sys_name") for sid, st in status.items()})
         ports = (row.get("snapshot") or {}).get("ports") or []
         found = next((neighbors.of(p) for p in ports if p.get("port") == port), [])
-        lldp = next((n for n in found if n.get("address") == address), None) if address else next(
-            (n for n in found if n.get("address")), found[0] if found else None)
+        known = await asyncio.to_thread(state["store"].addresses_of, neighbors.macs_of(found))
+        ask = [(n, neighbors.ask_address(cfg, sw.host, n, known)) for n in found] if sw else []
+        lldp = next(((n, a) for n, a in ask if address in (n.get("address"), a)), None) if address else next(
+            ((n, a) for n, a in ask if a), ask[0] if ask else None)
         if not lldp:
             raise HTTPException(404, "no neighbour known on this port")
         try:
-            address = neighbors.probe_address(cfg, lldp)
+            address = neighbors.probe_address(cfg, {"address": lldp[1]})
         except ValueError as exc:
             raise HTTPException(422, str(exc))
         return await probe(sw, address, user, switch_id, port)
@@ -1605,6 +1611,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         mine = roles.narrowed(user, "discover")
         hosts = {s.host for s in cfg.all_switches()}
         rows = await asyncio.to_thread(state["store"].discovered_all)
+        hosts |= await asyncio.to_thread(state["store"].virtual_addresses)      # a role of a router, not a device
         return [r for r in rows if r["host"] not in hosts and visible(r, mine)]
 
     topology.register(app, state, cfg, require_user, same_origin, vlan_colors, found_for)

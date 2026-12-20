@@ -369,7 +369,7 @@ function tile(sw, here, mayAck = false) {
     : sw.last_ok ? `updated ${age(sw.last_ok)}` : "no data yet";
   return el("a", { class: sw.disabled ? "tile disabled" : sw.error ? `tile offline${sw.offline_ack ? " acked" : " alarm"}` : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
     picture,
-    el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname", translate: "no" }, sw.name), tagDots(sw), spinner(`w:${sw.id}`)),
+    el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname", translate: "no" }, sw.name), vrrpMark(sw.vrrp), tagDots(sw), spinner(`w:${sw.id}`)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
     otherSites(sw, here).length || sum.problems?.length || sw.rack || sum.stp_blocked ? el("div", { class: "t4" }, rackMark(sw), hardware(sum.problems), blockedMark(sum), alsoMark(sw, here)) : null,
     sw.error && !sw.disabled ? (sw.offline_ack ? el("div", { class: "t4 ackline" }, `✓ acknowledged by ${sw.offline_ack.by}`)
@@ -526,6 +526,7 @@ async function saveTagOrder(bar, data, discovered) {
 }
 
 function renderSites(data, discovered = []) {
+  noteRoles(data.sites);
   colors = data.vlan_colors || {};
   knownTypes = data.vlan_types || {};
   const all = distinct(data.sites.flatMap((s) => s.switches));
@@ -783,7 +784,27 @@ function wireTracer() {
 const showSite = (id) => $(`#sites section[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
 
 // --- LLDP neighbours ------------------------------------------------------------
-const switchLink = (id, label) => el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(id)}` }, label);
+const switchLink = (id, label) => {
+  const link = el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(id)}` }, label);
+  return vrrpRoles[id] ? el("span", {}, link, " ", vrrpMark(vrrpRoles[id])) : link;
+};
+
+// failover pairs, as an administrator set them: shown wherever the router is
+let vrrpRoles = {};
+function noteRoles(sites) {
+  if (sites?.length) vrrpRoles = Object.fromEntries(sites.flatMap((s) => s.routers || []).filter((r) => r.vrrp).map((r) => [r.id, r.vrrp]));
+}
+const vrrpMark = (v) => (v ? el("span", { class: `vrrp ${v.role}`, title: v.role === "master" ? "VRRP: the router in charge; set by an administrator"
+  : "VRRP: takes over when the master fails; set by an administrator" }, v.role === "master" ? "VRRP master" : "VRRP backup") : null);
+
+function setBackup(router, sites) {
+  const others = [...new Map(sites.flatMap((s) => s.routers || []).map((r) => [r.id, r])).values()].filter((r) => r.id !== router.id);
+  const pick = el("select", {}, el("option", { value: "" }, "none"), ...others.map((r) => el("option", { value: r.id, translate: "no" }, r.name)));
+  if (router.vrrp?.role === "master") pick.value = others.find((r) => r.name === router.vrrp.with)?.id || "";
+  rackDialog(`VRRP of ${router.name}`, [el("p", { class: "muted" }, "This router is the master. The router chosen here takes over when it fails."),
+    el("label", {}, "Backup router", pick)], "Save",
+  () => api("/api/router-pairs", { method: "POST", body: JSON.stringify({ router_id: router.id, backup_id: pick.value }) }));
+}
 
 // buttons for one discovered entry (port details and list on the sites page)
 // undo "add to site" for a wrong device
@@ -973,6 +994,7 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   if (sw.kind === "router" && me.admin) {
     const switches = [...new Map(sites.flatMap((s) => s.switches).map((x) => [x.id, x])).values()];
     menu.append(item("Declare standby link …", () => declareLink(sw, switches)));
+    menu.append(item("VRRP backup router …", () => setBackup(sw, sites)));
   }
   const removing = me.admin && !sw.added ? [item("Remove from overview", () => removeSwitch(sw))] : [];
   if (!me.can_discover || !canOn(site, "discover")) {
@@ -2024,7 +2046,8 @@ function liveControl(sites, sw, peek = null) {
   return choice;
 }
 
-function renderSwitch(sites, sw, peek = null) {
+function renderSwitch(sites, sw, peek = null, shown = null) {
+  noteRoles(shown || sites.sites);
   colors = sw.vlan_colors || {};
   const d = sw.data;
   const content = peek || el("main", { class: "content" });
@@ -2032,6 +2055,7 @@ function renderSwitch(sites, sw, peek = null) {
   $("#crumb").replaceChildren(el("a", { href: "#/" }, sw.preview ? "Not added" : sw.site.name), el("span", { class: "sep" }, "›"),
     el("b", { translate: "no" }, sw.name), el("span", { class: "ip" }, sw.host), el("span", { class: "model" }, d ? d.model || "" : ""));
   if (sw.rack) $("#crumb").append(rackMark(sw));
+  if (sw.vrrp) $("#crumb").append(vrrpMark(sw.vrrp));
   if (me.admin && !sw.preview) $("#crumb").append(stpMark(sw));
   $("#fresh").replaceChildren(dot(sw.disabled ? "none" : sw.error ? "bad" : "ok"),
     sw.preview ? (sw.error ? "no answer" : `read ${age(sw.last_ok)}`) : sw.disabled ? "disabled" : sw.error ? (sw.last_ok ? `last poll failed ${age(sw.last_poll || sw.last_ok)} · data from ${age(sw.last_ok)}` : "last poll failed · no data yet") : `updated ${age(sw.last_ok)}`,
@@ -2065,6 +2089,16 @@ function renderSwitch(sites, sw, peek = null) {
   }
   }
   if (!peek && !sw.preview && otherSites(sw, sw.site.id).length) $("#crumb").append(alsoMark(sw, sw.site.id));
+  // the ☰ of the front panel card: the same on the page and in the window over the map
+  const panelMenu = () => {
+    const all = (peek ? shown : sites.sites) || [];
+    const home = sw.preview ? null : all.find((s) => s.id === sw.site.id);
+    const entry = home && [...home.switches, ...(home.routers || [])].find((s) => s.id === sw.id);
+    if (!entry || !(me.admin || !entry.guest) || !(canOn(home, "switches") || (me.can_discover && canOn(home, "discover")))) return null;
+    const menu = switchMenu(entry, home, all, { onPage: !peek });
+    if (peek) menu.addEventListener("click", (e) => { if (e.target.closest("button")) $("#peek").close(); });   // what it shows is old then
+    return menu;
+  };
   const site = peek || sw.preview ? null : sites.sites.find((s) => s.id === sw.site.id);
   const discover = !peek && me.can_discover && canOn(site, "discover") && !sw.disabled;
   if (sw.preview && !peek) {
@@ -2091,7 +2125,7 @@ function renderSwitch(sites, sw, peek = null) {
     const tools = !listed ? [] : [
       liveControl(sites, sw, peek) && el("button", { class: "btn light panel-refresh", type: "button", title: "Refresh", onclick: render }, "↻ Refresh"),
       liveControl(sites, sw, peek), ...handoutControls({ ...sw, data: asSwitch(d) })].filter(Boolean);
-    content.append(routerCard(d, listed ? sw : null, listed ? switchMenu(listed, at, sites.sites, { onPage: true }) : null, tools));
+    content.append(routerCard(d, listed ? sw : null, panelMenu(), tools));
     return;
   }
   const mayAck = !peek && !sw.preview && canOn(sites.sites.find((s) => s.id === sw.site.id), "switches");
@@ -2248,10 +2282,12 @@ function renderSwitch(sites, sw, peek = null) {
 
   const [handoutPick, inkPick, handout] = handoutControls(sw);
   const liveChoice = liveControl(sites, sw, peek);
+  const menu = panelMenu();
   content.append(el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN"),
       el("span", { class: "spacer" }), patch ? patch.tools : null, poe ? poe.tools : null,
-      liveChoice ? el("button", { class: "btn light panel-refresh", type: "button", title: "Refresh", onclick: render }, "↻ Refresh") : null, liveChoice, handoutPick, inkPick, handout),
+      liveChoice ? el("button", { class: "btn light panel-refresh", type: "button", title: "Refresh", onclick: render }, "↻ Refresh") : null, liveChoice, handoutPick, inkPick, handout,
+      ...(menu ? burger(menu, sw.name) : [])),
     patch ? patch.bar : null,
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
   patch?.attach(front.node, d.ports);
@@ -2544,7 +2580,9 @@ async function peek(id, { host = null, port = null } = {}) {
       body.replaceChildren(el("p", { class: "muted" }, dot(sw.disabled ? "none" : sw.error ? "bad" : "ok"),
         ` ${sw.disabled ? "disabled" : sw.preview ? "not added" : sw.site.name} · ${sw.last_ok ? `data from ${age(sw.last_ok)}` : "no data yet"}`));
       if (port !== null) wantPort = { id: sw.id, port };
-      renderSwitch({ sites: [] }, sw, body);
+      const all = sw.preview ? null : await api("/api/sites").catch(() => null);
+      if (mine !== peeked || !box.open) return;
+      renderSwitch({ sites: [] }, sw, body, all?.sites);
       if (sw.refreshing && !again) setTimeout(() => { if (mine === peeked && box.open) read(true); }, 5000);
     } catch (e) {
       if (mine === peeked && !(e instanceof LoginRequired)) body.replaceChildren(el("p", { class: "alert" }, `Could not load: ${e.message}`));
@@ -3514,12 +3552,10 @@ async function render() {
       return;
     }
     if (location.hash === "#/intercom") {
-      const [data, sites, users, roles] = await Promise.all([api("/api/intercom"), api("/api/sites"),
-        me.admin ? api("/api/users") : null, me.admin ? api("/api/roles") : null]);
+      const loaded = await intercomData();
       if (nav === navigation) {
         $("#crumb").replaceChildren(); $("#fresh").replaceChildren();
-        renderIntercom(data, sites.sites, me.admin ? { users: users.users, roles: roles.roles, sites: roles.sites,
-          switches: sites.sites.flatMap((s) => s.switches).flatMap((s) => [s.name, s.host]) } : null);
+        renderIntercom(...loaded);
       }
       return;
     }
@@ -3841,6 +3877,7 @@ async function heartbeat() {
     const more = h.inbox > Number($("#inbox-count").textContent || 0);
     inboxBadge(h.inbox);
     if (more && location.hash === "#/intercom" && mayRedraw()) render();
+    if (more && inboxIdle()) drawInbox();
     state = h.offline ? "warn" : h.warnings.length || h.hardware ? "amber" : "";
     const switches = !h.switches ? "Running: no switches to poll yet"
       : h.offline ? `${h.offline} of ${h.switches} switches do not answer: ${someNames(h.silent)}`

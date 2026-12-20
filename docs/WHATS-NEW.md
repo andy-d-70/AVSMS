@@ -9,6 +9,10 @@ Notes for what is not released yet go under `Unreleased`; rename it to the versi
 
 ## Unreleased
 
+### Routers, menus and messages
+The envelope opens Intercom in a window over the page you are on. Routers with VRRP: open the
+router, ☰, VRRP backup router. The ☰ menu is now on the front panel of every switch.
+
 ### Switch baseline
 Admin, Baseline: say what every switch should be set to (NTP, syslog, time zone, contact and so
 on), then search a switch and compare. With SNMPv3 write access and "Allow corrections" the

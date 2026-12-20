@@ -5,6 +5,11 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ Intercom opens in a window over the page, full screen on phone and iPad
++ Routers: an administrator sets the VRRP backup router; master and backup are labelled where the router is shown
++ The front panel of every switch has the ☰ menu, also in the window over the map
+- Discovery: a router announcing a link address is asked at its address in the management network, where the address tables know it
+- A VRRP or CARP address is no longer shown as a device of its own
 + Switch baseline: compare switch settings with a baseline, correct them over SNMPv3 (not yet verified on hardware)
 + Baseline: a hint for every entry and a syntax check while typing
 - Baseline: mask, gateway and VLAN are read also when the management address is on a VLAN interface; 0.0.0.0 is no value

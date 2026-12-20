@@ -5,6 +5,8 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from unittest import mock
+import types
 
 from fastapi.testclient import TestClient
 
@@ -71,6 +73,10 @@ class WebOtpTest(unittest.TestCase):
         return r["secret"], done.json()["backup"]
 
     def test_countdown_then_set_up_then_code(self):
+        now = time.time()                  # one 30 s step for the whole test: a code must not renew half way
+        clock = mock.patch.object(otp, "time", types.SimpleNamespace(time=lambda: now))
+        clock.start()
+        self.addCleanup(clock.stop)
         c = self.client()
         lefts = [self.login(c).json()["otp"]["left"] for _ in range(2)]
         self.assertEqual(lefts, [1, 0])                                           # 2 logins without, counting down

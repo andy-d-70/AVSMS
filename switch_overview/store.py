@@ -48,6 +48,15 @@ CREATE TABLE IF NOT EXISTS sites (           -- created in the web UI, or put in
     id    TEXT PRIMARY KEY,
     name  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS virtual_addresses (  -- VRRP/CARP addresses routers were seen to hold: never a device
+    ip        TEXT NOT NULL,
+    router_id TEXT NOT NULL,       -- kept when the router is removed: its address still names no device
+    PRIMARY KEY (ip, router_id)
+);
+CREATE TABLE IF NOT EXISTS router_pairs (    -- the failover router an administrator set for a router
+    backup_id TEXT PRIMARY KEY,
+    master_id TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS declared_links (  -- map: links SNMP cannot see (a standby uplink), set by administrators
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     router_id   TEXT NOT NULL,
@@ -619,6 +628,14 @@ class Store:
             if "health" in snapshot:                    # an ack ends with the problem it was for
                 self._db.execute(f"DELETE FROM acks WHERE switch_id=? AND problem NOT IN ({','.join('?' * len(present))})",
                                  (switch_id, *present))
+            if snapshot.get("kind") == "router":       # nothing is written while nothing changes
+                shared = neighbors.virtual_addresses(snapshot)
+                held = {r[0] for r in self._db.execute("SELECT ip FROM virtual_addresses WHERE router_id=?", (switch_id,))}
+                self._db.executemany("INSERT INTO virtual_addresses VALUES (?, ?)", [(ip, switch_id) for ip in shared - held])
+                own = set(neighbors.router_addresses(snapshot)) - shared           # a real address is not a role
+                self._db.executemany("DELETE FROM virtual_addresses WHERE ip=?", [(ip,) for ip in own])
+                self._db.executemany("DELETE FROM virtual_addresses WHERE ip=? AND router_id=?",
+                                     [(ip, switch_id) for ip in held - shared])
             before = self._db.execute("SELECT snapshot FROM switch_state WHERE switch_id=?", (switch_id,)).fetchone()
             last = json.loads(before[0]) if before and before[0] else None
             history.bpdu_rises(last, snapshot, when)
@@ -1512,6 +1529,32 @@ class Store:
             self._db.execute("DELETE FROM switch_racks WHERE rack_id=?", (rack_id,))
             self._db.execute("DELETE FROM rack_devices WHERE rack_id=?", (rack_id,))
             return self._db.execute("DELETE FROM racks WHERE id=?", (rack_id,)).rowcount > 0
+
+    def virtual_addresses(self) -> set[str]:
+        with self._lock:
+            return {r[0] for r in self._db.execute("SELECT ip FROM virtual_addresses")}
+
+    def addresses_of(self, macs: set[str]) -> dict[str, list[str]]:
+        """{MAC as 12 hex digits: its addresses in the ARP tables, newest first}."""
+        found: dict[str, list[str]] = {}
+        with self._lock:
+            for mac in list(macs)[:500]:
+                for row in self._db.execute("SELECT ip FROM client_addresses WHERE mac=? ORDER BY seen DESC", (mac,)):
+                    found.setdefault(mac, []).append(row[0])
+        return found
+
+    def router_pairs(self) -> list[tuple[str, str]]:
+        """[(master id, backup id)]."""
+        with self._lock:
+            return self._db.execute("SELECT master_id, backup_id FROM router_pairs").fetchall()
+
+    def router_pair_set(self, master_id: str, backup_id: str) -> None:
+        """A router is in one pair at most; without a backup the pair of this router ends."""
+        ids = [master_id, backup_id or master_id]
+        with self._lock:
+            self._db.execute("DELETE FROM router_pairs WHERE master_id IN (?, ?) OR backup_id IN (?, ?)", ids + ids)
+            if backup_id:
+                self._db.execute("INSERT INTO router_pairs (backup_id, master_id) VALUES (?, ?)", (backup_id, master_id))
 
     def links_declared(self) -> list[dict[str, Any]]:
         with self._lock:

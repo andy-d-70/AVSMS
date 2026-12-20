@@ -127,6 +127,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
         own = await asyncio.to_thread(state["store"].router_addresses)
         sys_names = neighbors.names((sid, (st.get("summary") or {}).get("sys_name"), own.get(sid, ())) for sid, st in status.items())
         hosts = {s.host for s in cfg.all_switches()}
+        shared = await asyncio.to_thread(store.virtual_addresses)
         found, seen, known, outside, failed = [], set(), set(), set(), []
         own_switches, silent = set(), set()               # neighbours skipped, for the explanation
         behind = [listed.get(s[len(FOUND):]) for s in dict.fromkeys(sources) if s.startswith(FOUND)]
@@ -156,10 +157,15 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
                     continue
                 data, own, name = ((await store.aget(sw.id)) or {}).get("snapshot"), sw.id, sw.name
             access.scrub(cfg, mine, own, data, sys_names)
+            parent_host = row["host"] if source.startswith(FOUND) else sw.host
+            heard = [n for port in (data or {}).get("ports") or [] for n in neighbors.of(port)]
+            known_at = await asyncio.to_thread(store.addresses_of, neighbors.macs_of(heard))
             for port in (data or {}).get("ports") or []:
                 for i, n in enumerate(neighbors.of(port)):
-                    address = n.get("address")
+                    address = neighbors.ask_address(cfg, parent_host, n, known_at) or None
                     same = neighbors.known_switch(cfg, own, n, sys_names)
+                    if address in shared:
+                        continue                                # a VRRP/CARP address: ask the router, not the role
                     if same or address in hosts:
                         own_switches.add(same or address)
                         continue
@@ -170,7 +176,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
                         known.add(address)
                     elif address not in seen:
                         try:
-                            neighbors.probe_address(cfg, n)
+                            neighbors.probe_address(cfg, {"address": address})
                         except ValueError:
                             outside.add(address)
                             continue
@@ -191,12 +197,14 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
         found = kept.get(body.host)
         if not found or not found[2] or time.time() - found[0] >= REMEMBER_S:
             raise HTTPException(409, "what this device reported is no longer kept: discover from it again")
-        lldp = next((n for p in found[2].get("ports") or [] if p.get("port") == body.port
-                     for n in neighbors.of(p) if n.get("address") == body.address), None)
-        if not lldp:
+        heard = [n for p in found[2].get("ports") or [] if p.get("port") == body.port for n in neighbors.of(p)]
+        known_at = await asyncio.to_thread(state["store"].addresses_of, neighbors.macs_of(heard))
+        asked = next((a for n in heard for a in [neighbors.ask_address(cfg, body.host, n, known_at)]
+                      if body.address in (a, n.get("address"))), None)
+        if asked is None:
             raise HTTPException(404, "no such neighbour on this port")
         try:
-            address = neighbors.probe_address(cfg, lldp)
+            address = neighbors.probe_address(cfg, {"address": asked})
         except ValueError as exc:
             raise HTTPException(422, str(exc))
         if any(s.host == address for s in cfg.all_switches()):     # also one this user may not see

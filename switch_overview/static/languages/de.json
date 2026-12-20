@@ -2321,5 +2321,16 @@
  "No uplink detected or declared.": "Kein Uplink erkannt oder eingetragen.",
  "Standby link": "Reserve-Verbindung",
  "Uplink": "Uplink",
- "Uplinks": "Uplinks"
+ "Uplinks": "Uplinks",
+ "VRRP backup": "VRRP-Backup",
+ "VRRP: takes over when the master fails; set by an administrator": "VRRP: übernimmt, wenn der Master ausfällt; von einem Administrator festgelegt",
+ "This router is the master. The router chosen here takes over when it fails.": "Dieser Router ist der Master. Der hier gewählte Router übernimmt, wenn er ausfällt.",
+ "a router cannot be its own backup": "ein Router kann nicht sein eigenes Backup sein",
+ "VRRP of {}": "VRRP von {}",
+ "Backup router": "Backup-Router",
+ "VRRP: the router in charge; set by an administrator": "VRRP: der zuständige Router; von einem Administrator festgelegt",
+ "VRRP master": "VRRP-Master",
+ "Set the VRRP backup of a router": "VRRP-Backup eines Routers festgelegt",
+ "unknown router": "unbekannter Router",
+ "VRRP backup router …": "VRRP-Backup-Router …"
 }

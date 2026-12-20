@@ -18,7 +18,7 @@ const ACTION_LABELS = {
   baseline_save: "Baseline changed", baseline_accept: "Baseline difference accepted", baseline_apply: "Switch corrected to the baseline",
   baseline_store: "Configuration saved on the switch", baseline_allow: "Baseline corrections allowed or not", stp_fix: "Spanning tree issues resolved", stp_ack: "Spanning tree issues acknowledged or taken back", device_type: "Device type set", syslog_receiver: "Syslog receiver changed", vlan_link_fix: "VLANs added to a link",
   ack_offline: "Acknowledged (no answer)", ack_problem: "Acknowledged (hardware)", ack_server: "Acknowledged (server)", ack_all: "Acknowledged all",
-  link_declare: "Declared a link", link_forget: "Removed a declared link", rack_add: "Added rack", rack_change: "Changed rack", rack_layout: "Changed the devices of rack", rack_delete: "Deleted rack", switch_rack: "Set rack of switch",
+  router_pair: "Set the VRRP backup of a router", link_declare: "Declared a link", link_forget: "Removed a declared link", rack_add: "Added rack", rack_change: "Changed rack", rack_layout: "Changed the devices of rack", rack_delete: "Deleted rack", switch_rack: "Set rack of switch",
   colors_set: "Set VLAN colours", colors_reset: "Reset VLAN colours", colors_restore: "Restore the imported VLAN colour", vlan_note: "VLAN note", vlan_limit: "VLAN limit of a user",
   vlan_group_add: "Added VLAN group", vlan_group_change: "Changed VLAN group", vlan_group_delete: "Deleted VLAN group",
   tags_change: "Changed tags", list_save: "Saved a device list", list_delete: "Deleted a device list",

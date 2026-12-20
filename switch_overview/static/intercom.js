@@ -18,8 +18,52 @@ $("#report").addEventListener("click", () => {
   $("#account-menu").hidePopover();
   reportWanted = true;
   if (location.hash === "#/intercom") render();
-  else location.hash = "#/intercom";
+  else openInbox();
 });
+
+// the inbox opens in a window over the page; #/intercom stays as a page of its own for links to it
+const inboxBox = $("#inbox-box"), inboxBody = $("#inbox-body");
+async function intercomData() {
+  const [data, sites, users, roles] = await Promise.all([api("/api/intercom"), api("/api/sites"),
+    me.admin ? api("/api/users") : null, me.admin ? api("/api/roles") : null]);
+  return [data, sites.sites, me.admin ? { users: users.users, roles: roles.roles, sites: roles.sites,
+    switches: sites.sites.flatMap((s) => s.switches).flatMap((s) => [s.name, s.host]) } : null];
+}
+async function drawInbox() {
+  try {
+    const loaded = await intercomData();
+    if (inboxBox.open) renderIntercom(...loaded, inboxBody);
+  } catch (e) {
+    if (!(e instanceof LoginRequired)) inboxBody.replaceChildren(el("p", { class: "alert" }, `Could not load: ${e.message}`));
+  }
+}
+function openInbox() {
+  if (!inboxBox.open) { inboxBody.replaceChildren(); inboxBox.showModal(); }
+  return drawInbox();
+}
+function closeInbox() {
+  if (hasUnsaved(inboxBox) && !window.confirm("There are unsaved changes on this page. Leave without saving?")) return false;
+  forgetUnsavedIn(inboxBox);
+  inboxBox.close();
+  return true;
+}
+const forgetUnsavedIn = (box) => { for (const part of box.querySelectorAll("[data-unsaved]")) markSaved(part); };
+const redrawInbox = () => (inboxBox.open ? drawInbox() : render());
+const inboxIdle = () => inboxBox.open && !hasUnsaved(inboxBox) && document.querySelectorAll("dialog[open]").length === 1
+  && !inboxBox.querySelector("input:focus, textarea:focus, select:focus");
+$("#inbox").addEventListener("click", (e) => {
+  if (location.hash === "#/intercom" || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  openInbox();
+});
+inboxBox.addEventListener("cancel", (e) => { e.preventDefault(); closeInbox(); });
+inboxBox.addEventListener("close", () => inboxBody.replaceChildren());
+inboxBox.addEventListener("click", (e) => {
+  const link = e.target.closest("a");
+  if (e.target === inboxBox) closeInbox();                                  // outside
+  else if (link?.getAttribute("href")?.startsWith("#") && !closeInbox()) e.preventDefault();
+});
+window.addEventListener("hashchange", () => { if (inboxBox.open) inboxBox.close(); });
 const NEWS = { offline: "Switch stopped answering", online: "Switch answers again", hardware: "Hardware problem", port: "Port", restart: "Switch restarted" };
 const SYSTEM_TYPES = { offline: "Switch stopped answering", online: "Switch answers again", hardware: "Hardware problem",
   port: "Port events", restart: "Switch restarted", discovered: "New switch found", server: "Server warnings", baseline: "Differs from the baseline" };
@@ -37,10 +81,10 @@ const words = (text) => el("span", { class: "words", translate: "no" }, text);
 const about = (m) => [m.switch_name, m.site_name].filter(Boolean).join(" · ");
 const sendTo = (path, body) => api(`/api/intercom${path}`, { method: "POST", body: JSON.stringify(body || {}) });
 
-function renderIntercom(data, sites, extra) {
+function renderIntercom(data, sites, extra, host = $("#sites")) {
   const msg = el("p", { class: "muted trace-note", role: "status" });
   const act = async (path, body) => {
-    try { await sendTo(path, body); await render(); }
+    try { await sendTo(path, body); await redrawInbox(); }
     catch (e) { adminError(msg, e); }
   };
   const requests = data.items.filter((m) => m.kind === "request");
@@ -131,7 +175,8 @@ function renderIntercom(data, sites, extra) {
       .map(([type, label]) => row(label, tick("types", type, label), data.can_mail ? tick("mail", type, label) : null)),
       row("Announcements", el("span", { class: "muted" }, "always"), data.can_mail ? tick("mail", "announce", "Announcements") : null)));
 
-  $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Intercom"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
+  host.replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Intercom"), host === inboxBody
+    ? el("button", { type: "button", class: "btn light inbox-close", onclick: closeInbox }, "Close ✕") : el("a", { class: "nlink", href: "#/" }, "← Sites")),
     msg, data.items.length ? bar : "",
     me.admin || me.simulated_by ? "" : askCard(sites, msg),
     card("Requests", me.admin ? "One list for all administrators: the first answer counts." : null,
@@ -147,7 +192,7 @@ function renderIntercom(data, sites, extra) {
       system.length ? el("div", {}, ...system.map(news)) : none("Nothing has happened.")));
   drawBar();
   inboxBadge(me.admin ? [...requests, ...reports, ...system].filter((m) => m.new).length : 0);
-  if (reportWanted) { reportWanted = false; $("#report-card")?.scrollIntoView({ block: "center" }); $("#report-card input")?.focus(); }
+  if (reportWanted) { reportWanted = false; host.querySelector("#report-card")?.scrollIntoView({ block: "center" }); host.querySelector("#report-card input")?.focus(); }
   if (!me.simulated_by) sendTo("/read").catch(() => {});
 }
 
@@ -174,7 +219,7 @@ function askCard(sites, msg) {
     try {
       await sendTo("/requests", { topic: topic.value, site: site.value, switch_id: sw.value, text: text.value });
       markSaved(form);
-      await render();
+      await redrawInbox();
     } catch (err) { adminError(msg, err); }
   });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Ask the administrators"),
@@ -199,7 +244,7 @@ function announceCard(sites, extra, msg) {
     try {
       await sendTo("/announce", { to: kind, name: kind === "group" ? group.value : rest.join(":"), text: text.value });
       markSaved(form);
-      await render();
+      await redrawInbox();
     } catch (err) { adminError(msg, err); }
   });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Announce"),
@@ -256,7 +301,7 @@ function answerDialog(m, sites, extra) {
   }
   const answer = el("textarea", { rows: "2", maxlength: "1000" });
   const send = async (path, body) => {
-    try { await sendTo(`/${m.id}/${path}`, body); dialog.close(); await render(); }
+    try { await sendTo(`/${m.id}/${path}`, body); dialog.close(); await redrawInbox(); }
     catch (e) { adminError(msg, e); }
   };
   const button = (label, kind, onclick) => el("button", { type: "button", class: `btn ${kind}`, onclick }, label);
@@ -293,7 +338,7 @@ function reportCard(msg) {
       await sendTo("/reports", { topic: topic.value, title: title.value, text: text.value, page: lastPage,
         browser: navigator.userAgent.slice(0, 200), security: security.checked });
       markSaved(form);
-      await render();
+      await redrawInbox();
     } catch (err) { adminError(msg, err); }
   });
   return el("div", { class: "card", id: "report-card" }, el("div", { class: "card-head" }, el("h2", {}, "Report a bug or a missing feature"),
@@ -318,7 +363,7 @@ function reportDialog(m, extra) {
   const button = (label, kind, onclick) => el("button", { type: "button", class: `btn ${kind}`, onclick }, label);
   const answer = el("textarea", { rows: "2", maxlength: "1000" });
   const send = async (action, more = {}) => {
-    try { await sendTo(`/${m.id}/answer`, { action, answer: answer.value, ...more }); dialog.close(); await render(); }
+    try { await sendTo(`/${m.id}/answer`, { action, answer: answer.value, ...more }); dialog.close(); await redrawInbox(); }
     catch (e) { adminError(msg, e); }
   };
   const prepare = el("div", { class: "answer-fields" });

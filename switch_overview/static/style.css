@@ -1026,3 +1026,15 @@ html.working::after { content:""; position:fixed; top:0; left:0; width:100%; hei
 .find-row .search { margin-left:0; width:min(480px, 100%); }
 .card + .card.discovered { margin-bottom:20px; }
 .detail.router { min-height:0; height:auto; }
+
+/* failover pair of routers */
+.vrrp { font-size:11px; font-weight:700; padding:1px 7px; border-radius:9px; white-space:nowrap; background:#2f6fe0; color:#fff; }
+.vrrp.backup { background:#e8a33d; color:#1b1b1b; }
+/* the messages in a window; the whole screen on a phone and an iPad */
+.dialog.inbox-box { width:min(1100px, 96vw); max-height:92vh; padding:0 16px 16px; background:var(--bg, #eef0f4); }
+:root[data-theme="dark"] .dialog.inbox-box { background:var(--bg); }
+@media (max-width:700px), (pointer:coarse) and (max-width:1400px) {
+  .dialog.inbox-box { width:100vw; max-width:100vw; height:100vh; height:100dvh; max-height:100vh; max-height:100dvh; margin:0; border-radius:0;
+    padding:env(safe-area-inset-top) calc(10px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left)); }
+}
+.dialog.inbox-box .toolbar .inbox-close { margin-left:auto; }

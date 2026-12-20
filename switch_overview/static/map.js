@@ -790,7 +790,8 @@ function renderMap(full, chosen, extra) {
         else if (markTint && lit) { box.style.stroke = markTint; box.style.strokeWidth = "4"; box.style.filter = `drop-shadow(0 0 5px ${markTint}) drop-shadow(0 0 13px ${markTint})`; }
         if (mapCentre && mapCentre.id === n.id) outer.classList.add("centre");
         const label = n.name.length > 17 ? `${n.name.slice(0, 16)}…` : n.name;
-        svg("text", { x, y: y + 5, class: "title", "text-anchor": "middle" }, g).textContent = label;
+        svg("text", { x, y: n.vrrp ? y : y + 5, class: "title", "text-anchor": "middle" }, g).textContent = label;
+        if (n.vrrp) svg("text", { x, y: y + 17, class: "sub", "text-anchor": "middle" }, g).textContent = n.vrrp.role === "master" ? "VRRP master" : "VRRP backup";
         const about = n.virtual ? "VRRP/CARP address" : n.state === "disabled" ? "disabled" : framed.has(n.site_id) ? n.model || n.host : n.site_name;
         svg("text", { x, y: y + rh + 16, class: "sub", "text-anchor": "middle" }, g).textContent = about.length > 27 ? `${about.slice(0, 26)}…` : about;
         g.addEventListener("pointerenter", () => show(n.name, `${n.site_name} · ${n.host}`,
