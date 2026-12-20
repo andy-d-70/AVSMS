@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please **do not open a public issue**. Use GitHub's private reporting instead:
-[Security > Report a vulnerability](https://github.com/andy-d-70/AVSMS/security/advisories/new).
+[Security > Report a vulnerability](https://github.com/andy-d-70/av-switch-management/security/advisories/new).
 
 Describe what you did, what happened and what you expected. Do not include real
 passwords, SNMP communities, IP addresses or names; use placeholders.

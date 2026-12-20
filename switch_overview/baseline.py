@@ -27,7 +27,7 @@ from . import config, snmp, writes
 log = logging.getLogger("switch_overview.baseline")
 
 KEY, RESULTS, ACCEPTED, ALLOWED = "baseline", "baseline_results", "baseline_accepted", "baseline_writes"
-RECEIVER = "syslog_receiver"                     # AVSMS as syslog host, see syslogin.py
+RECEIVER = "syslog_receiver"                     # the app as syslog host, see syslogin.py
 EVERY_S, TICK_S, FIRST_S, MAX_LIST, SYSLOG_PORT, TLS_PORT = 86400, 3600, 90, 8, 514, 6514
 
 NG = "1.3.6.1.4.1.4526.10."
@@ -192,13 +192,13 @@ def compare(want: dict[str, Any], found: dict[str, Any], accepted: dict[str, Any
 
 
 def receiver_entry(values: dict[str, str]) -> str:
-    """AVSMS itself as a syslog server, while its receiver is on."""
+    """The app itself as a syslog server, while its receiver is on."""
     set_ = load(values, RECEIVER)
     return f"{set_['address']}:{set_['port']} udp" if set_.get("enabled") and set_.get("address") else ""
 
 
 def expected(base: dict[str, Any], sites: list[str], values: dict[str, str]) -> dict[str, Any]:
-    """What a switch should say: the baseline, with AVSMS added to the syslog servers while it receives."""
+    """What a switch should say: the baseline, with the app added to the syslog servers while it receives."""
     want = wanted(base, sites)
     if (mine := receiver_entry(values)) and mine not in want.get("syslog_hosts", []):
         want["syslog_hosts"] = [*want.get("syslog_hosts", []), mine]

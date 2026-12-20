@@ -1,5 +1,5 @@
 [Unit]
-Description=AVSMS (read-only NETGEAR VLAN/port web UI)
+Description=AV Switch Management System (read-only NETGEAR VLAN/port web UI)
 After=network-online.target
 Wants=network-online.target
 

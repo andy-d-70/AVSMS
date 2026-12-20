@@ -1,4 +1,4 @@
-"""AVSMS as syslog host of the switches, for debugging changes (administrators). Off until switched on.
+"""The app as syslog host of the switches, for debugging changes (administrators). Off until switched on.
 
 UDP on a port of choice (default 5514: no root rights needed). Only datagrams from the addresses of configured
 switches are kept, and UDP can be faked: these lines help to debug and never decide anything. Kept for a few hours

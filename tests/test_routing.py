@@ -107,7 +107,7 @@ class RoutingTest(Base):
         sent = {kind: (target, subject, text) for kind, target, subject, text in sender.batches()}
         target, subject, text = sent["mail"]
         self.assertEqual(target, "boss@example.org")
-        self.assertRegex(subject, r"^\[AVSMS\] Request #\d+: Something else, audio$")
+        self.assertRegex(subject, r"^\[AV Switch\] Request #\d+: Something else, audio$")
         self.assertIn("> please", text)
         self.assertIn("AV Switch Management System", text.html)
         self.assertEqual(sent["teams"][::2], (url, ["one (Hall) stopped answering"]))
@@ -130,7 +130,7 @@ class RoutingTest(Base):
         self.store.message_add({"kind": "announce", "source": "htpasswd", "username": "deputy", "to_kind": "all",
                                 "text": "<b>tonight</b> https://evil.example.org"})
         (kind, target, subject, text), = sender.batches()
-        self.assertEqual((kind, target, subject), ("mail", "boss@example.org", "[AVSMS] 2 new messages"))
+        self.assertEqual((kind, target, subject), ("mail", "boss@example.org", "[AV Switch] 2 new messages"))
         self.assertIn("&lt;b&gt;tonight&lt;/b&gt;", text.html)                        # as written, never markup or a link
         self.assertNotIn('href="https://evil', text.html)
 
@@ -171,7 +171,7 @@ class ReportTest(Base):
         number = item["id"]
         self.post(self.admin, f"/api/intercom/{number}/approve", {}, 422)
         self.post(self.admin, f"/api/intercom/{number}/answer", {"action": "sent", "link": "https://evil.example.org/"}, 422)
-        link = "https://github.com/andy-d-70/AVSMS/issues/7"
+        link = "https://github.com/andy-d-70/av-switch-management/issues/7"
         self.post(self.admin, f"/api/intercom/{number}/answer", {"action": "sent", "link": link})
         mine = audio.get("/api/intercom").json()["items"][0]
         self.assertEqual((mine["status"], mine["done"]), ("sent", link))

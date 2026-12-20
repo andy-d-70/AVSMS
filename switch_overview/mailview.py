@@ -13,7 +13,7 @@ LOGO = ("#7c5cff", "#2a9d8f", "#e9c46a", "#e76f51")
 HEADING, SUBTITLE = "AV Switch Management System", "Read-only VLAN and port overview"
 
 TEXTS = {
-    "en": {"open": "Open in AVSMS", "auto": "Automatic mail, do not reply", "From": "From", "About": "About", "Sent": "Sent",
+    "en": {"open": "Open in the app", "auto": "Automatic mail, do not reply", "From": "From", "About": "About", "Sent": "Sent",
            "Switch": "Switch", "Site": "Site", "Time": "Time", "Given": "Given",
            "request": "Request #{}", "report": "Report #{}", "messages": "{} new messages", "more": "and {} more",
            "announce": "Announcement", "offline": "Switch stopped answering", "online": "Switch answers again",
@@ -24,7 +24,7 @@ TEXTS = {
            "site": "Access to a site", "vlan": "A VLAN", "ports": "Ports on a switch", "right": "A right on a site",
            "feature": "Vendors or Inventory", "otp": "Reset of the one-time password", "other": "Something else",
            "bug": "Bug", "featurereport": "Missing feature"},
-    "de": {"open": "In AVSMS öffnen", "auto": "Automatische Nachricht, bitte nicht antworten", "From": "Von", "About": "Betrifft",
+    "de": {"open": "In der App öffnen", "auto": "Automatische Nachricht, bitte nicht antworten", "From": "Von", "About": "Betrifft",
            "Sent": "Gesendet", "Switch": "Switch", "Site": "Standort", "Time": "Zeit", "Given": "Erteilt",
            "request": "Anfrage #{}", "report": "Meldung #{}", "messages": "{} neue Nachrichten", "more": "und {} weitere",
            "announce": "Mitteilung", "offline": "Switch antwortet nicht mehr", "online": "Switch antwortet wieder",
@@ -55,7 +55,7 @@ def when(at: float) -> str:
 
 
 def subject(text: str) -> str:
-    return " ".join(f"[AVSMS] {text}".split())[:200]
+    return " ".join(f"[AV Switch] {text}".split())[:200]
 
 
 def _esc(text: str) -> str:

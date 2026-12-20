@@ -92,7 +92,7 @@ function debugLog(title, sid) {
   return { finish: async (text) => { open = false; clearTimeout(timer); await fetchLog(); busy.hidden = true; said.textContent = text; } };
 }
 
-// what the switch reported to the AVSMS syslog receiver in the last hours
+// what the switch reported to the app's syslog receiver in the last hours
 async function switchMessages(sw) {
   let found;
   try { found = await api(`/api/syslog/lines?switch_id=${encodeURIComponent(sw.id)}`); } catch (e) { if (!(e instanceof LoginRequired)) alert(e.message); return; }
@@ -107,7 +107,7 @@ async function switchMessages(sw) {
   lines.scrollTop = lines.scrollHeight;
 }
 
-// AVSMS as syslog host: on or off, the address the switches send to, how long lines are kept
+// the app as syslog host: on or off, the address the switches send to, how long lines are kept
 function receiverCard() {
   const card = el("section", { class: "card stp-card" });
   const draw = (r) => {
@@ -125,7 +125,7 @@ function receiverCard() {
     card.replaceChildren(el("div", { class: "card-head" }, el("h2", {}, "Syslog receiver"),
       el("span", { class: "muted" }, r.error ? `Not listening: ${r.error}` : r.listening ? `Listening, ${r.received} lines received, ${r.rejected} refused` : "Off"),
       el("span", { class: "spacer" }), el("button", { type: "button", class: "btn primary", onclick: save }, "Save")),
-      el("p", { class: "muted pad" }, "For debugging: AVSMS takes the messages of your switches (UDP, known switches only) and keeps them for a few hours. While it is on, its address is part of the baseline's syslog servers. Open the port in the firewall of this server."),
+      el("p", { class: "muted pad" }, "For debugging: the app takes the messages of your switches (UDP, known switches only) and keeps them for a few hours. While it is on, its address is part of the baseline's syslog servers. Open the port in the firewall of this server."),
       el("div", { class: "card-row" }, el("label", {}, on, " ", el("span", {}, "Receive syslog"))),
       el("div", { class: "card-row" }, el("span", { class: "muted" }, "Address the switches send to"), address),
       el("div", { class: "card-row" }, el("span", { class: "muted" }, "UDP port"), port),
@@ -141,7 +141,7 @@ function renderSyslog(sites) {
   const choices = [...all.values()];
   const search = switchPicker(choices, "Switch to look at", (id) => { if (id) switchMessages(all.get(id)); });
   $("#sites").replaceChildren(el("div", { class: "status" }, el("div", { class: "toolbar" }, el("h1", {}, "Syslog")), receiverCard(),
-    el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Switch messages"), el("span", { class: "muted" }, "what a switch sent to AVSMS")),
+    el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Switch messages"), el("span", { class: "muted" }, "what a switch sent to the app")),
       el("div", { class: "pick-row" }, search.picker))));
 }
 
@@ -187,7 +187,7 @@ function renderBaseline(d) {
     });
     const help = hint ? el("span", { class: "muted" }, hint) : null;
     const mine = f.name === "syslog_hosts" && d.receiver
-      ? el("span", { class: "muted" }, `AVSMS adds ${d.receiver} by itself: its syslog receiver is on. Other servers stay.`) : null;
+      ? el("span", { class: "muted" }, `The app adds ${d.receiver} by itself: its syslog receiver is on. Other servers stay.`) : null;
     return { f, input, typed, help: mine ? el("span", {}, help, " ", mine) : help, wrong };
   });
   // choosing a time zone fills the four entries it stands for

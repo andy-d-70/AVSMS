@@ -7,7 +7,7 @@ const TOPICS = { site: "Access to a site", vlan: "A VLAN", ports: "Ports on a sw
 const STATUSES = { open: "Waiting", accepted: "Accepted, being worked on", approved: "Approved", denied: "Denied", done: "Done" };
 const REPORTS = { bug: "Bug", feature: "Missing feature" };
 const REPORT_STATUSES = { open: "Received", accepted: "Handled here", sent: "Sent to the project", denied: "Rejected", done: "Done" };
-const PROJECT = "https://github.com/andy-d-70/AVSMS/";
+const PROJECT = "https://github.com/andy-d-70/av-switch-management/";
 let lastPage = "";
 const pickedMessages = new Set();          // ticked for "Acknowledge" and "Delete" together
 window.addEventListener("hashchange", (e) => {              // which page a report is about: the kind only, no names
@@ -406,7 +406,7 @@ function reportDialog(m, extra) {
   const warn = el("p", { class: "alert" });
   const checked = el("input", { type: "checkbox" });
   const link = el("input", { type: "text", maxlength: "300", placeholder: `${PROJECT}issues/…`, autocomplete: "off" });
-  const whole = () => `${title.value}\n\n${text.value}\n\nAVSMS ${m.meta.version} · page: ${m.meta.page || "–"} · ${m.meta.browser}`;
+  const whole = () => `${title.value}\n\n${text.value}\n\nVersion ${m.meta.version} · page: ${m.meta.page || "–"} · ${m.meta.browser}`;
   const open = el("a", { class: "btn approve", target: "_blank", rel: "noopener noreferrer" }, security ? "Open a private report on GitHub" : "Open the form on GitHub");
   const update = () => {
     const bits = privateBits(`${title.value}\n${text.value}`, names);

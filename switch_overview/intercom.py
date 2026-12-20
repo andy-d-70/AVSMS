@@ -17,7 +17,7 @@ from . import __version__, access, auth as authmod, config, features, journal, p
 log = logging.getLogger("switch_overview.intercom")
 
 TOPICS = ("site", "vlan", "ports", "right", "feature", "otp", "other")
-PROJECT = "https://github.com/andy-d-70/AVSMS/"      # where reports may be taken
+PROJECT = "https://github.com/andy-d-70/av-switch-management/"      # where reports may be taken
 MESSAGE_DAYS = 30
 MAX_OPEN = 20                # requests of one user that nobody has answered yet
 MAX_PER_HOUR = 20

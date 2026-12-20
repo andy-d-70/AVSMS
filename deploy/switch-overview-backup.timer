@@ -1,5 +1,5 @@
 [Unit]
-Description=AVSMS scheduled backup
+Description=AV Switch Management scheduled backup
 
 [Timer]
 # only wakes the program up: the schedule is set in the web UI (backup run --if-due)

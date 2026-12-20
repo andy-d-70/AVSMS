@@ -2,10 +2,16 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## 0.2.7-beta (2026-12-20)
+
+```
+~ The project moved to github.com/andy-d-70/av-switch-management, the live demo with it
+```
+
 ## 0.2.6-beta (2026-12-20)
 
 ```
-+ Server status: what AVSMS has written to disk, and about how much per day
++ Server status: what the app has written to disk, and about how much per day
 ~ SNMP settings, "Copy from switch": sorted by site, found as you type
 - Locate: the button blinks while the switch does; no more status text that pushed the buttons around
 + Switch ☰ menu: SNMP settings for that switch, typed or copied from another one, tried before saving
@@ -63,7 +69,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## 0.2.5-beta (2026-12-18)
 
 ```
-~ The project moved to github.com/andy-d-70/AVSMS; existing installations change their address once (INSTALL.md)
+~ The project moved to github.com/andy-d-70/av-switch-management; existing installations change their address once (INSTALL.md)
 + Map: an administrator can declare a standby link SNMP cannot see (router interface to switch port); red when a port loses link
 + Map: VRRP / CARP addresses are not taken for devices; entries added at such an address are hidden unless ticked
 + Inventory > Vendors: vendors and neighbours as a list with site filter, columns, sorting, hiding, PDF and CSV
@@ -278,7 +284,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 - VLAN trace showed "Unknown device" where only the MAC or IP address was known
 - Routers listed in config.yaml were not polled by the running service
 ~ Settings page (top bar, administrators): colour tags, VLAN groups, general options, device search, mail, login page text moved there from Users; light/dark button next to Log out
-~ New name: AV Switch Management System (AVSMS), formerly Switch Overview; folders, service and commands unchanged
+~ New name: AV Switch Management System, formerly Switch Overview; folders, service and commands unchanged
 + Journal: sign-ins, sign-outs, failed sign-ins (user and address) and every change by any user; search, filter, CSV; kept 90 days (changeable)
 + Syslog export (Security page): journal plus app warnings and errors, RFC 5424 over UDP, TCP or TLS, with a test message
 + Heartbeat list: "Acknowledge all", and server warnings can be acknowledged (they return when something new turns up)

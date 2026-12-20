@@ -1,6 +1,6 @@
-# AV Switch Management System (AVSMS)
+# AV Switch Management System
 
-## ▶ [**Try the live demo**](https://andy-d-70.github.io/AVSMS/)
+## ▶ [**Try the live demo**](https://andy-d-70.github.io/av-switch-management/)
 
 Click around in the real web interface on made-up data: nothing to install, nothing is saved. Patching, PoE
 restart, Locate and Dark mode are simulated; acknowledge the alarms, write an announcement, add a found switch to a site.
@@ -9,10 +9,10 @@ restart, Locate and Dark mode are simulated; acknowledge the alarms, write an an
 
 The control desk for NETGEAR AV Line switches: every site, switch and port at hand, and which VLAN is
 patched where. In an AV network the question is usually "what is on that port, and why is that camera
-dark?" AVSMS answers it in the browser, without a login on each switch. Small footprint: a modest VM
+dark?" This answers it in the browser, without a login on each switch. Small footprint: a modest VM
 is enough. No Docker, never runs as root. English and German.
 
-> **Status: BETA 0.2.6. Well tested on Debian 13.** [What has been verified on real hardware](#tested-on-real-hardware).
+> **Status: BETA 0.2.7. Well tested on Debian 13.** [What has been verified on real hardware](#tested-on-real-hardware).
 
 Formerly *Switch Overview*; folders, the service and the commands keep the name `switch-overview` for now.
 
@@ -22,7 +22,7 @@ On Debian 13 (details and HTTPS: [INSTALL.md](INSTALL.md)):
 
 ```bash
 sudo apt update && sudo apt install -y git
-sudo git clone https://github.com/andy-d-70/AVSMS.git /opt/switch-overview
+sudo git clone https://github.com/andy-d-70/av-switch-management.git /opt/switch-overview
 sudo /opt/switch-overview/install.sh
 ```
 
@@ -87,7 +87,7 @@ hatched = tagged only. Sources in [`docs/mockups/`](docs/mockups/).
 
 ## Security
 
-AVSMS reads your switches over SNMP. Writing is off by default: an administrator enables it per switch, and it then uses its own encrypted SNMPv3 user.
+The app reads your switches over SNMP. Writing is off by default: an administrator enables it per switch, and it then uses its own encrypted SNMPv3 user.
 A login is required, access can be limited to your own networks, and sign-ins and changes are logged. Switch credentials stay on the server.
 Only the latest release gets fixes. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not as a public issue.
 
@@ -123,7 +123,7 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 - Optional SNMP traps (SNMPv3, encrypted): link and PoE changes at once, alerts for an uplink that stays down or a port that flaps, event log
 - Intercom: requests to the administrators, announcements, alerts also by mail or Microsoft Teams webhook; several messages acknowledged or deleted together
 - VLAN links (administrators): links whose two ends carry different VLANs. A missing tagged VLAN can be added on a general-mode port of a switch with corrections allowed; nothing is removed, trunk ports (also Auto-Trunks) are advice only. **Writing is not yet verified on hardware**
-- Syslog receiver (administrators, menu Admin > Syslog, off by default): AVSMS takes the switches' messages for debugging changes, UDP on port 5514, from known switches only, kept 2 hours; open that port in the firewall
+- Syslog receiver (administrators, menu Admin > Syslog, off by default): the app takes the switches' messages for debugging changes, UDP on port 5514, from known switches only, kept 2 hours; open that port in the firewall
 - STP advisor (administrators): each linked network as a tree with core, backup, distribution and access, the priority now and the recommended one, plus spanning tree advice. Issues are listed per switch; on a switch with write access and corrections allowed, client ports (and on request bridge priority and BPDU Guard) can be set one at a time, each read back, with a log. Links between switches are only advised, nothing is saved on the switch. **Writing is not yet verified on hardware**
 - Device types (administrators): set AP, switch, phone, camera and so on for many devices at once in Inventory > Devices; kept per MAC address and shown on the switch page and in the STP advisor, where a port with a switch or router behind it is advice only
 - **Switch baseline** (administrators, menu Admin > Baseline): say how switches should be set (syslog, NTP, DNS, time zone,
@@ -179,7 +179,7 @@ NETGEAR AV Line switches:
 
 ## Demo
 
-**Live: <https://andy-d-70.github.io/AVSMS/>** (GitHub Pages, rebuilt from `main` by
+**Live: <https://andy-d-70.github.io/av-switch-management/>** (GitHub Pages, rebuilt from `main` by
 `.github/workflows/demo.yml`). To host your own:
 
 A static simulation of the web UI with made-up data: plain files for any web server,

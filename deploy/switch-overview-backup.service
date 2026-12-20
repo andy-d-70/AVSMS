@@ -1,5 +1,5 @@
 [Unit]
-Description=AVSMS encrypted backup
+Description=AV Switch Management encrypted backup
 After=network-online.target
 Wants=network-online.target
 

@@ -1,6 +1,6 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.2.6 beta. **Well tested on Debian 13** (guided install, systemd). **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
+Version 0.2.7 beta. **Well tested on Debian 13** (guided install, systemd). **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
 with a real provider. Newer functions (network scan, autodiscover, map discovery, device search, hardware health,
 several sites, change history, live view, the outbound proxy and the installer's newest questions) are tested with demo data and test servers only.
 All commands as an admin user with `sudo`. The app itself never runs as root.
@@ -22,11 +22,11 @@ asks whether to run the installation checks anyway; **Enter stops**. It only goe
 
 Coming from 0.1.2 or earlier, once: `sudo git -C /opt/switch-overview pull`, then the installer.
 
-**The project moved to `andy-d-70/AVSMS`** (2026-12-18). An older installer cannot find the new address by
+**The project moved to `andy-d-70/av-switch-management`** (2026-12-18, renamed 2026-12-20; newer installations follow by themselves). An older installer cannot find the new address by
 itself: it asks the old one, which only holds a link. Installed before that? Once, by hand:
 
 ```bash
-sudo git -C /opt/switch-overview remote set-url origin https://github.com/andy-d-70/AVSMS.git
+sudo git -C /opt/switch-overview remote set-url origin https://github.com/andy-d-70/av-switch-management.git
 sudo git -C /opt/switch-overview fetch --force --tags origin
 sudo git -C /opt/switch-overview reset --hard v0.2.5-beta
 sudo /opt/switch-overview/install.sh
@@ -116,14 +116,14 @@ the installer need it by hand:
 ```bash
 export http_proxy=http://proxy.example.org:3128 https_proxy=http://proxy.example.org:3128
 sudo -E apt update && sudo -E apt install -y git
-sudo -E git clone https://github.com/andy-d-70/AVSMS.git /opt/switch-overview
+sudo -E git clone https://github.com/andy-d-70/av-switch-management.git /opt/switch-overview
 ```
 
 ## 1. Install
 
 ```bash
 sudo apt update && sudo apt install -y git
-sudo git clone https://github.com/andy-d-70/AVSMS.git /opt/switch-overview     # must be this path
+sudo git clone https://github.com/andy-d-70/av-switch-management.git /opt/switch-overview     # must be this path
 sudo /opt/switch-overview/install.sh
 ```
 
@@ -520,7 +520,7 @@ sites, which win over `config.yaml`. Map and VLAN list across all sites use the 
 
    Each line looks like `!vlan:10{"vlanId":10,"color":"#0099DB","profileName":"Example",...}`.
    Delete the full download when you no longer need it.
-4. In AVSMS: Sites page > *Import VLAN colours* > choose where they apply and
+4. In the app: Sites page > *Import VLAN colours* > choose where they apply and
    `vlan-colors.txt`, check the preview, *Import*.
 
 The file is read in your browser; only VLAN IDs, colours and types (e.g. "Audio Dante")

@@ -477,8 +477,8 @@ installed_tag() {   # the code says which release it is; else the tag at HEAD, e
 moved_repo() {
     local url new
     url=$(repo config --get remote.origin.url 2>/dev/null) || return 0
-    [[ $url =~ ^(https://github\.com/|git@github\.com:)andy-d-70/netgear-avline-visualizer(\.git)?/?$ ]] || return 0
-    new="${BASH_REMATCH[1]}andy-d-70/AVSMS.git"
+    [[ $url =~ ^(https://github\.com/|git@github\.com:)andy-d-70/(netgear-avline-visualizer|AVSMS)(\.git)?/?$ ]] || return 0
+    new="${BASH_REMATCH[1]}andy-d-70/av-switch-management.git"
     if repo remote set-url origin "$new"; then echo "The project moved: releases now come from $new"
     else echo "warning: could not set the new address; run  sudo git -C $APP_DIR remote set-url origin $new"; fi
 }

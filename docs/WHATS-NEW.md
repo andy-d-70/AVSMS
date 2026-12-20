@@ -7,6 +7,12 @@ exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 Notes for what is not released yet go under `Unreleased`; rename it to the version at the release.
 
+## 0.2.7-beta
+Released: 2026-12-20
+
+### New address
+The project is now at **github.com/andy-d-70/av-switch-management**.
+
 ## 0.2.6-beta
 Released: 2026-12-20
 
@@ -62,7 +68,7 @@ device can be copied.
 Released: 2026-12-18
 
 ### The project has a new address
-It is now at **github.com/andy-d-70/AVSMS**. The update check of this version asks there.
+It is now at **github.com/andy-d-70/av-switch-management**. The update check of this version asks there.
 
 ### Map: standby links and shared addresses
 A link that SNMP cannot see, such as a standby uplink, can be declared by an administrator: menu of the router, **Declare standby link …**. It is dashed, and red when one of its two ports has no link. A shared VRRP or CARP address is no longer taken for a device of its own. A router that sits between switches is drawn on its own level, below the core.
@@ -224,7 +230,7 @@ The sections are folders, closed at first. A dot says that something inside need
 **Settings** shows which screen and window sizes are used here and how tall the pages get, without names or addresses.
 
 ### New name
-Switch Overview is now the **AV Switch Management System** (AVSMS). A title you chose yourself stays.
+Switch Overview is now the **AV Switch Management System**. A title you chose yourself stays.
 
 ### Settings
 Administrators find **Settings** in the top bar: colour tags, VLAN groups, general options, device search, mail and the login page text moved there from **Users**. The light/dark button is now next to **Log out**.

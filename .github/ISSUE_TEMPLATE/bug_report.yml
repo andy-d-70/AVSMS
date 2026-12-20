@@ -26,7 +26,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: AVSMS version and server OS
+      label: App version and server OS
       description: The version is shown at the top left.
   - type: textarea
     attributes:

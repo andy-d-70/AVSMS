@@ -226,8 +226,9 @@ class ReleaseOfferTest(unittest.TestCase):
 
     def test_the_old_address_is_replaced(self):
         function = part("moved_repo() {", "offer_release() {")
-        for old, new in (("https://github.com/andy-d-70/netgear-avline-visualizer.git", "https://github.com/andy-d-70/AVSMS.git"),
-                         ("git@github.com:andy-d-70/netgear-avline-visualizer", "git@github.com:andy-d-70/AVSMS.git"),
+        for old, new in (("https://github.com/andy-d-70/netgear-avline-visualizer.git", "https://github.com/andy-d-70/av-switch-management.git"),
+                         ("https://github.com/andy-d-70/AVSMS.git", "https://github.com/andy-d-70/av-switch-management.git"),
+                         ("git@github.com:andy-d-70/netgear-avline-visualizer", "git@github.com:andy-d-70/av-switch-management.git"),
                          ("https://github.com/someone/netgear-avline-visualizer.git", None),
                          ("https://github.com/andy-d-70/netgear-avline-visualizer-old.git", None)):
             self.git(self.app, "remote", "set-url", "origin", old)

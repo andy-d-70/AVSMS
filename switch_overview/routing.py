@@ -347,7 +347,7 @@ class Sender:
 
     async def deliver(self, kind: str, target: str, subject: str, text: mailview.Text | list[str]) -> None:
         if kind == "teams":
-            title = subject or f"AVSMS: {len(text)} new message{'s' if len(text) != 1 else ''}"
+            title = subject or f"AV Switch Management: {len(text)} new message{'s' if len(text) != 1 else ''}"
             await asyncio.to_thread(self.state.get("teams") or post_teams, target, title, text)
             return
         values = mail.load((await asyncio.to_thread(self.state["store"].settings_get)).get("mail"))
