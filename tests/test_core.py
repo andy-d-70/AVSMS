@@ -137,6 +137,14 @@ class SnmpParseTest(unittest.TestCase):
         self.assertNotIn("address", router)                        # the desk's, not the router's
         self.assertEqual(desk, {"sys_name": "desk", "port_id": "eth0", "address": "192.0.2.9"})
 
+    def test_of_several_addresses_the_management_one_counts(self):
+        w = {c: {} for c in snmp.COLUMNS}
+        w[snmp.LLDP_REM_SYS_NAME] = {"0.1.1": b"router", "0.1.2": b"router"}
+        w[snmp.LLDP_REM_CHASSIS_ID] = {"0.1.1": b"R", "0.1.2": b"R"}
+        w[snmp.LLDP_REM_MAN_ADDR] = {"0.1.1.1.4.198.51.100.2": 2, "0.1.2.1.4.203.0.113.2": 2, "0.1.2.1.4.192.0.2.9": 2}
+        self.assertEqual(snmp.lldp_neighbors(w, "192.0.2.1")[1][0]["address"], "192.0.2.9")
+        self.assertEqual(snmp.lldp_neighbors(w)[1][0]["address"], "198.51.100.2")
+
     def test_neighbor_limit(self):
         w = {snmp.LLDP_REM_SYS_NAME: {f"0.1.{i}": f"d{i}".encode() for i in range(200)}}
         self.assertEqual(len(snmp.lldp_neighbors(w)[1]), snmp.MAX_NEIGHBORS)

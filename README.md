@@ -210,12 +210,15 @@ ports; uplinks to other switches stay readable, with the user's VLANs only.
 **Intercom** (envelope in the top bar): users ask the administrators for access, VLANs, ports, rights or
 anything else. All administrators share one list; approving applies the rights at once and the user is
 told without signing in again. Administrators can send one-way announcements. Every user chooses which
-message types about their switches appear and which are also mailed; messages can be acknowledged, and
+message types about their switches appear and which are also mailed (your name, top right > Message settings); messages can be acknowledged, and
 deleted by administrators or their author. A grid under Alerting decides who is alerted, also by mail or
 to a Microsoft Teams webhook (Teams not yet tried against a real tenant), and which types are sent.
 Requests are mailed with their answers. The new mail layout is not yet tried with a real mail server. Users can report bugs and
 missing features; an administrator filters them and may open a pre-filled GitHub issue with their
 own account.
+
+**SNMP settings per switch** (switch ☰ menu, administrators): typed or copied from another switch, tried
+against the switch before they are saved, stored encrypted.
 
 **SNMP traps** (Admin > Alerting, off by default): switches report link and PoE changes at once, and each
 trap makes the switch be polled again, so restarts and fan or power supply faults show without waiting.

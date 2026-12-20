@@ -1,6 +1,6 @@
 // Switch baseline (administrators): what should be set, and where the switches differ. Only the differences are
 // listed; correcting and saving are offered where writing is switched on for the switch.
-const BASELINE_STATES = { differs: "Differs", extra: "Additional", unreadable: "Not readable", accepted: "Accepted" };
+const BASELINE_STATES = { differs: "Differs", extra: "Additional", unreadable: "Not readable", accepted: "Accepted", shown: "Shown only" };
 // the names of the settings (here so that they are translated)
 const BASELINE_LABELS = {
   syslog_on: "Syslog",
@@ -31,24 +31,23 @@ const BASELINE_HINTS = {
   domain: ["A domain name", "av.example.org"],
   tz_hours: ["Hours from UTC, -12 to 13", "1"],
   tz_minutes: ["Minutes, 0 to 59", "0"],
-  tz_name: ["Short name of the time zone", "CET"],
   location: ["Plain letters and digits, up to 64, no umlauts", "Rack 1"],
   contact: ["Plain letters and digits, up to 64, no umlauts", "it@example.org"],
   netmask: ["A subnet mask", "255.255.255.0"],
   gateway: ["An IPv4 address", "192.0.2.1"],
   mgmt_vlan: ["A VLAN ID, 1 to 4094", "10"],
 };
-// well known time zones: [tzdata name, hours, minutes, short name, summer time rule of the switch]
+// well known time zones: [tzdata name, hours, minutes, summer time rule of the switch]
 const BASELINE_ZONES = [
-  ["UTC", 0, 0, "UTC", "none"], ["Europe/London", 0, 0, "GMT", "EU"], ["Europe/Lisbon", 0, 0, "WET", "EU"],
-  ["Europe/Berlin", 1, 0, "CET", "EU"], ["Europe/Vienna", 1, 0, "CET", "EU"], ["Europe/Zurich", 1, 0, "CET", "EU"],
-  ["Europe/Paris", 1, 0, "CET", "EU"], ["Europe/Athens", 2, 0, "EET", "EU"], ["Europe/Helsinki", 2, 0, "EET", "EU"],
-  ["Africa/Johannesburg", 2, 0, "SAST", "none"], ["Europe/Istanbul", 3, 0, "TRT", "none"], ["Europe/Moscow", 3, 0, "MSK", "none"],
-  ["Asia/Dubai", 4, 0, "GST", "none"], ["Asia/Kolkata", 5, 30, "IST", "none"], ["Asia/Bangkok", 7, 0, "ICT", "none"],
-  ["Asia/Singapore", 8, 0, "SGT", "none"], ["Asia/Shanghai", 8, 0, "CST", "none"], ["Asia/Tokyo", 9, 0, "JST", "none"],
-  ["Australia/Sydney", 10, 0, "AEST", "Australia"], ["America/Sao_Paulo", -3, 0, "BRT", "none"],
-  ["America/New_York", -5, 0, "EST", "USA"], ["America/Chicago", -6, 0, "CST", "USA"], ["America/Denver", -7, 0, "MST", "USA"],
-  ["America/Phoenix", -7, 0, "MST", "none"], ["America/Los_Angeles", -8, 0, "PST", "USA"],
+  ["UTC", 0, 0, "none"], ["Europe/London", 0, 0, "EU"], ["Europe/Lisbon", 0, 0, "EU"],
+  ["Europe/Berlin", 1, 0, "EU"], ["Europe/Vienna", 1, 0, "EU"], ["Europe/Zurich", 1, 0, "EU"],
+  ["Europe/Paris", 1, 0, "EU"], ["Europe/Athens", 2, 0, "EU"], ["Europe/Helsinki", 2, 0, "EU"],
+  ["Africa/Johannesburg", 2, 0, "none"], ["Europe/Istanbul", 3, 0, "none"], ["Europe/Moscow", 3, 0, "none"],
+  ["Asia/Dubai", 4, 0, "none"], ["Asia/Kolkata", 5, 30, "none"], ["Asia/Bangkok", 7, 0, "none"],
+  ["Asia/Singapore", 8, 0, "none"], ["Asia/Shanghai", 8, 0, "none"], ["Asia/Tokyo", 9, 0, "none"],
+  ["Australia/Sydney", 10, 0, "Australia"], ["America/Sao_Paulo", -3, 0, "none"],
+  ["America/New_York", -5, 0, "USA"], ["America/Chicago", -6, 0, "USA"], ["America/Denver", -7, 0, "USA"],
+  ["America/Phoenix", -7, 0, "none"], ["America/Los_Angeles", -8, 0, "USA"],
 ];
 let baselineScope = "";                         // "" = all sites
 let baselineSwitch = "";                        // the switch looked at: none until one is searched for
@@ -193,17 +192,17 @@ function renderBaseline(d) {
   });
   // choosing a time zone fills the four entries it stands for
   const byName = Object.fromEntries(inputs.map(({ f, input }) => [f.name, input]));
-  const zoneFields = ["tz_hours", "tz_minutes", "tz_name", "summer_time"];
+  const zoneFields = ["tz_hours", "tz_minutes", "summer_time"];
   const zone = el("select", {}, el("option", { value: "" }, "–"),
     ...BASELINE_ZONES.map(([name]) => el("option", { value: name, translate: "no" }, name)));
-  const match = BASELINE_ZONES.find(([, h, m, short, summer]) => [h, m, short, summer].every((v, i) => byName[zoneFields[i]]?.value === String(v)));
+  const match = BASELINE_ZONES.find(([, h, m, summer]) => [h, m, summer].every((v, i) => byName[zoneFields[i]]?.value === String(v)));
   zone.value = match ? match[0] : "";
   zone.addEventListener("change", () => {
-    const [, ...values] = BASELINE_ZONES.find(([name]) => name === zone.value) || [null, "", "", "", ""];
+    const [, ...values] = BASELINE_ZONES.find(([name]) => name === zone.value) || [null, "", "", ""];
     zoneFields.forEach((name, i) => { if (byName[name]) byName[name].value = String(values[i]); });
   });
   const zoneRow = el("div", { class: "card-row" }, el("span", { class: "muted" }, "Time zone"), zone,
-    el("span", { class: "muted" }, "Fills the four entries below"));
+    el("span", { class: "muted" }, "Fills the three entries below"));
   const scope = el("select", {}, el("option", { value: "" }, "All sites"),
     ...d.sites.map((s) => el("option", { value: s.id, translate: "no" }, s.name)));
   scope.value = baselineScope;
@@ -217,7 +216,7 @@ function renderBaseline(d) {
 
   // --- the differences -----------------------------------------------------
   const one = (sw) => {
-    const open = sw.rows.filter((r) => r.state !== "ok");
+    const open = sw.rows.filter((r) => r.state !== "ok" && r.state !== "shown");
     const may = sw.writable && sw.allowed;
     const fixable = open.filter((r) => r.fix && may);
     const allow = (allowed) => {
@@ -270,9 +269,9 @@ function renderBaseline(d) {
           el("td", {}, picks.get(r.item) || ""),
           el("td", {}, BASELINE_LABELS[r.item] || r.label),
           el("td", {}, r.state === "ok" ? el("span", { class: "fits", title: "As in the baseline", "aria-label": "As in the baseline" }, "✔") : el("span", {}, BASELINE_STATES[r.state]), ...(r.comment ? [" ", el("span", { class: "muted", translate: "no" }, `${r.comment} (${r.by})`)] : [])),
-          el("td", { translate: "no" }, shown(r.want)),
+          el("td", { translate: "no" }, r.state === "shown" ? "" : shown(r.want)),
           el("td", { translate: "no" }, shown(r.have)),
-          el("td", {}, r.state === "unreadable" || r.state === "ok" ? "" : el("button", { type: "button", class: "btn light", onclick: () => accept(r) },
+          el("td", {}, ["unreadable", "ok", "shown"].includes(r.state) ? "" : el("button", { type: "button", class: "btn light", onclick: () => accept(r) },
             r.state === "accepted" ? "Check again" : "Accept")))))))
         : null,
       fixable.length ? el("div", { class: "card-row" },

@@ -11,7 +11,17 @@ Notes for what is not released yet go under `Unreleased`; rename it to the versi
 
 ### Routers, menus and messages
 The envelope opens Intercom in a window over the page you are on. Routers with VRRP: open the
-router, ☰, VRRP backup router. The ☰ menu is now on the front panel of every switch.
+router, ☰, VRRP backup router. The ☰ menu is now on the front panel of every switch. The messages window lists messages only:
+write with its buttons, and choose what you get under your name (top right) > Message settings.
+
+### SNMP settings per switch
+A switch's ☰ menu, "SNMP settings" (administrators): type them or copy them from another switch.
+They are tried against the switch before they are saved, so one switch after the other can be
+moved to a new community or to SNMPv3.
+
+### Device list
+Inventory, Devices: every device is reachable, 10 to 100 per page. Type in "Vendor" to see one
+vendor's devices; the box beside it searches everything.
 
 ### Switch baseline
 Admin, Baseline: say what every switch should be set to (NTP, syslog, time zone, contact and so

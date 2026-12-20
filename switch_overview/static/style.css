@@ -1038,3 +1038,11 @@ html.working::after { content:""; position:fixed; top:0; left:0; width:100%; hei
     padding:env(safe-area-inset-top) calc(10px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left)); }
 }
 .dialog.inbox-box .toolbar .inbox-close { margin-left:auto; }
+.dialog.inbox-box .filter-row.bulk-messages { top:0; }        /* the window scrolls itself: no page bar above */
+.dialog.message-window { width:min(720px, 96vw); max-height:92vh; }
+.dialog.snmp-own { width:min(460px, 96vw); max-height:92vh; }
+.dialog.inbox-box label.check, .dialog.message-window label.check { display:flex; align-items:center; gap:8px; }
+.dialog.inbox-box label.check input, .dialog.message-window label.check input { display:inline-block; flex:none; width:auto; margin:0; padding:0; }
+.dialog.inbox-box .filter-row.bulk-messages { border-bottom:1px solid var(--line); margin-top:0; }
+/* a group of pages is as tall as its entries; it scrolls only when the screen is too low */
+.navgroup .menu { max-height:calc(100vh - 70px); max-height:calc(100dvh - 70px); }

@@ -7,6 +7,7 @@ Points that still need verification on real hardware are marked UNVERIFIED.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import re
 import time
@@ -334,22 +335,34 @@ def explain(exc: BaseException) -> str:
     return msg
 
 
-def man_addresses(table: dict[str, Any]) -> dict[tuple[str, ...], str]:
-    """{(timeMark, local port, index): IPv4 management address} from lldpRemManAddrTable."""
-    out: dict[tuple[str, ...], str] = {}
+NEAR_BITS = 22          # this much in common with the switch that sees it: the same management network
+
+
+def common_bits(a: Any, b: Any) -> int:
+    """Leading bits two IPv4 addresses share; 0 when one of them is none."""
+    try:
+        return 32 - (int(ipaddress.IPv4Address(a)) ^ int(ipaddress.IPv4Address(b))).bit_length()
+    except ValueError:
+        return 0
+
+
+def man_addresses(table: dict[str, Any]) -> dict[tuple[str, ...], list[str]]:
+    """{(timeMark, local port, index): IPv4 management addresses} from lldpRemManAddrTable."""
+    out: dict[tuple[str, ...], list[str]] = {}
     for key in sorted(table):
         parts = key.split(".")
         # timeMark, localPort, remIndex, subtype 1 (IPv4), length 4, a, b, c, d
         if len(parts) == 9 and parts[3:5] == ["1", "4"] and all(x.isdigit() for x in parts):
             if all(int(x) <= 255 for x in parts[5:]):
-                out.setdefault(tuple(parts[:3]), ".".join(parts[5:]))
+                out.setdefault(tuple(parts[:3]), []).append(".".join(parts[5:]))
     return out
 
 
-def lldp_neighbors(w: dict[str, dict[str, Any]]) -> dict[int, list[dict[str, Any]]]:
+def lldp_neighbors(w: dict[str, dict[str, Any]], near: str = "") -> dict[int, list[dict[str, Any]]]:
     """{local port: devices seen there}. Each LLDP entry stays on its own; entries are
     put together only if they are one device (same chassis ID, or same name and
-    address), e.g. a router that announces each of its VLAN interfaces."""
+    address), e.g. a router that announces each of its VLAN interfaces. Of its addresses the one
+    in the network of `near` (the switch that sees it) counts: its management address."""
     entries: dict[tuple[str, ...], dict[str, str]] = {}
     subtypes = w.get(LLDP_REM_PORT_ID_SUBTYPE, {})
     for col, key in ((LLDP_REM_SYS_NAME, "sys_name"), (LLDP_REM_PORT_DESC, "port_desc"),
@@ -366,7 +379,7 @@ def lldp_neighbors(w: dict[str, dict[str, Any]]) -> dict[int, list[dict[str, Any
     for index in sorted(entries, key=lambda i: [int(x) for x in i]):
         entry = entries[index]
         if index in addresses:
-            entry["address"] = addresses[index]
+            entry["address"] = max(addresses[index], key=lambda a: common_bits(a, near))
         caps = w.get(LLDP_REM_CAPS, {}).get(".".join(index))
         # a bridge that is not an access point (0x10) or a telephone (0x04, they have a small switch)
         if isinstance(caps, bytes) and caps and caps[0] & 0x20 and not caps[0] & 0x14:
@@ -395,6 +408,9 @@ def lldp_neighbors(w: dict[str, dict[str, Any]]) -> dict[int, list[dict[str, Any
                 for key in ("sys_name", "address"):
                     if other.get(key):
                         device.setdefault(key, other[key])
+            best = max((m["address"] for m in members if m.get("address")), key=lambda a: common_bits(a, near), default="")
+            if common_bits(best, near) >= NEAR_BITS:
+                device["address"] = best
             if len(members) > 1:
                 device["entries"] = len(members)
             out.setdefault(port, []).append(device)
@@ -812,7 +828,7 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
         if len(parts) == 2 and parts[0] == "1" and isinstance(v, int) and 1 <= v <= 5 and poe.get(int(parts[1])) == "delivering":
             poe_class[int(parts[1])] = v - 1
 
-    lldp = lldp_neighbors(w)
+    lldp = lldp_neighbors(w, sw.host)
     fwd_all = {to_if(bp) for bitmap in w.get(Q_FORWARD_ALL_PORTS, {}).values() if isinstance(bitmap, bytes) for bp in portlist(bitmap)}
     w = {**w, "_group_count": group_counts(w, to_if), "_fwd_all": fwd_all}
     stp = _num(w.get(NETGEAR_STP_STATE, {}))

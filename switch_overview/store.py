@@ -313,6 +313,10 @@ CREATE TABLE IF NOT EXISTS changes (       -- VLAN and port settings that differ
     what       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS changes_switch ON changes (switch_id, at);
+CREATE TABLE IF NOT EXISTS switch_snmp (   -- own SNMP settings set from a switch's menu
+    switch_id  TEXT PRIMARY KEY,
+    value      TEXT NOT NULL            -- sealed: {host, snmp}
+);
 CREATE TABLE IF NOT EXISTS acks (          -- hardware problems somebody declared harmless
     switch_id  TEXT NOT NULL,
     problem    TEXT NOT NULL,
@@ -1128,6 +1132,27 @@ class Store:
                 self._db.execute("DELETE FROM disabled WHERE switch_id=?", (switch_id,))
             else:
                 self._db.execute("INSERT OR IGNORE INTO disabled VALUES (?, ?)", (switch_id, since))
+
+    # --- SNMP settings of single switches (snmpown.py), sealed -------------------
+    def snmp_all(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT switch_id, value FROM switch_snmp").fetchall()
+        found = {}
+        for switch_id, value in rows:
+            plain = self._vault().decrypt(value)
+            if plain is None:
+                log.warning("SNMP settings of %s cannot be decrypted: otp.key does not belong to this database", switch_id)
+                continue
+            found[switch_id] = json.loads(plain)
+        return found
+
+    def snmp_set(self, switch_id: str, value: dict[str, Any] | None) -> None:
+        sealed = self._vault().encrypt(json.dumps(value)) if value else ""
+        with self._lock:
+            if value:
+                self._db.execute("INSERT OR REPLACE INTO switch_snmp VALUES (?, ?)", (switch_id, sealed))
+            else:
+                self._db.execute("DELETE FROM switch_snmp WHERE switch_id=?", (switch_id,))
 
     # --- settings made in the web UI ---------------------------------------------
     def _vault(self) -> otp.Vault:

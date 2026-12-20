@@ -51,7 +51,8 @@ FIELDS: dict[str, dict[str, Any]] = {
     "domain": {"label": "DNS domain", "oid": NG + "37.1.1.2.0", "kind": "text", "write": True},
     "tz_hours": {"label": "Time zone: hours", "oid": NG + "42.2.1.0", "kind": "int", "range": (-12, 13), "write": True},
     "tz_minutes": {"label": "Time zone: minutes", "oid": NG + "42.2.2.0", "kind": "int", "range": (0, 59), "write": True},
-    "tz_name": {"label": "Time zone: name", "oid": NG + "42.2.3.0", "kind": "text", "write": True},
+    "tz_name": {"label": "Time zone: name", "oid": NG + "42.2.3.0", "kind": "text", "write": False,
+                "show": True},               # only a label: the clock follows offset and summer time
     "summer_time": {"label": "Summer time", "oid": NG + "42.3.1.0", "kind": "choice", "write": True,
                     "map": {0: "none", 1: "recurring", 2: "EU", 3: "USA", 4: "once", 5: "Australia"}},
     "location": {"label": "Location", "oid": "1.3.6.1.2.1.1.6.0", "kind": "text", "write": True},
@@ -107,6 +108,8 @@ def clean(values: dict[str, Any]) -> dict[str, Any]:
         field = FIELDS.get(name)
         if not field:
             raise ValueError(f"unknown setting '{name}'")
+        if field.get("show"):               # shown from the switch, never part of a baseline
+            continue
         if field["kind"] == "list":
             if not isinstance(value, list):
                 raise ValueError(f"{field['label']}: a list is needed")
@@ -159,9 +162,13 @@ def wanted(baseline: dict[str, Any], sites: list[str]) -> dict[str, Any]:
 
 
 def compare(want: dict[str, Any], found: dict[str, Any], accepted: dict[str, Any]) -> list[dict[str, Any]]:
-    """One row per checked setting. state: ok, differs, extra, unreadable, accepted."""
+    """One row per checked setting. state: ok, differs, extra, unreadable, accepted, shown."""
     rows = []
     for name, field in FIELDS.items():
+        if field.get("show"):               # listed beside the other time zone entries, never a difference
+            if found.get(name) is not None and any(k in want for k in ("tz_hours", "tz_minutes", "summer_time")):
+                rows.append({"item": name, "label": field["label"], "want": "", "have": found[name], "fix": False, "state": "shown"})
+            continue
         if name not in want:
             continue
         have, expected = found.get(name), want[name]
@@ -672,7 +679,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
                              "writable": may_write["switches"].get(sw.id) == sw.host and bool(may_write["sealed"]),
                              "allowed": allowed.get(sw.id) == sw.host, "rows": checker.rows(sw, values, parsed)})
         fields = [{"name": n, "label": f["label"], "kind": f["kind"], "write": f["write"],
-                   "choices": list(f["map"].values()) if f["kind"] == "choice" else None} for n, f in FIELDS.items()]
+                   "choices": list(f["map"].values()) if f["kind"] == "choice" else None} for n, f in FIELDS.items() if not f.get("show")]
         return {"fields": fields, "baseline": load(values), "sites": [{"id": s.id, "name": cfg.label(s)} for s in cfg.sites],
                 "switches": switches, "running": bool(checker.manual and not checker.manual.done()), "demo": cfg.demo,
                 "receiver": receiver_entry(values)}

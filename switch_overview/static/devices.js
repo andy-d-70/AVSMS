@@ -106,8 +106,8 @@ const DEV_COLUMNS = [
   ["port", "Port", 4, (i) => String(i.port ?? ""), (i) => i.port || 0], ["vlan", "VLAN", 4, (i) => String(i.vlan ?? ""), (i) => i.vlan ?? 99999],
   ["seen", "Last seen", 9, (i) => invSeen(i.seen), (i) => i.seen || 0], ["comment", "Comment", 18, (i) => [i.comment, commentHint(i)].filter(Boolean).join(" · ")],
 ];
-const devView = { sort: "vendor", dir: 1, text: "" };
-const DEV_SHOWN = 500;
+const devView = { sort: "vendor", dir: 1, text: "", vendor: "", size: 50, page: 1 };
+const DEV_SIZES = [10, 25, 50, 100];
 function deviceInventory(devices, hiddenMacs = []) {
   picked.clear();
   const body = el("div"), hidden = new Set(hiddenMacs);
@@ -121,30 +121,42 @@ function deviceInventory(devices, hiddenMacs = []) {
   };
   const shown = () => {
     const words = devView.text.toLowerCase().split(/\s+/).filter(Boolean), col = DEV_COLUMNS.find(([k]) => k === devView.sort), value = col[4] || col[3];
-    return devices.filter((i) => showHidden || !hidden.has(i.mac)).filter((i) => { const text = DEV_COLUMNS.map((c) => c[3](i)).join(" ").toLowerCase(); return words.every((w) => text.includes(w)); })
+    const vendor = devView.vendor.toLowerCase();
+    return devices.filter((i) => showHidden || !hidden.has(i.mac)).filter((i) => (i.vendor || "").toLowerCase().includes(vendor)).filter((i) => { const text = DEV_COLUMNS.map((c) => c[3](i)).join(" ").toLowerCase(); return words.every((w) => text.includes(w)); })
       .sort((a, b) => { const x = value(a), y = value(b); return (typeof x === "string" ? x.localeCompare(y, undefined, { numeric: true }) : x - y) * devView.dir || a.mac.localeCompare(b.mac); });
   };
   const draw = () => {
-    const rows = shown(), listed = rows.slice(0, DEV_SHOWN);
+    const rows = shown(), pages = Math.max(1, Math.ceil(rows.length / devView.size));
+    devView.page = Math.min(devView.page, pages);
+    const listed = rows.slice((devView.page - 1) * devView.size, devView.page * devView.size);
+    const turn = (step, text) => el("button", { type: "button", class: "btn light", ...(devView.page + step < 1 || devView.page + step > pages ? { disabled: "" } : {}),
+      onclick: () => { devView.page += step; draw(); } }, text);
+    const size = el("select", { class: "pick", "aria-label": "Devices per page", onchange: () => { devView.size = Number(size.value); devView.page = 1; draw(); } },
+      ...DEV_SIZES.map((n) => el("option", { value: String(n) }, String(n))));
+    size.value = String(devView.size);
+    const pager = el("div", { class: "filter-row" }, turn(-1, "← Previous"), el("span", {}, `${devView.page} / ${pages}`), turn(1, "Next →"),
+      el("span", { class: "muted" }, "Devices per page"), size);
     const head = ([k, title]) => el("th", { class: "sortable", tabindex: "0", role: "button", title: "Sort by this column",
-      onclick: () => { if (devView.sort === k) devView.dir = -devView.dir; else { devView.sort = k; devView.dir = 1; } draw(); } },
+      onclick: () => { if (devView.sort === k) devView.dir = -devView.dir; else { devView.sort = k; devView.dir = 1; } devView.page = 1; draw(); } },
       title, devView.sort === k ? (devView.dir > 0 ? " ↑" : " ↓") : "");
     body.replaceChildren(el("p", { class: "trace-summary" }, `${rows.length} device${rows.length === 1 ? "" : "s"}`,
-      rows.length > DEV_SHOWN ? el("span", { class: "muted" }, ` · the first ${DEV_SHOWN} are listed`) : "",
       ...(devices.some((i) => hidden.has(i.mac)) ? [el("span", { class: "muted" }, ` · ${devices.filter((i) => hidden.has(i.mac)).length} hidden `),
         el("button", { type: "button", class: "btn light", onclick: () => { showHidden = !showHidden; draw(); } }, showHidden ? "Leave out hidden" : "List hidden too"),
-        el("button", { type: "button", class: "btn light", onclick: () => setHidden([...hidden], false) }, "Show all")] : [])), bulkBar(listed, hidden, setHidden) || "",
+        el("button", { type: "button", class: "btn light", onclick: () => setHidden([...hidden], false) }, "Show all")] : [])), bulkBar(rows, hidden, setHidden) || "",
     listed.length ? el("div", { class: "card scroll" }, el("table", { class: "ports" },
       el("thead", {}, el("tr", {}, el("th", {}, pickAll(listed, draw)), ...DEV_COLUMNS.map(head))),
       el("tbody", {}, ...listed.map((i) => el("tr", { class: hidden.has(i.mac) ? "down" : "" }, el("td", {}, pickBox(i.mac, draw)),
         ...DEV_COLUMNS.map(([k, , , get]) => (k === "comment" ? commentCell(i) : k === "type" ? el("td", {}, typeMark(i.type))
           : el("td", { class: k === "mac" ? "mono" : "", title: k === "mac" && randomMac(i.mac) ? "Private address: it may change" : "" },
-            get(i), k === "mac" && randomMac(i.mac) ? el("small", { class: "muted" }, " private") : null)))))))) : el("p", { class: "muted" }, "No device to list."));
+            get(i), k === "mac" && randomMac(i.mac) ? el("small", { class: "muted" }, " private") : null)))))))) : el("p", { class: "muted" }, "No device to list."), rows.length > DEV_SIZES[0] ? pager : "");
   };
-  const spec = () => ({ title: "Device inventory", file: "devices", rows: shown(), filters: devView.text ? `text "${devView.text}"` : "",
+  const spec = () => ({ title: "Device inventory", file: "devices", rows: shown(), filters: [devView.vendor ? `vendor "${devView.vendor}"` : "", devView.text ? `text "${devView.text}"` : ""].filter(Boolean).join(", "),
     subtitle: `${shown().length} devices`, columns: DEV_COLUMNS.map(([, title, width, get]) => ({ head: title, width, get })) });
   const search = el("input", { class: "search", type: "search", placeholder: "Filter the devices", value: devView.text, "aria-label": "Filter the devices",
-    oninput: (e) => { devView.text = e.target.value.trim(); draw(); } });
+    oninput: (e) => { devView.text = e.target.value.trim(); devView.page = 1; draw(); } });
+  const vendors = [...new Set(devices.map((i) => i.vendor).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const vendorBox = el("input", { class: "search", type: "search", list: "device-vendors", placeholder: "Vendor", value: devView.vendor, "aria-label": "Vendor",
+    oninput: (e) => { devView.vendor = e.target.value.trim(); devView.page = 1; draw(); } });
   draw();
   // FreeRADIUS: the ticked devices, or all that are listed when none is ticked
   const radius = me.admin ? radiusControls(() => { const rows = shown(), ticked = rows.filter((r) => picked.has(r.mac)); return ticked.length ? ticked : rows; }) : null;
@@ -152,5 +164,5 @@ function deviceInventory(devices, hiddenMacs = []) {
     el("button", { type: "button", class: "btn light", onclick: async () => { try { await downloadList(spec(), await handoutChoice()); } catch (e) { window.alert(e.message); } } }, "Handout (PDF)"),
     el("button", { type: "button", class: "btn light", onclick: () => { try { downloadCSV(spec()); } catch (e) { window.alert(e.message); } } }, "Export CSV")),
     radius ? el("div", { class: "filter-row" }, el("b", {}, "FreeRADIUS"), radius, el("span", { class: "muted" }, " ticked devices, or all listed")) : "",
-    el("div", { class: "filter-row find-row" }, search), body);      // right above the count and the list it filters
+    el("div", { class: "filter-row find-row" }, vendorBox, el("datalist", { id: "device-vendors" }, ...vendors.map((v) => el("option", { value: v }))), search), body);      // right above the count and the list it filters
 }

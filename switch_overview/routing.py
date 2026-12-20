@@ -109,17 +109,21 @@ def own_address(store, source: str, username: str) -> str:
     return user["email"] if user else ""
 
 
-def note_server(store, warnings: list[tuple[str, str]]) -> None:
-    """A server warning that was not there before becomes a system message."""
+def note_server(store, warnings: list[tuple[str, str]], factory: list[str] | tuple = ()) -> None:
+    """A server warning that was not there before becomes a system message. The one about the factory
+    community is new only when a switch is on it that was not there before."""
     values = store.settings_get()
     try:
         known = set(json.loads(values.get("server_seen") or "[]"))
     except ValueError:
         known = set()
+    seen = {f"community:{i}" for i in factory}
     for key, text in warnings:
-        if key not in known:
+        new = not seen <= known if key.startswith("community:") else key not in known
+        if new:
             store.message_add({"kind": "system", "topic": "server", "text": text[:300]})
-    store.settings_set({"server_seen": json.dumps(sorted(k for k, _ in warnings)) if warnings else ""})
+    keys = sorted({k for k, _ in warnings if not k.startswith("community:")} | seen | {k for k in known if k.startswith("community:")})       # told once per switch
+    store.settings_set({"server_seen": json.dumps(keys) if keys else ""})
 
 
 def line(cfg, m: dict[str, Any]) -> str:

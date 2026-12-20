@@ -74,6 +74,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/switches/{switch_id}/offline"): "ack_offline",
     ("POST", "/api/switches/{switch_id}/rack"): "switch_rack",
     ("POST", "/api/router-pairs"): "router_pair",
+    ("POST", "/api/switches/{switch_id}/snmp"): "switch_snmp",
     ("POST", "/api/declared-links"): "link_declare",
     ("DELETE", "/api/declared-links/{link_id}"): "link_forget",
     ("POST", "/api/racks"): "rack_add",

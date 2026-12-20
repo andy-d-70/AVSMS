@@ -12,7 +12,7 @@ import logging
 from dataclasses import replace
 from typing import Any, Iterable
 
-from . import neighbors
+from . import neighbors, snmpown
 from .config import AppCfg, SiteCfg, SwitchCfg, slug
 from .models import is_router
 
@@ -53,7 +53,7 @@ def home(cfg: AppCfg, switch_id: str) -> SiteCfg | None:
 def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str, Any]] = (),
           removed: dict[tuple[str, str], float] | None = None,
           created: Iterable[tuple[str, str]] = (), parents: dict[str, str] | None = None,
-          also: dict[str, list[str]] | None = None) -> None:
+          also: dict[str, list[str]] | None = None, own: dict[str, dict] | None = None) -> None:
     """Rebuilds the sites: the file without removed switches, plus the added switches in
     'rows', then 'moves' (config.yaml switches the web UI put into another site), then
     without removed sites. 'created' are web UI sites that exist even while empty,
@@ -63,7 +63,8 @@ def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str,
     cfg.sites = [site for site, _switches in cfg.file_layout]
     cfg.removed = dict(removed or {})
     for site, switches in cfg.file_layout:
-        site.switches = [sw for sw in switches if ("switch", sw.id) not in cfg.removed]
+        # own SNMP settings first: switches added "with the settings of X" follow X
+        site.switches = [snmpown.apply(sw, own or {}) for sw in switches if ("switch", sw.id) not in cfg.removed]
     reserved = file_ids(cfg)[0]
     cfg._by_id = {sw.id: sw for site in cfg.sites for sw in site.switches}
     hosts = {sw.host for sw in cfg.all_switches()}
@@ -89,6 +90,7 @@ def apply(cfg: AppCfg, rows: Iterable[dict[str, Any]], moves: Iterable[dict[str,
         sw = replace(parent, id=sid, name=row["switch_name"], host=row["host"], site_id=site.id,
                      model=None, fiber_ports=None, snmp_from=parent.id,
                      kind="router" if is_router(row.get("model"), row.get("descr")) else "switch")
+        sw = snmpown.apply(sw, own or {})
         site.switches.append(sw)
         cfg._by_id[sid] = sw
         hosts.add(sw.host)

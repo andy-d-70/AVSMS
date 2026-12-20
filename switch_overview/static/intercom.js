@@ -8,18 +8,14 @@ const STATUSES = { open: "Waiting", accepted: "Accepted, being worked on", appro
 const REPORTS = { bug: "Bug", feature: "Missing feature" };
 const REPORT_STATUSES = { open: "Received", accepted: "Handled here", sent: "Sent to the project", denied: "Rejected", done: "Done" };
 const PROJECT = "https://github.com/andy-d-70/AVSMS/";
-let lastPage = "", reportWanted = false;
+let lastPage = "";
 const pickedMessages = new Set();          // ticked for "Acknowledge" and "Delete" together
 window.addEventListener("hashchange", (e) => {              // which page a report is about: the kind only, no names
   const from = /^#\/([a-z]+)/.exec(new URL(e.oldURL).hash)?.[1] || "sites";
   if (from !== "intercom") lastPage = from;
 });
-$("#report").addEventListener("click", () => {
-  $("#account-menu").hidePopover();
-  reportWanted = true;
-  if (location.hash === "#/intercom") render();
-  else openInbox();
-});
+$("#report").addEventListener("click", () => openReport());
+$("#message-settings").addEventListener("click", () => openMessageSettings());
 
 // the inbox opens in a window over the page; #/intercom stays as a page of its own for links to it
 const inboxBox = $("#inbox-box"), inboxBody = $("#inbox-body");
@@ -48,7 +44,62 @@ function closeInbox() {
   return true;
 }
 const forgetUnsavedIn = (box) => { for (const part of box.querySelectorAll("[data-unsaved]")) markSaved(part); };
-const redrawInbox = () => (inboxBox.open ? drawInbox() : render());
+const redrawInbox = () => (inboxBox.open ? drawInbox() : location.hash === "#/intercom" ? render() : null);
+
+// a form of its own in a small window above the messages
+function messageWindow(fill) {
+  const dialog = el("dialog", { class: "dialog answer message-window" });
+  const msg = el("p", { class: "muted trace-note", role: "status" });
+  const body = el("div");
+  const shut = () => {
+    if (hasUnsaved(dialog) && !window.confirm("There are unsaved changes on this page. Leave without saving?")) return;
+    forgetUnsavedIn(dialog);
+    dialog.close();
+  };
+  dialog.append(body, msg, el("div", { class: "buttons" }, el("button", { type: "button", class: "btn light", onclick: shut }, "Close")));
+  dialog.addEventListener("cancel", (e) => { e.preventDefault(); shut(); });
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  fill(body, msg, () => { dialog.close(); return redrawInbox(); });
+}
+const openRequest = (sites) => messageWindow((body, msg, done) => body.append(askCard(sites, msg, done)));
+const openAnnounce = (sites, extra) => messageWindow((body, msg, done) => body.append(announceCard(sites, extra, msg, done)));
+const openReport = () => messageWindow((body, msg, done) => body.append(reportCard(msg, () => (done(), inboxBox.open || location.hash === "#/intercom" ? null : openInbox()))));
+const openMessageSettings = () => messageWindow(async (body, msg) => {
+  const draw = async () => {
+    try { body.replaceChildren(settingsCard(await api("/api/intercom"), msg, draw)); }
+    catch (e) { adminError(msg, e); }
+  };
+  await draw();
+});
+
+// each user's own choice: what comes to the inbox, and what also comes by mail
+function settingsCard(data, msg, redraw) {
+  const act = async (body) => {
+    try { await sendTo("/prefs", body); await redraw(); await redrawInbox(); }
+    catch (e) { adminError(msg, e); }
+  };
+  const wanted = el("input", { type: "checkbox" });
+  wanted.checked = data.system;
+  wanted.addEventListener("change", () => act({ system: wanted.checked }));
+  const tick = (column, type, label) => {
+    const box = el("input", { type: "checkbox", "aria-label": `${label}: ${column === "types" ? "Intercom" : "Email"}` });
+    box.checked = data[column].includes(type);
+    box.addEventListener("change", () => act({ [column]: box.checked ? [...data[column], type] : data[column].filter((t) => t !== type) }));
+    return box;
+  };
+  const row = (label, inbox, byMail) => el("tr", {}, el("td", {}, label), el("td", {}, inbox),
+    data.can_mail ? el("td", {}, byMail) : null);
+  const choices = el("table", { class: "ports routing" },
+    el("thead", {}, el("tr", {}, el("th", {}, "Message"), el("th", {}, "Intercom"), data.can_mail ? el("th", {}, "Email") : null)),
+    el("tbody", {}, ...Object.entries(SYSTEM_TYPES).filter(([type]) => me.admin || !ADMIN_TYPES.includes(type))
+      .map(([type, label]) => row(label, tick("types", type, label), data.can_mail ? tick("mail", type, label) : null)),
+      row("Announcements", el("span", { class: "muted" }, "always"), data.can_mail ? tick("mail", "announce", "Announcements") : null)));
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "My messages"),
+    data.can_mail ? el("span", { class: "muted" }, "Requests and their answers are always mailed to you.") : null), choices,
+    me.admin ? el("div", { class: "admin-form" }, el("label", { class: "check" }, wanted, "Show me the warnings assigned to others too")) : null);
+}
 const inboxIdle = () => inboxBox.open && !hasUnsaved(inboxBox) && document.querySelectorAll("dialog[open]").length === 1
   && !inboxBox.querySelector("input:focus, textarea:focus, select:focus");
 $("#inbox").addEventListener("click", (e) => {
@@ -157,42 +208,22 @@ function renderIntercom(data, sites, extra, host = $("#sites")) {
     el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(m.switch_id)}`, translate: "no" }, m.switch_name),
     el("span", { class: "muted", translate: "no" }, m.site_name)], [m.text ? el("p", {}, words(m.text)) : null], me.admin ? [remove(m, "Delete")] : []);
 
-  // each user's own choice: what comes to the inbox, and what also comes by mail
-  const wanted = el("input", { type: "checkbox" });
-  wanted.checked = data.system;
-  wanted.addEventListener("change", () => act("/prefs", { system: wanted.checked }));
-  const tick = (column, type, label) => {
-    const box = el("input", { type: "checkbox", "aria-label": `${label}: ${column === "types" ? "Intercom" : "Email"}` });
-    box.checked = data[column].includes(type);
-    box.addEventListener("change", () => act("/prefs", { [column]: box.checked ? [...data[column], type] : data[column].filter((t) => t !== type) }));
-    return box;
-  };
-  const row = (label, inbox, byMail) => el("tr", {}, el("td", {}, label), el("td", {}, inbox),
-    data.can_mail ? el("td", {}, byMail) : null);
-  const choices = el("table", { class: "ports routing" },
-    el("thead", {}, el("tr", {}, el("th", {}, "Message"), el("th", {}, "Intercom"), data.can_mail ? el("th", {}, "Email") : null)),
-    el("tbody", {}, ...Object.entries(SYSTEM_TYPES).filter(([type]) => me.admin || !ADMIN_TYPES.includes(type))
-      .map(([type, label]) => row(label, tick("types", type, label), data.can_mail ? tick("mail", type, label) : null)),
-      row("Announcements", el("span", { class: "muted" }, "always"), data.can_mail ? tick("mail", "announce", "Announcements") : null)));
-
   host.replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "Intercom"), host === inboxBody
     ? el("button", { type: "button", class: "btn light inbox-close", onclick: closeInbox }, "Close ✕") : el("a", { class: "nlink", href: "#/" }, "← Sites")),
+    me.simulated_by ? "" : el("div", { class: "filter-row message-new" },
+      me.admin ? null : button("New request", "primary", () => openRequest(sites)),
+      button("Report", "light", openReport),
+      me.admin ? button("Announce", "light", () => openAnnounce(sites, extra)) : null),
     msg, data.items.length ? bar : "",
-    me.admin || me.simulated_by ? "" : askCard(sites, msg),
     card("Requests", me.admin ? "One list for all administrators: the first answer counts." : null,
       requests.length ? el("div", {}, ...requests.map(request)) : none("No requests.")),
     card("Bugs and ideas", me.admin ? "Sent by your users: you decide what goes to the project." : null,
       reports.length ? el("div", {}, ...reports.map(report)) : none("Nothing reported.")),
-    me.simulated_by ? "" : reportCard(msg),
     card("Messages", null, notes.length ? el("div", {}, ...notes.map(note)) : none("No messages.")),
-    me.admin && !me.simulated_by ? announceCard(sites, extra, msg) : "",
-    me.simulated_by ? "" : card("My messages", data.can_mail ? "Requests and their answers are always mailed to you." : null, choices,
-      me.admin ? el("div", { class: "admin-form" }, el("label", { class: "check" }, wanted, "Show me the warnings assigned to others too")) : null),
     card("System messages", "Switches you can see that stop answering, answer again or report a hardware problem.",
       system.length ? el("div", {}, ...system.map(news)) : none("Nothing has happened.")));
   drawBar();
   inboxBadge(me.admin ? [...requests, ...reports, ...system].filter((m) => m.new).length : 0);
-  if (reportWanted) { reportWanted = false; host.querySelector("#report-card")?.scrollIntoView({ block: "center" }); host.querySelector("#report-card input")?.focus(); }
   if (!me.simulated_by) sendTo("/read").catch(() => {});
 }
 
@@ -202,7 +233,7 @@ const textBox = (label) => {
   return [box, el("label", { class: "wide-field" }, label, box)];
 };
 
-function askCard(sites, msg) {
+function askCard(sites, msg, done) {
   const topic = el("select", {}, ...Object.entries(TOPICS).map(([v, t]) => el("option", { value: v }, t)));
   const site = el("select", {}, el("option", { value: "" }, "–"),
     ...sites.map((s) => el("option", { value: s.id, translate: "no" }, labelOf(s))));
@@ -219,14 +250,14 @@ function askCard(sites, msg) {
     try {
       await sendTo("/requests", { topic: topic.value, site: site.value, switch_id: sw.value, text: text.value });
       markSaved(form);
-      await redrawInbox();
+      await done();
     } catch (err) { adminError(msg, err); }
   });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Ask the administrators"),
     el("span", { class: "muted" }, "All of them see it. You are told here when one of them answers.")), form);
 }
 
-function announceCard(sites, extra, msg) {
+function announceCard(sites, extra, msg, done) {
   const to = el("select", {}, el("option", { value: "all" }, "Everyone"),
     el("optgroup", { label: "A site" }, ...sites.map((s) => el("option", { value: `site:${s.id}`, translate: "no" }, labelOf(s)))),
     el("optgroup", { label: "A user" }, ...extra.users.map((u) => el("option", { value: `user:${u.source}:${u.username}`, translate: "no" }, u.username))),
@@ -244,7 +275,7 @@ function announceCard(sites, extra, msg) {
     try {
       await sendTo("/announce", { to: kind, name: kind === "group" ? group.value : rest.join(":"), text: text.value });
       markSaved(form);
-      await redrawInbox();
+      await done();
     } catch (err) { adminError(msg, err); }
   });
   return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Announce"),
@@ -324,7 +355,7 @@ function answerDialog(m, sites, extra) {
 }
 
 // --- bugs and ideas ------------------------------------------------------------------
-function reportCard(msg) {
+function reportCard(msg, done) {
   const topic = el("select", {}, ...Object.entries(REPORTS).map(([v, t]) => el("option", { value: v }, t)));
   const title = el("input", { type: "text", maxlength: "120", required: "", autocomplete: "off" });
   const text = el("textarea", { rows: "4", maxlength: "4000", required: "" });
@@ -338,10 +369,10 @@ function reportCard(msg) {
       await sendTo("/reports", { topic: topic.value, title: title.value, text: text.value, page: lastPage,
         browser: navigator.userAgent.slice(0, 200), security: security.checked });
       markSaved(form);
-      await redrawInbox();
+      await done();
     } catch (err) { adminError(msg, err); }
   });
-  return el("div", { class: "card", id: "report-card" }, el("div", { class: "card-head" }, el("h2", {}, "Report a bug or a missing feature"),
+  return el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "Report a bug or a missing feature"),
     el("span", { class: "muted" }, "Goes to your administrators. Sent along: the app version, the page you came from and your browser.")), form);
 }
 

@@ -1,0 +1,67 @@
+import dataclasses
+import unittest
+from unittest import mock
+
+from switch_overview import config, inventory, snmp, snmpown
+
+from tests import test_security
+
+CFG = {"snmp_defaults": {"community": "test-only"}, "discovery": {"networks": ["192.0.2.0/24"]}, "sites": [{"name": "Hall", "switches": [
+    {"name": "sw-1", "host": "192.0.2.1"}, {"name": "sw-2", "host": "192.0.2.2"}]}]}
+V3 = {"version": "3", "user": "reader", "auth_protocol": "SHA256", "auth_key": "test-auth-key",
+      "priv_protocol": "AES", "priv_key": "test-priv-key"}
+
+
+class CredsTest(unittest.TestCase):
+    def test_empty_secrets_keep_the_ones_in_use(self):
+        cfg = config.parse(CFG)
+        old = cfg.switch("sw-1").snmp
+        self.assertEqual(snmpown.creds_of(old, {"version": "2c", "community": ""}).community, "test-only")
+        v3 = snmpown.creds_of(old, V3)
+        kept = snmpown.creds_of(v3, {**V3, "auth_key": "", "priv_key": ""})
+        self.assertEqual((kept.auth_key, kept.priv_key), ("test-auth-key", "test-priv-key"))
+        with self.assertRaises(config.ConfigError):
+            snmpown.creds_of(v3, {"version": "2c"})          # no community to keep
+
+    def test_own_settings_follow_the_address_and_the_template(self):
+        cfg = config.parse(CFG)
+        own = {"sw-1": {"host": "192.0.2.1", "snmp": V3}, "sw-2": {"host": "192.0.2.99", "snmp": V3}}
+        added = {"switch_id": "sw-3", "site_id": "hall", "site_name": "Hall", "switch_name": "sw-3",
+                 "host": "192.0.2.3", "snmp_from": "sw-1", "model": "", "descr": ""}
+        inventory.apply(cfg, [added], own=own)
+        self.assertEqual([cfg.switch(i).snmp.version for i in ("sw-1", "sw-2", "sw-3")], ["3", "2c", "3"])
+        inventory.apply(cfg, [added])
+        self.assertEqual(cfg.switch("sw-1").snmp.version, "2c")
+
+
+class PageTest(unittest.TestCase):
+    setUp, tearDown = test_security.SecurityPageTest.setUp, test_security.SecurityPageTest.tearDown
+    bare, client = test_security.SecurityPageTest.bare, test_security.SecurityPageTest.client
+
+    def test_saved_sealed_and_never_shown(self):
+        admin = self.client()
+        sid = self.cfg.all_switches()[0].id
+        url = f"/api/switches/{sid}/snmp"
+        self.assertEqual(self.client(user="viewer").get(url).status_code, 403)
+        r = admin.post(url, json={"values": V3})
+        self.assertEqual(r.status_code, 200, r.text)
+        d = admin.get(url).json()
+        self.assertEqual((d["own"], d["version"], d["has"]["auth_key"]), (True, "3", True))
+        self.assertNotIn("test-auth-key", admin.get(url).text)
+        with open(self.cfg.database, "rb") as f:
+            self.assertNotIn(b"test-auth-key", f.read())
+        self.assertEqual(admin.post(url, json={"reset": True}).status_code, 200)
+        self.assertFalse(admin.get(url).json()["own"])
+
+    def test_refused_when_the_switch_does_not_answer(self):
+        admin = self.client()
+        self.cfg.demo = False
+        url = f"/api/switches/{self.cfg.all_switches()[0].id}/snmp"
+        with mock.patch.object(snmp, "identify", side_effect=ConnectionError("no answer")):
+            r = admin.post(url, json={"values": V3})
+        self.assertEqual(r.status_code, 409)
+        self.assertFalse(admin.get(url).json()["own"])
+
+
+if __name__ == "__main__":
+    unittest.main()

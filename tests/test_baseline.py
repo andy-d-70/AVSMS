@@ -26,6 +26,12 @@ def answers(**more):
 
 
 class RulesTest(unittest.TestCase):
+    def test_the_time_zone_name_is_shown_only(self):
+        self.assertEqual(baseline.clean({"tz_name": "CET", "tz_hours": "1"}), {"tz_hours": "1"})
+        rows = {r["item"]: r for r in baseline.compare({"tz_hours": "1", "tz_name": "CET"}, {"tz_hours": "1", "tz_name": "ZZZZ"}, {})}
+        self.assertEqual((rows["tz_name"]["state"], rows["tz_name"]["fix"], rows["tz_name"]["have"]), ("shown", False, "ZZZZ"))
+        self.assertEqual([r["item"] for r in baseline.compare({"location": "x"}, {"location": "x", "tz_name": "ZZZZ"}, {})], ["location"])
+
     def test_what_is_typed(self):
         got = baseline.clean({"syslog_hosts": ["192.0.2.5", "Log.Example.org:1514 TLS", " "], "tz_hours": "01", "location": " ",
                               "ssh": "on"})

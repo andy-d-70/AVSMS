@@ -12,6 +12,7 @@ from typing import Any
 from dataclasses import replace
 
 from .config import AppCfg, SwitchCfg, slug
+from .snmp import NEAR_BITS, common_bits
 
 
 def of(port: dict) -> list[dict]:
@@ -52,17 +53,6 @@ def router_addresses(snapshot: dict) -> list[str]:
     return sorted(found)
 
 
-NEAR_BITS = 22          # this much in common with the switch that sees it: the same management network
-
-
-def _common(a: Any, b: Any) -> int:
-    """Leading bits two IPv4 addresses share; 0 when one of them is none."""
-    try:
-        return 32 - (int(ipaddress.IPv4Address(a)) ^ int(ipaddress.IPv4Address(b))).bit_length()
-    except ValueError:
-        return 0
-
-
 def macs_of(entries: list[dict]) -> set[str]:
     """The chassis MACs of neighbours, as the address tables write them."""
     return {str(n["chassis"]).replace(":", "").lower() for n in entries if n.get("chassis")}
@@ -74,10 +64,10 @@ def ask_address(cfg: AppCfg, parent_host: str, lldp: dict, known: dict[str, list
     switch that sees it, that one is taken. known: {MAC as 12 hex digits: addresses}."""
     announced = lldp.get("address") or ""
     mine = known.get(str(lldp.get("chassis") or "").replace(":", "").lower())
-    if not mine or _common(announced, parent_host) >= NEAR_BITS:
+    if not mine or common_bits(announced, parent_host) >= NEAR_BITS:
         return announced
-    best = max(mine, key=lambda ip: _common(ip, parent_host))
-    if _common(best, parent_host) < NEAR_BITS:
+    best = max(mine, key=lambda ip: common_bits(ip, parent_host))
+    if common_bits(best, parent_host) < NEAR_BITS:
         return announced
     try:
         return probe_address(cfg, {"address": best})

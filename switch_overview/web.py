@@ -28,7 +28,8 @@ from pydantic import BaseModel, Field, field_validator
 from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
-from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, stpadvice, stpfix, subsites, sso as ssomod, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
+from .status import OF_SWITCHES
+from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, snmpown, stpadvice, stpfix, subsites, sso as ssomod, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -399,7 +400,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                      auth=authmod.Authenticator(auth_cfg, store, ldap, sso,
                                                admins=frozenset(cfg.admins)))
         inventory.apply(cfg, store.discovered_all(), store.moves_all(),     # before start(): it prunes unknown ids
-                        store.removed_all(), store.sites_created(), store.site_parents(), store.also_all())
+                        store.removed_all(), store.sites_created(), store.site_parents(), store.also_all(), store.snmp_all())
         cfg.discovery_added = tuple(store.networks_all())
         set_names()
         store.seal_secrets()               # plain text from an earlier version
@@ -482,7 +483,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         store = state["store"]
         rows = [await asyncio.to_thread(read) for read in (
             store.discovered_all, store.moves_all, store.removed_all, store.sites_created,
-            store.site_parents, store.also_all)]
+            store.site_parents, store.also_all, store.snmp_all)]
         before = {s.id: s for s in cfg.all_switches()}
         new.disabled, new.discovery_added = cfg.disabled, cfg.discovery_added
         inventory.apply(new, *rows)
@@ -504,7 +505,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         inventory.apply(cfg, await asyncio.to_thread(store.discovered_all),
                         await asyncio.to_thread(store.moves_all), await asyncio.to_thread(store.removed_all),
                         await asyncio.to_thread(store.sites_created), await asyncio.to_thread(store.site_parents),
-                        await asyncio.to_thread(store.also_all))
+                        await asyncio.to_thread(store.also_all), await asyncio.to_thread(store.snmp_all))
         set_names()
 
     async def reverse_checked(address: str) -> tuple[str, bool]:
@@ -829,11 +830,27 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
 
     def server_warnings(acked: dict[str, Any]) -> list[dict[str, Any]]:
         """Blocking. Current warnings with who acknowledged them; an acknowledgement of a
-        warning that is gone is forgotten, so it shows again when it comes back."""
-        found = state["status_warnings"]()
-        for key in set(acked) - {k for k, _ in found}:
-            state["store"].ack_set(SERVER_ACKS, key, None)
-        return [{"key": k, "text": t, "by": (acked.get(k) or {}).get("by")} for k, t in found]
+        warning that is gone is forgotten, so it shows again when it comes back. The factory
+        community is acknowledged per switch: it comes back only for one that is new."""
+        found, factory = state["status_warnings"](), state["factory_switches"]()
+        keys = {k for k, _ in found}
+        fixed = {OF_SWITCHES + s.id for s in cfg.all_switches() if not s.snmp.default_community}
+        for key in set(acked):
+            if key in fixed or (not key.startswith(OF_SWITCHES) and key not in keys):
+                state["store"].ack_set(SERVER_ACKS, key, None)
+
+        def by(key: str) -> str | None:
+            if not key.startswith(OF_SWITCHES):
+                return (acked.get(key) or {}).get("by")
+            names = [(acked.get(OF_SWITCHES + i) or {}).get("by") for i in factory]
+            return names[-1] if names and all(names) else None
+        return [{"key": k, "text": t, "by": by(k)} for k, t in found]
+
+    def mark_server(key: str, user: str | None) -> None:
+        """Blocking. user None = not acknowledged any more."""
+        rows = [OF_SWITCHES + i for i in state["factory_switches"]()] if key.startswith(OF_SWITCHES) else [key]
+        for row in rows:
+            state["store"].ack_set(SERVER_ACKS, row, user, time.time())
 
     @app.post("/api/health/server", dependencies=[Depends(same_origin)])
     async def acknowledge_server(body: ServerAck, user=Depends(require_user)):
@@ -841,8 +858,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             raise HTTPException(403, "only administrators acknowledge server warnings")
         if body.ack and body.key not in {k for k, _ in await asyncio.to_thread(state["status_warnings"])}:
             raise HTTPException(409, "this warning is gone")
-        await asyncio.to_thread(state["store"].ack_set, SERVER_ACKS, body.key,
-                                user["username"] if body.ack else None, time.time())
+        await asyncio.to_thread(mark_server, body.key, user["username"] if body.ack else None)
         log.warning("user %s %s the server warning %r", user["username"],
                     "acknowledged" if body.ack else "took back the acknowledgement of", body.key[:60])
         return {"ok": True}
@@ -867,9 +883,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 done += len(todo)
         if user["admin"]:
             acked = (await asyncio.to_thread(store.acks_all)).get(SERVER_ACKS) or {}
-            for key, _text in await asyncio.to_thread(state["status_warnings"]):
-                if key not in acked:
-                    await asyncio.to_thread(store.ack_set, SERVER_ACKS, key, name, now)
+            for warning in await asyncio.to_thread(server_warnings, acked):
+                if not warning["by"]:
+                    await asyncio.to_thread(mark_server, warning["key"], name)
                     done += 1
         request.state.journal_detail = f"{done} warnings"
         log.warning("user %s acknowledged all warnings (%d)", name, done)
@@ -1632,6 +1648,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
 
     settingsweb.register(app, state, cfg, administrator, same_origin, inventory_lock)
     portlimits.register(app, state, cfg, administrator, same_origin)
+    snmpown.register(app, state, cfg, administrator, same_origin, inventory_lock, reapply)
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc):

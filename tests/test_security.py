@@ -1,6 +1,7 @@
 """Security page and the login network gate (python -m unittest -v)."""
 import asyncio
 import os
+import dataclasses
 import sqlite3
 import tempfile
 import unittest
@@ -257,6 +258,25 @@ class SecurityPageTest(unittest.TestCase):
         data = admin.get("/api/status").json()       # about switches: on the Network page, not under the server
         self.assertIn("1 switch uses the factory SNMP community (public/private): SW 1", data["switch_warnings"])
         self.assertFalse([w for w in data["warnings"] if "community" in w])
+
+    def test_factory_community_stays_acknowledged(self):
+        admin = self.client()
+        self.cfg.demo = False
+        def warning():
+            return next(w for w in admin.get("/api/health").json()["server"] if w["key"].startswith("community:"))
+        first = self.cfg.all_switches()[0]
+        second = dataclasses.replace(first, id="sw-new", name="SW new")
+        self.cfg.sites[0].switches.append(second)
+        self.cfg._by_id[second.id] = second
+        self.assertIsNone(warning()["by"])
+        self.cfg.disabled[first.id] = 0.0                     # one less: another list, another key
+        self.assertEqual(admin.post("/api/health/server", json={"key": warning()["key"]}).status_code, 200)
+        self.assertEqual(warning()["by"], "alice")
+        del self.cfg.disabled[first.id]                       # one that was never acknowledged
+        self.assertIsNone(warning()["by"])
+        self.assertEqual(admin.post("/api/health/server", json={"key": warning()["key"]}).status_code, 200)
+        self.cfg.disabled[second.id] = 0.0                    # fewer than acknowledged: stays quiet
+        self.assertEqual(warning()["by"], "alice")
 
     def test_backup_state_shown_without_secrets(self):
         d = self.client().get("/api/security").json()["backup"]

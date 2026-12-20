@@ -33,7 +33,7 @@ class ParseTest(unittest.TestCase):
 
     def test_man_addresses(self):
         table = {"0.5.1.1.4.192.0.2.7": 2, "0.6.1.2.16.1.2.3.4": 2, "0.7.1.1.4.999.0.0.1": 2, "x": 1}
-        self.assertEqual(snmp.man_addresses(table), {("0", "5", "1"): "192.0.2.7"})
+        self.assertEqual(snmp.man_addresses(table), {("0", "5", "1"): ["192.0.2.7"]})
 
     def test_config_defaults_and_limits(self):
         cfg = config.parse(BASE)

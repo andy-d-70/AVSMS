@@ -1,0 +1,96 @@
+"""SNMP settings of one switch, set from its ☰ menu (administrators).
+
+Stored sealed, bound to the address they were saved for, and laid over what
+config.yaml or "use the settings of switch X" says (inventory.apply). Secrets
+are never sent to the browser.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import asdict, replace
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from . import config, snmp
+
+log = logging.getLogger(__name__)
+SECRETS = ("community", "auth_key", "priv_key")
+SHOWN = ("version", "user", "auth_protocol", "priv_protocol", "port", "timeout", "retries")
+
+
+class Change(BaseModel):
+    model_config = {"extra": "forbid"}
+    values: dict[str, str] = Field(default_factory=dict, max_length=20)
+    copy_from: str = Field("", max_length=128)
+    reset: bool = False       # back to what config.yaml says
+    anyway: bool = False      # save although the switch does not answer with them
+
+
+def apply(switch: config.SwitchCfg, own: dict[str, dict[str, Any]]) -> config.SwitchCfg:
+    """The switch with its own settings, if there are any for this address."""
+    entry = own.get(switch.id)
+    if not entry or entry.get("host") != switch.host:
+        return switch
+    try:
+        return replace(switch, snmp=config._creds({}, entry.get("snmp"), f"switch '{switch.id}'"))
+    except config.ConfigError as exc:
+        log.warning("own SNMP settings ignored: %s", exc)
+        return switch
+
+
+def creds_of(current: config.SnmpCreds, values: dict[str, str]) -> config.SnmpCreds:
+    """What was typed; an empty secret keeps the one in use. Raises ConfigError."""
+    merged = {k: v.strip() if k not in SECRETS else v for k, v in values.items() if v.strip()}
+    version = merged.get("version", current.version)
+    needed = ("community",) if version == "2c" else ("auth_key",) * (merged.get("auth_protocol", "none") != "none") \
+        + ("priv_key",) * (merged.get("priv_protocol", "none") != "none")
+    for key in needed:
+        if key not in merged and current.version == version and getattr(current, key):
+            merged[key] = getattr(current, key)
+    if version == "2c" and "community" not in merged:
+        raise config.ConfigError("a community is needed")
+    return config._creds({}, merged)
+
+
+def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administrator, same_origin,
+             lock: asyncio.Lock, reapply) -> None:
+    def known(switch_id: str) -> config.SwitchCfg:
+        sw = cfg.switch(switch_id)
+        if not sw:
+            raise HTTPException(404, "unknown switch")
+        return sw
+
+    @app.get("/api/switches/{switch_id}/snmp")
+    async def shown(switch_id: str, user=Depends(administrator)):
+        sw = known(switch_id)
+        own = await asyncio.to_thread(state["store"].snmp_all)
+        return {**{k: getattr(sw.snmp, k) for k in SHOWN},
+                "has": {k: bool(getattr(sw.snmp, k)) and (k != "community" or sw.snmp.version == "2c") for k in SECRETS},
+                "own": own.get(sw.id, {}).get("host") == sw.host,
+                "others": [{"id": s.id, "name": s.name} for s in cfg.all_switches() if s.id != sw.id]}
+
+    @app.post("/api/switches/{switch_id}/snmp", dependencies=[Depends(same_origin)])
+    async def change(switch_id: str, body: Change, request: Request, user=Depends(administrator)):
+        sw = known(switch_id)
+        request.state.journal_detail = sw.name[:100]      # never the values: they hold secrets
+        value = None
+        if not body.reset:
+            try:
+                creds = known(body.copy_from).snmp if body.copy_from else creds_of(sw.snmp, body.values)
+            except config.ConfigError as exc:
+                raise HTTPException(422, str(exc).removeprefix("snmp_defaults: ")) from None
+            if not body.anyway and not cfg.demo:
+                try:
+                    await snmp.identify(replace(sw, snmp=creds))
+                except ConnectionError as exc:
+                    raise HTTPException(409, f"NOANSWER: {sw.name} does not answer with these settings ({exc})") from None
+            value = {"host": sw.host, "snmp": {k: v for k, v in asdict(creds).items() if v is not None}}
+        async with lock:
+            await asyncio.to_thread(state["store"].snmp_set, sw.id, value)
+            await reapply()
+        log.warning("user %s %s the SNMP settings of %s", user["username"], "reset" if body.reset else "changed", sw.name)
+        await state["poller"].refresh(sw.id, 0)
+        return {"ok": True}

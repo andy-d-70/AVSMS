@@ -209,6 +209,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
                 "busy": round(100 * needed / cfg.poll_interval_s, 1) if needed is not None else None,
                 "certificate": certificate(cfg, web)}
 
+    def factory_of(switches: list) -> list[str]:
+        return [] if cfg.demo else [s.id for s in switches if s.snmp.default_community]
+
     def warnings_of(found: dict[str, Any]) -> list[tuple[str, str]]:
         """-> (key, text). The key says what an acknowledgement covers: while it stays the same
         the warning stays quiet; a new switch or another failed backup gives a new key."""
@@ -223,7 +226,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
             days = int((cert["expires"] - time.time()) // DAY_S)
             out.append((f"cert:{int(cert['expires'])}:{days < 0}",
                         f"The certificate expires in {days} days" if days >= 0 else "The certificate has expired"))
-        factory = [] if cfg.demo else [s for s in found["switches"] if s.snmp.default_community]
+        factory = [s for s in found["switches"] if s.id in factory_of(found["switches"])]
         default = [s.name for s in factory]
         if default:
             which = hashlib.sha256("\n".join(sorted(s.id for s in factory)).encode()).hexdigest()[:16]
@@ -258,7 +261,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
         journal.prune(state["store"])
         intercom.prune(state["store"])
         if not cfg.demo:
-            routing.note_server(state["store"], warnings_of(found))
+            routing.note_server(state["store"], warnings_of(found), factory_of(found["switches"]))
 
     async def sampler() -> None:
         await asyncio.sleep(FIRST_S)
@@ -333,3 +336,4 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, web, require_user
 
     state["status_start"], state["status_stop"] = start, stop
     state["status_warnings"] = lambda: warnings_of(figures())
+    state["factory_switches"] = lambda: factory_of(active())

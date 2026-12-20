@@ -966,6 +966,53 @@ async function declareLink(n, switches) {
     body: JSON.stringify({ router_id: n.id, router_port: port.value, switch_id: sw.value, switch_port: Number(number.value) }) }));
 }
 
+// the SNMP settings of one switch; stored secrets are never sent here
+async function openSnmp(sw) {
+  const url = `/api/switches/${encodeURIComponent(sw.id)}/snmp`;
+  let now;
+  try { now = await api(url); } catch (e) { window.alert(e.message); return; }
+  const dialog = el("dialog", { class: "dialog snmp-own" });
+  const msg = el("p", { class: "error", role: "alert" });
+  const fields = SNMP_FIELDS.map((s) => {
+    const secret = s.type === "secret";
+    const input = s.choices ? el("select", {}, ...s.choices.map(([v, t]) => el("option", { value: v }, t)))
+      : el("input", { type: secret ? "password" : s.type || "text", maxlength: "512", autocomplete: secret ? "new-password" : "off",
+        placeholder: secret ? (now.has[s.key] ? "stored (empty = keep)" : "") : s.placeholder || "" });
+    if (!secret) input.value = now[s.key] ?? (s.choices ? "none" : "");
+    return { key: s.key, input, row: el("label", {}, s.label, input) };
+  });
+  const from = el("select", {}, el("option", { value: "" }, "–"), ...now.others.map((o) => el("option", { value: o.id, translate: "no" }, o.name)));
+  const typed = el("div", {}, ...fields.map((f) => f.row));
+  from.addEventListener("change", () => { typed.hidden = !!from.value; });
+  const version = fields.find((f) => f.key === "version").input;      // only the fields of that version
+  const fit = () => { for (const f of fields) f.row.hidden = f.key === "community" ? version.value !== "2c" : /^(user|auth_|priv_)/.test(f.key) && version.value !== "3"; };
+  version.addEventListener("change", fit);
+  fit();
+  const save = async (more) => {
+    msg.textContent = "Asking the switch …";
+    try {
+      await api(url, { method: "POST", body: JSON.stringify({ values: from.value ? {} : Object.fromEntries(fields.map((f) => [f.key, f.input.value])),
+        copy_from: from.value, ...more }) });
+      dialog.close();
+      await render();
+    } catch (e) {
+      msg.textContent = "";
+      if (e.message.startsWith("NOANSWER: ")) {
+        if (window.confirm(`${e.message.slice(10)}\n\nSave them anyway?`)) await save({ ...more, anyway: true });
+      } else msg.textContent = e.message;
+    }
+  };
+  const form = el("form", {}, el("label", {}, "Copy from switch", from), typed,
+    el("div", { class: "buttons" }, el("button", { type: "submit", class: "btn approve" }, "Save"),
+      now.own ? el("button", { type: "button", class: "btn light", onclick: () => save({ reset: true }) }, "Back to the default") : null,
+      el("button", { type: "button", class: "btn light", onclick: () => dialog.close() }, "Cancel")));
+  form.addEventListener("submit", (e) => { e.preventDefault(); save({}); });
+  dialog.append(el("h3", {}, "SNMP settings"), el("p", { translate: "no" }, sw.name), form, msg);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   const menu = into || el("div", { class: "menu", popover: "auto" });
   const item = (label, action) => el("button", { type: "button", onclick: () => { menu.hidePopover(); action(); } }, label);
@@ -991,6 +1038,7 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
     menu.append(item(sw.disabled ? "Enable (poll again)" : "Disable (stop polling)", () => setEnabled(sw, !!sw.disabled)));
   }
   if (me.admin || canOn(site, "discover")) menu.append(item("Rack …", () => openPlace(sw)));
+  if (me.admin) menu.append(item("SNMP settings …", () => openSnmp(sw)));
   if (sw.kind === "router" && me.admin) {
     const switches = [...new Map(sites.flatMap((s) => s.switches).map((x) => [x.id, x])).values()];
     menu.append(item("Declare standby link …", () => declareLink(sw, switches)));
@@ -3447,7 +3495,7 @@ async function render() {
     $("#login-page").hidden = true; $("#app").hidden = false;
     simulationBar();
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
-    topNav(); $("#my-password").hidden = !me.can_change_password; otpBanner(); showFreeze();
+    topNav(); $("#my-password").hidden = !me.can_change_password; $("#message-settings").hidden = !!me.simulated_by; otpBanner(); showFreeze();
     if (me.language && me.language !== LANG && keepLanguage(me.language)) { location.reload(); return; }
     if (me.password_expired) {                          // the server answers nothing else until it is changed
       $("#sites").hidden = false; $("#switch").hidden = true;
