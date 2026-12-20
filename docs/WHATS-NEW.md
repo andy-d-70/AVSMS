@@ -7,7 +7,8 @@ exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 Notes for what is not released yet go under `Unreleased`; rename it to the version at the release.
 
-## Unreleased
+## 0.2.6-beta
+Released: 2026-12-20
 
 ### Routers, menus and messages
 The envelope opens Intercom in a window over the page you are on. Routers with VRRP: open the

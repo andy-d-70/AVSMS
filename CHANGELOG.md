@@ -2,7 +2,7 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.2.6-beta (2026-12-20)
 
 ```
 + Server status: what AVSMS has written to disk, and about how much per day

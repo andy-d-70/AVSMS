@@ -5,30 +5,95 @@
 Click around in the real web interface on made-up data: nothing to install, nothing is saved. Patching, PoE
 restart, Locate and Dark mode are simulated; acknowledge the alarms, write an announcement, add a found switch to a site.
 
+## What and why?
+
+The control desk for NETGEAR AV Line switches: every site, switch and port at hand, and which VLAN is
+patched where. In an AV network the question is usually "what is on that port, and why is that camera
+dark?" AVSMS answers it in the browser, without a login on each switch. Small footprint: a modest VM
+is enough. No Docker, never runs as root. English and German.
+
+> **Status: BETA 0.2.6. Well tested on Debian 13.** [What has been verified on real hardware](#tested-on-real-hardware).
+
 Formerly *Switch Overview*; folders, the service and the commands keep the name `switch-overview` for now.
-The interface is available in English and German.
 
-The control desk for NETGEAR AV Line switches: every site,
-switch and port at hand, and which VLAN is patched where. Switches report a lost link at once
-(SNMP traps), and if you allow it you can patch a port, restart a camera over PoE, or blink a
-switch's LEDs to find it in the rack. Small footprint: a modest VM is enough. No Docker, never runs as root.
+## Quick install
 
-> **Status: BETA 0.2.5. Well tested on Debian 13.** The list below starts with what has been verified on real hardware.
+On Debian 13 (details and HTTPS: [INSTALL.md](INSTALL.md)):
 
-## Tested on real hardware
+```bash
+sudo apt update && sudo apt install -y git
+sudo git clone https://github.com/andy-d-70/AVSMS.git /opt/switch-overview
+sudo /opt/switch-overview/install.sh
+```
 
-NETGEAR AV Line switches:
+The installer asks for what is missing and ends with a running, checked web server.
 
-- **Read:** ports, VLANs, neighbours, PoE and link state by SNMP v2c; hardware health
-- **Traps:** link and PoE traps of a switch arrive over SNMPv3 and show up as events
-- **Write (optional, off by default, SNMPv3 with a write user of its own, enabled per switch):**
-  - restart the device on a PoE port (some series): [docs/POE.md](docs/POE.md)
-  - patch an access port into another untagged VLAN and save the switch configuration (some series, beta): [docs/PATCHING.md](docs/PATCHING.md)
-  - **Locate** (blink a switch's LEDs to find it in the rack) and **Dark mode** (LEDs off), on firmware with LED control
-  - correct settings that differ from your **switch baseline** and save the configuration, allowed per switch on its own (not yet verified on hardware)
-  - nothing else is written to a switch
+### Update
 
-## Features
+```bash
+sudo /opt/switch-overview/install.sh     # offers newer releases, backs up first, keeps settings and data
+```
+
+From 0.1.2 or earlier, or installed before the project moved: see [INSTALL.md](INSTALL.md#update-already-installed).
+
+## What it can do
+
+- **See:** every site and switch, the front panel with VLAN colours, what is connected to each port
+- **Find:** any device by name, IP, MAC address or vendor, down to switch and port; trace a VLAN through the network
+- **Map:** topology from LLDP, with routers, blocked and standby links
+- **Be told:** switches report a lost link at once (SNMP traps); messages and alerts, also by mail or Teams
+- **Act, only if you allow it:** patch a port, restart a camera over PoE, blink a switch's LEDs to find it in the rack
+- **Keep order:** racks, inventory, comments, spanning tree advice, switch baseline, export to NetBox
+- **Control who sees what:** roles per site, VLANs and ports per user, one-time passwords, LDAP and single sign-on
+
+## Screenshots
+
+The map, with made-up data:
+
+![Map of all sites](docs/screenshots/map-all.png)
+
+| One site, the rest behind it | Walking the links with the arrow keys |
+|---|---|
+| ![Map of one site](docs/screenshots/map-site.png) | ![Arrow-key view](docs/screenshots/map-walk.png) |
+
+| A switch with a trunk port selected | Inventory with comments and PoE |
+|---|---|
+| ![Switch page](docs/screenshots/switch-live.png) | ![Inventory page](docs/screenshots/inventory.png) |
+
+### Phone and iPad
+
+The same pages in a narrow window (demo data). The phone and iPad views are getting more attention in the next releases.
+
+| Phone: switch | Phone: map | Phone: VLANs |
+|---|---|---|
+| ![Switch on a phone](docs/screenshots/mobile-switch.png) | ![Map on a phone](docs/screenshots/mobile-map.png) | ![VLANs on a phone](docs/screenshots/mobile-vlans.png) |
+
+| iPad: switch | iPad: map |
+|---|---|
+| ![Switch on an iPad](docs/screenshots/ipad-switch.png) | ![Map on an iPad](docs/screenshots/ipad-map.png) |
+
+### Design mockups
+
+Early design drafts: the running UI has more pages and controls.
+
+The UI is laid out for screens of 1920 px and wider. Mockups with sample data:
+
+| Sites | Switch |
+|---|---|
+| ![Sites](docs/screenshots/sites.png) | ![Switch](docs/screenshots/switch.png) |
+
+Switch view: port colour = untagged VLAN, coloured strip = tagged VLANs, faded = no link,
+hatched = tagged only. Sources in [`docs/mockups/`](docs/mockups/).
+
+## Security
+
+AVSMS reads your switches over SNMP. Writing is off by default: an administrator enables it per switch, and it then uses its own encrypted SNMPv3 user.
+A login is required, access can be limited to your own networks, and sign-ins and changes are logged. Switch credentials stay on the server.
+Only the latest release gets fixes. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not as a public issue.
+
+# Details
+
+## All features
 
 **Overview and search**
 - Site list; move any switch to another site from its ☰ menu; a switch can be shown in several sites; racks (Inventory > Racks) with a place per switch and other devices (server, firewall, patch panel …)
@@ -85,63 +150,27 @@ NETGEAR AV Line switches:
 - Encrypted backups (AES-256-GCM, operator's password) to local, NFS, scp or SMB, each one checked by opening it; every update backs up first and stops if that fails; restore with `install.sh --restore`
 - Update check on click only; optional password reset by mail (SMTP or Microsoft 365): [docs/MAIL.md](docs/MAIL.md)
 
+## Tested on real hardware
+
+NETGEAR AV Line switches:
+
+- **Read:** ports, VLANs, neighbours, PoE and link state by SNMP v2c; hardware health
+- **Traps:** link and PoE traps of a switch arrive over SNMPv3 and show up as events
+- **Write (optional, off by default, SNMPv3 with a write user of its own, enabled per switch):**
+  - restart the device on a PoE port (some series): [docs/POE.md](docs/POE.md)
+  - patch an access port into another untagged VLAN and save the switch configuration (some series, beta): [docs/PATCHING.md](docs/PATCHING.md)
+  - **Locate** (blink a switch's LEDs to find it in the rack) and **Dark mode** (LEDs off), on firmware with LED control
+  - correct settings that differ from your **switch baseline** and save the configuration, allowed per switch on its own (not yet verified on hardware)
+  - nothing else is written to a switch
+
 ## Not yet verified on hardware
 
 - **Models and SNMP:** not every model; polling with SNMPv3; PoE and SFP marking; spanning tree state and several neighbours per port
 - **Seen in SNMP answers only, functions not yet on hardware:** device search, hardware health, the core from spanning tree priority, switches in several sites
-- **Tested with demo or made-up data only:** link aggregation, error counters, PoE budget, change history, live view, acknowledging hardware messages, PoE class, router interface details, RouterOS router nodes, VLAN-group names in per-user limits, the NetBox export (no import into a real NetBox yet)
+- **Tested with demo or made-up data only:** link aggregation, error counters, PoE budget, change history, live view, acknowledging hardware messages, PoE class, router interface details, RouterOS router nodes, VLAN-group names in per-user limits, SNMP settings per switch, the NetBox export (no import into a real NetBox yet)
 - **Alerts:** the alerts, log and teams are tested with local test traps only; Teams not against a real tenant
 - **Login and server:** LDAP, single sign-on (made-up provider only), roles, disabled switches, pm2, uninstall, the installer's release choice and log rotation, password reset with a real mail server, network scan, autodiscover, discovery from the map, the outbound proxy, Safari / iPad
 - A healthy fan reporting a code NETGEAR's definition does not list (shown as normal); some models list more fans than they have
-
-## Install and update
-
-New installation: [INSTALL.md](INSTALL.md). Update of an installed one:
-
-```bash
-sudo /opt/switch-overview/install.sh     # offers newer releases, keeps settings and data, checks
-```
-
-From 0.1.2 or earlier, run `sudo git -C /opt/switch-overview pull` once before it.
-
-## Screenshots
-
-The map, with made-up data:
-
-![Map of all sites](docs/screenshots/map-all.png)
-
-| One site, the rest behind it | Walking the links with the arrow keys |
-|---|---|
-| ![Map of one site](docs/screenshots/map-site.png) | ![Arrow-key view](docs/screenshots/map-walk.png) |
-
-| A switch with a trunk port selected | Inventory with comments and PoE |
-|---|---|
-| ![Switch page](docs/screenshots/switch-live.png) | ![Inventory page](docs/screenshots/inventory.png) |
-
-### Phone and iPad
-
-The same pages in a narrow window (demo data). The phone and iPad views are getting more attention in the next releases.
-
-| Phone: switch | Phone: map | Phone: VLANs |
-|---|---|---|
-| ![Switch on a phone](docs/screenshots/mobile-switch.png) | ![Map on a phone](docs/screenshots/mobile-map.png) | ![VLANs on a phone](docs/screenshots/mobile-vlans.png) |
-
-| iPad: switch | iPad: map |
-|---|---|
-| ![Switch on an iPad](docs/screenshots/ipad-switch.png) | ![Map on an iPad](docs/screenshots/ipad-map.png) |
-
-### Design mockups
-
-Early design drafts: the running UI has more pages and controls.
-
-The UI is laid out for screens of 1920 px and wider. Mockups with sample data:
-
-| Sites | Switch |
-|---|---|
-| ![Sites](docs/screenshots/sites.png) | ![Switch](docs/screenshots/switch.png) |
-
-Switch view: port colour = untagged VLAN, coloured strip = tagged VLANs, faded = no link,
-hatched = tagged only. Sources in [`docs/mockups/`](docs/mockups/).
 
 ## Requirements
 
@@ -266,9 +295,9 @@ venv/bin/pip install -r requirements-dev.txt
 venv/bin/python -m unittest -v
 ```
 
-## Contributing and security
+## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
