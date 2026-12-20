@@ -1,4 +1,6 @@
 import json
+import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -26,3 +28,9 @@ class DemoSiteTest(unittest.TestCase):
             self.assertTrue(answers["/api/topology?site="]["links"])       # the map shows a network
             self.assertEqual(answers["/api/me"]["idle_minutes"], 0)
             self.assertNotIn("$2b$", text)                                  # no password hash
+            # nothing of the building machine: only example ranges (13.x are made-up firmware versions)
+            foreign = {a for a in re.findall(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])", text)
+                       if not a.startswith(("192.0.2.", "198.51.100.", "203.0.113.", "198.18.", "198.19.",
+                                            "255.", "0.", "127.", "13.0."))}
+            self.assertEqual(foreign, set())
+            self.assertNotIn(socket.gethostname().lower(), text.lower().split('"'))

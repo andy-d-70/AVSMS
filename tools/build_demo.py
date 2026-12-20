@@ -42,7 +42,7 @@ def settings(tmp: Path) -> config.AppCfg:
     (tmp / "htpasswd").write_text(f"{USER}:{bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()}\n")
     raw.update(database=str(tmp / "demo.db"), admins=[USER],
                discovery={"users": [USER], "networks": ["203.0.113.0/24"]},
-               auth={"htpasswd": str(tmp / "htpasswd"), "idle_minutes": 0})
+               auth={"htpasswd": str(tmp / "htpasswd"), "idle_minutes": 0, "otp": "off"})     # no banner for visitors
     raw["web"].update(allowed_clients=["192.0.2.50"], secure_cookies=False)
     cfg = config.parse(raw)
     cfg.demo_password = password
@@ -108,9 +108,9 @@ def record(cfg: config.AppCfg) -> dict:
         for i in ids:
             get(f"/api/switches/{i}")
             get(f"/api/switches/{i}/devices")
-        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/racks", "/api/security/features", "/api/settings", "/api/intercom", "/api/retention", "/api/routing", "/api/traps", "/api/writes", "/api/teams", "/api/setup"):
+        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/racks", "/api/security/features", "/api/settings", "/api/intercom", "/api/retention", "/api/routing", "/api/traps", "/api/writes", "/api/teams", "/api/setup", "/api/baseline", "/api/stp", "/api/stp/switches", "/api/vlan-links", "/api/events", "/api/journal?limit=500&who=&action=", "/api/syslog"):
             get(path)
-        for path in [f"/api/port-limits/{i}" for i in ids]:
+        for path in [f"{p}" for i in ids for p in (f"/api/port-limits/{i}", f"/api/switches/{i}/snmp")]:
             get(path)
         get("/api/vendors")
         get("/api/vendors?by=maker&q=")
@@ -123,7 +123,8 @@ def record(cfg: config.AppCfg) -> dict:
         for vid in sorted({int(v) for i in ids for v in ((answers[f"/api/switches/{i}"]["data"] or {})
                                                          .get("vlans") or {})}):
             get(f"/api/vlans/{vid}")
-    answers["/api/me"]["can_change_password"] = False
+    answers["/api/syslog"]["proposed"] = "192.0.2.50"    # not the address of the building machine
+    answers["/api/me"].update(can_change_password=False, setup_pending=False)     # open on the sites, not the setup
     return answers
 
 

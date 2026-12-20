@@ -1,5 +1,10 @@
 # AV Switch Management System (AVSMS)
 
+## ▶ [**Try the live demo**](https://andy-d-70.github.io/AVSMS/)
+
+Click around in the real web interface on made-up data: nothing to install, any user name and password work,
+nothing is saved.
+
 Formerly *Switch Overview*; folders, the service and the commands keep the name `switch-overview` for now.
 The interface is available in English and German.
 
@@ -144,6 +149,9 @@ hatched = tagged only. Sources in [`docs/mockups/`](docs/mockups/).
 - SNMP v2c or v3 read access from the server to the switches
 
 ## Demo
+
+**Live: <https://andy-d-70.github.io/AVSMS/>** (GitHub Pages, rebuilt from `main` by
+`.github/workflows/demo.yml`). To host your own:
 
 A static simulation of the web UI with made-up data: plain files for any web server,
 no Python or database there. Clicking around works, nothing is saved.
