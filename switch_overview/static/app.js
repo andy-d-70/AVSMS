@@ -981,8 +981,11 @@ async function openSnmp(sw) {
     if (!secret) input.value = now[s.key] ?? (s.choices ? "none" : "");
     return { key: s.key, input, row: el("label", {}, s.label, input) };
   });
-  let from = "";                                   // by site, found as you type
-  const picker = switchPicker(now.others, "Copy from switch", (id) => { from = id; typed.hidden = !!id; });
+  let from = "", profile = null;                   // from: by site, found as you type; profile: an SNMP profile (Baseline: SNMP)
+  const shown = () => { typed.hidden = !!from || profile !== null; };
+  const chooser = el("select", {}, el("option", { value: "" }, "–"), ...(now.profiles || []).map((p) => el("option", { value: String(p.id), translate: "no" }, p.name)));
+  chooser.addEventListener("change", () => { profile = chooser.value === "" ? null : Number(chooser.value); shown(); });
+  const picker = switchPicker(now.others, "Copy from switch", (id) => { from = id; shown(); });
   picker.filter.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
   const typed = el("div", {}, ...fields.map((f) => f.row));
   const version = fields.find((f) => f.key === "version").input;      // only the fields of that version
@@ -992,8 +995,8 @@ async function openSnmp(sw) {
   const save = async (more) => {
     msg.textContent = "Testing the settings on the switch …";
     try {
-      await api(url, { method: "POST", body: JSON.stringify({ values: from ? {} : Object.fromEntries(fields.map((f) => [f.key, f.input.value])),
-        copy_from: from, ...more }) });
+      await api(url, { method: "POST", body: JSON.stringify({ values: from || profile !== null ? {} : Object.fromEntries(fields.map((f) => [f.key, f.input.value])),
+        copy_from: from, profile, ...more }) });
       dialog.close();
       await render();
     } catch (e) {
@@ -1007,13 +1010,14 @@ async function openSnmp(sw) {
   const test = async () => {
     msg.textContent = ""; result.replaceChildren(el("p", { class: "muted" }, "Testing …"));
     try {
-      const r = await api(`${url}/test`, { method: "POST", body: JSON.stringify({ values: from ? {} : Object.fromEntries(fields.map((f) => [f.key, f.input.value])), copy_from: from }) });
+      const r = await api(`${url}/test`, { method: "POST", body: JSON.stringify({ values: from || profile !== null ? {} : Object.fromEntries(fields.map((f) => [f.key, f.input.value])), copy_from: from, profile }) });
       const ok = r.steps.every((s) => s.ok);
       result.replaceChildren(el("p", {}, el("b", {}, ok ? "✔ OK" : "✘ Not OK")),
         ...r.steps.map((s) => el("p", { class: s.ok ? "" : "error" }, `${s.ok ? "✔" : "✘"} ${s.step}: `, el("span", { translate: "no" }, s.detail))));
     } catch (e) { result.replaceChildren(); msg.textContent = e.message; }
   };
-  const form = el("form", {}, el("p", {}, el("b", {}, "Copy from switch")), picker.picker, typed, result,
+  const form = el("form", {}, el("p", {}, el("b", {}, "Use an SNMP profile")), el("label", {}, "Profile (Admin > Baseline > SNMP)", chooser),
+    typed, el("details", { class: "copy-from" }, el("summary", {}, "Copy from another switch"), picker.picker), result,
     el("div", { class: "buttons" }, el("button", { type: "submit", class: "btn approve" }, "Save"),
       el("button", { type: "button", class: "btn light", onclick: test }, "Test"),
       now.own ? el("button", { type: "button", class: "btn light", onclick: () => save({ reset: true }) }, "Back to the default") : null,
@@ -1161,10 +1165,11 @@ function navGroup(host, label, items) {
   host.hidden = !items.length;
   if (host.dataset.items === wanted) return;
   host.dataset.items = wanted;
-  const pages = items.filter((i) => i !== "hr");
+  const pages = items.filter((i) => i !== "hr").flatMap((i) => (Array.isArray(i[1]) ? i[1] : [i]));
   if (pages.length < 2) { host.replaceChildren(...pages.map(([text, href]) => el("a", { class: "btn", href }, text))); return; }
+  const link = (i) => el("a", { href: i[1], onclick: () => menu.hidePopover() }, i[0]);
   const menu = el("div", { class: "menu", popover: "auto" }, ...items.map((i) => (i === "hr" ? el("hr")
-    : el("a", { href: i[1], onclick: () => menu.hidePopover() }, i[0]))));
+    : Array.isArray(i[1]) ? el("details", {}, el("summary", {}, i[0]), ...i[1].map(link)) : link(i))));       // [label, [pages]] = a submenu
   const button = el("button", { class: "btn", type: "button" }, label, " ▾");
   button.popoverTargetElement = menu;
   placeUnder(menu, button);
@@ -1174,7 +1179,7 @@ function topNav() {
   $("#events-nav").hidden = !me.events;
   navGroup($("#assets-nav"), "Inventory", [["inventory", "Switches", "#/inventory"], ["vendors", "Vendors", "#/devices"], ["inventory", "Devices", "#/clients"], ["inventory", "Racks", "#/racks"]]
     .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
-  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], ["STP advisor", "#/stp"], ["VLAN links", "#/vlan-links"], ["Baseline: switches", "#/baseline/switches"], ["Baseline: SNMP", "#/baseline/snmp"], ["Syslog", "#/syslog"], "hr", ["Users", "#/users"],
+  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], ["STP advisor", "#/stp"], ["VLAN links", "#/vlan-links"], ["Baseline", [["Switches", "#/baseline/switches"], ["SNMP", "#/baseline/snmp"]]], ["Syslog", "#/syslog"], "hr", ["Users", "#/users"],
     ["Alerting", "#/alerting"], ["Security", "#/security"], ["Settings", "#/settings"], ["Journal", "#/journal"], ["Setup check", "#/setup"]] : []);
 }
 placeUnder($("#account-menu"), $("#account"));

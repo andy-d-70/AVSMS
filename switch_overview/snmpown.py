@@ -25,6 +25,7 @@ class Change(BaseModel):
     model_config = {"extra": "forbid"}
     values: dict[str, str] = Field(default_factory=dict, max_length=20)
     copy_from: str = Field("", max_length=128)
+    profile: int | None = None   # use the settings of an SNMP profile (0 = Default), see snmpprofiles.py
     reset: bool = False       # back to what config.yaml says
     anyway: bool = False      # save although the switch does not answer with them
 
@@ -63,6 +64,17 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
             raise HTTPException(404, "unknown switch")
         return sw
 
+    async def chosen(sw: config.SwitchCfg, body: Change) -> config.SnmpCreds:
+        """The settings asked for: a profile's, another switch's, or the typed ones. Raises ConfigError / HTTPException."""
+        if body.profile is not None:
+            if body.profile == 0:
+                return cfg.snmp_defaults
+            for p in await asyncio.to_thread(state["store"].snmp_profiles_all):
+                if p["id"] == body.profile:
+                    return config._creds({}, p["snmp"], "profile")
+            raise HTTPException(404, "unknown profile")
+        return known(body.copy_from).snmp if body.copy_from else creds_of(sw.snmp, body.values)
+
     @app.get("/api/switches/{switch_id}/snmp")
     async def shown(switch_id: str, user=Depends(administrator)):
         sw = known(switch_id)
@@ -71,6 +83,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
         return {**{k: getattr(sw.snmp, k) for k in SHOWN},
                 "has": {k: bool(getattr(sw.snmp, k)) and (k != "community" or sw.snmp.version == "2c") for k in SECRETS},
                 "own": own.get(sw.id, {}).get("host") == sw.host,
+                "profiles": [{"id": 0, "name": "Default"}] + [{"id": p["id"], "name": p["name"]}
+                                                              for p in await asyncio.to_thread(state["store"].snmp_profiles_all)],
                 "others": sorted(({"id": s.id, "name": s.name, "site": sites.get(s.site_id, "")}
                                   for s in cfg.all_switches() if s.id != sw.id),
                                  key=lambda o: (o["site"].casefold(), o["name"].casefold()))}
@@ -81,7 +95,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
         sw = known(switch_id)
         request.state.journal_detail = sw.name[:100]
         try:
-            creds = known(body.copy_from).snmp if body.copy_from else creds_of(sw.snmp, body.values)
+            creds = await chosen(sw, body)
         except config.ConfigError as exc:
             raise HTTPException(422, str(exc).removeprefix("snmp_defaults: ")) from None
         if cfg.demo:
@@ -96,7 +110,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
         value = None
         if not body.reset:
             try:
-                creds = known(body.copy_from).snmp if body.copy_from else creds_of(sw.snmp, body.values)
+                creds = await chosen(sw, body)
             except config.ConfigError as exc:
                 raise HTTPException(422, str(exc).removeprefix("snmp_defaults: ")) from None
             if creds.version == "3" and sw.snmp.version != "3" and not cfg.demo:

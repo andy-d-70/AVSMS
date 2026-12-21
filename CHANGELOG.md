@@ -8,7 +8,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + Admin > Baseline: SNMP: named SNMP profiles (the config-file default always listed), copy, rename, delete, "in use" list per profile
 + SNMP settings of a switch: Test button (read, then the location written back unchanged) with ok / not ok per step, no secrets shown
 + Switch view: SNMP version (v2c or v3) shown next to temperature and PoE (administrators)
-~ Admin menu: the Baseline page is now Baseline: switches (the old address #/baseline redirects)
+~ Admin menu: Baseline is a submenu with Switches (the old Baseline page, the old address #/baseline redirects) and SNMP
++ SNMP settings of a switch: use an SNMP profile (or the default), then Test and Save
 ~ Moving a switch to SNMP v3 is saved only after a read and a write with the v3 user worked
 ~ Writes (PoE restart, LEDs, baseline corrections) use the switch's own SNMPv3 user when it has authentication and encryption; the write user in the settings is the fallback
 ~ Syslog export: the app name in each line is now av-switch (adjust filters on your log server)

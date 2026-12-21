@@ -100,5 +100,20 @@ class PageTest(unittest.TestCase):
         self.assertEqual(self.client(user="viewer").post(f"{url}/test", json={"values": V3}).status_code, 403)
 
 
+    def test_a_profile_can_be_applied_and_tested(self):
+        admin = self.client()
+        sid = self.cfg.all_switches()[0].id
+        url = f"/api/switches/{sid}/snmp"
+        self.assertEqual(admin.post("/api/snmp-profiles", json={"name": "Reader", "values": V3}).status_code, 200)
+        listed = admin.get(url).json()["profiles"]
+        self.assertEqual(listed[0], {"id": 0, "name": "Default"})
+        pid = listed[1]["id"]
+        self.assertTrue(all(x["ok"] for x in admin.post(f"{url}/test", json={"profile": pid}).json()["steps"]))
+        self.assertEqual(admin.post(url, json={"profile": 999}).status_code, 404)
+        self.assertEqual(admin.post(url, json={"profile": pid}).status_code, 200)
+        self.assertEqual(admin.get(url).json()["version"], "3")
+        self.assertNotIn("test-auth-key", admin.get(url).text)
+
+
 if __name__ == "__main__":
     unittest.main()
