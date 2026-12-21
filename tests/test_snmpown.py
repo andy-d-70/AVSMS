@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from switch_overview import config, inventory, snmp, snmpown, status
+from switch_overview import config, inventory, snmp, snmpown, snmptest, status
 
 from tests import test_security
 
@@ -68,9 +68,36 @@ class PageTest(unittest.TestCase):
         self.cfg.demo = False
         url = f"/api/switches/{self.cfg.all_switches()[0].id}/snmp"
         with mock.patch.object(snmp, "identify", side_effect=ConnectionError("no answer")):
-            r = admin.post(url, json={"values": V3})
+            r = admin.post(url, json={"values": {"version": "2c", "community": "other"}})
         self.assertEqual(r.status_code, 409)
         self.assertFalse(admin.get(url).json()["own"])
+
+    def test_v3_only_after_a_read_and_a_write_worked(self):
+        admin = self.client()
+        self.cfg.demo = False
+        url = f"/api/switches/{self.cfg.all_switches()[0].id}/snmp"
+        failed = [{"step": "Read", "ok": True, "detail": ""}, {"step": "Write", "ok": False, "detail": "no write access with these settings"}]
+        with mock.patch.object(snmptest, "run", mock.AsyncMock(return_value=failed)):
+            r = admin.post(url, json={"values": V3, "anyway": True})          # "anyway" does not skip this test
+        self.assertEqual(r.status_code, 409)
+        self.assertTrue(r.json()["detail"].startswith("TESTFAILED: "))
+        self.assertNotIn("test-auth-key", r.text)
+        self.assertFalse(admin.get(url).json()["own"])
+        worked = [{"step": "Read", "ok": True, "detail": ""}, {"step": "Write", "ok": True, "detail": ""}]
+        with mock.patch.object(snmptest, "run", mock.AsyncMock(return_value=worked)), \
+                mock.patch.object(type(self.app.state.patch_poller()), "refresh", mock.AsyncMock()):
+            r = admin.post(url, json={"values": V3})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(admin.get(url).json()["version"], "3")
+
+    def test_the_test_button_changes_nothing(self):
+        admin = self.client()
+        url = f"/api/switches/{self.cfg.all_switches()[0].id}/snmp"
+        r = admin.post(f"{url}/test", json={"values": V3})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(all(x["ok"] for x in r.json()["steps"]))       # demo: nobody is asked
+        self.assertFalse(admin.get(url).json()["own"])
+        self.assertEqual(self.client(user="viewer").post(f"{url}/test", json={"values": V3}).status_code, 403)
 
 
 if __name__ == "__main__":

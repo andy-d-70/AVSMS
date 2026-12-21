@@ -574,6 +574,9 @@ discovery:
     device in the range receives the SNMP credentials; with v2c the community is readable on
     the network. It runs on the server and can be stopped. Results are listed as *network
     scan* and are visible to users who see all sites.
+  - **Switches behind a router:** a router gives no neighbour data, so following neighbours stops
+    there. Add the first switch behind it by hand (its address, the usual SNMP settings); once
+    added, it reports its own neighbours and *Discover all neighbours* finds the switches behind it.
 
   Neither runs by itself, and nothing is added to a site without you.
 - **A whole site:** ☰ next to its name > *Discover all neighbours of this site*. It lists what

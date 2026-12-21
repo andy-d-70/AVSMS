@@ -14,7 +14,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import config, snmp
+from . import config, snmp, snmptest
 
 log = logging.getLogger(__name__)
 SECRETS = ("community", "auth_key", "priv_key")
@@ -75,6 +75,20 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
                                   for s in cfg.all_switches() if s.id != sw.id),
                                  key=lambda o: (o["site"].casefold(), o["name"].casefold()))}
 
+    @app.post("/api/switches/{switch_id}/snmp/test", dependencies=[Depends(same_origin)])
+    async def test(switch_id: str, body: Change, request: Request, user=Depends(administrator)):
+        """Read and write test of the settings as typed (or of another switch's), nothing saved, nothing changed on the switch."""
+        sw = known(switch_id)
+        request.state.journal_detail = sw.name[:100]
+        try:
+            creds = known(body.copy_from).snmp if body.copy_from else creds_of(sw.snmp, body.values)
+        except config.ConfigError as exc:
+            raise HTTPException(422, str(exc).removeprefix("snmp_defaults: ")) from None
+        if cfg.demo:
+            return {"steps": [{"step": "Read", "ok": True, "detail": "demo: no switch is asked"},
+                              {"step": "Write", "ok": True, "detail": "demo: no switch is asked"}]}
+        return {"steps": await snmptest.run(sw, creds)}
+
     @app.post("/api/switches/{switch_id}/snmp", dependencies=[Depends(same_origin)])
     async def change(switch_id: str, body: Change, request: Request, user=Depends(administrator)):
         sw = known(switch_id)
@@ -85,7 +99,13 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
                 creds = known(body.copy_from).snmp if body.copy_from else creds_of(sw.snmp, body.values)
             except config.ConfigError as exc:
                 raise HTTPException(422, str(exc).removeprefix("snmp_defaults: ")) from None
-            if not body.anyway and not cfg.demo:
+            if creds.version == "3" and sw.snmp.version != "3" and not cfg.demo:
+                # moving to v3: only after a read AND a write with the v3 user worked; otherwise the switch stays as it is
+                steps = await snmptest.run(sw, creds)
+                if not all(x["ok"] for x in steps):
+                    bad = "; ".join(f"{x['step']}: {x['detail']}" for x in steps if not x["ok"])
+                    raise HTTPException(409, f"TESTFAILED: not changed to v3, the test failed ({bad})")
+            elif not body.anyway and not cfg.demo:
                 try:
                     await snmp.identify(replace(sw, snmp=creds))
                 except ConnectionError as exc:

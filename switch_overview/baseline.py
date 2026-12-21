@@ -676,7 +676,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
             site = cfg.site(sw.site_id)
             switches.append({"id": sw.id, "name": sw.name, "site": cfg.label(site) if site else "",
                              "checked": checker.times.get(sw.id), "error": checker.errors.get(sw.id),
-                             "writable": may_write["switches"].get(sw.id) == sw.host and bool(may_write["sealed"]),
+                             "writable": may_write["switches"].get(sw.id) == sw.host and (bool(may_write["sealed"]) or writes.own_credentials(sw) is not None),
                              "allowed": allowed.get(sw.id) == sw.host, "rows": checker.rows(sw, values, parsed)})
         fields = [{"name": n, "label": f["label"], "kind": f["kind"], "write": f["write"],
                    "choices": list(f["map"].values()) if f["kind"] == "choice" else None} for n, f in FIELDS.items() if not f.get("show")]

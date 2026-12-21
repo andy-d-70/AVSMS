@@ -317,6 +317,11 @@ CREATE TABLE IF NOT EXISTS switch_snmp (   -- own SNMP settings set from a switc
     switch_id  TEXT PRIMARY KEY,
     value      TEXT NOT NULL            -- sealed: {host, snmp}
 );
+CREATE TABLE IF NOT EXISTS snmp_profiles ( -- named SNMP access sets (snmpprofiles.py)
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    value      TEXT NOT NULL            -- sealed: the SNMP settings
+);
 CREATE TABLE IF NOT EXISTS acks (          -- hardware problems somebody declared harmless
     switch_id  TEXT NOT NULL,
     problem    TEXT NOT NULL,
@@ -1153,6 +1158,32 @@ class Store:
                 self._db.execute("INSERT OR REPLACE INTO switch_snmp VALUES (?, ?)", (switch_id, sealed))
             else:
                 self._db.execute("DELETE FROM switch_snmp WHERE switch_id=?", (switch_id,))
+
+    # --- SNMP profiles (snmpprofiles.py), sealed ----------------------------------
+    def snmp_profiles_all(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT id, name, value FROM snmp_profiles ORDER BY name COLLATE NOCASE").fetchall()
+        found = []
+        for pid, name, value in rows:
+            plain = self._vault().decrypt(value)
+            if plain is None:
+                log.warning("SNMP profile %d cannot be decrypted: otp.key does not belong to this database", pid)
+                continue
+            found.append({"id": pid, "name": name, "snmp": json.loads(plain)})
+        return found
+
+    def snmp_profile_save(self, pid: int | None, name: str, value: dict[str, Any]) -> int:
+        """-> the id. A name already used raises sqlite3.IntegrityError."""
+        sealed = self._vault().encrypt(json.dumps(value))
+        with self._lock:
+            if pid is None:
+                return self._db.execute("INSERT INTO snmp_profiles (name, value) VALUES (?, ?)", (name, sealed)).lastrowid
+            self._db.execute("UPDATE snmp_profiles SET name=?, value=? WHERE id=?", (name, sealed, pid))
+            return pid
+
+    def snmp_profile_delete(self, pid: int) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM snmp_profiles WHERE id=?", (pid,))
 
     # --- settings made in the web UI ---------------------------------------------
     def _vault(self) -> otp.Vault:

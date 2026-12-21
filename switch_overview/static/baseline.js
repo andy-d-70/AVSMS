@@ -148,7 +148,7 @@ function renderSyslog(sites) {
 function renderBaseline(d) {
   const reload = async () => {
     const data = await api("/api/baseline");
-    if (location.hash === "#/baseline") renderBaseline(data);
+    if (location.hash === "#/baseline/switches") renderBaseline(data);
   };
   const post = async (path, body) => {
     try {
@@ -307,11 +307,11 @@ function renderBaseline(d) {
     editor, finder, chosen));
   // "Check all now" runs on the server: look again until it is done, without redrawing under somebody typing
   if (d.running) setTimeout(async function follow() {
-    if (location.hash !== "#/baseline") return;
+    if (location.hash !== "#/baseline/switches") return;
     try {
       const data = await api("/api/baseline");
       if (data.running || editor.contains(document.activeElement)) setTimeout(follow, 3000);
-      else if (location.hash === "#/baseline") renderBaseline(data);
+      else if (location.hash === "#/baseline/switches") renderBaseline(data);
     } catch { /* signed out or the server is away */ }
   }, 3000);
 }

@@ -990,7 +990,7 @@ async function openSnmp(sw) {
   version.addEventListener("change", fit);
   fit();
   const save = async (more) => {
-    msg.textContent = "Asking the switch …";
+    msg.textContent = "Testing the settings on the switch …";
     try {
       await api(url, { method: "POST", body: JSON.stringify({ values: from ? {} : Object.fromEntries(fields.map((f) => [f.key, f.input.value])),
         copy_from: from, ...more }) });
@@ -1000,11 +1000,22 @@ async function openSnmp(sw) {
       msg.textContent = "";
       if (e.message.startsWith("NOANSWER: ")) {
         if (window.confirm(`${e.message.slice(10)}\n\nSave them anyway?`)) await save({ ...more, anyway: true });
-      } else msg.textContent = e.message;
+      } else msg.textContent = e.message.replace(/^TESTFAILED: /, "");
     }
   };
-  const form = el("form", {}, el("p", {}, el("b", {}, "Copy from switch")), picker.picker, typed,
+  const result = el("div", { role: "status" });                  // the test: one line per step, ok or not ok, never a secret
+  const test = async () => {
+    msg.textContent = ""; result.replaceChildren(el("p", { class: "muted" }, "Testing …"));
+    try {
+      const r = await api(`${url}/test`, { method: "POST", body: JSON.stringify({ values: from ? {} : Object.fromEntries(fields.map((f) => [f.key, f.input.value])), copy_from: from }) });
+      const ok = r.steps.every((s) => s.ok);
+      result.replaceChildren(el("p", {}, el("b", {}, ok ? "✔ OK" : "✘ Not OK")),
+        ...r.steps.map((s) => el("p", { class: s.ok ? "" : "error" }, `${s.ok ? "✔" : "✘"} ${s.step}: `, el("span", { translate: "no" }, s.detail))));
+    } catch (e) { result.replaceChildren(); msg.textContent = e.message; }
+  };
+  const form = el("form", {}, el("p", {}, el("b", {}, "Copy from switch")), picker.picker, typed, result,
     el("div", { class: "buttons" }, el("button", { type: "submit", class: "btn approve" }, "Save"),
+      el("button", { type: "button", class: "btn light", onclick: test }, "Test"),
       now.own ? el("button", { type: "button", class: "btn light", onclick: () => save({ reset: true }) }, "Back to the default") : null,
       el("button", { type: "button", class: "btn light", onclick: () => dialog.close() }, "Cancel")));
   form.addEventListener("submit", (e) => { e.preventDefault(); save({}); });
@@ -1163,7 +1174,7 @@ function topNav() {
   $("#events-nav").hidden = !me.events;
   navGroup($("#assets-nav"), "Inventory", [["inventory", "Switches", "#/inventory"], ["vendors", "Vendors", "#/devices"], ["inventory", "Devices", "#/clients"], ["inventory", "Racks", "#/racks"]]
     .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
-  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], ["STP advisor", "#/stp"], ["VLAN links", "#/vlan-links"], ["Baseline", "#/baseline"], ["Syslog", "#/syslog"], "hr", ["Users", "#/users"],
+  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], ["STP advisor", "#/stp"], ["VLAN links", "#/vlan-links"], ["Baseline: switches", "#/baseline/switches"], ["Baseline: SNMP", "#/baseline/snmp"], ["Syslog", "#/syslog"], "hr", ["Users", "#/users"],
     ["Alerting", "#/alerting"], ["Security", "#/security"], ["Settings", "#/settings"], ["Journal", "#/journal"], ["Setup check", "#/setup"]] : []);
 }
 placeUnder($("#account-menu"), $("#account"));
@@ -2011,7 +2022,7 @@ function poeLoad(switches) {
 const POE_CLASS = ["up to 15.4 W", "up to 4 W", "up to 7 W", "up to 15.4 W", "up to 30 W"];     // IEEE 802.3af/at, power at the switch
 
 // temperature, fans and power supplies, as the switch reports them
-function healthCard(h, poe, acks = {}, onAck = null) {
+function healthCard(h, poe, acks = {}, onAck = null, snmp = null) {
   const count = (list) => [...list.reduce((m, s) => m.set(s, (m.get(s) || 0) + 1), new Map())].map(([s, n]) => `${n} ${s}`).join(", ");
   const fact = (name, value, bad) => (value ? el("span", { class: bad ? "fact bad" : "fact" }, el("b", {}, `${name} `), value) : null);
   const open = h.problems.filter((p) => !acks[p]);
@@ -2025,6 +2036,7 @@ function healthCard(h, poe, acks = {}, onAck = null) {
     fact("Fans", h.fans.length ? `${count(h.fans.map((f) => f.state))}${rpm.length ? ` · ${[...new Set([Math.min(...rpm), Math.max(...rpm)])].join("–")} rpm` : ""}` : "", failed("Fan")),
     fact("Power", count(h.psus), failed("Power")),
     fact("PoE", poe ? `${poe.used} of ${poe.total} W` : "", false),
+    fact("SNMP", snmp ? `v${snmp}` : "", false),
     ...h.problems.map(problem));
 }
 // the SFP module of a port, if the switch reports on it
@@ -2178,8 +2190,8 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
     return;
   }
   const mayAck = !peek && !sw.preview && canOn(sites.sites.find((s) => s.id === sw.site.id), "switches");
-  if (d.health || d.poe_budget) content.append(healthCard(d.health || { temp: null, fans: [], psus: [], problems: [] }, d.poe_budget, sw.acked || {},
-    mayAck ? (problem, ack) => acknowledge(sw.id, problem, ack).then(render) : null));
+  if (d.health || d.poe_budget || sw.snmp_version) content.append(healthCard(d.health || { temp: null, fans: [], psus: [], problems: [] }, d.poe_budget, sw.acked || {},
+    mayAck ? (problem, ack) => acknowledge(sw.id, problem, ack).then(render) : null, sw.snmp_version));
 
   const names = d.vlans || {}, types = sw.vlan_types || {};
   const detail = el("div", { class: "detail" });
@@ -3582,9 +3594,15 @@ async function render() {
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSyslog(data); }
       return;
     }
-    if (location.hash === "#/baseline" && me.admin) {
+    if (location.hash === "#/baseline" && me.admin) { location.replace("#/baseline/switches"); return; }       // the old address
+    if (location.hash === "#/baseline/switches" && me.admin) {
       const data = await api("/api/baseline");
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderBaseline(data); }
+      return;
+    }
+    if (location.hash === "#/baseline/snmp" && me.admin) {
+      const data = await api("/api/snmp-profiles");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSnmpProfiles(data); }
       return;
     }
     if (location.hash === "#/setup" && me.admin) {

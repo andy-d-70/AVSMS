@@ -29,7 +29,7 @@ from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
 from .status import OF_SWITCHES
-from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, snmpown, stpadvice, stpfix, subsites, sso as ssomod, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
+from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, snmpown, snmpprofiles, stpadvice, stpfix, subsites, sso as ssomod, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -1102,6 +1102,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
                 "error": row.get("error"), "data": snapshot, "refreshing": refreshing,
                 "disabled": cfg.disabled.get(sw.id),
+                "snmp_version": sw.snmp.version if user["admin"] and sw.kind == "switch" else None,
                 "changes": changes,
                 "acked": (await asyncio.to_thread(state["store"].acks_all)).get(sw.id, {})}
 
@@ -1649,6 +1650,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     settingsweb.register(app, state, cfg, administrator, same_origin, inventory_lock)
     portlimits.register(app, state, cfg, administrator, same_origin)
     snmpown.register(app, state, cfg, administrator, same_origin, inventory_lock, reapply)
+    snmpprofiles.register(app, state, cfg, administrator, same_origin)
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc):

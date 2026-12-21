@@ -73,6 +73,20 @@ def credentials(database: str, values: dict[str, Any]) -> dict[str, str] | None:
     return {"user": values["user"], "auth": values["auth"], "priv": values["priv"], **found}
 
 
+def own_credentials(sw: config.SwitchCfg) -> dict[str, str] | None:
+    """The switch's own SNMPv3 access (the one it is read with), if it can be used to write: authentication AND
+    encryption. One user for reading and writing; a switch still on v2c has none."""
+    c = sw.snmp
+    if c.version != "3" or not c.user or c.auth_protocol == "none" or c.priv_protocol == "none" or not (c.auth_key and c.priv_key):
+        return None
+    return {"user": c.user, "auth": c.auth_protocol, "priv": c.priv_protocol, "auth_key": c.auth_key, "priv_key": c.priv_key}
+
+
+def credentials_for(database: str, values: dict[str, Any], sw: config.SwitchCfg) -> dict[str, str] | None:
+    """What a write to this switch uses: its own v3 access; else the system-wide write user (until the switch is on v3)."""
+    return own_credentials(sw) or credentials(database, values)
+
+
 def _finger(sw: config.SwitchCfg, creds: dict[str, str]) -> tuple:
     """What a session was made for: another address or other credentials need a new one."""
     keys = hashlib.sha256(f"{creds['auth_key']}\0{creds['priv_key']}".encode()).hexdigest()
@@ -283,9 +297,9 @@ class Cycler:
         values = load(await asyncio.to_thread(store.settings_get))
         if values["switches"].get(sid) != sw.host:
             raise Refused(403, "writing is not switched on for this switch")
-        creds = await asyncio.to_thread(credentials, self.cfg.database, values)
+        creds = await asyncio.to_thread(credentials_for, self.cfg.database, values, sw)
         if not creds:
-            raise Refused(409, "there is no write user: enter it in the settings")
+            raise Refused(409, "no SNMPv3 access with encryption for this switch, and no write user: set the switch to v3 or enter a write user in the settings")
         return sw, creds
 
     async def check(self, sid: str, port: int) -> tuple[config.SwitchCfg, dict[str, str]]:
@@ -532,7 +546,7 @@ class Cycler:
             while key in self.pending:
                 sw = self.cfg.switch(sid)
                 values = load(await asyncio.to_thread(self.state["store"].settings_get))
-                creds = await asyncio.to_thread(credentials, self.cfg.database, values)
+                creds = await asyncio.to_thread(credentials_for, self.cfg.database, values, sw) if sw else None
                 if sw and creds and sw.host == self.pending[key].get("host"):
                     try:
                         if what == LEDS:
@@ -634,10 +648,11 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, con
             raise HTTPException(404, "unknown switch")
         values = await current()
         jobs = {port: job for (sid, port), job in state["poe"].jobs.items() if sid == switch_id}
-        if values["switches"].get(sw.id) == sw.host and values["sealed"]:
+        ready = bool(values["sealed"]) or own_credentials(sw) is not None
+        if values["switches"].get(sw.id) == sw.host and ready:
             state["poe"].warm(sw.id)                   # the session is open when somebody clicks
         leds = state["poe"].leds_now.get(sw.id) or ((await state["store"].aget(sw.id) or {}).get("snapshot") or {}).get("leds")
-        return {"enabled": values["switches"].get(sw.id) == sw.host, "ready": bool(values["sealed"]), "jobs": jobs,
+        return {"enabled": values["switches"].get(sw.id) == sw.host, "ready": ready, "own_v3": own_credentials(sw) is not None, "jobs": jobs,
                 "leds": leds}
 
     @app.post("/api/writes/switch", dependencies=[Depends(same_origin)])
@@ -649,15 +664,16 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, con
             raise HTTPException(404, "unknown switch")
         async with saving:
             values = await current()
-            if body.enabled and not values["sealed"]:
-                raise HTTPException(409, "there is no write user: enter it in the settings")
+            ready = bool(values["sealed"]) or own_credentials(sw) is not None
+            if body.enabled and not ready:
+                raise HTTPException(409, "this switch has no SNMPv3 access with encryption and there is no write user: set the switch to v3 first")
             if body.enabled:
                 values["switches"][sw.id] = sw.host
             else:
                 values["switches"].pop(sw.id, None)
             await run(state["store"].settings_set, {KEY: json.dumps(values)})
         request.state.journal_detail = f"{sw.id}: {'on' if body.enabled else 'off'}"
-        return {"enabled": body.enabled, "ready": bool(values["sealed"])}
+        return {"enabled": body.enabled, "ready": ready}
 
     @app.post("/api/switches/{switch_id}/ports/{port}/poe-restart", dependencies=[Depends(same_origin)])
     async def poe_restart(switch_id: str, port: int, request: Request, user=Depends(admin)):
