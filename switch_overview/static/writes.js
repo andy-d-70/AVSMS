@@ -15,7 +15,7 @@ function writesCard(initial) {
     user.value = data.user; auth.value = data.auth; priv.value = data.priv;
     for (const i of [authKey, privKey, own]) i.value = "";
     for (const i of [authKey, privKey]) i.placeholder = data.has_keys ? "stored (empty = keep)" : "";
-    status.textContent = !data.has_keys ? "Off: there is no write user." : data.switches.length
+    status.textContent = !data.has_keys ? "No write user (switches on SNMPv3 with encryption write with their own user)." : data.switches.length
       ? `Switched on for: ${data.switches.join(", ")}` : "Not switched on for any switch yet: that is done on the page of the switch.";
   };
   const form = watchEdits(el("form", {}, el("div", { class: "admin-form" },
@@ -36,7 +36,7 @@ function writesCard(initial) {
   });
   show();
   return setCard("Switch actions", "Lets administrators restart a device by its PoE port, blink the LEDs of a switch to find it (Locate) and turn its LEDs off (Dark mode). Off by default. Nothing else is written to a switch.", status, form, msg,
-    el("p", { class: "muted" }, "On each switch, under System > SNMP: create an SNMPv3 user of its own with access mode \"read/write\", this name, both protocols and passwords. Then enable the actions at the page of the switch."));
+    el("p", { class: "muted" }, "A switch that is set to SNMPv3 with authentication and encryption writes with its own user (Admin > Baseline > SNMP): this write user is only for switches that are still on v2c. On each such switch, under System > SNMP: create an SNMPv3 user of its own with access mode \"read/write\", this name, both protocols and passwords. Then enable the actions at the page of the switch."));
 }
 
 // -> { card: for the switch page, tools: for the head of the front panel, line(port): for the port details }

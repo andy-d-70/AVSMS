@@ -195,7 +195,7 @@ function serverSettingsCards(data) {
       { key: "client_search_days", label: "Keep seen devices (days, 0 = off)", type: "number", placeholder: "7" },
       { key: "color_editors", label: "Users who may import VLAN colours", type: "list" },
     ], v, keep),
-    plainCard("SNMP defaults", "Read only. Every switch without own settings uses these.", "snmp", SNMP_FIELDS, v.snmp_defaults || {}, keep),
+    setCard("SNMP defaults", "Every switch without settings of its own uses these.", el("p", { class: "muted" }, "They are set under Admin > Baseline > SNMP, as the default profile.", " ", el("a", { class: "nlink", href: "#/baseline/snmp" }, "Open"))),
     sites,
     plainCard("Discovery", "Who may look up LLDP neighbours, and where they may be. Both empty = off.", "discovery", [
       { key: "users", label: "Users", type: "list" },

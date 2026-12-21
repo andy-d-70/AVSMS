@@ -652,7 +652,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, require_us
         values = load(await run(state["store"].settings_get))
         names = {s.id: s.name for s in cfg.all_switches()}
         return {**{k: values[k] for k in DEFAULTS if k != "sealed"}, "has_keys": bool(values["sealed"]),
-                "choices": {"auth": AUTH, "priv": PRIV},
+                "choices": {"auth": AUTH, "priv": [p for p in PRIV if p == "AES" or p == values["priv"]]},     # AES (AES128) only; one stored earlier stays listed
                 "status": {"listening": bool(m.engine), "error": m.error, "counters": dict(m.counters),
                            "unknown": m.unknown, "last_trap": m.last_trap, "switches": len(m.engines),
                            "missing": [names[i] for i in m.missing()] if m.engine else [],
@@ -669,6 +669,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, require_us
         old = load(await run(store.settings_get))
         if body.auth not in AUTH or body.priv not in PRIV:
             raise HTTPException(422, "unknown protocol")
+        if body.priv != "AES" and body.priv != old["priv"]:
+            raise HTTPException(422, "encryption: AES (AES128)")
         try:
             networks = netaccess.parse_networks([a for a in body.allowed if a.strip()], "allowed addresses")
         except ValueError as exc:

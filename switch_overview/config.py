@@ -130,6 +130,7 @@ class AppCfg:
     discovery_networks: tuple[str, ...] = ()  # only addresses in these are ever probed
     discovery_added: tuple[str, ...] = ()     # private subnets added in the web UI (scan.py)
     snmp_defaults: SnmpCreds = field(default_factory=SnmpCreds)
+    snmp_profiles: dict[int, tuple[str, SnmpCreds]] = field(default_factory=dict, repr=False)    # id -> (name, settings), set from the database (snmpprofiles.py)
     auth: dict[str, Any] = field(default_factory=dict)   # validated by the auth module
     web: dict[str, Any] = field(default_factory=dict)    # validated by the web module
     backup: dict[str, Any] = field(default_factory=dict)  # validated by the backup module

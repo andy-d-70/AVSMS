@@ -1259,6 +1259,7 @@ function siteMenu(site, sites, discovered, arrange) {
   const below = family(sites, site).length - 1;
   if (me.admin) {
     menu.append(el("hr"));
+    if (site.switches?.length) menu.append(item("SNMP access of the switches …", () => openSiteSnmp(site)));
     if (!site.parent) menu.append(item("New subsite …", () => newSite(site)));
     else menu.append(item("Make it a top-level site", () => putUnder(site, null)));
     const others = sites.filter((s) => !s.parent && s.id !== site.id && s.id !== site.parent);
@@ -1268,6 +1269,44 @@ function siteMenu(site, sites, discovered, arrange) {
     : me.admin ? item("Remove site from overview", () => removeSite(site))
       : el("p", {}, "Set on the Settings page: only an administrator can remove it."));
   return burger(menu, site.name);
+}
+
+// an SNMP profile for all or chosen switches of a site: tested first, applied only to the ones where the test worked
+async function openSiteSnmp(site) {
+  let data;
+  try { data = await api("/api/snmp-profiles"); } catch (e) { window.alert(e.message); return; }
+  const dialog = el("dialog", { class: "dialog snmp-own" });
+  const msg = el("p", { class: "error", role: "alert" }), result = el("div", { role: "status" });
+  const profile = el("select", {}, ...data.profiles.map((p) => el("option", { value: String(p.id), translate: "no" }, p.name)));
+  const boxes = site.switches.filter((s) => s.kind !== "router").map((s) => {
+    const box = el("input", { type: "checkbox", value: s.id }); box.checked = true;
+    return { box, row: el("label", { class: "check" }, box, " ", el("span", { translate: "no" }, s.name)) };
+  });
+  const all = el("input", { type: "checkbox" }); all.checked = true;
+  all.addEventListener("change", () => boxes.forEach((b) => { b.box.checked = all.checked; }));
+  const run = async (apply) => {
+    const picked = boxes.filter((b) => b.box.checked).map((b) => b.box.value);
+    if (!picked.length) { msg.textContent = "Choose at least one switch."; return; }
+    if (apply && !window.confirm(`Apply this profile to ${picked.length} switch${picked.length === 1 ? "" : "es"}? Only those where the test works are changed.`)) return;
+    msg.textContent = ""; result.replaceChildren(el("p", { class: "muted" }, "Testing …"));
+    try {
+      const r = await api(`/api/sites/${encodeURIComponent(site.id)}/snmp`, { method: "POST", body: JSON.stringify({ profile: Number(profile.value), switches: picked, apply }) });
+      const good = r.results.filter((x) => x.ok).length;
+      result.replaceChildren(el("p", {}, el("b", {}, good === r.results.length ? "✔ OK" : "✘ Not OK"), ` ${good} of ${r.results.length}${apply ? " applied" : " work"}`),
+        ...r.results.map((x) => el("p", { class: x.ok ? "" : "error" }, `${x.ok ? "✔" : "✘"} `, el("span", { translate: "no" }, x.name), ": ", el("span", { translate: "no" }, x.applied ? "applied" : x.detail))));
+      if (apply) await render();
+    } catch (e) { result.replaceChildren(); msg.textContent = e.message; }
+  };
+  const form = el("form", {}, el("label", {}, "Profile (Admin > Baseline > SNMP)", profile),
+    el("p", {}, el("b", {}, "Switches")), el("label", { class: "check" }, all, " All"), ...boxes.map((b) => b.row), result,
+    el("div", { class: "buttons" }, el("button", { type: "button", class: "btn approve", onclick: () => run(true) }, "Test and apply"),
+      el("button", { type: "button", class: "btn light", onclick: () => run(false) }, "Test only"),
+      el("button", { type: "button", class: "btn light", onclick: () => dialog.close() }, "Close")));
+  form.addEventListener("submit", (e) => e.preventDefault());
+  dialog.append(el("h3", {}, "SNMP access of the switches"), el("p", { translate: "no" }, site.name), form, msg);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 // sites and subsites (administrators)

@@ -5,6 +5,11 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
+- Site list: the PoE figures no longer run into the next column when switches are offline or disabled (the text wraps)
++ Site ☰: SNMP access of the switches: apply an SNMP profile to all or chosen switches, tested first, only the working ones are changed
++ Network scan and manual add: choose an SNMP profile (a profile in use by an added switch cannot be deleted)
++ Admin > Baseline: SNMP: the default profile can be edited there too (the Settings card points to it)
+~ Trap user: encryption is AES (AES128) only for new settings
 + Admin > Baseline: SNMP: named SNMP profiles (the config-file default always listed), copy, rename, delete, "in use" list per profile
 + SNMP settings of a switch: Test button (read, then the location written back unchanged) with ok / not ok per step, no secrets shown
 + Switch view: SNMP version (v2c or v3) shown next to temperature and PoE (administrators)

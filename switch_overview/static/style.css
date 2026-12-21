@@ -962,7 +962,8 @@ details.fold { margin-top:20px; }        /* not the arrow buttons of the sidebar
   .stats.columns .col-sub, .stats.columns .col-off { min-width:80px; }
   .stats.columns .col-switches { min-width:82px; }
   .stats.columns .col-routers { min-width:64px; }
-  .stats.columns .col-poe { width:400px; }
+  .stats.columns .col-poe { width:400px; white-space:normal; }       /* the text wraps inside its column: with switches away it is longer than the column */
+  .stats.columns .col-poe .poe-text { display:inline-block; max-width:220px; vertical-align:middle; }
   .stats.columns .col-poe .poe-load b { display:inline-block; min-width:40px; text-align:right; }
   .stats.columns .col-state { min-width:112px; }
 }
@@ -1061,3 +1062,5 @@ html.working::after { content:""; position:fixed; top:0; left:0; width:100%; hei
 .menu details > summary:hover, .menu details > summary:focus-visible { background:#efeafd; }
 :root[data-theme="dark"] .menu details > summary:hover, :root[data-theme="dark"] .menu details > summary:focus-visible { background:#2c2547; }
 .menu details a { padding-left:28px; }
+.snmp-own label.check { display:flex; flex-direction:row; align-items:center; gap:8px; margin:4px 0; }
+.snmp-own label.check input { width:auto; margin:0; }

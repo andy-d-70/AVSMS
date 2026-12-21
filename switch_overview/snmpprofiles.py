@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import config, snmpown
+from . import config, inventory, snmpown
 
 log = logging.getLogger(__name__)
 PRIV_CHOICES = ("none", "AES")           # AES = AES128, the only encryption offered
@@ -85,6 +85,17 @@ def usage(cfg: config.AppCfg, own: dict[str, dict[str, Any]], profiles: list[dic
     return found
 
 
+def load(cfg: config.AppCfg, profiles: list[dict[str, Any]]) -> None:
+    """Makes the profiles known to the rest of the app (a network scan or a source can be set up with one)."""
+    found = {}
+    for p in profiles:
+        try:
+            found[p["id"]] = (p["name"], creds_of(p["snmp"]))
+        except config.ConfigError:
+            continue
+    cfg.snmp_profiles = found
+
+
 def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administrator, same_origin) -> None:
     lock = asyncio.Lock()
 
@@ -133,6 +144,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
             except sqlite3.IntegrityError:
                 raise HTTPException(409, "a profile with this name exists") from None
         log.warning("user %s saved the SNMP profile %s", user["username"], name)
+        load(cfg, await asyncio.to_thread(state["store"].snmp_profiles_all))
         return {"id": pid, **await listing()}
 
     @app.post("/api/snmp-profiles/{pid}/copy", dependencies=[Depends(same_origin)])
@@ -150,6 +162,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
                 await asyncio.to_thread(state["store"].snmp_profile_save, None, name, value)
             except sqlite3.IntegrityError:
                 raise HTTPException(409, "a profile with this name exists") from None
+        load(cfg, await asyncio.to_thread(state["store"].snmp_profiles_all))
         return await listing()
 
     @app.delete("/api/snmp-profiles/{pid}", dependencies=[Depends(same_origin)])
@@ -158,5 +171,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
             raise HTTPException(422, "the default profile cannot be deleted")
         found = await stored(pid)
         request.state.journal_detail = found["name"][:64]
-        await asyncio.to_thread(state["store"].snmp_profile_delete, pid)     # switches keep their settings
+        ref = f"{inventory.PROFILE}{pid}"
+        store = state["store"]
+        users = [r["host"] for r in await asyncio.to_thread(store.discovered_all) if r.get("snmp_from") == ref and r.get("site_id")] \
+            + [r["host"] for r in await asyncio.to_thread(store.arp_sources) if r.get("snmp_from") == ref]
+        if users:       # added from a scan with it: they follow the profile, so it has to stay
+            raise HTTPException(409, f"switches added with this profile follow it ({', '.join(users[:3])}): remove them or change their SNMP settings first")
+        await asyncio.to_thread(store.snmp_profile_delete, pid)     # switches with settings of their own keep them
+        load(cfg, await asyncio.to_thread(store.snmp_profiles_all))
         return await listing()

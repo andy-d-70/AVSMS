@@ -399,6 +399,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         state.update(store=store, poller=poller, frozen=freeze.load(store.settings_get()),
                      auth=authmod.Authenticator(auth_cfg, store, ldap, sso,
                                                admins=frozenset(cfg.admins)))
+        snmpprofiles.load(cfg, store.snmp_profiles_all())
         inventory.apply(cfg, store.discovered_all(), store.moves_all(),     # before start(): it prunes unknown ids
                         store.removed_all(), store.sites_created(), store.site_parents(), store.also_all(), store.snmp_all())
         cfg.discovery_added = tuple(store.networks_all())
@@ -502,6 +503,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
 
     async def reapply() -> None:               # after any change to switches or sites
         store = state["store"]
+        snmpprofiles.load(cfg, await asyncio.to_thread(store.snmp_profiles_all))
         inventory.apply(cfg, await asyncio.to_thread(store.discovered_all),
                         await asyncio.to_thread(store.moves_all), await asyncio.to_thread(store.removed_all),
                         await asyncio.to_thread(store.sites_created), await asyncio.to_thread(store.site_parents),
@@ -1248,7 +1250,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         polled = await seeing(rows)
         return {"entries": [describe(r, user, polled) for r in rows],
                 "snmp_sources": [{"id": inventory.DEFAULTS, "name": "Default SNMP settings"}] + [
-                    {"id": s.id, "name": f"Same as {s.name}"} for s in access.view(cfg, user).all_switches() if not s.snmp_from]}
+                    {"id": s.id, "name": f"Same as {s.name}"} for s in access.view(cfg, user).all_switches() if not s.snmp_from] + [
+                    {"id": f"{inventory.PROFILE}{pid}", "name": f"Profile: {name}"}
+                    for pid, (name, _c) in sorted(cfg.snmp_profiles.items(), key=lambda kv: kv[1][0].casefold())]}
 
     async def probe(template: config.SwitchCfg, address: str, user: dict, seen_on: str, port: int,
                     via: str = "", via_port: int = 0):

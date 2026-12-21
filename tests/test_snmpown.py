@@ -115,5 +115,31 @@ class PageTest(unittest.TestCase):
         self.assertNotIn("test-auth-key", admin.get(url).text)
 
 
+    def test_a_profile_for_the_switches_of_a_site(self):
+        admin = self.client()
+        site = self.cfg.sites[0]
+        ids = [sw.id for sw in site.switches if sw.kind == "switch"][:2]
+        pid = admin.post("/api/snmp-profiles", json={"name": "Reader", "values": V3}).json()["id"]
+        url = f"/api/sites/{site.id}/snmp"
+        r = admin.post(url, json={"profile": pid, "switches": ids})                         # only a test
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual([x["applied"] for x in r.json()["results"]], [False] * len(ids))
+        self.assertFalse(admin.get(f"/api/switches/{ids[0]}/snmp").json()["own"])
+        with mock.patch.object(type(self.app.state.patch_poller()), "refresh", mock.AsyncMock()):
+            r = admin.post(url, json={"profile": pid, "switches": ids, "apply": True})
+        self.assertTrue(all(x["applied"] for x in r.json()["results"]), r.text)
+        self.assertEqual(admin.get(f"/api/switches/{ids[0]}/snmp").json()["version"], "3")
+        self.assertNotIn("test-auth-key", r.text)
+        self.assertEqual(admin.post(url, json={"profile": pid, "switches": ["nope"]}).status_code, 422)
+        self.assertEqual(self.client(user="viewer").post(url, json={"profile": pid, "switches": ids}).status_code, 403)
+
+    def test_a_profile_used_by_a_scan_cannot_be_deleted(self):
+        admin = self.client()
+        pid = admin.post("/api/snmp-profiles", json={"name": "Reader", "values": V3}).json()["id"]
+        store = self.app.state.patch_poller().store
+        store.arp_source_set("192.0.2.77", f"@profile:{pid}")
+        self.assertEqual(admin.delete(f"/api/snmp-profiles/{pid}").status_code, 409)
+
+
 if __name__ == "__main__":
     unittest.main()

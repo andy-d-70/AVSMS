@@ -63,6 +63,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("PUT", "/api/vlan-groups/{gid}"): "vlan_group_change",
     ("DELETE", "/api/vlan-groups/{gid}"): "vlan_group_delete",
     ("POST", "/api/switches/{switch_id}/snmp/test"): "switch_snmp_test",
+    ("POST", "/api/sites/{site_id}/snmp"): "site_snmp",
     ("POST", "/api/snmp-profiles"): "snmp_profile_save",
     ("POST", "/api/snmp-profiles/{pid}/copy"): "snmp_profile_copy",
     ("DELETE", "/api/snmp-profiles/{pid}"): "snmp_profile_delete",

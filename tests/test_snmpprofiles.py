@@ -3,7 +3,7 @@ import sqlite3
 import unittest
 from unittest import mock
 
-from switch_overview import config, snmp, snmpown, snmpprofiles, snmptest, store, writes
+from switch_overview import config, inventory, snmp, snmpown, snmpprofiles, snmptest, store, writes
 
 CFG = {"snmp_defaults": {"community": "test-only"}, "discovery": {"networks": ["192.0.2.0/24"]}, "sites": [{"name": "Hall", "switches": [
     {"name": "sw-1", "host": "192.0.2.1"}, {"name": "sw-2", "host": "192.0.2.2", "snmp": {"version": "3", "user": "reader",
@@ -82,6 +82,16 @@ class WriteCredentialsTest(unittest.TestCase):
         weak = config.SnmpCreds(version="3", user="r", auth_protocol="SHA", auth_key="test-auth-key")
         from dataclasses import replace
         self.assertIsNone(writes.own_credentials(replace(sw, snmp=weak)))
+
+
+class ProfileAsTemplateTest(unittest.TestCase):
+    def test_a_profile_works_as_the_settings_of_a_scan(self):
+        cfg = config.parse(CFG)
+        snmpprofiles.load(cfg, [{"id": 5, "name": "Reader", "snmp": V3}])
+        template = inventory.template(cfg, f"{inventory.PROFILE}5")
+        self.assertEqual((template.id, template.snmp.user), ("@profile:5", "reader"))
+        self.assertIsNone(inventory.template(cfg, f"{inventory.PROFILE}6"))        # gone
+        self.assertIsNone(inventory.template(cfg, f"{inventory.PROFILE}x"))
 
 
 if __name__ == "__main__":

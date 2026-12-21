@@ -14,10 +14,12 @@ const SNMP_PROFILE_FIELDS = [
   { key: "retries", label: "Retries", number: true, placeholder: "1" },
 ];
 
-function snmpProfileForm(lists, profile, done) {
+function snmpProfileForm(lists, profile, done, saveAs = null) {
   const msg = el("p", { class: "muted", role: "status" });
   const name = el("input", { type: "text", maxlength: "64", autocomplete: "off", spellcheck: "false", placeholder: "Profile name" });
   name.value = profile?.name || "";
+  const nameRow = el("label", {}, "Name", name);
+  nameRow.hidden = !!saveAs;                      // the default keeps its name
   const fields = SNMP_PROFILE_FIELDS.map((f) => {
     let input;
     const choices = f.choices || (f.choice && lists[f.choice]);
@@ -42,11 +44,12 @@ function snmpProfileForm(lists, profile, done) {
     fields.forEach(({ f, input, row }) => { if (!row.hidden && input.value.trim() !== "") values[f.key] = input.value; });
     try {
       msg.textContent = "";
-      await api("/api/snmp-profiles", { method: "POST", body: JSON.stringify({ id: profile?.id ?? null, name: name.value.trim(), values }) });
+      if (saveAs) await saveAs(values, fields.filter((x) => !x.row.hidden && x.f.secret && x.input.value === "" && profile?.has?.[x.f.key]).map((x) => x.f.key));
+      else await api("/api/snmp-profiles", { method: "POST", body: JSON.stringify({ id: profile?.id ?? null, name: name.value.trim(), values }) });
       done();
     } catch (e) { adminError(msg, e); }
   } }, profile ? "Save" : "Add profile");
-  return el("div", { class: "admin-form" }, el("label", {}, "Name", name), ...fields.map((x) => x.row), save, msg);
+  return el("div", { class: "admin-form" }, nameRow, ...fields.map((x) => x.row), save, msg);
 }
 
 function snmpProfileCard(lists, profile, done) {
@@ -57,7 +60,7 @@ function snmpProfileCard(lists, profile, done) {
   const used = el("details", {}, el("summary", {}, profile.used.length ? `In use: ${profile.used.length} switch${profile.used.length === 1 ? "" : "es"}` : "Not in use"),
     ...(profile.used.length ? [el("ul", {}, ...profile.used.map((s) => el("li", {}, el("a", { href: `#/switch/${encodeURIComponent(s.id)}` }, s.name), s.site ? ` · ${s.site}` : "")))] : []));
   const buttons = [];
-  if (!profile.default) buttons.push(el("button", { type: "button", class: "btn light", onclick: () => {
+  buttons.push(el("button", { type: "button", class: "btn light", onclick: () => {
     const edit = card.querySelector(".settings-form-host");
     edit.hidden = !edit.hidden;
   } }, "Edit"));
@@ -74,11 +77,18 @@ function snmpProfileCard(lists, profile, done) {
     catch (e) { adminError(msg, e); }
   } }, "Delete"));
   const host = el("div", { class: "settings-form-host", hidden: "" });
-  if (!profile.default) host.append(snmpProfileForm(lists, profile, done));
+  // the default is part of the server settings: saved there, a secret left empty stays as it is
+  const saveDefault = async (values, kept) => {
+    const server = await api("/api/settings");
+    const send = { ...values };
+    for (const key of kept) send[key] = server.keep;
+    await api("/api/settings/snmp", { method: "POST", body: JSON.stringify({ values: send }) });
+  };
+  host.append(snmpProfileForm(lists, profile, done, profile.default ? saveDefault : null));
   const card = el("div", { class: "card" },
     el("div", { class: "card-head" }, el("h2", {}, profile.name, profile.default ? el("span", { class: "muted" }, " · default") : ""), el("span", { class: "muted" }, summary)),
     used, el("div", { class: "card-row" }, ...buttons), msg, host,
-    ...(profile.default ? [el("p", { class: "muted" }, "The default is set in Admin > Settings (SNMP defaults).")] : []));
+    ...(profile.default ? [el("p", { class: "muted" }, "Every switch without settings of its own uses the default.")] : []));
   return card;
 }
 

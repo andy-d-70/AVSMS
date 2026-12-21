@@ -17,6 +17,7 @@ from .config import AppCfg, SiteCfg, SwitchCfg, slug
 from .models import is_router
 
 DEFAULTS = "@defaults"      # use snmp_defaults; "@" never occurs in a switch id
+PROFILE = "@profile:"       # + the id of an SNMP profile (snmpprofiles.py)
 
 log = logging.getLogger("switch_overview.inventory")
 
@@ -33,6 +34,9 @@ def template(cfg: AppCfg, snmp_from: str) -> SwitchCfg | None:
     """A switch carrying the chosen SNMP settings; None if they are gone."""
     if snmp_from == DEFAULTS:
         return SwitchCfg(id=DEFAULTS, name="", host="", site_id="", snmp=cfg.snmp_defaults)
+    if snmp_from.startswith(PROFILE):
+        found = cfg.snmp_profiles.get(int(snmp_from[len(PROFILE):] or -1)) if snmp_from[len(PROFILE):].isdigit() else None
+        return SwitchCfg(id=snmp_from, name="", host="", site_id="", snmp=found[1]) if found else None
     sw = cfg.switch(snmp_from) or next(               # a removed one keeps its settings
         (s for _site, switches in cfg.file_layout or [] for s in switches if s.id == snmp_from), None)
     return sw if sw and not sw.snmp_from else None

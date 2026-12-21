@@ -21,6 +21,13 @@ SECRETS = ("community", "auth_key", "priv_key")
 SHOWN = ("version", "user", "auth_protocol", "priv_protocol", "port", "timeout", "retries")
 
 
+class SiteApply(BaseModel):
+    model_config = {"extra": "forbid"}
+    profile: int
+    switches: list[str] = Field(max_length=200)
+    apply: bool = False        # False = only test
+
+
 class Change(BaseModel):
     model_config = {"extra": "forbid"}
     values: dict[str, str] = Field(default_factory=dict, max_length=20)
@@ -64,15 +71,18 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
             raise HTTPException(404, "unknown switch")
         return sw
 
+    async def chosen_profile(profile: int) -> config.SnmpCreds:
+        if profile == 0:
+            return cfg.snmp_defaults
+        for p in await asyncio.to_thread(state["store"].snmp_profiles_all):
+            if p["id"] == profile:
+                return config._creds({}, p["snmp"], "profile")
+        raise HTTPException(404, "unknown profile")
+
     async def chosen(sw: config.SwitchCfg, body: Change) -> config.SnmpCreds:
         """The settings asked for: a profile's, another switch's, or the typed ones. Raises ConfigError / HTTPException."""
         if body.profile is not None:
-            if body.profile == 0:
-                return cfg.snmp_defaults
-            for p in await asyncio.to_thread(state["store"].snmp_profiles_all):
-                if p["id"] == body.profile:
-                    return config._creds({}, p["snmp"], "profile")
-            raise HTTPException(404, "unknown profile")
+            return await chosen_profile(body.profile)
         return known(body.copy_from).snmp if body.copy_from else creds_of(sw.snmp, body.values)
 
     @app.get("/api/switches/{switch_id}/snmp")
@@ -88,6 +98,54 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
                 "others": sorted(({"id": s.id, "name": s.name, "site": sites.get(s.site_id, "")}
                                   for s in cfg.all_switches() if s.id != sw.id),
                                  key=lambda o: (o["site"].casefold(), o["name"].casefold()))}
+
+    @app.post("/api/sites/{site_id}/snmp", dependencies=[Depends(same_origin)])
+    async def site_snmp(site_id: str, body: SiteApply, request: Request, user=Depends(administrator)):
+        """Test, and if asked apply, an SNMP profile for the chosen switches of a site. Per switch the same rules as in the
+        switch's own dialog: it is saved only after the read worked, and for v3 also the write. One answer per switch."""
+        site = cfg.site(site_id)
+        if not site:
+            raise HTTPException(404, "unknown site")
+        mine = {sw.id: sw for sw in site.switches if sw.kind == "switch"}
+        chosen = [mine[i] for i in dict.fromkeys(body.switches) if i in mine]
+        if not chosen:
+            raise HTTPException(422, "no switches chosen")
+        try:
+            creds = await chosen_profile(body.profile)
+        except config.ConfigError as exc:
+            raise HTTPException(422, str(exc)) from None
+        request.state.journal_detail = f"{site.name[:60]}: {len(chosen)} switches, {'apply' if body.apply else 'test'}"
+        gate = asyncio.Semaphore(4)
+
+        async def one(sw: config.SwitchCfg) -> dict[str, Any]:
+            async with gate:
+                if cfg.demo:
+                    steps = [{"step": "Read", "ok": True, "detail": "demo"}, {"step": "Write", "ok": True, "detail": "demo"}]
+                else:
+                    steps = await snmptest.run(sw, creds)
+            read, write = steps[0]["ok"], len(steps) > 1 and steps[1]["ok"]
+            ok = read and (creds.version != "3" or write)
+            detail = "; ".join(f"{s['step']}: {s['detail']}" for s in steps if not s["ok"]) or "read and write work"
+            return {"id": sw.id, "name": sw.name, "ok": ok, "detail": detail, "applied": False, "_sw": sw}
+
+        results = await asyncio.gather(*(one(sw) for sw in chosen))
+        if body.apply and any(r["ok"] for r in results):
+            async with lock:
+                for r in results:
+                    if r["ok"]:
+                        sw = r.pop("_sw")
+                        await asyncio.to_thread(state["store"].snmp_set, sw.id,
+                                                {"host": sw.host, "snmp": {k: v for k, v in asdict(creds).items() if v is not None}})
+                        r["applied"] = True
+                await reapply()
+            for r in results:
+                if r["applied"]:
+                    asyncio.create_task(state["poller"].refresh(r["id"], 0))
+        for r in results:
+            r.pop("_sw", None)
+        log.warning("user %s %s an SNMP profile on %d switches of %s: %d ok", user["username"],
+                    "applied" if body.apply else "tested", len(results), site.name, sum(1 for r in results if r["ok"]))
+        return {"results": results}
 
     @app.post("/api/switches/{switch_id}/snmp/test", dependencies=[Depends(same_origin)])
     async def test(switch_id: str, body: Change, request: Request, user=Depends(administrator)):
