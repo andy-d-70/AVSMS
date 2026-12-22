@@ -29,6 +29,7 @@ const invView = { sort: "site", dir: 1, vendor: "", sites: new Set(), hidden: ne
 // Reads the ticked sites now (all listed ones when none is ticked), then draws the page with what came back.
 async function invRefresh(ids, button) {
   invView.refreshing = true;
+  working("inventory", true);
   button.disabled = true;
   button.textContent = "Refreshing …";
   try {
@@ -47,6 +48,7 @@ async function invRefresh(ids, button) {
     window.alert(e.message);
   } finally {
     invView.refreshing = false;
+    working("inventory", false);
     if (location.hash === "#/inventory") await render();
   }
 }

@@ -39,8 +39,9 @@ async function openPoeCycle(sw) {
       const r = await api(swPath(sw, "/poe-cycle"));
       result.replaceChildren(...Object.entries(r.jobs).map(([port, job]) => el("p", { class: job.state === "stuck" || job.state === "failed" ? "error" : "" },
         el("span", { translate: "no" }, names[port] || port), ": ", job.text)));
-      if (r.running && dialog.isConnected) setTimeout(() => follow(names), 1500);
-    } catch (e) { msg.textContent = e.message; }
+      working(`poe-${sw.id}`, r.running);
+      if (r.running) setTimeout(() => follow(names), 1500);        // also with the window closed: the restart goes on
+    } catch (e) { working(`poe-${sw.id}`, false); msg.textContent = e.message; }
   };
   go.addEventListener("click", async () => {
     go.hidden = true; msg.textContent = "";

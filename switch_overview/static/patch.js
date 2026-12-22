@@ -56,6 +56,7 @@ function patchUi(sw, d, changed) {
     clearTimeout(timer);
     const was = running();
     try { data = await api(`/api/patch/switch/${encodeURIComponent(sw.id)}`); } catch (e) { note = e.message; }
+    working(`patch-${sw.id}`, running() && tools.isConnected);
     if (was && !running() && tools.isConnected) { changed(); return; }     // the ports have new colours: the page draws itself again
     draw();
     if (running() && tools.isConnected) timer = setTimeout(load, 1500);

@@ -306,12 +306,14 @@ function renderBaseline(d) {
     el("button", { type: "button", class: "btn primary", onclick: checkAll }, "Check all now")),
     editor, finder, chosen));
   // "Check all now" runs on the server: look again until it is done, without redrawing under somebody typing
+  working("baseline", d.running);                       // the page is drawn again when the check is done
   if (d.running) setTimeout(async function follow() {
-    if (location.hash !== "#/baseline/switches") return;
+    if (location.hash !== "#/baseline/switches") { working("baseline", false); return; }
     try {
       const data = await api("/api/baseline");
       if (data.running || editor.contains(document.activeElement)) setTimeout(follow, 3000);
       else if (location.hash === "#/baseline/switches") renderBaseline(data);
-    } catch { /* signed out or the server is away */ }
+      if (!data.running) working("baseline", false);
+    } catch { working("baseline", false); /* signed out or the server is away */ }
   }, 3000);
 }

@@ -2435,6 +2435,7 @@
  "⚠ hardware": "⚠ hardware",
  "⚠ The two ends do not have the same VLAN settings.": "⚠ The two ends do not have the same VLAN settings.",
  "⚠ VLAN mismatches": "⚠ VLAN mismatches",
+ "⚠ {} W off": "⚠ {} W off",
  "✓ acknowledged": "✓ acknowledged",
  "✓ acknowledged by {}": "✓ acknowledged by {}",
  "✓ Acknowledged by {} · undo": "✓ Acknowledged by {} · undo",

@@ -55,8 +55,9 @@ function switchActions(sw, redraw) {
   const load = async () => {
     clearTimeout(timer);
     const before = JSON.stringify(data);
-    try { data = await api(path); } catch (e) { msg.textContent = e.message; return; }
+    try { data = await api(path); } catch (e) { working(path, false); msg.textContent = e.message; return; }
     if (JSON.stringify(data) !== before) { draw(); redraw(); }
+    working(path, running() && body.isConnected);
     if (running() && body.isConnected) timer = setTimeout(load, 1000);
   };
   const set = async (enabled, password) => {

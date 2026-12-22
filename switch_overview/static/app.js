@@ -44,6 +44,14 @@ function busy(step) {
   else { document.documentElement.classList.remove("working"); settle(); }
 }
 
+// A job that goes on after its request has been answered: the bar stays until the job is done
+const jobs = new Set();
+function working(key, on) {
+  if (!!on === jobs.has(key)) return;
+  if (on) jobs.add(key); else jobs.delete(key);
+  busy(on ? 1 : -1);
+}
+
 // Every refresh by hand turns at its own button until the answer is there
 let settleTimer = 0;
 function settle() {
@@ -539,6 +547,7 @@ function renderSites(data, discovered = []) {
     routers: data.sites.some((s) => (s.routers || []).length),
     off: data.sites.some((s) => s.switches.some((w) => w.disabled)),
     poe: !!poeOf(all),
+    away: data.sites.some((s) => poeAway(distinct(family(data.sites, s).flatMap((x) => x.switches)))),
   };
   const col = (name, ...content) => (column[name] === false ? null : el("span", { class: `col-${name}` }, ...content));
   const draw = () => {
@@ -555,6 +564,7 @@ function renderSites(data, discovered = []) {
       const open = q || tagFilter.size || one ? true : openSites.has(site.id);
       const inside = distinct(members.flatMap((s) => s.switches));        // a parent sums up its subsites
       const allRouters = members.flatMap((s) => s.routers || []);
+      const reachable = inside.filter((s) => !s.disabled && !s.error), away = poeAway(inside);     // one line: the rest is a short mark
       const bad = unreachable([...inside, ...allRouters]), off = inside.filter((s) => s.disabled).length;
       colors = site.vlan_colors || data.vlan_colors || {};     // the panels of this site
       const tiles = open ? el("div", { class: "tiles" }, ...shown.map((sw) => {
@@ -581,15 +591,16 @@ function renderSites(data, discovered = []) {
       const head = (cls, ...content) => el("button", { class: `head ${cls}`, type: "button", "aria-expanded": String(open), onclick: toggle }, ...content);
       const section = el("section", { class: `site-row${open ? " open" : ""}${site.parent ? " sub" : ""}`, "data-id": site.id },
         handle, el("div", { class: "headline" },
-          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name", translate: "no" }, site.name), tagDots(site), spinner(`s:${site.id}`)),
-          ...(arranging ? [] : siteMenu(site, data.sites, discovered,
+          ...(arranging ? [] : siteMenu(site, data.sites, discovered,        // first: at the same place on every site
             site.devices.length > 1 ? () => { arranging = site.id; renderSites(data, discovered); } : null)),
+          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name", translate: "no" }, site.name), tagDots(site), spinner(`s:${site.id}`)),
           head("rest", el("span", { class: "muted" }, site.description || ""),
             el("span", { class: "stats columns" }, col("sub", below ? `${below} subsite${below === 1 ? "" : "s"}` : ""),
               col("switches", `${inside.length} switch${inside.length === 1 ? "" : "es"}`),
               col("routers", allRouters.length ? `${allRouters.length} router${allRouters.length === 1 ? "" : "s"}` : ""),
               col("off", off ? `${off} disabled` : ""),
-              col("poe", ...(poeOf(inside) ? [poeLoad(inside), el("span", { class: "poe-text" }, poeOf(inside))] : [])),
+              col("poe", ...(poeOf(reachable) ? [poeLoad(inside), el("span", { class: "poe-text" }, poeOf(reachable))] : [])),
+              col("away", away ? el("span", { title: `${away} W on offline or disabled switches` }, `⚠ ${away} W off`) : ""),
               col("state", dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
         tiles && !shown.length ? (below ? null : el("p", { class: "muted empty" }, "No switches yet. Move some here with the ☰ on a switch.")) : tiles);
       if (handle) draggable(section, handle, ".site-row", (ids) => { markUnsaved(list); sortLike(data.sites, ids); });
@@ -1232,12 +1243,14 @@ async function followRefresh(started = false) {
       refreshing.clear();
       for (const id of now) refreshing.add(id);
       paintSpinners();
+      working("site-refresh", refreshing.size);
       if (!refreshing.size) { if ((was || started) && !arranging) await render(); return; }
       await new Promise((r) => setTimeout(r, 2000));
     }
   } catch { /* signed out, or the server is away: the circles stop */ } finally {
     refreshing.clear();
     paintSpinners();
+    working("site-refresh", false);
     refreshLoop = false;
   }
 }
@@ -1861,12 +1874,14 @@ async function followScan() {
       for (const f of job.found.slice(shown)) deviceRow(f.switch, f.name || f.host, `${f.model || "unknown model"} · ${f.host}`);
       shown = job.found.length;
       head.textContent = `${job.running ? "Scanning" : job.done < job.total ? "Stopped" : "Done"} ${job.network}: ${job.done} of ${job.total} asked, ${shown} answered.`;
+      working("scan", job.running);
       if (!job.running) break;
       await new Promise((r) => setTimeout(r, 1000));
     }
   } catch (e) {
     if (!(e instanceof LoginRequired)) head.textContent = e.message;
   } finally {
+    working("scan", false);
     stop.hidden = true;
     exploring = null;
     if (!$("#explore").open) render();
@@ -2124,6 +2139,8 @@ function poeSum(list) {
   return [total ? `PoE ${used} of ${total} W · ${total - used} W free` : "", away ? `${away} W on offline or disabled switches` : ""].filter(Boolean).join(" · ");
 }
 const poeOf = (switches) => poeSum(switches.filter((s) => s.summary?.poe).map((s) => ({ ...s.summary.poe, away: !!(s.disabled || s.error) })));
+// PoE budget of the offline and disabled switches, in watts
+const poeAway = (switches) => Math.round(switches.filter((s) => s.disabled || s.error).reduce((n, s) => n + (s.summary?.poe?.total || 0), 0));
 // the load of a site as a bar; offline and disabled switches are not counted
 function poeLoad(switches) {
   const here = switches.filter((s) => s.summary?.poe && !s.disabled && !s.error).map((s) => s.summary.poe);

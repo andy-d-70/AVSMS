@@ -196,9 +196,7 @@ class WritesTest(unittest.TestCase):
         self.enable()
         self.post("/api/users/htpasswd/viewer", {"role": "viewer", "sites": ["hall"], "own_password": PASSWORD})
         viewer = TestClient(self.app, headers=ORIGIN, client=("192.0.2.51", 1))
-        viewer.__enter__()
-        self.addCleanup(viewer.__exit__, None, None, None)
-        self.sign_in(viewer, "viewer")
+        self.sign_in(viewer, "viewer")           # not entered: one app, one start
         self.ports_admin([1], False, 403, who=viewer)
         self.ports_admin([99], False, 404)                                      # no such port
 

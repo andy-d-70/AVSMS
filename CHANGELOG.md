@@ -5,6 +5,9 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
+~ Site list: a site stays one line high; PoE of offline or disabled switches is a short mark (mouse over for the text)
+~ Site list: ☰ stands before the site name, at the same place on every site
+~ The violet bar at the top stays on while a job runs on the server (refresh, scan, PoE restart, patching, baseline check)
 + Switch view: PoE watts and fault per port, CPU and memory
 + Switch ☰ (administrators): restart PoE on several ports, fan mode, event log
 + Port details (administrators, switch actions enabled): set the description, cable test

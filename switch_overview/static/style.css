@@ -31,7 +31,8 @@ button { font:inherit; cursor:pointer; }
 .sidebar .sside.sub { padding-left:18px; }
 .sidebar .sw.sub { padding-left:52px; }
 .site-row .head { display:flex; align-items:center; gap:16px; padding:14px 20px; border:0; background:none; text-align:left; color:inherit; }
-.site-row .head.title { padding-right:12px; }
+.site-row .head.title { padding-right:12px; padding-left:10px; }
+.site-row .headline > .burger { margin-left:14px; }
 .site-row .head.rest { flex:1; padding-left:16px; align-self:stretch; }
 .site-row.open .headline { border-bottom:1px solid var(--line); }
 .chev { width:18px; color:var(--muted); font-size:12px; }
@@ -962,8 +963,9 @@ details.fold { margin-top:20px; }        /* not the arrow buttons of the sidebar
   .stats.columns .col-sub, .stats.columns .col-off { min-width:80px; }
   .stats.columns .col-switches { min-width:82px; }
   .stats.columns .col-routers { min-width:64px; }
-  .stats.columns .col-poe { width:400px; white-space:normal; }       /* the text wraps inside its column: with switches away it is longer than the column */
-  .stats.columns .col-poe .poe-text { display:inline-block; max-width:220px; vertical-align:middle; }
+  .stats.columns .col-poe { width:430px; }       /* one line: what is offline is a short mark in its own column */
+  .stats.columns .col-poe .poe-text { display:inline-block; vertical-align:middle; }
+  .stats.columns .col-away { min-width:88px; }
   .stats.columns .col-poe .poe-load b { display:inline-block; min-width:40px; text-align:right; }
   .stats.columns .col-state { min-width:112px; }
 }
@@ -1066,3 +1068,4 @@ html.working::after { content:""; position:fixed; top:0; left:0; width:100%; hei
 .snmp-own label.check input { width:auto; margin:0; }
 .ports-pick { max-height:240px; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:6px 10px; margin-bottom:8px; }
 .mt8 { margin-top:8px; }
+@media (max-width:700px) { .stats.columns { flex-wrap:wrap; } .stats.columns .col-away { white-space:nowrap; } }

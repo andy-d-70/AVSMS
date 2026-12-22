@@ -349,6 +349,7 @@
  "behind a link to another switch": "hinter einer Verbindung zu einem anderen Switch",
  "Black and white": "Schwarzweiß",
  "blocked (STP)": "blockiert (STP)",
+ "⚠ {} W off": "⚠ {} W aus",
  "✔ {}: back to the default SNMP settings.": "✔ {}: wieder die Standard-SNMP-Einstellungen.",
  "✔ {}: SNMP settings saved, the switch answered.": "✔ {}: SNMP-Einstellungen gespeichert, der Switch hat geantwortet.",
  "✘ {}: SNMP settings saved, but the switch did not answer with them.": "✘ {}: SNMP-Einstellungen gespeichert, aber der Switch hat damit nicht geantwortet.",
