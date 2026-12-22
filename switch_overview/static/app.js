@@ -195,6 +195,15 @@ function chip(vid, names, tagged) {
 // Models whose front panel has all ports in one row (add only after checking the hardware).
 const SINGLE_ROW = new Set(["M4250-8G2XF-PoE+", "M4250-10G2F-PoE+", "M4250-10G2XF-PoE+"]);
 const VLANS_SHOWN = 5;                // more tagged VLANs than this: "T" on the panel, folded list
+// The ports that lead towards the network's root: spanning tree's root port; on the root switch itself the port
+// to a router. A link aggregation counts with all its members.
+function uplinkPorts(ports) {
+  let found = ports.filter((p) => p.stpx?.root_port);
+  if (!found.length) found = ports.filter((p) => (p.neighbors || []).some((n) => n.router));
+  const lags = new Set(found.map((p) => p.lag).filter(Boolean));
+  return new Set([...found, ...ports.filter((p) => lags.has(p.lag))].filter((p) => p.oper === "up").map((p) => p.port));
+}
+
 let panelCount = 0;
 // PoE load: green below 70 %, amber up to 90 %, red above
 const poePercent = (used, total) => Math.round((100 * used) / total);
@@ -281,6 +290,11 @@ function panel(model, ports, { mini = false, onSelect = null, poe = null, oneRow
       svg("circle", { cx, cy, r: 4.2, fill: "none", stroke: "#ffd54a", "stroke-width": 1.6 }, sign);
       svg("line", { x1: cx - 3, y1: cy + 3, x2: cx + 3, y2: cy - 3, stroke: "#ffd54a", "stroke-width": 1.6, "stroke-linecap": "round" }, sign);
       svg("title", {}, sign).textContent = BLOCKED_NOTE;
+    });
+    if (p.uplink && !mini) signs.push((cx, base) => {                     // an arrow up: the way to the network
+      const sign = svg("g", {}, g);
+      svg("path", { d: `M${cx},${base - 10} l-5,6 h3 v4 h4 v-4 h3 z`, fill: UPLINK_FILL }, sign);
+      svg("title", {}, sign).textContent = "Current uplink";
     });
     const base = isTop ? y - (strip ? 11 : 3) : y + h + (p.fiber ? 12 : 13) + (strip ? 8 : 0);
     signs.forEach((draw, i) => draw(px + w / 2 + (i - (signs.length - 1) / 2) * 12, base));
@@ -2429,7 +2443,7 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
     const trunk = p.neighbors.some((x) => x.switch_id) || p.tagged.length > 1 ? `Trunk · ${vlans} VLAN${vlans === 1 ? "" : "s"}` : "";
     const cell = (k, v, title) => el("div", { class: "row", title: title || v || "" }, el("span", {}, k), el("span", {}, v || ""));
     return el("div", { class: "nbr fixed" }, cell("Neighbour", name, hover), cell("Its port", theirs, hover), cell("Address", address),
-      cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Vendor"), el("span", {}, maker ? vendorLink(maker, "All devices of this vendor") : "")),
+      cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Vendor"), el("span", {}, maker ? vendorLink(maker, "All devices of this vendor", { switch: sw.id, port: p.port, mac }) : "")),
       cell("DNS name", (c && c.dns) || (only && only.dns) || ""), cell("Its description", desc), cell("Connection", trunk));
   };
   // the devices of the address table arrive after the panel: draw the shown port again, without making it the chosen one
@@ -2484,9 +2498,10 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
           el("span", { class: how === "untagged" ? "how u" : "how", title: how }, how === "untagged" ? "U" : "T"));
       })));
   };
+  const up = uplinkPorts(d.ports);
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber" || p.media === "combo", up: p.oper === "up",
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged, locked: lockedKind(p),
-    blocked: p.oper === "up" && p.stp === "blocked", hint: portHint(p) })), { onSelect: select, poe: d.poe_budget });
+    blocked: p.oper === "up" && p.stp === "blocked", uplink: up.has(p.port), hint: portHint(p) })), { onSelect: select, poe: d.poe_budget });
 
   const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
   const LEGEND_SHOWN = 12;
@@ -2640,7 +2655,14 @@ const ICONS = {
   printer: [["rect", { x: 3, y: 9, width: 18, height: 8, rx: 1.5 }], ["path", { d: "M7 9V4h10v5M7 14h10v6H7z" }]],
 };
 // a link for those who have the vendor lists, else the name
-const vendorLink = (name, title) => (me.features.includes("vendors") ? el("a", { class: "nlink", href: `#/devices/${encodeURIComponent("=" + name)}`, title }, name) : name);
+// from = { switch, port, mac } of the device it was clicked on: the list points at it
+let cameFrom = null;
+const hexOnly = (mac) => String(mac || "").replace(/[^0-9a-f]/gi, "").toLowerCase();
+const vendorLink = (name, title, from) => {
+  if (!me.features.includes("vendors")) return name;
+  const hash = `#/devices/${encodeURIComponent("=" + name)}`;
+  return el("a", { class: "nlink", href: hash, title, onclick: () => { cameFrom = from ? { ...from, mac: hexOnly(from.mac), hash } : null; } }, name);
+};
 function vendorIcon(vendor) {
   if (!vendor) return "";
   const kind = (VENDOR_KINDS.find(([, re]) => re.test(vendor)) || [])[0];
@@ -2723,7 +2745,7 @@ function devicesCard(sw, showPort, portRows) {
         el("td", { class: "num" }, String(r.port)),
         el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name, r.type ? " " : null, typeMark(r.type),
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
-        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? vendorLink(r.vendor, "All devices of this vendor") : ""),
+        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? vendorLink(r.vendor, "All devices of this vendor", { switch: sw.id, port: r.port, mac: r.mac }) : ""),
         el("td", {}, r.vlan !== null ? String(r.vlan) : r.trunk ? `trunk (${r.trunk} VLANs)` : ""), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
     count.textContent = !here.devices ? "looking …" : words.length ? `${found.filter((r) => !r.fold).length} match`
       : here.pinned === null ? "click a port, or search above" : `port ${here.pinned}: ${found.filter((r) => !r.fold).length} seen`;

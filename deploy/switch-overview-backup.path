@@ -1,0 +1,9 @@
+[Unit]
+Description=AV Switch Management backup on demand ("Backup now" in the web page)
+
+[Path]
+PathExists=/var/lib/switch-overview/backup.request
+Unit=switch-overview-backup.service
+
+[Install]
+WantedBy=paths.target

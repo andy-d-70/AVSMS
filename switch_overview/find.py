@@ -15,7 +15,7 @@ from .config import AppCfg
 
 
 def index(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    items = []
+    items, sys_names = [], neighbors.names_of(rows)
     for site in cfg.sites:
         for sw in site.switches:
             snap = (rows.get(sw.id) or {}).get("snapshot") or {}
@@ -28,10 +28,14 @@ def index(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
                 if not found and not alias:
                     continue
                 for lldp in found or [{}]:
-                    items.append({**where, "port": port.get("port"),
-                                  "name": lldp.get("sys_name") or alias or lldp.get("port_id") or "unknown",
-                                  "words": [w for w in (lldp.get("address"), lldp.get("port_id"),
-                                                        lldp.get("port_desc"), alias) if w]})
+                    words = [w for w in (lldp.get("address"), lldp.get("port_id"), lldp.get("port_desc"), alias) if w]
+                    item = {**where, "port": port.get("port"),
+                            "name": lldp.get("sys_name") or alias or lldp.get("port_id") or "unknown", "words": words}
+                    # a neighbour that is a switch of ours: not a second search result, but a port where that switch is seen
+                    of = neighbors.known_switch(cfg, sw.id, lldp, sys_names) if lldp else None
+                    if of:
+                        item["of"] = of
+                    items.append(item)
     return items
 
 

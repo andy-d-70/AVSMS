@@ -29,6 +29,19 @@ def free_port():
         return s.getsockname()[1]
 
 
+class SeenTest(unittest.TestCase):
+    def test_refused_senders_are_listed_once_and_the_list_is_bounded(self):
+        monitor = traps.Monitor({}, None, clock=lambda: 5.0)
+        monitor.hosts = {"192.0.2.1": "sw-1"}
+        for _ in range(3):
+            self.assertFalse(monitor.allow("198.51.100.9"))
+        self.assertEqual(list(monitor.seen.values()), [{"at": 5.0, "from": "198.51.100.9", "result": "unknown sender",
+                                                        "kind": "", "port": None, "count": 3}])
+        for n in range(traps.SEEN + 5):
+            monitor.note(f"192.0.2.{n}", "unknown sender")
+        self.assertEqual(len(monitor.seen), traps.SEEN)
+
+
 class TrapTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

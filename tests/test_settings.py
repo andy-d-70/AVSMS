@@ -138,6 +138,9 @@ class ApiTest(Base):
         self.assertEqual(self.client.get("/api/sites").json()["sites"], [])
 
     def test_a_change_counts_at_once_and_stays_after_a_restart(self):
+        self.cfg.config_path = "/etc/example/config.yaml"
+        self.assertEqual(self.change("general", {"title": "Venue"}).status_code, 200)
+        self.assertEqual(self.cfg.config_path, "/etc/example/config.yaml")
         self.assertEqual(self.change("general", {"title": "Venue", "poll_interval_minutes": 5}).status_code, 200)
         self.assertEqual((self.cfg.title, self.cfg.poll_interval_s), ("Venue", 300))
         self.assertEqual(settings.load(self.path).poll_interval_s, 300)

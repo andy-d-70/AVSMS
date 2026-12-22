@@ -104,6 +104,12 @@ class PortFieldsTest(unittest.TestCase):
         self.assertNotIn("lag", second)
         self.assertNotIn("errors", second)
         self.assertEqual(result["poe_budget"], {"total": 480, "used": 33})
+        # spanning tree's root port is the aggregation: each member says so
+        own, other = b"\x80\x00" + bytes(6), b"\x10\x00" + bytes(6)
+        walk[snmp.NETGEAR_CIST], walk[snmp.NETGEAR_STP_STATE], walk[snmp.STP_DESIGNATED] = {"3.0": own}, {"770": 3}, {"770": other}
+        first, second = snmp.build_snapshot(sw, {}, walk, 1)["ports"]
+        self.assertTrue(first["stpx"]["root_port"])
+        self.assertNotIn("stpx", second)
 
     def test_layout_key_is_the_same_in_any_order(self):
         self.assertEqual(topology.layout_key(["b", "a", "b", ""]), topology.layout_key(["a", "b"]))

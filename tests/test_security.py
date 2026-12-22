@@ -4,6 +4,7 @@ import os
 import dataclasses
 import sqlite3
 import tempfile
+import time
 import unittest
 
 from fastapi.testclient import TestClient
@@ -165,6 +166,31 @@ class SecurityPageTest(unittest.TestCase):
         self.assertEqual([s["me"] for s in d["sessions"] if s["username"] == "alice"], [True])
         self.assertNotIn("_hash", d["sessions"][0])
         self.assertTrue(all(s["ip"] for s in d["sessions"]))
+
+    def test_backup_now(self):
+        admin = self.client()
+        self.assertEqual(self.client(user="viewer").post("/api/backup/now", json={}).status_code, 403)
+        r = admin.post("/api/backup/now", json={})
+        self.assertEqual((r.status_code, r.json()["detail"]), (409, "no backup destination is set up"))
+        word, target = os.path.join(self.tmp.name, "pw"), os.path.join(self.tmp.name, "out")
+        with open(word, "w") as fh:
+            fh.write("a long backup password 1")
+        os.chmod(word, 0o600)
+        written = os.path.join(self.tmp.name, "config.yaml")
+        with open(written, "w") as fh:
+            fh.write("demo: true\n")
+        self.cfg.backup = {"password_file": word, "destinations": [{"type": "local", "path": target}]}
+        self.cfg.config_path = written
+        asked = admin.post("/api/backup/now", json={}).json()["asked"]
+        for _ in range(300):
+            state = admin.get("/api/backup/now").json()
+            if not state["pending"] and state["last"]:
+                break
+            time.sleep(0.1)
+        self.assertTrue(state["last"]["ok"], state)
+        self.assertGreaterEqual(state["last"]["at"], asked - 1)
+        self.assertEqual(os.listdir(target), [state["last"]["file"]])
+        self.assertTrue(state["folder"].endswith("backups"))
 
     def test_rule_ends_sessions_from_elsewhere(self):
         admin, away = self.client(), self.client(AWAY, "viewer")

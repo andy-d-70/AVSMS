@@ -437,7 +437,7 @@ check_permissions() {
         "$ETC_DIR" ! -type l ! -user root ! -name backup_ssh_key ! -name backup_ssh_key.pub ! -name backup_smb_credentials
     local unit
     for unit in "/etc/systemd/system/$UNIT.service" "/etc/systemd/system/$BACKUP_UNIT.service" \
-            "/etc/systemd/system/$BACKUP_UNIT.timer" "$LOGROTATE"; do
+            "/etc/systemd/system/$BACKUP_UNIT.timer" "/etc/systemd/system/$BACKUP_UNIT.path" "$LOGROTATE"; do
         perm "$unit" root root 644
     done
     perm "$INSTALL_LOG" root root 600
@@ -634,8 +634,9 @@ remove_all() {
         rm -f "$pm2_unit"
     fi
     if [[ -e /etc/systemd/system/$BACKUP_UNIT.timer ]]; then
-        systemctl disable --now "$BACKUP_UNIT.timer" || true
-        rm -f "/etc/systemd/system/$BACKUP_UNIT.timer" "/etc/systemd/system/$BACKUP_UNIT.service"
+        systemctl disable --now "$BACKUP_UNIT.timer" "$BACKUP_UNIT.path" 2>/dev/null || true
+        rm -f "/etc/systemd/system/$BACKUP_UNIT.timer" "/etc/systemd/system/$BACKUP_UNIT.path" \
+            "/etc/systemd/system/$BACKUP_UNIT.service"
     fi
     if [[ -e /etc/systemd/system/$UNIT.service ]]; then
         systemctl disable --now "$UNIT" || die "could not stop $UNIT; nothing deleted"
@@ -1432,15 +1433,20 @@ fi
 # --- backup timer ------------------------------------------------------------
 # A systemd timer, also for pm2 installs: the backup runs as its own sandboxed one-shot service.
 install_backup_timer() {
-    local schedule unit=/etc/systemd/system/$BACKUP_UNIT
+    local schedule database unit=/etc/systemd/system/$BACKUP_UNIT
     schedule=$(app "$CONFIG" backup schedule) || { echo "WARNING: cannot read the backup schedule"; schedule='?'; }
     step "Scheduled backups"
     sed -e "s/^User=.*/User=$SVC_USER/" -e "s/^Group=.*/Group=$SVC_GROUP/" "deploy/$BACKUP_UNIT.service" >"$unit.service"
     cp "deploy/$BACKUP_UNIT.timer" "$unit.timer"
-    chmod 644 "$unit.service" "$unit.timer"
+    database=$(helper get "$CONFIG" database 2>/dev/null) || database=
+    database=${database:-$STATE_DIR/data.db}      # the request file lies next to the database
+    sed -e "s|^PathExists=.*|PathExists=${database%/*}/backup.request|" "deploy/$BACKUP_UNIT.path" >"$unit.path"
+    chmod 644 "$unit.service" "$unit.timer" "$unit.path"
+    # the default folder for "folder on this server"
+    install -d -m 700 -o "$SVC_USER" -g "$SVC_GROUP" "$BACKUP_DIR"
     systemctl daemon-reload
-    systemctl enable --quiet "$BACKUP_UNIT.timer"
-    systemctl restart "$BACKUP_UNIT.timer"
+    systemctl enable --quiet "$BACKUP_UNIT.timer" "$BACKUP_UNIT.path"
+    systemctl restart "$BACKUP_UNIT.timer" "$BACKUP_UNIT.path"
     echo "backups: $schedule (changed in the web UI; the timer checks every 15 minutes)"
     if [[ $setup == backup && $schedule != off ]] && ((interactive)) && yes_no "Make a backup now, as a test of every destination?"; then
         if busy app "$CONFIG" backup run; then

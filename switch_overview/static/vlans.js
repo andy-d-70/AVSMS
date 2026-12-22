@@ -463,6 +463,11 @@ function renderVendors(data) {
     mapVlan = vendorView.vlan ? Number(vendorView.vlan) : null; mapCentre = null; mapWalk = null;
     if (location.hash === "#/map") render(); else location.hash = "#/map";
   };
+  // the device the vendor was clicked on: by its MAC address, else every row of its port
+  const from = cameFrom && cameFrom.hash === location.hash ? cameFrom : null;
+  const byMac = from && data.items.some((i) => hexOnly(i.mac) === from.mac);
+  const isFrom = (i) => !!from && i.switch === from.switch && (byMac ? hexOnly(i.mac) === from.mac : i.port === from.port);
+  let pointed = false;
   const table = () => {
     const rows = shown();
     return [el("p", { class: "trace-summary" }, `${rows.length} device${rows.length === 1 ? "" : "s"} ${what} ${q}`,
@@ -473,7 +478,7 @@ function renderVendors(data) {
           ? el("th", { class: "sortable", tabindex: "0", role: "button", title: "Sort by this column", "aria-sort": vendorView.sort === k ? (vendorView.dir > 0 ? "ascending" : "descending") : "none",
               onclick: () => sortBy(k), onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sortBy(k); } } }, t, vendorView.sort === k ? (vendorView.dir > 0 ? " ↑" : " ↓") : "")
           : el("th", {}, t)))),
-        el("tbody", {}, ...rows.slice(0, ROWS_SHOWN).map((i) => el("tr", {}, el("td", {}, pickBox(i.mac, draw)), el("td", { class: "muted" }, i.site),
+        el("tbody", {}, ...rows.slice(0, ROWS_SHOWN).map((i) => el("tr", {}, el("td", { class: "pick-cell" }, pickBox(i.mac, draw), isFrom(i) ? el("span", { class: "came-arrow", role: "img", "aria-label": "You came from this device", title: "You came from this device" }, "➜") : null), el("td", { class: "muted" }, i.site),
           el("td", {}, el("a", { class: "nlink", href: `#/switch/${encodeURIComponent(i.switch)}`, onclick: () => { wantPort = { id: i.switch, port: i.port }; } }, i.switch_name)),
           el("td", { class: "num" }, String(i.port), i.uplink ? el("small", { class: "muted", title: "Only seen behind a link to another switch" }, " via link") : null),
           el("td", {}, i.vlan === null ? "" : el("span", {}, vlanSwatch(i.vlan), ` ${i.vlan}`)),
@@ -487,7 +492,11 @@ function renderVendors(data) {
     if (vendorView.sort === k) vendorView.dir = -vendorView.dir; else { vendorView.sort = k; vendorView.dir = 1; }
     sortBox.value = vendorView.sort; dirButton.textContent = vendorView.dir > 0 ? "↑" : "↓"; draw();
   };
-  const draw = () => body.replaceChildren(...table());
+  const draw = () => {
+    body.replaceChildren(...table().filter(Boolean));
+    const arrow = !pointed && body.querySelector(".came-arrow");
+    if (arrow) { pointed = true; requestAnimationFrame(() => arrow.scrollIntoView({ block: "center" })); }
+  };
   const choose = (label, key, options) => el("div", { class: "segment", role: "group", "aria-label": label }, ...options.map(([value, text]) =>
     el("button", { type: "button", class: vendorView[key] === value ? "on" : "", "aria-pressed": String(vendorView[key] === value),
       onclick: () => { if (value === "map") toMap(); else { vendorView[key] = value; filters(); } } }, text)));

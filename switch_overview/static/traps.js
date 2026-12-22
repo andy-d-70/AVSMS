@@ -5,6 +5,10 @@
 const EVENT_KINDS = { down: "Link down", up: "Link up", unstable: "Unstable", poe_on: "PoE on", poe_off: "PoE off",
   poe_fault: "PoE fault", restart: "Switch restarted" };
 
+const TRAP_RESULTS = { "accepted": "Accepted", "unknown sender": "Unknown sender", "not encrypted": "Not encrypted",
+  "wrong user or passwords": "Wrong user or passwords", "outside the allowed addresses": "Outside the allowed addresses", "too many": "Too many at once" };
+const TRAP_WHAT = { "link up": "Link up", "link down": "Link down", "PoE": "PoE", "other": "Other" };
+
 const trapNote = () => el("p", { class: "muted trace-note", role: "status" });
 const userKey = (u) => `${u.source}:${u.username}`;
 
@@ -18,7 +22,11 @@ function trapStatus(data) {
   if (s.shut_out.length) lines_.push(`Outside the allowed addresses, their traps are refused: ${s.shut_out.join(", ")}`);
   if (c.outside) lines_.push(`Refused from switches outside the allowed addresses: ${c.outside}`);
   if (s.unknown) lines_.push(`Last unknown address: ${s.unknown}`);
-  return el("div", {}, ...lines_.map((t) => el("p", { class: "muted" }, t)));
+  const seen = (s.seen || []).length ? el("details", {}, el("summary", {}, "Last traps"),
+    secTable(["When", "From", "What", "Port", "Times", "Result"], s.seen.map((x) => el("tr", {}, el("td", {}, secWhen(x.at)),
+      el("td", { translate: "no" }, x.from), el("td", {}, TRAP_WHAT[x.kind] || "–"), el("td", {}, x.port ?? "–"), el("td", {}, String(x.count)),
+      el("td", { class: x.result === "accepted" ? "" : "failed" }, TRAP_RESULTS[x.result] || x.result))), "")) : el("p", { class: "muted" }, "No trap has arrived since the program started.");
+  return el("div", {}, ...lines_.map((t) => el("p", { class: "muted" }, t)), seen);
 }
 
 function trapsCard(initial) {
@@ -65,7 +73,11 @@ function trapsCard(initial) {
     } catch (err) { adminError(msg, err); }
   });
   show();
-  return setCard("SNMP traps", "Switches report changes at once. Encrypted SNMPv3 only; nothing is written to a switch.", status, form, msg,
+  const again = el("button", { class: "btn light", type: "button", onclick: async () => {
+    try { data = await api("/api/traps"); status.replaceChildren(trapStatus(data)); const list = status.querySelector("details"); if (list) list.open = true; }
+    catch (err) { adminError(msg, err); }
+  } }, "Read again");
+  return setCard("SNMP traps", "Switches report changes at once. Encrypted SNMPv3 only; nothing is written to a switch.", status, again, form, msg,
     el("p", { class: "muted" }, "On each switch, under System > SNMP: create an SNMPv3 user with this name, both protocols and passwords, then a trap receiver with this server's address and the security level \"auth priv\". The switch sends to UDP port 162. Save the switch configuration."));
 }
 

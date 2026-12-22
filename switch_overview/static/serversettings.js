@@ -238,6 +238,24 @@ function serverSettingsCards(data) {
 }
 
 // --- backups: when and where (the password and the keys stay on the server) ----------------
+// one backup to the saved destinations; the result in a popup
+async function backupNow(msg) {
+  try {
+    const { asked } = await api("/api/backup/now", { method: "POST", body: "{}" });
+    msg.textContent = "Making the backup …";
+    for (let n = 0; n < 150; n++) {
+      await new Promise((done) => setTimeout(done, 2000));
+      const { pending, last } = await api("/api/backup/now");
+      if (pending || !last || last.at < asked - 1) continue;
+      msg.textContent = "";
+      const failed = last.destinations.filter((d) => !d.ok).map((d) => `${d.name}: ${d.error || "failed"}`);
+      window.alert(last.ok ? `Backup OK: ${last.file}` : ["Backup NOT OK", last.error, ...failed].filter(Boolean).join("\n"));
+      return;
+    }
+    msg.textContent = "No result yet: see Admin > Security.";
+  } catch (err) { adminError(msg, err); }
+}
+
 const DAYS = [["Mon", "Monday"], ["Tue", "Tuesday"], ["Wed", "Wednesday"], ["Thu", "Thursday"], ["Fri", "Friday"], ["Sat", "Saturday"], ["Sun", "Sunday"]];
 const DESTINATIONS = { local: ["Folder on this server", ["path"]], nfs: ["NFS share (mounted)", ["path"]],
   scp: ["SSH server (scp)", ["host", "user", "port", "path"]], smb: ["SMB share", ["share", "path"]] };
@@ -273,8 +291,11 @@ function backupSettingsCard(values) {
     const row = el("div", { class: "admin-form" }, el("label", {}, "Destination", type), ...Object.values(inputs).map((i) => i.row),
       el("button", { class: "btn light", type: "button", onclick: () => { entries.splice(entries.indexOf(entry), 1); row.remove(); markUnsaved(form); } }, "Remove"));
     const shape = () => Object.entries(inputs).forEach(([key, i]) => { i.row.hidden = !DESTINATIONS[type.value][1].includes(key); });
-    type.addEventListener("change", shape);
+    // a folder on this server: the folder install.sh made is filled in
+    const folder = () => { if (type.value === "local" && !inputs.path.input.value) api("/api/backup/now").then((r) => { inputs.path.input.value ||= r.folder; }).catch(() => {}); };
+    type.addEventListener("change", () => { shape(); folder(); });
     shape();
+    if (!d.type) folder();
     entries.push(entry);
     list.append(row);
   };
@@ -283,7 +304,8 @@ function backupSettingsCard(values) {
   const form = watchEdits(el("form", {}, el("div", { class: "admin-form" }, el("label", {}, "How often", mode), dayRow, timeRow, otherRow,
     el("label", {}, "Backups to keep per destination", keep)), list,
     el("div", { class: "admin-form" }, el("button", { class: "btn light", type: "button", onclick: () => { add({}); markUnsaved(form); } }, "Add a destination"),
-      el("button", { class: "btn primary", type: "submit" }, "Save"))));
+      el("button", { class: "btn primary", type: "submit" }, "Save"),
+      el("button", { class: "btn light", type: "button", onclick: () => backupNow(msg) }, "Backup now"))));
   (b.destinations || []).forEach(add);
   form.addEventListener("submit", async (e) => {
     e.preventDefault();

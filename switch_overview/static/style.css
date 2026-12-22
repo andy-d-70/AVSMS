@@ -268,6 +268,7 @@ svg.map { display:block; width:100%; height:calc(100vh - 210px); min-height:420p
 .hit { display:grid; grid-template-columns:1fr auto; gap:0 12px; width:100%; text-align:left; border:0; border-bottom:1px solid var(--line); background:none; color:inherit; font:inherit; padding:8px 12px; cursor:pointer; }
 .hit span { color:var(--muted); font-size:12px; }
 .hit small { grid-column:1 / -1; color:var(--muted); }
+#find-results .hit-part { margin:0; border-top:2px solid var(--line); border-bottom:1px solid var(--line); font-size:12px; font-weight:600; }
 .hit.on, .hit:hover { background:#efeafd; }
 .find-results p { margin:0; padding:6px 12px; color:var(--muted); font-size:12px; }
 .find-results p:empty { display:none; }
@@ -543,6 +544,10 @@ table.ports .how.u { font-weight:700; }
 @keyframes point-down { 50% { transform:translateY(-5px); } }
 @keyframes point-up { 50% { transform:translateY(5px); } }
 @media (prefers-reduced-motion: reduce) { .pointer-arrow.down, .pointer-arrow.up { animation:none; } }
+.pick-cell { white-space:nowrap; }
+.came-arrow { display:inline-block; margin-left:6px; color:#ffd54a; font-size:20px; line-height:1; vertical-align:middle; filter:drop-shadow(0 0 1px #1a1c20) drop-shadow(0 0 1px #1a1c20); animation:point-side .8s ease-in-out infinite; }
+@keyframes point-side { 50% { transform:translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { .came-arrow { animation:none; } }
 .card-head .search { max-width:260px; padding:5px 10px; font-size:13px; }
 table.devices tbody tr { cursor:pointer; }
 table.devices td.mono { font-family:ui-monospace, monospace; font-size:12px; white-space:nowrap; }

@@ -125,6 +125,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/me/otp/confirm"): "otp_setup",
     ("POST", "/api/me/otp/backup"): "otp_backup_codes",
     ("POST", "/api/me/otp/disable"): "otp_disable",
+    ("POST", "/api/backup/now"): "backup_now",
 }
 # these write their own, more exact entry
 OWN = {

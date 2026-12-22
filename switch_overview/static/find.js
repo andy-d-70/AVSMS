@@ -43,16 +43,21 @@ function showFind() {
   // "neighbour core" or "neighbor:core": the devices behind a neighbour of that name
   const near = /^neighbou?r[: ]\s*(.+)$/.exec($("#find").value.trim().toLowerCase());
   if (near && me.features.includes("vendors")) jump.push({ maker: `neighbour:${near[1]}`, name: `Devices behind ${near[1]}`, port: null, site: "every client device on a port with that neighbour, in a list", words: [] });
-  findHits = [...jump, ...all].slice(0, 12);
+  // a switch is one result; the ports of other switches where it is seen follow it, set apart
+  const own = new Set(all.filter((i) => i.switch && i.port === null && !i.mac).map((i) => i.switch));
+  const at = findItems.filter((i) => own.has(i.of)).map((i) => ({ ...i, seenAt: true }));
+  const results = [...all.filter((i) => !own.has(i.of)), ...at];
+  findHits = [...jump, ...results].slice(0, 12);
   findAt = Math.max(0, Math.min(findAt, findHits.length - 1));
-  box.replaceChildren(...findHits.map((hit, n) => el("button", { type: "button", class: n === findAt ? "hit on" : "hit",
+  const first = findHits.findIndex((hit) => hit.seenAt);
+  box.replaceChildren(...findHits.flatMap((hit, n) => [n === first ? el("p", { class: "hit-part" }, "Ports where it is seen") : null, el("button", { type: "button", class: n === findAt ? "hit on" : "hit",
     onpointerdown: (e) => { e.preventDefault(); openHit(hit); }, onclick: () => openHit(hit) },
     el("b", {}, deviceName(hit.name)),
     el("span", {}, hit.port !== null ? `${hit.switch_name}, port ${hit.port} · ${hit.site}` : hit.site),
     el("small", {}, [...hit.words.filter((w) => w && w !== hit.name && (readable(w) || HEX_ID.test(w))),
       ...(hit.mac ? [hit.vlan ? `VLAN ${hit.vlan}` : "", hit.uplink ? "behind a link to another switch" : "", `seen ${age(hit.seen)}`] : [])]
-      .filter(Boolean).join(" · ")))),
-    el("p", {}, !findHits.length ? "Nothing found." : all.length + jump.length > findHits.length ? `${all.length + jump.length - findHits.length} more: keep typing.` : ""));
+      .filter(Boolean).join(" · ")))]).filter(Boolean),
+    el("p", {}, !findHits.length ? "Nothing found." : results.length + jump.length > findHits.length ? `${results.length + jump.length - findHits.length} more: keep typing.` : ""));
 }
 
 $("#find").addEventListener("focus", loadFind);

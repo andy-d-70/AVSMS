@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from typing import Any, Literal
 
@@ -72,6 +73,43 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
         return {"schedule": bcfg.schedule if bcfg.destinations else "off", "keep": bcfg.keep,
                 "destinations": [d.label for d in bcfg.destinations], "password": password,
                 "last": backupmod.read_status(cfg)}
+
+    tasks: set[asyncio.Task] = set()
+
+    def through_systemd() -> bool:
+        return "INVOCATION_ID" in os.environ and os.path.exists(backupmod.PATH_UNIT)
+
+    @app.get("/api/backup/now")
+    async def backup_state(user=Depends(admin)):
+        pending = bool(tasks) or os.path.exists(backupmod.request_path(cfg)) or await run(backupmod.running, cfg)
+        return {"pending": pending, "last": await run(backupmod.read_status, cfg), "folder": backupmod.DEFAULT_FOLDER}
+
+    @app.post("/api/backup/now", dependencies=[Depends(same_origin)])
+    async def backup_now(user=Depends(admin)):
+        try:
+            bcfg = backupmod.parse(cfg.backup)
+            if not bcfg.destinations:
+                raise HTTPException(409, "no backup destination is set up")
+            await run(backupmod.read_password, bcfg.password_file)
+        except (ValueError, OSError, backupmod.BackupError) as exc:
+            raise HTTPException(409, str(exc)) from None
+        if (await backup_state(user))["pending"]:
+            raise HTTPException(409, "a backup is already running")
+        asked = time.time()
+        if through_systemd():
+            await run(backupmod.request, cfg)
+        else:                               # pm2, or started by hand: no sandbox, the app makes it itself
+            def make() -> None:
+                try:
+                    backupmod.run(cfg, cfg.config_path, bcfg)
+                except (backupmod.BackupError, OSError) as exc:
+                    log.error("backup: %s", exc)
+                    if "another backup" not in str(exc):
+                        backupmod.failed(cfg, str(exc))
+            task = asyncio.create_task(run(make))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+        return {"asked": asked}
 
     @app.get("/api/security")
     async def overview(request: Request, user=Depends(admin)):

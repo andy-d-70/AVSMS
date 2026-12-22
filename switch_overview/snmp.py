@@ -943,7 +943,9 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             "neighbors": lldp.get(ifindex, []) if admin.get(ifindex) == 1 else [],
             # a port without link blocks nothing worth showing
             "stp": STP_STATES.get(stp.get(ifindex)) if oper.get(ifindex) == 1 else None,
-            **({"stpx": more} if (more := stp_port(w, ifindex)) else {}),
+            # spanning tree runs on a link aggregation, not on its members: its root port is each of them
+            **({"stpx": more} if (more := {**(stp_port(w, ifindex) or {}), **({"root_port": True} if lag_of.get(ifindex) not in (None, 0, ifindex)
+                                                                               and (stp_port(w, lag_of[ifindex]) or {}).get("root_port") else {})}) else {}),
             **({"mcast": cast} if (cast := igmp_port(w, ifindex)) else {}),
             **({"optic": sfp[ifindex]} if ifindex in sfp else {}),
             # a port that is not aggregated names itself or nothing

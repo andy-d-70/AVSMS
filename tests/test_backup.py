@@ -314,5 +314,15 @@ class CliTest(Base):
         self.assertEqual(len(os.listdir(dest)), 1)
 
 
+class RequestTest(unittest.TestCase):
+    def test_a_request_is_taken_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = config.parse({"demo": True, "database": os.path.join(tmp, "t.db"), "sites": []})
+            self.assertFalse(backup.take_request(cfg))
+            backup.request(cfg)
+            self.assertEqual((backup.take_request(cfg), backup.take_request(cfg)), (True, False))
+            self.assertFalse(backup.running(cfg))
+
+
 if __name__ == "__main__":
     unittest.main()

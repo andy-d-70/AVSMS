@@ -104,6 +104,9 @@ def may_get(message: dict[str, Any], cfg: config.AppCfg, sw: config.SwitchCfg, u
     return assigned and (cls == "important" or wants_events)
 
 
+SEEN = 50            # lines of "the last traps" on the card
+
+
 class _Port:
     __slots__ = ("up", "down_since", "drops", "unstable", "alerted", "trap_at", "checking")
 
@@ -141,6 +144,8 @@ class Monitor:
         self.networks: list[netaccess.Network] = []             # empty: every configured switch
         self.unknown = self.error = ""
         self.last_trap = 0.0
+        self.seen: dict[tuple, dict[str, Any]] = {}              # the last traps and why one was refused; in memory only
+        self.sender = ""                                         # address of the packet being decoded
         self.task: asyncio.Task | None = None
         self.lock = asyncio.Lock()
         self.syncing: snmpengine.SnmpEngine | None = None
@@ -345,13 +350,17 @@ class Monitor:
                         return None
             return None
 
+        what, port = "other", None
         if kind in (LINK_DOWN, LINK_UP) and (index := number(IF_INDEX)):
+            what = "link up" if kind == LINK_UP else "link down"
             port = self.ifindex.get(sid, {}).get(index[1])
             if port is not None:                 # link aggregations and VLAN interfaces have no port
                 admin = number(IF_ADMIN)
                 await self.link(sid, port, kind == LINK_UP, now, disabled=bool(admin and admin[1] == 2))
         elif kind == POE_CHANGE and (status := number(POE_STATUS)):
+            what, port = "PoE", status[0][-1]
             await self.power(sid, status[0][-1], status[1], now)
+        self.note(sid, "accepted", what, port)
         self.request_poll(sid)
 
     def request_poll(self, sid: str) -> None:
@@ -385,14 +394,24 @@ class Monitor:
             log.error("trap handling failed", exc_info=task.exception())
 
     # --- receiver -------------------------------------------------------------------
+    def note(self, who: str, result: str, kind: str = "", port: int | None = None) -> None:
+        """For the card: one line per sender, kind, port and result, the newest last."""
+        key = (who, result, kind, port)
+        count = self.seen.pop(key, {}).get("count", 0) + 1
+        self.seen[key] = {"at": self.clock(), "from": who, "result": result, "kind": kind, "port": port, "count": count}
+        while len(self.seen) > SEEN:
+            del self.seen[next(iter(self.seen))]
+
     def allow(self, address: str) -> bool:
         """Before a packet is decoded: from a switch, inside the allowed networks, and not too many."""
         if address not in self.hosts:
             self.counters["unknown_source"] += 1
             self.unknown = address
+            self.note(address, "unknown sender")
             return False
         if not self.permitted(address):
             self.counters["outside"] += 1
+            self.note(self.hosts[address], "outside the allowed addresses")
             return False
         now = self.clock()
         window = self.rate.get(address)
@@ -401,6 +420,7 @@ class Monitor:
         window[1] += 1
         if window[1] > PER_WINDOW:
             self.counters["limited"] += 1
+            self.note(self.hosts[address], "too many")
             return False
         return True
 
@@ -431,6 +451,7 @@ class Monitor:
 
         class Transport(udp.UdpTransport):
             def datagram_received(self, datagram, address):
+                monitor.sender = address[0]
                 if monitor.allow(address[0]):
                     super().datagram_received(datagram, address)
 
@@ -439,12 +460,14 @@ class Monitor:
             sid = self.hosts.get(info["transportAddress"][0])
             if int(info["securityLevel"]) != 3:          # pysnmp lets unauthenticated ones through
                 self.counters["weak"] += 1
+                self.note(sid or info["transportAddress"][0], "not encrypted")
                 return
             if sid:
                 self._spawn(self.handle(sid, [(str(name), value.prettyPrint()) for name, value in var_binds[:32]]))
 
         def rejected(_engine, _point, _variables, _ctx):
             self.counters["rejected"] += 1
+            self.note(self.hosts.get(self.sender, self.sender), "wrong user or passwords")
 
         self.engine = snmpengine.SnmpEngine()
         snmpconfig.add_transport(self.engine, udp.DOMAIN_NAME, Transport().open_server_mode(sock=sock))
@@ -655,6 +678,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, require_us
                 "choices": {"auth": AUTH, "priv": [p for p in PRIV if p == "AES" or p == values["priv"]]},     # AES (AES128) only; one stored earlier stays listed
                 "status": {"listening": bool(m.engine), "error": m.error, "counters": dict(m.counters),
                            "unknown": m.unknown, "last_trap": m.last_trap, "switches": len(m.engines),
+                           "seen": [{**e, "from": names.get(e["from"], e["from"])} for e in reversed(list(m.seen.values()))],
                            "missing": [names[i] for i in m.missing()] if m.engine else [],
                            "shut_out": [names[i] for i in m.shut_out()] if m.engine else []}}
 

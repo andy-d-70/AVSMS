@@ -18,6 +18,11 @@ class FindTest(unittest.TestCase):
         self.assertEqual(items[1]["words"], ["192.0.2.50", "eth0"])
         self.assertNotIn("community", str(items))
 
+    def test_a_neighbouring_switch_of_ours_is_a_port_of_that_switch(self):
+        rows = {"one": {"snapshot": {"ports": [{"port": 9, "lldp": {"sys_name": "two", "address": "192.0.2.2", "port_id": "0/1"}}]}}}
+        items = find.index(CFG, rows)
+        self.assertEqual([i.get("of") for i in items], [None, "two", None])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -603,6 +603,39 @@ def due(cfg, bcfg: BackupCfg, now: float | None = None) -> bool:
     return now >= (following if following is not None else last["at"] + 86400)
 
 
+# "Backup now": under systemd the app may not write the backup folders (ProtectSystem=strict), so it leaves this
+# file and switch-overview-backup.path starts the backup unit, which takes the file away
+def request_path(cfg) -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(cfg.database)), "backup.request")
+
+
+def request(cfg) -> None:
+    os.close(os.open(request_path(cfg), os.O_WRONLY | os.O_CREAT, 0o600))
+
+
+def take_request(cfg) -> bool:
+    try:
+        os.unlink(request_path(cfg))
+    except OSError:
+        return False
+    return True
+
+
+def running(cfg) -> bool:
+    with open(os.path.join(os.path.dirname(os.path.abspath(cfg.database)), ".backup.lock"), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(lock, fcntl.LOCK_UN)
+    return False
+
+
+# the folder "on this server" that install.sh makes (mode 700, the service user's), next to the program
+DEFAULT_FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backups")
+PATH_UNIT = "/etc/systemd/system/switch-overview-backup.path"
+
+
 def failed(cfg, error: str) -> None:
     """A scheduled backup that could not even start: remembered, so it is shown and not retried at once."""
     _write_status(cfg, {"at": time.time(), "ok": False, "pre_upgrade": False, "destinations": [], "error": error[:500]})
@@ -616,11 +649,15 @@ def run(cfg, config_path: str, bcfg: BackupCfg, pre_upgrade_dir: str | None = No
     password = read_password(bcfg.password_file)
     state = os.path.dirname(os.path.abspath(cfg.database))
     lock = open(os.path.join(state, ".backup.lock"), "a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        lock.close()
-        raise BackupError("another backup is running") from None
+    for left in range(9, -1, -1):       # "is one running?" (running()) holds the lock for an instant: not a backup
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if not left:
+                lock.close()
+                raise BackupError("another backup is running") from None
+            time.sleep(0.1)
     started = time.time()
     status: dict[str, Any] = {"at": started, "ok": False, "pre_upgrade": bool(pre_upgrade_dir), "destinations": []}
     try:

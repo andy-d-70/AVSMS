@@ -194,6 +194,7 @@ def cmd_serve(cfg: config.AppCfg, args) -> int:
     finally:
         store.close()
     cfg = settings.load(args.config)
+    cfg.config_path = args.config
     _auth, web = _validate_web(cfg)
     log = logging.getLogger("switch_overview")
     local = web.listen in ("127.0.0.1", "::1", "localhost")
@@ -347,6 +348,8 @@ def _backup_password(bcfg, args) -> str:
 
 def cmd_backup(cfg: config.AppCfg, args) -> int:
     from . import backup
+    # "Backup now" in the web page, under systemd: taken first, so that a failure cannot start this again and again
+    asked = args.action == "run" and args.if_due and backup.take_request(cfg)
     bcfg = backup.parse(cfg.backup)
     try:
         if args.action == "schedule":                   # for install.sh: the timer, or "off"
@@ -375,7 +378,7 @@ def cmd_backup(cfg: config.AppCfg, args) -> int:
             return 0
         if args.action == "run":
             if args.if_due:                             # the timer: quiet unless the schedule says so
-                if not backup.due(cfg, bcfg):
+                if not (asked or backup.due(cfg, bcfg)):
                     return 0
                 try:
                     status = backup.run(cfg, args.config, bcfg)

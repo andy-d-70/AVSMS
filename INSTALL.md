@@ -677,6 +677,8 @@ sudo -u switchoverview /opt/switch-overview/venv/bin/python -m switch_overview \
 - Schedule and destinations: Settings page. The password, SSH keys and SMB credentials stay on the
   server (`--setup backup`). The systemd timer `switch-overview-backup.timer` wakes every 15
   minutes; scheduled backups are opened and checked before they are copied. Result: Security page, Status heartbeat, Journal.
+- *Backup now* (same card) makes one at once, to the saved destinations. A "local folder" left empty gets
+  `/opt/switch-overview/backups`. After an update to this version run the installer once: it adds `switch-overview-backup.path`.
 - Destinations, one or more: local folder; **NFS** (mount it in `/etc/fstab` first; a missing
   mount is an error, never the local disk); **scp** (the installer makes an SSH key on request
   and shows the host key to confirm); **SMB** (install `smbclient` yourself).

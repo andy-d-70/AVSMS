@@ -491,6 +491,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             store.site_parents, store.also_all, store.snmp_all)]
         before = {s.id: s for s in cfg.all_switches()}
         new.disabled, new.discovery_added = cfg.disabled, cfg.discovery_added
+        new.config_path = cfg.config_path                 # not part of the settings: "Backup now" needs it
         inventory.apply(new, *rows)
         set_names(new)
         for f in dataclasses.fields(config.AppCfg):
@@ -1087,6 +1088,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 if len(chassis) == 12:                  # a MAC address: say it and who made it
                     lldp["vendor"] = clients.vendor(chassis)
                 other = seen.switch(other_id) if other_id else None
+                if other and other.kind == "router":
+                    lldp["router"] = True
                 if other and other.snmp_from:           # added in the UI: can be taken out again
                     lldp["added"] = {"host": other.host, "site": seen.site(other.site_id).name}
         await name_neighbours(snapshot)

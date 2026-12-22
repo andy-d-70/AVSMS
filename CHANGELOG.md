@@ -5,50 +5,56 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
-- After disabling or enabling ports, link, PoE and neighbour are read again for a minute; a disabled port shows neither neighbour nor power
-~ No PoE restart, cable test or patching on a disabled port; PoE restart only while the port delivers power
-- Router: its uplinks and standby link are coloured in the site list too; the port details no longer jump
-- A neighbour's port number is shown rather than the description typed on that port
-~ SNMP settings dialog says when a switch is read with v2c and written with the system-wide v3 user
-- A wrong SNMP protocol name in config.yaml is reported as such
++ Vendor list opened from a port: a yellow arrow points at the device you came from
++ Switch view: a blue arrow marks the current uplink port(s), all members of a link aggregation
++ Backup now, with the result in a popup; a destination "folder on this server" gets the default folder
++ SNMP traps: the last traps received, and why one was refused
 + Installer: offers to open UDP 162 for SNMP traps from the switch network (ufw)
-~ Site list: the hint about older versions is shorter: "firmware/bootcode drift"
 + RouterOS version of MikroTik routers, on the tile and the router page (not yet verified on hardware)
 + Screen sizes (debug options): when a size was seen last
-- Site list: a row could run past the right edge of a smaller window
-- After enabling a port the link is read again within seconds, not at the next poll
-- A port change no longer waits for a running poll of the switch
 + Port details: Disable port / Enable port
-~ Older firmware or boot code is compared within a series; only a ! after the name on the switch tile
-~ Popups for switch actions sit centred right below the switch
 + Hint where a switch has older firmware or boot code than another one of its series (site list, tile, switch view)
 + Switch ☰ (administrators): Rediscover switch, SNMP debug
-- A switch that does not deliver a table is said so; without the interface types the ports are found by their names
-~ Enable or disable ports, PoE restart, cable test: read only what is checked, much less to wait for
-~ Site list: a site stays one line high; PoE of offline or disabled switches is a short mark (mouse over for the text)
-~ Site list: ☰ stands before the site name, at the same place on every site
-~ The violet bar at the top stays on while a job runs on the server (refresh, scan, PoE restart, patching, baseline check)
 + Switch view: PoE watts and fault per port, CPU and memory
 + Switch ☰ (administrators): restart PoE on several ports, fan mode, event log
 + Port details (administrators, switch actions enabled): set the description, cable test
 + Settings: how long a PoE restart keeps the power off
 + Site ☰ (administrators): add, replace or remove a tag of the site
-~ SNMP settings of a switch: Save says whether the switch answered with the new settings
 + Inventory > Switches: Refresh button (ticked sites, or all) and Group by site
 + Switch view: firmware and boot code next to the SNMP version
-- Baseline: NTP and syslog servers can be written on M4250 (address as text, new rows set up and activated step by step)
 + Switch ☰: Enable or disable ports (administrators): preview first, never an uplink (the whole request is refused), journaled
-~ SNMP settings of a switch: Save does not ask the switch again right after a passed Test (10 minutes, same settings)
-- Site list: the PoE figures no longer run into the next column when switches are offline or disabled (the text wraps)
 + Site ☰: SNMP access of the switches: apply an SNMP profile to all or chosen switches, tested first, only the working ones are changed
 + Network scan and manual add: choose an SNMP profile (a profile in use by an added switch cannot be deleted)
 + Admin > Baseline: SNMP: the default profile can be edited there too (the Settings card points to it)
-~ Trap user: encryption is AES (AES128) only for new settings
 + Admin > Baseline: SNMP: named SNMP profiles (the config-file default always listed), copy, rename, delete, "in use" list per profile
 + SNMP settings of a switch: Test button (read, then the location written back unchanged) with ok / not ok per step, no secrets shown
 + Switch view: SNMP version (v2c or v3) shown next to temperature and PoE (administrators)
-~ Admin menu: Baseline is a submenu with Switches (the old Baseline page, the old address #/baseline redirects) and SNMP
 + SNMP settings of a switch: use an SNMP profile (or the default), then Test and Save
+- After disabling or enabling ports, link, PoE and neighbour are read again for a minute; a disabled port shows neither neighbour nor power
+- Router: its uplinks and standby link are coloured in the site list too; the port details no longer jump
+- A neighbour's port number is shown rather than the description typed on that port
+- A wrong SNMP protocol name in config.yaml is reported as such
+- Vendor list: no stray "null" under the table
+- Site list: a row could run past the right edge of a smaller window
+- After enabling a port the link is read again within seconds, not at the next poll
+- A port change no longer waits for a running poll of the switch
+- A switch that does not deliver a table is said so; without the interface types the ports are found by their names
+- Baseline: NTP and syslog servers can be written on M4250 (address as text, new rows set up and activated step by step)
+- Site list: the PoE figures no longer run into the next column when switches are offline or disabled (the text wraps)
+~ No PoE restart, cable test or patching on a disabled port; PoE restart only while the port delivers power
+~ SNMP settings dialog says when a switch is read with v2c and written with the system-wide v3 user
+~ Search: a switch is one result, followed by the ports of other switches where it is seen (LLDP)
+~ Site list: the hint about older versions is shorter: "firmware/bootcode drift"
+~ Older firmware or boot code is compared within a series; only a ! after the name on the switch tile
+~ Popups for switch actions sit centred right below the switch
+~ Enable or disable ports, PoE restart, cable test: read only what is checked, much less to wait for
+~ Site list: a site stays one line high; PoE of offline or disabled switches is a short mark (mouse over for the text)
+~ Site list: ☰ stands before the site name, at the same place on every site
+~ The violet bar at the top stays on while a job runs on the server (refresh, scan, PoE restart, patching, baseline check)
+~ SNMP settings of a switch: Save says whether the switch answered with the new settings
+~ SNMP settings of a switch: Save does not ask the switch again right after a passed Test (10 minutes, same settings)
+~ Trap user: encryption is AES (AES128) only for new settings
+~ Admin menu: Baseline is a submenu with Switches (the old Baseline page, the old address #/baseline redirects) and SNMP
 ~ Moving a switch to SNMP v3 is saved only after a read and a write with the v3 user worked
 ~ Writes (PoE restart, LEDs, baseline corrections) use the switch's own SNMPv3 user when it has authentication and encryption; the write user in the settings is the fallback
 ~ Syslog export: the app name in each line is now av-switch (adjust filters on your log server)
