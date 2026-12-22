@@ -632,12 +632,14 @@ async def led_modes(s: Session) -> list[int] | None:
     return values if all(v in (0, 1) for v in values) else None
 
 
-async def look(sw: SwitchCfg, ifindexes: list[int]) -> dict[int, dict[str, Any]]:
-    """Admin state, aggregation and LLDP neighbours of some ports, without reading the whole switch (see live.py).
-    {ifindex: {"admin", "neighbors", maybe "lag"}}; a port the switch says nothing about is left out."""
+async def look(sw: SwitchCfg, ports: dict[int, int]) -> dict[int, dict[str, Any]]:
+    """What can change under some ports, without reading the whole switch (see live.py). ports: {ifindex: port number}.
+    {ifindex: {"admin", "oper", "speed", "neighbors", "poe..." on a PoE port, maybe "lag"}}; a port the switch says
+    nothing about is left out."""
     s = Session(sw)
     await s.open()
-    oids = [f"{column}.{i}" for i in ifindexes for column in (IF_ADMIN, LAG_ATTACHED)]
+    oids = [f"{column}.{i}" for i in ports for column in (IF_ADMIN, IF_OPER, IF_HIGH_SPEED, LAG_ATTACHED)]
+    oids += [f"{column}.1.{n}" for n in ports.values() for column in (PETH_DETECT, PETH_CLASS, NETGEAR_PETH_MW)]
     found = {}
     for at in range(0, len(oids), 20):             # one answer must fit into one packet
         found.update(await s.get(oids[at:at + 20]))
@@ -645,27 +647,34 @@ async def look(sw: SwitchCfg, ifindexes: list[int]) -> dict[int, dict[str, Any]]
                LLDP_REM_CHASSIS_ID, LLDP_REM_CAPS)
     lldp = lldp_neighbors(dict(zip(columns, await asyncio.gather(*[s.walk(c) for c in columns]))), sw.host)
     out: dict[int, dict[str, Any]] = {}
-    for i in ifindexes:
-        admin, lag = found.get(f"{IF_ADMIN}.{i}"), found.get(f"{LAG_ATTACHED}.{i}")
+    for i, number in ports.items():
+        admin, oper, lag = (found.get(f"{c}.{i}") for c in (IF_ADMIN, IF_OPER, LAG_ATTACHED))
         if admin not in (1, 2):
             continue
         out[i] = {"admin": "up" if admin == 1 else "down", "neighbors": lldp.get(i, [])}
+        if isinstance(oper, int):
+            out[i].update(oper=OPER_STATES.get(oper, "unknown"), speed=found.get(f"{IF_HIGH_SPEED}.{i}") or 0)
+        detect, kind, mw = (found.get(f"{c}.1.{number}") for c in (PETH_DETECT, PETH_CLASS, NETGEAR_PETH_MW))
+        if isinstance(detect, int):
+            out[i]["poe"] = POE_STATES.get(detect, str(detect))
+            delivering = out[i]["poe"] == "delivering"
+            out[i]["poe_mw"] = mw if delivering and isinstance(mw, int) else 0
+            out[i]["poe_class"] = kind - 1 if delivering and isinstance(kind, int) and 1 <= kind <= 5 else None
         if isinstance(lag, int) and lag not in (0, i):
             name = await s.get([f"{IF_NAME}.{lag}"])
             out[i]["lag"] = text(name.get(f"{IF_NAME}.{lag}")) or str(lag)
     return out
 
 
-async def link(sw: SwitchCfg, ifindexes: list[int]) -> dict[int, dict[str, Any]]:
-    """State and speed of some ports: {ifindex: {"oper", "speed"}}; a port without an answer is left out."""
-    s = Session(sw)
-    await s.open()
-    oids = [f"{column}.{i}" for i in ifindexes for column in (IF_OPER, IF_HIGH_SPEED)]
-    found: dict[str, Any] = {}
-    for at in range(0, len(oids), 20):
-        found.update(await s.get(oids[at:at + 20]))
-    return {i: {"oper": OPER_STATES.get(found[f"{IF_OPER}.{i}"], "unknown"), "speed": found.get(f"{IF_HIGH_SPEED}.{i}") or 0}
-            for i in ifindexes if isinstance(found.get(f"{IF_OPER}.{i}"), int)}
+def settle(port: dict[str, Any]) -> dict[str, Any]:
+    """A port as shown: no empty PoE values, and nothing of a link on a disabled port (the switch keeps the LLDP
+    neighbour until it times out)."""
+    if port.get("admin") == "down":
+        port.update(oper="down", speed=0, neighbors=[], poe_mw=0, poe_class=None)
+    for key in ("poe_mw", "poe_class"):
+        if key in port and (port[key] is None or (key == "poe_mw" and not port[key])):
+            del port[key]
+    return port
 
 
 async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
@@ -931,7 +940,7 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             **({"poe_mw": mw[portno]} if mw.get(portno) else {}),
             **({"poe_fault": POE_FAULTS[fault[portno]]} if fault.get(portno) in POE_FAULTS else {}),
             **({"poe_class": poe_class[portno]} if portno in poe_class else {}),
-            "neighbors": lldp.get(ifindex, []),
+            "neighbors": lldp.get(ifindex, []) if admin.get(ifindex) == 1 else [],
             # a port without link blocks nothing worth showing
             "stp": STP_STATES.get(stp.get(ifindex)) if oper.get(ifindex) == 1 else None,
             **({"stpx": more} if (more := stp_port(w, ifindex)) else {}),

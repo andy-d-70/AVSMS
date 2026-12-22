@@ -157,7 +157,8 @@ function switchActions(sw, redraw) {
       const job = data.jobs[p.port], text = note[p.port] || (job && job.text);
       const button = el("button", { class: "btn light", type: "button", onclick: () => restart(p) }, "Restart PoE");
       button.disabled = running() || note[p.port] === "Checking the port …";
-      return el("div", {}, button, text ? el("p", { class: job && job.state === "stuck" ? "alert" : "muted", role: "status" }, text) : null, portButtons(sw, p));
+      const can = p.poe === "delivering" && p.admin !== "down";          // nothing to restart otherwise
+      return el("div", {}, can ? button : null, text ? el("p", { class: job && job.state === "stuck" ? "alert" : "muted", role: "status" }, text) : null, portButtons(sw, p));
     },
   };
 }

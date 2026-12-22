@@ -315,6 +315,10 @@ class Cycler:
         found = by_number.get(port)
         if not found or not found.get("poe"):
             raise Refused(404, "this port has no PoE")
+        if found.get("admin") == "down":
+            raise Refused(409, "this port is disabled")
+        if found.get("poe") != "delivering":
+            raise Refused(409, "this port is not delivering power")
         if found.get("lag"):
             raise Refused(409, "this port is part of a link aggregation")
         names = neighbors.names_of(await asyncio.to_thread(store.snapshots_all))
@@ -337,10 +341,12 @@ class Cycler:
         for port in ports:
             found = by_number.get(port) or {}
             skip = ("this port has no PoE" if not found.get("poe") else
+                    "the port is disabled" if found.get("admin") == "down" else
                     "part of a link aggregation" if found.get("lag") else
                     "a link to another switch" if remembered.get(port) or any(
                         neighbors.known_switch(self.cfg, sid, n, names) for n in neighbors.of(found)) else
-                    "PoE is switched off: it is left that way" if found.get("poe") == "disabled" else "")
+                    "PoE is switched off: it is left that way" if found.get("poe") == "disabled" else
+                    "not delivering power" if found.get("poe") != "delivering" else "")
             rows.append({"port": port, "name": found.get("name") or str(port), "skip": skip})
         return sw, creds, rows
 

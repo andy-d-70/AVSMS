@@ -67,9 +67,10 @@ function patchUi(sw, d, changed) {
   };
   const toggle = (n) => {
     const set = picked();
-    if (shift && last !== null) for (const p of ports) { if (p.port >= Math.min(last, n) && p.port <= Math.max(last, n)) set.add(p.port); }
+    const off = (port) => ports.find((p) => p.port === port)?.admin === "down";      // a disabled port is not patched
+    if (shift && last !== null) for (const p of ports) { if (p.port >= Math.min(last, n) && p.port <= Math.max(last, n) && !off(p.port)) set.add(p.port); }
     else if (set.has(n)) set.delete(n);
-    else set.add(n);
+    else if (!off(n)) set.add(n);
     last = n;
     draw();
   };

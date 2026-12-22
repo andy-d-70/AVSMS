@@ -1460,6 +1460,20 @@ if ((!loopback)) && command -v ufw >/dev/null && ufw status | grep -q '^Status: 
     fi
 fi
 
+# SNMP traps (optional, switched on in the web page): they arrive on UDP 162, which the firewall offer above does not cover.
+# Asked once; opened only for the network that is named here.
+if ((interactive)) && ! asked traps && command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
+    step "SNMP traps (optional)"
+    ask_optional trap_net "Network of the switches that may send traps, e.g. 192.0.2.0/24 (empty = do not open UDP 162)" ""
+    if [[ -n $trap_net ]]; then
+        ufw allow from "$trap_net" to any port 162 proto udp || echo "WARNING: the firewall rule was not added."
+    else
+        echo "Firewall: for SNMP traps later: sudo ufw allow from <switch network> to any port 162 proto udp"
+    fi
+    [[ $mode != pm2 ]] || echo "Note: with pm2 the app may not open port 162; see INSTALL.md, SNMP traps."
+    remember traps
+fi
+
 echo
 echo "RUNNING ($mode, user $SVC_USER)."
 if ((loopback)); then

@@ -370,7 +370,10 @@ function tile(sw, here, mayAck = false) {
     ({ port, fiber: !!fiber, up: s === 2, disabled: s === 0, vid, tagged }));
   const router = sw.kind === "router";
   const picture = ports.length ? panel(sum.model, ports, { mini: true }).node
-    : router && sum.ifaces?.length ? panel(sum.model, sum.ifaces.map((up, i) => ({ port: i + 1, fiber: false, up: !!up, vid: null, tagged: [], fill: up ? "#3ddc84" : null })), { mini: true, oneRow: true }).node
+    : router && sum.ifaces?.length ? panel(sum.model, sum.ifaces.map((up, i) => {
+      const link = sw.links?.[i];             // 1 uplink, 2 standby link: the colours of the router's own page
+      return { port: i + 1, fiber: false, up: !!up || !!link, vid: null, tagged: [], fill: link === 1 ? UPLINK_FILL : link === 2 ? STANDBY_FILL : up ? "#3ddc84" : null };
+    }), { mini: true, oneRow: true }).node
     : el("div", { class: "nopanel" }, router ? "⬡" : sum.missing ? `no port data: the switch did not deliver ${sum.missing.join(", ")}` : "no port data yet");
   const note = sw.disabled ? `disabled ${age(sw.disabled)}`
     : sw.error ? (sw.last_ok ? `unreachable · data from ${age(sw.last_ok)}` : `unreachable: ${sw.error}`) + (sw.last_poll ? ` · checked ${age(sw.last_poll)}` : "")
@@ -416,7 +419,8 @@ function routerPanel(d, sw, menu, tools = []) {
       detail.replaceChildren(...[el("h4", { translate: "no" }, i.name), row("Link", i.oper === "up" && i.speed ? speed(i) : i.oper || "–"),
         row("Type", i.type), row("VLAN", i.vlan ? String(i.vlan) : ""), row("IP address", (i.ips || []).join(", ")), row("MAC address", i.mac),
         row("MTU", i.mtu ? String(i.mtu) : ""), row("Comment", i.comment),
-        ...of(i).map((u) => row(u.declared ? "Standby link" : "Uplink", where(u)))].filter(Boolean));
+        row("Uplink", of(i).filter((u) => !u.declared).map(where).join(" · ") || "–"),       // always both: the view must not jump
+        row("Standby link", of(i).filter((u) => u.declared).map(where).join(" · ") || "–")].filter(Boolean));
     };
     const ports = list.map((i, n) => {
       const mine = of(i), up = i.oper === "up";
@@ -1039,7 +1043,8 @@ async function openSnmp(sw) {
       now.own ? el("button", { type: "button", class: "btn light", onclick: () => save({ reset: true }) }, "Back to the default") : null,
       el("button", { type: "button", class: "btn light", onclick: () => dialog.close() }, "Cancel")));
   form.addEventListener("submit", (e) => { e.preventDefault(); save({}); });
-  dialog.append(el("h3", {}, "SNMP settings"), el("p", { translate: "no" }, sw.name), form, msg);
+  dialog.append(el("h3", {}, "SNMP settings"), el("p", { translate: "no" }, sw.name),
+    ...(now.write_user ? [el("p", { class: "muted" }, "This switch is read with v2c. Changes to it use the system-wide SNMPv3 write user.")] : []), form, msg);
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
@@ -1311,16 +1316,16 @@ async function openSiteTag(site, what) {
     remove: what === "add" ? "" : old.value, add: what === "remove" ? "" : pick.value || name.value, color: color.value }) }));
 }
 
-// the link of an enabled port comes up some seconds later: ask for those ports, not for the whole switch
-async function followLink(sw, ports) {
-  const where = location.hash;
-  for (const wait of [3000, 3000, 4000, 6000, 10000]) {
+// link, PoE and neighbour follow a port change only after a while: ask for those ports for about a minute
+let portFollow = 0;
+async function followPorts(sw, ports) {
+  const where = location.hash, mine = ++portFollow;
+  for (const wait of [1000, 3000, 4000, 6000, 10000, 15000, 20000]) {
     await new Promise((r) => setTimeout(r, wait));
-    if (location.hash !== where) return;
+    if (location.hash !== where || mine !== portFollow) return;
     let r;
-    try { r = await api(`/api/switches/${encodeURIComponent(sw.id)}/ports-admin/link`, { method: "POST", body: JSON.stringify({ ports }) }); } catch { return; }
+    try { r = await api(`/api/switches/${encodeURIComponent(sw.id)}/ports-admin/state`, { method: "POST", body: JSON.stringify({ ports }) }); } catch { return; }
     if (r.changed && location.hash === where) await render();
-    if (r.up.length === ports.length) return;
   }
 }
 
@@ -1359,7 +1364,7 @@ async function openPortAdmin(sw) {
       result.replaceChildren(el("p", {}, el("b", {}, good ? "✔ OK" : "✘ Not OK")),
         ...r.results.map((x) => el("p", { class: x.ok ? "" : "error" }, `${x.ok ? "✔" : "✘"} `, el("span", { translate: "no" }, x.name), `: ${x.now}`)));
       await render();
-      if (body().up && good) followLink(sw, body().ports);
+      if (good) followPorts(sw, body().ports);
     } catch (e) { result.replaceChildren(); msg.textContent = e.message; }
   });
   const form = el("form", {}, el("label", {}, "Action", action), el("p", {}, el("b", {}, "Ports")),
@@ -2162,7 +2167,7 @@ const poeOf = (switches) => poeSum(switches.filter((s) => s.summary?.poe).map((s
 // PoE budget of the offline and disabled switches, in watts
 const poeAway = (switches) => Math.round(switches.filter((s) => s.disabled || s.error).reduce((n, s) => n + (s.summary?.poe?.total || 0), 0));
 // at the same place on every site row; no version numbers
-const olderMark = (n) => (n ? el("span", { class: "older", title: `${n} switch(es) have an older firmware or boot code` }, `⚠ ${n} with older firmware or boot code`) : null);
+const olderMark = (n) => (n ? el("span", { class: "older", title: `${n} switch(es) have an older firmware or boot code` }, `⚠ ${n} firmware/bootcode drift`) : null);
 // the load of a site as a bar; offline and disabled switches are not counted
 function poeLoad(switches) {
   const here = switches.filter((s) => s.summary?.poe && !s.disabled && !s.error).map((s) => s.summary.poe);

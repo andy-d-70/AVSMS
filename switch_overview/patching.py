@@ -414,7 +414,8 @@ class Patcher:
             names = await get_many(dev, [f"{IF_NAME}.{i}" for i in indexes])
             attached = await get_many(dev, [f"{snmp.LAG_ATTACHED}.{i}" for i in indexes])
             lldp = snmp.lldp_neighbors({column: await dev.walk(column) for column in LLDP})
-            now = [(lldp.get(i, []), a not in (None, 0, i) and isinstance(a, int)) for i, a in zip(indexes, attached)]
+            admins = await get_many(dev, [f"{snmp.IF_ADMIN}.{i}" for i in indexes])
+            now = [(lldp.get(i, []), a not in (None, 0, i) and isinstance(a, int), up == 2) for i, a, up in zip(indexes, attached, admins)]
             return egress, untagged, scalars[0::2], names, now, lldp
 
         try:
@@ -429,11 +430,11 @@ class Patcher:
         by_port = {p.get("port"): p for p in snap.get("ports") or []}
         for port, now in zip(ports, live):
             if now is not None and port in by_port:
-                seen_now, in_lag = now
+                seen_now, in_lag, off = now
                 before = by_port[port]
                 # what is read now can only add a reason to refuse: an empty answer does not clear a known neighbour
                 by_port[port] = {**before, "neighbors": [*seen_now, *neighbors.of(before)],
-                                 **({"lag": before.get("lag") or "lag"} if in_lag else {})}
+                                 **({"lag": before.get("lag") or "lag"} if in_lag else {}), **({"admin": "down"} if off else {})}
         links = {n for n, p in by_port.items()
                  if remembered.get(n) or any(neighbors.known_switch(self.cfg, sid, x, known) for x in neighbors.of(p))}
         warning = ""
@@ -454,6 +455,8 @@ class Patcher:
             reason = ""
             if not p or not isinstance(ifname, bytes) or snmp.text(ifname) != f"0/{port}":
                 reason = "not a port that can be patched"
+            elif p.get("admin") == "down":
+                reason = "the port is disabled"
             elif p.get("lag"):
                 reason = "part of a link aggregation"
             elif port in links:

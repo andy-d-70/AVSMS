@@ -158,6 +158,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         sw, creds = await ready(switch_id)
         with Busy(switch_id):
             found = await port_of(sw, port)
+            if found.get("admin") == "down":
+                raise HTTPException(409, "not tested: this port is disabled")
             names = neighbors.names_of(await asyncio.to_thread(state["store"].snapshots_all))
             remembered = set((await asyncio.to_thread(state["store"].uplink_ports_all)).get(switch_id, {}))
             if reason := portadmin.uplink_reason(cfg, switch_id, found, remembered, names):

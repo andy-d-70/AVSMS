@@ -67,7 +67,8 @@ async function openPoeCycle(sw) {
   try { d = await api(swPath(sw, "")); } catch (e) { window.alert(e.message); return; }
   const boxes = (d.data?.ports || []).filter((p) => p.poe).map((p) => {
     const box = el("input", { type: "checkbox", value: String(p.port) });
-    return { box, row: el("label", { class: "check" }, box, " ", el("span", { translate: "no" }, `${p.name || p.port}${p.alias ? ` (${p.alias})` : ""}`), el("span", { class: "muted" }, ` · ${p.poe}`)) };
+    box.disabled = p.poe !== "delivering" || p.admin === "down";          // nothing to restart
+    return { box, row: el("label", { class: "check" }, box, " ", el("span", { translate: "no" }, `${p.name || p.port}${p.alias ? ` (${p.alias})` : ""}`), el("span", { class: "muted" }, ` · ${p.admin === "down" ? "disabled" : p.poe}`)) };
   });
   const msg = el("p", { class: "error", role: "alert" }), result = el("div", { role: "status" });
   const chosen = () => JSON.stringify({ ports: boxes.filter((b) => b.box.checked).map((b) => Number(b.box.value)) });
@@ -153,12 +154,12 @@ function portButtons(sw, p) {
     out.textContent = "Asking the switch …";
     try {
       const r = await api(swPath(sw, "/ports-admin"), { method: "POST", body: JSON.stringify({ ports: [p.port], up: off }) });
-      if (r.results.every((x) => x.ok)) { await render(); if (off) followLink(sw, [p.port]); return; }
+      if (r.results.every((x) => x.ok)) { await render(); followPorts(sw, [p.port]); return; }
       out.textContent = "The switch did not take the change.";
     } catch (err) { out.textContent = err.message; }
     button.disabled = false;
   };
   return el("div", { class: "mt8" }, el("div", { class: "portbtns" }, el("button", { type: "button", class: "btn light", onclick: describe }, "Description …"),
-    p.media === "fiber" ? "" : el("button", { type: "button", class: "btn light", onclick: cable }, "Cable test"),
+    p.media === "fiber" || off ? "" : el("button", { type: "button", class: "btn light", onclick: cable }, "Cable test"),
     el("button", { type: "button", class: "btn light", onclick: power }, off ? "Enable port" : "Disable port")), out);
 }

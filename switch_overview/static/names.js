@@ -32,6 +32,8 @@ const neighbor = (n) => {
 
 function neighborPort(n) {
   if (!n) return "";
+  // a port number ("1/0/12") beats the description, which holds whatever somebody typed on that port
+  if (/^(\d+\/)+\d+$/.test(n.port_id || "")) return n.port_id;
   const text = [n.port_desc, n.port_id].find(readable);
   if (text) return text;
   const id = n.port_id || n.port_desc || "";

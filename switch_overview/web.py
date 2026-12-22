@@ -432,7 +432,6 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         given = port_ops or {}
         state["port_ops_io"] = {name: worker.wrap(given.get(name) or getattr(portops, name)) for name in ("put", "get", "events")}
         state["port_ops_io"]["look"] = worker.wrap(given.get("look") or snmp.look)
-        state["port_ops_io"]["link"] = worker.wrap(given.get("link") or snmp.link)
         state["patch"] = patching.Patcher(state, cfg, state["poe"], worker.wrap(patch_fn or patching.on_device))
         await state["patch"].start()
         app.state.patch_busy = lambda: state["poe"].busy    # for the tests
@@ -1034,6 +1033,17 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if not user["admin"]:                  # interfaces of routers are for administrators
             status = {i: {**st, "summary": {k: v for k, v in st["summary"].items() if k != "ifaces"}} if st.get("summary") else st
                       for i, st in status.items()}
+        links: dict[str, list[int]] = {}
+        if user["admin"] and any(s.kind == "router" for s in seen.all_switches()):
+            rows = await asyncio.to_thread(state["store"].snapshots_all)
+            declared = await asyncio.to_thread(state["store"].links_declared)
+            for router in (s for s in seen.all_switches() if s.kind == "router"):
+                mine = [i.get("name") for i in ((rows.get(router.id) or {}).get("snapshot") or {}).get("interfaces") or []
+                        if str(i.get("type", "")).startswith(("ether", "wlan", "wifi"))][:64]
+                found = topology.router_uplinks(cfg, rows, declared, router.id)
+                links[router.id] = [1 if any(u["interface"] == name and not u["declared"] for u in found)
+                                    else 2 if any(u["interface"] == name for u in found) else 0 for name in mine]
+
         return {
             **({"removed": removal.listing(cfg)} if user["admin"] else {}),
             "title": await headline(),
@@ -1050,6 +1060,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                               "tags": marks.get(("switch", sw.id), []), "rack": racks.get(sw.id, ""), "vrrp": vrrp.get(sw.id),
                               **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id),
                               **({"older": True} if sw.id in old else {}),
+                              **({"links": links[sw.id]} if sw.id in links else {}),
                               "pos": pos.get(("switch", sw.id)),             # one order for switches and routers
                               "offline_ack": (acks.get(sw.id) or {}).get(OFFLINE_ACK)}
                              for sw in ordered("switch", site.switches + [s for s in seen.all_switches() if site.id in s.also])]),

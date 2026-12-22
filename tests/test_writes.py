@@ -95,17 +95,12 @@ class WritesTest(unittest.TestCase):
             return [{"at": "1 days", "text": "Link Up: 0/1"}]
 
         async def look(sw, ifindexes):
-            return {p["ifindex"]: {"admin": p["admin"], "neighbors": p["neighbors"], **({"lag": p["lag"]} if p.get("lag") else {})}
+            return {p["ifindex"]: {"admin": p["admin"], "neighbors": p["neighbors"], **({"lag": p["lag"]} if p.get("lag") else {}),
+                                   **({"poe": p["poe"]} if p.get("poe") else {})}
                     for p in self.ports if p["ifindex"] in ifindexes}
 
-        self.links = []
-
-        async def link(sw, ifindexes):
-            self.links.append(list(ifindexes))
-            return {i: {"oper": "down" if i == 4 else "up", "speed": 0 if i == 4 else 1000} for i in ifindexes}
-
         self.app = web.create_app(self.cfg, poll_fn=poll, poe_fn=poe, led_fn=led, admin_fn=admin_set,
-                                  port_ops={"put": put, "get": get, "events": events, "look": look, "link": link})
+                                  port_ops={"put": put, "get": get, "events": events, "look": look})
         self.admin = TestClient(self.app, headers=ORIGIN, client=("192.0.2.50", 1))
         self.admin.__enter__()
         self.addCleanup(self.admin.__exit__, None, None, None)
@@ -205,16 +200,29 @@ class WritesTest(unittest.TestCase):
             self.assertEqual(self.admin_sets, [])                               # all or nothing
         self.assertEqual(self.ports_admin([2, 3], True)["results"][0]["ok"], True)   # enabling is always allowed
 
-    def test_the_link_of_enabled_ports_is_read_and_stored(self):
-        self.post("/api/switches/one/ports-admin/link", {"ports": [1]}, 403)      # not switched on
+    def test_the_state_is_read_again_after_a_change(self):
+        state = "/api/switches/one/ports-admin/state"
+        self.post(state, {"ports": [1]}, 403)                                  # not switched on
         self.enable()
-        self.ports_admin([1, 4], False)
-        self.ports_admin([1, 4], True)
-        found = self.post("/api/switches/one/ports-admin/link", {"ports": [1, 4, 99]})
-        self.assertEqual((found, self.links), ({"up": [1], "changed": True}, [[1, 4]]))
-        ports = {p["port"]: p for p in self.admin.get("/api/switches/one").json()["data"]["ports"]}
-        self.assertEqual((ports[1]["oper"], ports[1]["speed"]), ("up", 1000))
-        self.assertFalse(self.post("/api/switches/one/ports-admin/link", {"ports": [1]})["changed"])
+        shown = lambda: {p["port"]: p for p in self.admin.get("/api/switches/one").json()["data"]["ports"]}
+        self.ports_admin([4], False)
+        self.ports[3].update(admin="down", neighbors=[{"sys_name": "amp"}])      # the switch keeps the neighbour a while
+        self.assertFalse(self.post(state, {"ports": [4]})["changed"])
+        self.assertEqual((shown()[4]["neighbors"], shown()[4]["oper"]), ([], "down"))
+        self.ports[0]["poe"] = "searching"
+        self.assertTrue(self.post(state, {"ports": [1, 99]})["changed"])
+        self.assertEqual(shown()[1]["poe"], "searching")
+
+    def test_no_restart_or_cable_test_on_a_port_that_is_off_or_powers_nothing(self):
+        self.enable()
+        self.ports[0]["admin"] = "down"
+        self.assertIn("disabled", self.restart(code=409)["detail"])
+        self.assertIn("disabled", self.post("/api/switches/one/ports/1/cable-test", code=409)["detail"])
+        self.ports[0].update(admin="up", poe="searching")
+        self.assertIn("not delivering", self.restart(code=409)["detail"])
+        rows = self.post("/api/switches/one/poe-cycle/preview", {"ports": [1]})["rows"]
+        self.assertEqual(rows[0]["skip"], "not delivering power")
+        self.assertEqual(self.sets, [])
 
     def test_ports_admin_needs_an_administrator_and_writes_switched_on(self):
         self.ports_admin([1], False, 403)                                       # not switched on yet

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from . import config, writes
+from . import config, snmp, writes
 
 
 async def patch(state: dict[str, Any], switch_id: str, changes: dict[int, dict[str, Any]]) -> None:
@@ -33,7 +33,7 @@ async def ports(state: dict[str, Any], sw: config.SwitchCfg, numbers: list[int])
         row = (await store.aget(sw.id)) or {}
     snap = row.get("snapshot") or {}
     by_number = {p.get("port"): dict(p) for p in snap.get("ports") or []}
-    wanted = [by_number[n]["ifindex"] for n in numbers if by_number.get(n, {}).get("ifindex")]
+    wanted = {by_number[n]["ifindex"]: n for n in numbers if by_number.get(n, {}).get("ifindex")}
     if not wanted:
         return snap, by_number
     try:
@@ -49,4 +49,5 @@ async def ports(state: dict[str, Any], sw: config.SwitchCfg, numbers: list[int])
             raise writes.Refused(502, f"the switch did not answer for port {number}")
         port.pop("lag", None)
         port.update(now)
+        snmp.settle(port)
     return snap, by_number

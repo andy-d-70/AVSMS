@@ -5,6 +5,14 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
+- After disabling or enabling ports, link, PoE and neighbour are read again for a minute; a disabled port shows neither neighbour nor power
+~ No PoE restart, cable test or patching on a disabled port; PoE restart only while the port delivers power
+- Router: its uplinks and standby link are coloured in the site list too; the port details no longer jump
+- A neighbour's port number is shown rather than the description typed on that port
+~ SNMP settings dialog says when a switch is read with v2c and written with the system-wide v3 user
+- A wrong SNMP protocol name in config.yaml is reported as such
++ Installer: offers to open UDP 162 for SNMP traps from the switch network (ufw)
+~ Site list: the hint about older versions is shorter: "firmware/bootcode drift"
 + RouterOS version of MikroTik routers, on the tile and the router page (not yet verified on hardware)
 + Screen sizes (debug options): when a size was seen last
 - Site list: a row could run past the right edge of a smaller window

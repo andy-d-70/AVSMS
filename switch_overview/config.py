@@ -263,6 +263,8 @@ def _creds(base: dict, override: dict | None, where: str = "snmp_defaults") -> S
             priv_key=merged.get("priv_key"),
             port=int(merged.get("port", 161)), timeout=float(merged.get("timeout", 2.0)),
             retries=int(merged.get("retries", 1)))
+    except ConfigError as exc:                 # a wrong protocol name: say that, not something about numbers
+        raise ConfigError(f"{where}: {exc}") from None
     except (TypeError, ValueError):
         raise ConfigError(f"{where}: snmp port/timeout/retries must be numbers") from None
     if not 0 < c.port < 65536 or not 0.2 <= c.timeout <= 30 or not 0 <= c.retries <= 5:

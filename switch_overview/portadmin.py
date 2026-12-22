@@ -88,24 +88,21 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         return {"rows": shown(rows), "blocked": bool(refused),
                 "note": ("not changed: " + ", ".join(f"port {r['port']} is {r['refused']}" for r in refused)) if refused else ""}
 
-    @app.post("/api/switches/{switch_id}/ports-admin/link", dependencies=[Depends(same_origin)])
-    async def link(switch_id: str, body: Ports, user=Depends(admin)):
-        """The link of an enabled port comes up seconds later: read those ports only, store what is new."""
+    @app.post("/api/switches/{switch_id}/ports-admin/state", dependencies=[Depends(same_origin)])
+    async def port_state(switch_id: str, body: Ports, user=Depends(admin)):
+        """Link, PoE and neighbour follow a change some seconds later: read those ports only, store what is new."""
         try:
             sw, _creds = await state["poe"].ready(switch_id)
+            row = (await state["store"].aget(switch_id)) or {}
+            before = {p.get("port"): p for p in (row.get("snapshot") or {}).get("ports") or []}
+            _snap, now = await live.ports(state, sw, body.ports)
         except writes.Refused as exc:
             raise HTTPException(exc.code, exc.text)
-        row = (await state["store"].aget(switch_id)) or {}
-        stored = {p.get("port"): p for p in (row.get("snapshot") or {}).get("ports") or []}
-        wanted = {n: stored[n]["ifindex"] for n in body.ports if stored.get(n, {}).get("ifindex")}
-        try:
-            seen = await state["port_ops_io"]["link"](sw, list(wanted.values())) if wanted else {}
-        except (ConnectionError, OSError):
-            raise HTTPException(502, "the switch does not answer")
-        new = {n: seen[i] for n, i in wanted.items() if i in seen and any(stored[n].get(k) != v for k, v in seen[i].items())}
+        new = {n: {k: v for k, v in now[n].items() if before[n].get(k) != v} | {k: None for k in before[n] if k not in now[n]}
+               for n in body.ports if n in before and now.get(n) != before[n]}
         if new:
             await live.patch(state, switch_id, new)
-        return {"up": [n for n, i in wanted.items() if seen.get(i, {}).get("oper") == "up"], "changed": bool(new)}
+        return {"changed": bool(new)}
 
     @app.post("/api/switches/{switch_id}/ports-admin", dependencies=[Depends(same_origin)])
     async def apply(switch_id: str, body: Request_, request: Request, user=Depends(admin)):

@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import config, snmp, snmptest
+from . import config, snmp, snmptest, writes
 
 log = logging.getLogger(__name__)
 SECRETS = ("community", "auth_key", "priv_key")
@@ -106,7 +106,10 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
         sw = known(switch_id)
         own = await asyncio.to_thread(state["store"].snmp_all)
         sites = {site.id: site.title for site in cfg.sites}
-        return {**{k: getattr(sw.snmp, k) for k in SHOWN},
+        values = writes.load(await asyncio.to_thread(state["store"].settings_get))
+        # read with v2c, yet changes are switched on: they go out with the system-wide v3 write user, which the form does not show
+        write_user = sw.snmp.version != "3" and values["switches"].get(sw.id) == sw.host
+        return {**{k: getattr(sw.snmp, k) for k in SHOWN}, "write_user": write_user,
                 "has": {k: bool(getattr(sw.snmp, k)) and (k != "community" or sw.snmp.version == "2c") for k in SECRETS},
                 "own": own.get(sw.id, {}).get("host") == sw.host,
                 "profiles": [{"id": 0, "name": "Default"}] + [{"id": p["id"], "name": p["name"]}
