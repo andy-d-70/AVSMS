@@ -1069,3 +1069,10 @@ html.working::after { content:""; position:fixed; top:0; left:0; width:100%; hei
 .ports-pick { max-height:240px; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:6px 10px; margin-bottom:8px; }
 .mt8 { margin-top:8px; }
 @media (max-width:700px) { .stats.columns { flex-wrap:wrap; } .stats.columns .col-away { white-space:nowrap; } }
+.older { color:#b26a00; font-size:13px; white-space:nowrap; }
+@media (min-width:701px) { .site-row .site-lead { display:inline-flex; align-items:center; gap:16px; min-width:220px; } }
+dialog.dialog.sheet { margin:auto auto 8px; width:min(640px, calc(100vw - 16px)); max-height:42vh; max-height:42dvh; overflow:auto; padding-bottom:0; scroll-padding-bottom:70px; }
+dialog.sheet .buttons { position:sticky; bottom:0; margin-top:8px; padding:10px 0; background:var(--surface); }
+body:has(dialog.sheet[open]) { padding-bottom:60vh; }
+dialog.dialog.sheet::backdrop { background:rgb(0 0 0 / .15); }
+.card { scroll-margin-top:var(--top, 56px); }

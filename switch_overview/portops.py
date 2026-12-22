@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from pysnmp.hlapi.v3arch import asyncio as hl
 from pysnmp.proto.api import v2c
 
-from . import config, neighbors, portadmin, snmp, writes
+from . import config, live, neighbors, portadmin, snmp, writes
 
 log = logging.getLogger("switch_overview.portops")
 NG = "1.3.6.1.4.1.4526.10."
@@ -81,12 +81,21 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         except writes.Refused as exc:
             raise HTTPException(exc.code, exc.text)
 
-    async def port_of(sw: config.SwitchCfg, number: int) -> dict[str, Any]:
-        if not await state["poller"].poll(sw):
-            raise HTTPException(502, "the switch does not answer")
-        snap = ((await state["store"].aget(sw.id)) or {}).get("snapshot") or {}
-        found = next((p for p in snap.get("ports") or [] if p.get("port") == number and p.get("ifindex")), None)
-        if not found:
+    async def port_of(sw: config.SwitchCfg, number: int, now: bool = True) -> dict[str, Any]:
+        """The port as stored; now: with admin state, aggregation and neighbours read this moment."""
+        try:
+            if now:
+                _snap, by_number = await live.ports(state, sw, [number])
+                found = by_number.get(number)
+            else:
+                snap = ((await state["store"].aget(sw.id)) or {}).get("snapshot") or {}
+                if not snap.get("ports"):                       # never read: read it now
+                    await state["poller"].poll(sw)
+                    snap = ((await state["store"].aget(sw.id)) or {}).get("snapshot") or {}
+                found = next((p for p in snap.get("ports") or [] if p.get("port") == number), None)
+        except writes.Refused as exc:
+            raise HTTPException(exc.code, exc.text)
+        if not found or not found.get("ifindex"):
             raise HTTPException(404, f"port {number} is not known on this switch")
         return found
 
@@ -107,7 +116,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
     async def describe(switch_id: str, port: int, body: Description, request: Request, user=Depends(admin)):
         sw, creds = await ready(switch_id)
         with Busy(switch_id):
-            found = await port_of(sw, port)
+            found = await port_of(sw, port, now=False)
             oid, text = f"{snmp.IF_ALIAS}.{found['ifindex']}", body.text.strip()
             try:
                 await io("put")(sw, creds, [(oid, text.encode())])
@@ -118,7 +127,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
                 raise HTTPException(502, "the switch did not take the description")
             request.state.journal_detail = f"{sw.name[:60]} port {port}: {text}"
             log.warning("user %s set the description of port %d of %s", user["username"], port, sw.name)
-            await state["poller"].poll(sw)
+            await live.patch(state, switch_id, {port: {"alias": text}})
         return {"ok": True}
 
     @app.post("/api/switches/{switch_id}/poe-cycle/preview", dependencies=[Depends(same_origin)])
@@ -196,6 +205,22 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         request.state.journal_detail = f"{sw.name[:60]}: {body.mode}"
         log.warning("user %s set the fan mode of %s to %s", user["username"], sw.name, body.mode)
         return {"mode": body.mode}
+
+    @app.post("/api/switches/{switch_id}/rediscover", dependencies=[Depends(same_origin)])
+    async def rediscover(switch_id: str, request: Request, user=Depends(admin)):
+        """Read the switch from scratch now. Nothing is deleted: history, comments, tags and settings stay."""
+        sw = cfg.switch(switch_id)
+        if not sw or sw.kind != "switch":
+            raise HTTPException(404, "unknown switch")
+        if switch_id in cfg.disabled:
+            raise HTTPException(409, "this switch is disabled")
+        writes._drop(switch_id)                       # a session from before a restart of the switch is no use
+        request.state.journal_detail = sw.name[:100]
+        ok = await state["poller"].poll(sw)
+        row = (await state["store"].aget(switch_id)) or {}
+        snap = row.get("snapshot") or {}
+        return {"ok": ok, "error": "" if ok else str(row.get("error") or "")[:200], "model": snap.get("model") or "",
+                "ports": len(snap.get("ports") or []), "missing": snap.get("missing") or []}
 
     @app.get("/api/switches/{switch_id}/events")
     async def event_log(switch_id: str, user=Depends(admin)):

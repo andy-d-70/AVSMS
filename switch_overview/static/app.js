@@ -371,12 +371,13 @@ function tile(sw, here, mayAck = false) {
   const router = sw.kind === "router";
   const picture = ports.length ? panel(sum.model, ports, { mini: true }).node
     : router && sum.ifaces?.length ? panel(sum.model, sum.ifaces.map((up, i) => ({ port: i + 1, fiber: false, up: !!up, vid: null, tagged: [], fill: up ? "#3ddc84" : null })), { mini: true, oneRow: true }).node
-    : el("div", { class: "nopanel" }, router ? "⬡" : "no port data yet");
+    : el("div", { class: "nopanel" }, router ? "⬡" : sum.missing ? `no port data: the switch did not deliver ${sum.missing.join(", ")}` : "no port data yet");
   const note = sw.disabled ? `disabled ${age(sw.disabled)}`
     : sw.error ? (sw.last_ok ? `unreachable · data from ${age(sw.last_ok)}` : `unreachable: ${sw.error}`) + (sw.last_poll ? ` · checked ${age(sw.last_poll)}` : "")
     : sw.last_ok ? `updated ${age(sw.last_ok)}` : "no data yet";
   return el("a", { class: sw.disabled ? "tile disabled" : sw.error ? `tile offline${sw.offline_ack ? " acked" : " alarm"}` : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
     picture,
+    sw.older ? el("span", { class: "older" }, "⚠ older firmware or boot code") : null,
     el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname", translate: "no" }, sw.name), vrrpMark(sw.vrrp), tagDots(sw), spinner(`w:${sw.id}`)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
     otherSites(sw, here).length || sum.problems?.length || sw.rack || sum.stp_blocked ? el("div", { class: "t4" }, rackMark(sw), hardware(sum.problems), blockedMark(sum), alsoMark(sw, here)) : null,
@@ -593,7 +594,9 @@ function renderSites(data, discovered = []) {
         handle, el("div", { class: "headline" },
           ...(arranging ? [] : siteMenu(site, data.sites, discovered,        // first: at the same place on every site
             site.devices.length > 1 ? () => { arranging = site.id; renderSites(data, discovered); } : null)),
-          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"), el("span", { class: "name", translate: "no" }, site.name), tagDots(site), spinner(`s:${site.id}`)),
+          head("title", el("span", { class: "chev" }, open ? "▼" : "▶"),
+            el("span", { class: "site-lead" }, el("span", { class: "name", translate: "no" }, site.name), tagDots(site), spinner(`s:${site.id}`)),
+            olderMark(inside.filter((s) => s.older).length)),
           head("rest", el("span", { class: "muted" }, site.description || ""),
             el("span", { class: "stats columns" }, col("sub", below ? `${below} subsite${below === 1 ? "" : "s"}` : ""),
               col("switches", `${inside.length} switch${inside.length === 1 ? "" : "es"}`),
@@ -1069,7 +1072,8 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   if (me.admin || canOn(site, "discover")) menu.append(item("Rack …", () => openPlace(sw)));
   if (me.admin) menu.append(item("SNMP settings …", () => openSnmp(sw)));
   if (me.admin && sw.kind !== "router") menu.append(item("Enable or disable ports …", () => openPortAdmin(sw)), item("Restart PoE on ports …", () => openPoeCycle(sw)),
-    item("Fan mode …", () => openFan(sw)), item("Event log …", () => openEvents(sw)));
+    item("Fan mode …", () => openFan(sw)), item("Event log …", () => openEvents(sw)),
+    item("Rediscover switch", () => rediscover(sw)), item("SNMP debug …", () => openSnmpDebug(sw)));
   if (sw.kind === "router" && me.admin) {
     const switches = [...new Map(sites.flatMap((s) => s.switches).map((x) => [x.id, x])).values()];
     menu.append(item("Declare standby link …", () => declareLink(sw, switches)));
@@ -1325,6 +1329,7 @@ async function openPortAdmin(sw) {
   const preview = async () => {
     msg.textContent = ""; confirm.hidden = true;
     if (!body().ports.length) { msg.textContent = "Choose at least one port."; return; }
+    result.replaceChildren(el("p", { class: "muted" }, "Asking the switch …"));
     try {
       const r = await call("/preview");
       result.replaceChildren(...r.rows.map((x) => el("p", { class: x.refused ? "error" : "" },
@@ -1353,6 +1358,7 @@ async function openPortAdmin(sw) {
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
+  sheet(dialog);
 }
 
 // an SNMP profile for all or chosen switches of a site: tested first, applied only to the ones where the test worked
@@ -2141,6 +2147,8 @@ function poeSum(list) {
 const poeOf = (switches) => poeSum(switches.filter((s) => s.summary?.poe).map((s) => ({ ...s.summary.poe, away: !!(s.disabled || s.error) })));
 // PoE budget of the offline and disabled switches, in watts
 const poeAway = (switches) => Math.round(switches.filter((s) => s.disabled || s.error).reduce((n, s) => n + (s.summary?.poe?.total || 0), 0));
+// at the same place on every site row; no version numbers
+const olderMark = (n) => (n ? el("span", { class: "older", title: `${n} switch(es) have an older firmware or boot code` }, `⚠ ${n} with older firmware or boot code`) : null);
 // the load of a site as a bar; offline and disabled switches are not counted
 function poeLoad(switches) {
   const here = switches.filter((s) => s.summary?.poe && !s.disabled && !s.error).map((s) => s.summary.poe);
@@ -2326,6 +2334,8 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
     return;
   }
   const mayAck = !peek && !sw.preview && canOn(sites.sites.find((s) => s.id === sw.site.id), "switches");
+  if (d.missing) content.append(el("p", { class: "alert" }, `The switch did not deliver: ${d.missing.join(", ")}. A restart of the switch may help.`));
+  if (sw.older) content.append(el("p", { class: "older" }, "⚠ Older firmware or boot code than another switch of this model"));
   if (d.health || d.poe_budget || sw.snmp_version || d.hw?.firmware) content.append(healthCard(d.health || { temp: null, fans: [], psus: [], problems: [] }, d.poe_budget, sw.acked || {},
     mayAck ? (problem, ack) => acknowledge(sw.id, problem, ack).then(render) : null, sw.snmp_version, d.hw));
 
@@ -2481,7 +2491,7 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
   const [handoutPick, inkPick, handout] = handoutControls(sw);
   const liveChoice = liveControl(sites, sw, peek);
   const menu = panelMenu();
-  content.append(el("div", { class: "card" },
+  content.append(el("div", { class: "card frontcard" },
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN"),
       el("span", { class: "spacer" }), patch ? patch.tools : null, poe ? poe.tools : null,
       liveChoice ? el("button", { class: "btn light panel-refresh", type: "button", title: "Refresh", onclick: render }, "↻ Refresh") : null, liveChoice, handoutPick, inkPick, handout,

@@ -4,13 +4,48 @@
 
 const swPath = (sw, rest) => `/api/switches/${encodeURIComponent(sw.id)}${rest}`;
 
+// a popup about a switch sits in the lower part of the window, so that its ports stay in sight
+function sheet(dialog) {
+  dialog.classList.add("sheet");
+  const picture = document.querySelector(".frontcard svg");
+  if (picture) window.scrollTo(0, picture.getBoundingClientRect().top + window.scrollY - (document.querySelector(".topbar")?.offsetHeight || 0) - 12);
+  // what the switch answered must not stay below the edge of the popup
+  new MutationObserver(() => dialog.querySelector('[role="status"]')?.lastElementChild?.scrollIntoView({ block: "nearest" }))
+    .observe(dialog, { childList: true, subtree: true });
+}
+
 function opsDialog(title, ...nodes) {
   const dialog = el("dialog", { class: "dialog snmp-own" });
   dialog.append(el("h3", {}, title), ...nodes, el("div", { class: "buttons" }, el("button", { type: "button", class: "btn light", onclick: () => dialog.close() }, "Close")));
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
+  sheet(dialog);
   return dialog;
+}
+
+async function rediscover(sw) {
+  const said = el("p", { role: "status" }, "Asking the switch …");
+  opsDialog(`Rediscover switch: ${sw.name}`, el("p", { class: "muted" }, "Reads the switch from scratch. History, comments, tags and settings stay."), said);
+  try {
+    const r = await api(swPath(sw, "/rediscover"), { method: "POST" });
+    said.textContent = !r.ok ? `✘ The switch did not answer: ${r.error}` : r.missing.length ? `✘ The switch did not deliver: ${r.missing.join(", ")}. A restart of the switch may help.`
+      : `✔ Read: ${r.model}, ${r.ports} ports`;
+    await render();
+  } catch (e) { said.textContent = e.message; }
+}
+
+async function openSnmpDebug(sw) {
+  const said = el("p", { role: "status" }, "Reading the tables one after the other … this takes about as long as a poll of that switch."), out = el("div", {});
+  opsDialog(`SNMP debug: ${sw.name}`, said, out);
+  try {
+    const m = await api("/api/status/measure", { method: "POST", body: JSON.stringify({ switch_id: sw.id }) });
+    said.textContent = `${m.tables.length} tables in ${(m.total_ms / 1000).toFixed(1)} s. Tables without an answer are listed first. Nothing is stored.`;
+    const sorted = [...m.tables].sort((a, b) => (b.error ? 1 : 0) - (a.error ? 1 : 0) || (a.rows ? 1 : 0) - (b.rows ? 1 : 0));
+    out.replaceChildren(el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...["Table", "Rows", "Time (ms)", "Error"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, ...sorted.map((t) => el("tr", { class: t.rows ? "" : "down" }, el("td", { translate: "no" }, t.table), el("td", {}, String(t.rows)),
+        el("td", {}, String(t.ms)), el("td", { class: "wraps", translate: "no" }, t.error))))));
+  } catch (e) { said.textContent = e.message; }
 }
 
 async function openPoeCycle(sw) {
@@ -26,6 +61,7 @@ async function openPoeCycle(sw) {
   const preview = async () => {
     msg.textContent = ""; go.hidden = true;
     if (!boxes.some((b) => b.box.checked)) { msg.textContent = "Choose at least one port."; return; }
+    result.replaceChildren(el("p", { class: "muted" }, "Asking the switch …"));
     try {
       const r = await api(swPath(sw, "/poe-cycle/preview"), { method: "POST", body: chosen() });
       result.replaceChildren(...r.rows.map((x) => el("p", {}, `${x.skip ? "=" : "→"} `, el("span", { translate: "no" }, x.name),
@@ -61,6 +97,7 @@ async function openFan(sw) {
   const mode = el("select", {}, ...[["auto", "Automatic"], ["quiet", "Quiet"], ["cool", "Cool"]].map(([v, t]) => el("option", { value: v }, t)));
   mode.value = now === "off" ? "auto" : now;
   rackDialog(`Fan mode: ${sw.name}`, [el("label", {}, "Mode", mode)], "Save", () => api(swPath(sw, "/fan"), { method: "POST", body: JSON.stringify({ mode: mode.value }) }));
+  sheet([...document.querySelectorAll("dialog[open]")].pop());
 }
 
 async function openEvents(sw) {

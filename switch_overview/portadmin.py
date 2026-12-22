@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import config, neighbors, snmp, writes
+from . import config, live, neighbors, snmp, writes
 
 log = logging.getLogger("switch_overview.portadmin")
 UP, DOWN = 1, 2
@@ -50,10 +50,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         """Checks everything; -> the switch, its credentials and one row per port. Raises HTTPException / writes.Refused."""
         sw, creds = await state["poe"].ready(sid)
         store = state["store"]
-        if not await state["poller"].poll(sw):         # asked now: neighbours may have changed since the last poll
-            raise writes.Refused(502, "the switch does not answer")
-        snap = ((await store.aget(sid)) or {}).get("snapshot") or {}
-        by_number = {p.get("port"): p for p in snap.get("ports") or []}
+        _snap, by_number = await live.ports(state, sw, body.ports)        # asked now: neighbours may have changed
         names = neighbors.names_of(await asyncio.to_thread(store.snapshots_all))
         remembered = set((await asyncio.to_thread(store.uplink_ports_all)).get(sid, {}))
         rows, seen = [], set()
@@ -114,7 +111,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
                                             f"{','.join(str(r['port']) for r in rows)[:120]}")
             log.warning("user %s %s ports %s of %s", user["username"], "enabled" if body.up else "disabled",
                         [r["port"] for r in rows], sw.name)
-            await state["poller"].poll(sw)               # the page shows what the switch says now
+            await live.patch(state, switch_id, {n: {"admin": r["now"]} for n, r in results.items()})
             return {"results": list(results.values())}
         finally:
             busy.discard(switch_id)

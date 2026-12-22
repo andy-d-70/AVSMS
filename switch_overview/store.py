@@ -486,6 +486,8 @@ def summarize(snapshot: dict[str, Any]) -> dict[str, Any]:
             "problems": ((snapshot.get("health") or {}).get("problems") or [])[:20],
             "sys_name": (snapshot.get("sys") or {}).get("name"),
             **({"poe": snapshot["poe_budget"]} if snapshot.get("poe_budget") else {}),
+            **{k: v for k in ("firmware", "boot") if (v := (snapshot.get("hw") or {}).get(k))},
+            **({"missing": snapshot["missing"]} if snapshot.get("missing") else {}),
             # a router: its physical interfaces, 1 up | 0 not, for the tile in the site list
             **({"ifaces": [int(i.get("oper") == "up") for i in snapshot.get("interfaces") or []
                            if str(i.get("type", "")).startswith(("ether", "wlan", "wifi"))][:64]}
@@ -1971,6 +1973,21 @@ class Store:
             self._db.executemany("INSERT INTO tags VALUES (?, ?)", list(tags.items()))
             self._db.executemany("INSERT OR IGNORE INTO tag_items VALUES (?, ?, ?)", items)
             self._db.executemany("INSERT OR IGNORE INTO tag_users VALUES (?, ?, ?)", users)
+
+    def ports_patch(self, switch_id: str, changes: dict[int, dict[str, Any]]) -> None:
+        """What was just written to some ports, into the stored state: the page shows it without reading the switch."""
+        with self._transaction():
+            row = self._db.execute("SELECT snapshot FROM switch_state WHERE switch_id=?", (switch_id,)).fetchone()
+            if not row or not row[0]:
+                return
+            snapshot = json.loads(row[0])
+            for port in snapshot.get("ports") or []:
+                port.update(changes.get(port.get("port"), {}))
+                if port.get("port") in changes and port.get("admin") == "down" and "oper" in port:
+                    port["oper"] = "down"                   # a disabled port has no link
+            self._db.execute("UPDATE switch_state SET snapshot=?, summary=? WHERE switch_id=?",
+                             (json.dumps(snapshot, separators=(",", ":")),
+                              json.dumps(summarize(snapshot), separators=(",", ":")), switch_id))
 
     def tag_site(self, site_id: str, add: tuple[str, str] | None, remove: str | None) -> bool:
         """Put a tag (name, colour; an existing name keeps its colour) on one site and/or take one off. True: changed."""

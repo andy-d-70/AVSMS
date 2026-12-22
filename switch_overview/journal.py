@@ -111,6 +111,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/switches/{switch_id}/poe-cycle"): "poe_cycle",
     ("POST", "/api/switches/{switch_id}/ports/{port}/cable-test"): "cable_test",
     ("POST", "/api/switches/{switch_id}/fan"): "fan_mode",
+    ("POST", "/api/switches/{switch_id}/rediscover"): "rediscover",
     ("POST", "/api/writes/off-time"): "writes_off_time",
     ("POST", "/api/lists"): "list_save",
     ("DELETE", "/api/lists/{list_id}"): "list_delete",

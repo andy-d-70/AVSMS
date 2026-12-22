@@ -29,7 +29,7 @@ from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
 from .status import OF_SWITCHES
-from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portadmin, portlimits, portops, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, snmpown, snmpprofiles, stpadvice, stpfix, subsites, sso as ssomod, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
+from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portadmin, portlimits, portops, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, snmpown, snmpprofiles, stpadvice, stpfix, subsites, sso as ssomod, versions, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -431,6 +431,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         state["port_admin_io"] = worker.wrap(admin_fn or portadmin.set_admin)
         given = port_ops or {}
         state["port_ops_io"] = {name: worker.wrap(given.get(name) or getattr(portops, name)) for name in ("put", "get", "events")}
+        state["port_ops_io"]["look"] = worker.wrap(given.get("look") or snmp.look)
         state["patch"] = patching.Patcher(state, cfg, state["poe"], worker.wrap(patch_fn or patching.on_device))
         await state["patch"].start()
         app.state.patch_busy = lambda: state["poe"].busy    # for the tests
@@ -1000,6 +1001,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     async def sites(user=Depends(require_user)):
         seen = access.view(cfg, user)
         status = await state["store"].astatus_all()
+        old = versions.older(status)               # before anything is taken out for this user: all switches compare
         pos = await asyncio.to_thread(state["store"].order_get)
 
         def ordered(kind: str, items: list) -> list:      # unknown ones keep the config order, last
@@ -1046,6 +1048,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 **by_kind([{"id": sw.id, "name": sw.name, "kind": sw.kind, "host": sw.host, **placed(sw, seen), "guest": cfg.switch(sw.id).site_id != site.id,
                               "tags": marks.get(("switch", sw.id), []), "rack": racks.get(sw.id, ""), "vrrp": vrrp.get(sw.id),
                               **(status.get(sw.id) or {}), "disabled": cfg.disabled.get(sw.id),
+                              **({"older": True} if sw.id in old else {}),
                               "pos": pos.get(("switch", sw.id)),             # one order for switches and routers
                               "offline_ack": (acks.get(sw.id) or {}).get(OFFLINE_ACK)}
                              for sw in ordered("switch", site.switches + [s for s in seen.all_switches() if site.id in s.also])]),
@@ -1107,6 +1110,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 "last_poll": row.get("last_poll"), "last_ok": row.get("last_ok"),
                 "error": row.get("error"), "data": snapshot, "refreshing": refreshing,
                 "disabled": cfg.disabled.get(sw.id),
+                "older": sw.id in versions.older(await state["store"].astatus_all()),
                 "snmp_version": sw.snmp.version if user["admin"] and sw.kind == "switch" else None,
                 "changes": changes,
                 "acked": (await asyncio.to_thread(state["store"].acks_all)).get(sw.id, {})}

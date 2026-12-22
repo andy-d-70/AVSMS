@@ -108,6 +108,7 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 - Hardware health: temperature, fans, power supplies and SFP optics (not on every model)
 - Firmware, boot code, CPU and memory load; PoE watts and fault per port (not yet verified on hardware)
 - Administrators, where switch actions are enabled: enable or disable ports, restart PoE on several ports, port description, cable test, fan mode; the switch's own event log (not yet verified on hardware)
+- Hint where a switch has older firmware or boot code than another one of its model; rediscover a switch; SNMP debug view (administrators)
 - Link aggregation, port error counters, PoE budget (per switch, per site, in total) and PoE class (0-4); history of VLAN and port changes
 - Live view (read again every 10 to 60 seconds); handout of a switch as a one-page PDF (A4/A3/Letter/Legal) or PNG
 

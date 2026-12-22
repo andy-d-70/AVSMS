@@ -307,13 +307,12 @@ class Cycler:
         """Everything that has to hold before power is touched; raises Refused."""
         sw, creds = await self.ready(sid)
         store = self.state["store"]
+        from . import live                      # here: live.py builds on this module
         # asked now: what is plugged in may have changed since the last poll
-        if not await self.state["poller"].poll(sw):
-            raise Refused(502, "the switch does not answer")
-        snap = ((await store.aget(sid)) or {}).get("snapshot") or {}
+        snap, by_number = await live.ports(self.state, sw, [port])
         if not str(snap.get("model") or "").upper().startswith(MODELS):
             raise Refused(409, "restarting PoE has not been tried on this switch model yet")
-        found = next((p for p in snap.get("ports") or [] if p.get("port") == port), None)
+        found = by_number.get(port)
         if not found or not found.get("poe"):
             raise Refused(404, "this port has no PoE")
         if found.get("lag"):
@@ -326,16 +325,14 @@ class Cycler:
 
     async def plan_many(self, sid: str, ports: list[int]) -> tuple[config.SwitchCfg, dict[str, str], list[dict[str, Any]]]:
         """Several ports at once: one row per port; "skip" says why a port is left out."""
+        from . import live                      # here: live.py builds on this module
         sw, creds = await self.ready(sid)
         store = self.state["store"]
-        if not await self.state["poller"].poll(sw):
-            raise Refused(502, "the switch does not answer")
-        snap = ((await store.aget(sid)) or {}).get("snapshot") or {}
+        snap, by_number = await live.ports(self.state, sw, ports)
         if not str(snap.get("model") or "").upper().startswith(MODELS):
             raise Refused(409, "restarting PoE has not been tried on this switch model yet")
         names = neighbors.names_of(await asyncio.to_thread(store.snapshots_all))
         remembered = (await asyncio.to_thread(store.uplink_ports_all)).get(sid, {})
-        by_number = {p.get("port"): p for p in snap.get("ports") or []}
         rows = []
         for port in ports:
             found = by_number.get(port) or {}

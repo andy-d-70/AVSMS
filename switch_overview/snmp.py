@@ -629,6 +629,30 @@ async def led_modes(s: Session) -> list[int] | None:
     return values if all(v in (0, 1) for v in values) else None
 
 
+async def look(sw: SwitchCfg, ifindexes: list[int]) -> dict[int, dict[str, Any]]:
+    """Admin state, aggregation and LLDP neighbours of some ports, without reading the whole switch (see live.py).
+    {ifindex: {"admin", "neighbors", maybe "lag"}}; a port the switch says nothing about is left out."""
+    s = Session(sw)
+    await s.open()
+    oids = [f"{column}.{i}" for i in ifindexes for column in (IF_ADMIN, LAG_ATTACHED)]
+    found = {}
+    for at in range(0, len(oids), 20):             # one answer must fit into one packet
+        found.update(await s.get(oids[at:at + 20]))
+    columns = (LLDP_REM_SYS_NAME, LLDP_REM_PORT_DESC, LLDP_REM_PORT_ID, LLDP_REM_PORT_ID_SUBTYPE, LLDP_REM_MAN_ADDR,
+               LLDP_REM_CHASSIS_ID, LLDP_REM_CAPS)
+    lldp = lldp_neighbors(dict(zip(columns, await asyncio.gather(*[s.walk(c) for c in columns]))), sw.host)
+    out: dict[int, dict[str, Any]] = {}
+    for i in ifindexes:
+        admin, lag = found.get(f"{IF_ADMIN}.{i}"), found.get(f"{LAG_ATTACHED}.{i}")
+        if admin not in (1, 2):
+            continue
+        out[i] = {"admin": "up" if admin == 1 else "down", "neighbors": lldp.get(i, [])}
+        if isinstance(lag, int) and lag not in (0, i):
+            name = await s.get([f"{IF_NAME}.{lag}"])
+            out[i]["lag"] = text(name.get(f"{IF_NAME}.{lag}")) or str(lag)
+    return out
+
+
 async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:
     t0 = time.monotonic()
     s = Session(sw)
@@ -856,6 +880,10 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
     types, admin, oper = _num(w[IF_TYPE]), _num(w[IF_ADMIN]), _num(w[IF_OPER])
     speed, alias = _num(w[IF_HIGH_SPEED]), _num(w[IF_ALIAS])
     eth = [i for i in sorted(names) if types.get(i) in ETHERNET_IFTYPES]
+    if not types:                     # seen: a switch stopped answering this one table; its port names still tell
+        eth = [i for i in sorted(names) if _NAME_RE.match(names[i])]
+    missing = [what for what, column in (("interface names", IF_NAME), ("interface types", IF_TYPE),
+                                         ("link state", IF_OPER), ("admin state", IF_ADMIN)) if not w.get(column)]
     netgear_style = any(_NAME_RE.match(names[i]) for i in eth)
 
     ports = []
@@ -908,6 +936,7 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
               for k, oid in (("total", PETH_MAIN_POWER), ("used", PETH_MAIN_USED))}
     return {
         **({"poe_budget": budget} if budget["total"] > 0 else {}),
+        **({"missing": missing} if missing else {}),
         **({"health": box} if box else {}),
         **({"rstp": rstp} if rstp else {}),
         **({"igmp": snoop} if (snoop := igmp_switch(w, sorted(vlans), to_if)) else {}),

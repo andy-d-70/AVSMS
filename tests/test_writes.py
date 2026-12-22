@@ -94,8 +94,12 @@ class WritesTest(unittest.TestCase):
         async def events(sw):
             return [{"at": "1 days", "text": "Link Up: 0/1"}]
 
+        async def look(sw, ifindexes):
+            return {p["ifindex"]: {"admin": p["admin"], "neighbors": p["neighbors"], **({"lag": p["lag"]} if p.get("lag") else {})}
+                    for p in self.ports if p["ifindex"] in ifindexes}
+
         self.app = web.create_app(self.cfg, poll_fn=poll, poe_fn=poe, led_fn=led, admin_fn=admin_set,
-                                  port_ops={"put": put, "get": get, "events": events})
+                                  port_ops={"put": put, "get": get, "events": events, "look": look})
         self.admin = TestClient(self.app, headers=ORIGIN, client=("192.0.2.50", 1))
         self.admin.__enter__()
         self.addCleanup(self.admin.__exit__, None, None, None)
@@ -171,6 +175,10 @@ class WritesTest(unittest.TestCase):
         self.assertEqual({k: v["state"] for k, v in state["jobs"].items()}, {"1": "done"})
         self.assertEqual([(p, v) for _, p, v in self.sets], [(1, 2), (1, 1)])
         self.assertEqual(self.pending(), "")
+
+    def test_rediscover_says_what_was_read(self):
+        found = self.post("/api/switches/one/rediscover")
+        self.assertEqual((found["ok"], found["ports"], found["missing"]), (True, 4, []))
 
     def test_off_time_is_a_setting(self):
         self.post("/api/writes/off-time", {"seconds": 1}, 422)
