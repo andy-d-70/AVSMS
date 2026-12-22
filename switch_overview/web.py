@@ -552,6 +552,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             length = request.headers.get("content-length", "")
             limit = MAX_BODY_ANONYMOUS if request.url.path.startswith(ANONYMOUS_PATHS) else MAX_BODY
+            if request.url.path == "/api/backup/upload":     # a whole backup; read only after the admin is checked
+                limit = backupmod.MAX_UPLOAD
             if "transfer-encoding" in request.headers and not length:
                 refusal = Response("a request needs a length\n", status_code=411, media_type="text/plain")
             elif length and (not length.isdigit() or int(length) > limit):
@@ -1088,8 +1090,6 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 if len(chassis) == 12:                  # a MAC address: say it and who made it
                     lldp["vendor"] = clients.vendor(chassis)
                 other = seen.switch(other_id) if other_id else None
-                if other and other.kind == "router":
-                    lldp["router"] = True
                 if other and other.snmp_from:           # added in the UI: can be taken out again
                     lldp["added"] = {"host": other.host, "site": seen.site(other.site_id).name}
         await name_neighbours(snapshot)

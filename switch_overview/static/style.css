@@ -959,13 +959,14 @@ details.fold { margin-top:20px; }        /* not the arrow buttons of the sidebar
 .map-wrap .lasso { fill:rgba(110,70,220,.12); stroke:var(--accent); stroke-width:2; stroke-dasharray:6 4; pointer-events:none; }
 .switch-node.picked .body, g.picked .body { stroke:var(--accent); stroke-width:4; }
 
-/* site lines: one line per site, the same figure at the same place on every site. The name column has a fixed width (a hint
-   goes under the name), the description takes what is left and is cut short. Where the line is too narrow the PoE figures
+/* site lines: one line per site, the same figure at the same place on every site. The name column has a fixed width (a long name
+   wraps inside it, the firmware mark stays beside it), the description takes what is left and is cut short. Where the line is too narrow the PoE figures
    take a second line, and below that the figures stand under the name. Nothing runs past the edge. */
 @media (min-width:701px) {
   .site-row { container-type:inline-size; }
-  .site-row .head.title { flex:none; width:340px; flex-wrap:wrap; align-content:center; row-gap:2px; text-align:left; }
-  .site-row .head.title .older { flex-basis:100%; padding-left:34px; }
+  .site-row .head.title { flex:none; width:340px; text-align:left; }
+  .site-row .head.title .site-lead { min-width:0; overflow-wrap:anywhere; }
+  .site-row .head.title .older { flex:none; }
   .site-row .head.rest { min-width:0; }
   .site-row .head.rest > .desc { flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .stats.columns { gap:4px 16px; white-space:nowrap; }

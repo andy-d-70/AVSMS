@@ -7,12 +7,15 @@ starting with "SELF:" until they are sent again with confirm_self: the page asks
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
+import tempfile
 import time
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
@@ -29,6 +32,10 @@ class _Body(BaseModel):
     model_config = {"extra": "forbid"}
     own_password: str = Field("", max_length=authmod.MAX_PASSWORD)
     confirm_self: bool = False
+
+
+class UploadWords(_Body):
+    backup_password: str = Field("", max_length=backupmod.MAX_PASSWORD)   # empty = the current one
 
 
 class Lockout(_Body):
@@ -110,6 +117,82 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
             tasks.add(task)
             task.add_done_callback(tasks.discard)
         return {"asked": asked}
+
+    @app.get("/api/backup/files")
+    async def backup_files(user=Depends(admin)):
+        try:
+            bcfg = backupmod.parse(cfg.backup)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return {"files": [{k: f[k] for k in ("name", "size", "at")} for f in await run(backupmod.files, bcfg)]}
+
+    # a POST: the own password goes in the body, never in an address
+    @app.post("/api/backup/files/{name}", dependencies=[Depends(same_origin)])
+    async def backup_download(name: str, body: _Body, user=Depends(admin)):
+        await confirm(user, body.own_password, dangerous=True)
+        try:
+            bcfg = backupmod.parse(cfg.backup)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        found = next((f for f in await run(backupmod.files, bcfg) if f["name"] == name), None)
+        if not found:
+            raise HTTPException(404, "there is no backup of this name")
+        return FileResponse(found["path"], media_type="application/octet-stream", filename=name)
+
+    # The body is one line of JSON with the two passwords, then the file: no password in an address or a header,
+    # where a proxy's log would keep it. The file is only kept if it opens with the backup password; restoring
+    # stays a command on the server (install.sh --restore), so the web page cannot replace users or settings.
+    @app.post("/api/backup/upload", dependencies=[Depends(same_origin)])
+    async def backup_upload(request: Request, user=Depends(admin)):
+        blocks, head = request.stream(), b""
+        async for block in blocks:
+            head += block
+            if b"\n" in head or len(head) > 16384:
+                break
+        line, found, start = head.partition(b"\n")
+        try:
+            given = UploadWords.model_validate_json(line if found else b"")
+        except ValueError:
+            raise HTTPException(422, "the upload is not complete") from None
+        await confirm(user, given.own_password, dangerous=True)
+        password = given.backup_password
+        if not password:
+            try:
+                password = await run(backupmod.read_password, backupmod.parse(cfg.backup).password_file)
+            except (ValueError, OSError, backupmod.BackupError) as exc:
+                raise HTTPException(409, str(exc)) from None
+        folder = backupmod.upload_folder(cfg)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        fd, temp = tempfile.mkstemp(prefix=".upload-", dir=folder)
+        try:
+            size = len(start)
+            with os.fdopen(fd, "wb") as out:
+                await run(out.write, start)
+                async for block in blocks:
+                    size += len(block)
+                    if size > backupmod.MAX_UPLOAD:
+                        raise HTTPException(413, "request too large")
+                    await run(out.write, block)
+            if await run(backupmod.costly, temp):
+                raise HTTPException(409, "the backup file header is damaged")
+            try:
+                await run(backupmod.open_backup, temp, password, None, folder)
+            except (backupmod.BackupError, OSError) as exc:
+                raise HTTPException(409, str(exc)) from None
+            name = request.query_params.get("name", "")
+            if not backupmod.NAME_RE.match(name):
+                name = backupmod.file_name(False)
+            for old in os.listdir(folder):              # one uploaded backup at a time
+                if backupmod.NAME_RE.match(old):
+                    os.unlink(os.path.join(folder, old))
+            target = os.path.join(folder, name)
+            os.replace(temp, target)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temp)
+        request.state.journal_detail = name
+        app_dir = os.path.dirname(backupmod.DEFAULT_FOLDER)
+        return {"file": name, "size": size, "command": f"sudo {app_dir}/install.sh --restore {target}"}
 
     @app.get("/api/security")
     async def overview(request: Request, user=Depends(admin)):

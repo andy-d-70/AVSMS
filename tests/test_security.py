@@ -1,5 +1,6 @@
 """Security page and the login network gate (python -m unittest -v)."""
 import asyncio
+import json
 import os
 import dataclasses
 import sqlite3
@@ -9,7 +10,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
-from switch_overview import auth, config, demo, otp, sso
+from switch_overview import auth, backup, config, demo, otp, sso
 from switch_overview.store import Store
 from switch_overview.web import create_app
 
@@ -191,6 +192,50 @@ class SecurityPageTest(unittest.TestCase):
         self.assertGreaterEqual(state["last"]["at"], asked - 1)
         self.assertEqual(os.listdir(target), [state["last"]["file"]])
         self.assertTrue(state["folder"].endswith("backups"))
+
+    def test_download_and_upload_of_backups(self):
+        word, target = os.path.join(self.tmp.name, "pw"), os.path.join(self.tmp.name, "out")
+        with open(word, "w") as fh:
+            fh.write("a long backup password 1")
+        os.chmod(word, 0o600)
+        written = os.path.join(self.tmp.name, "config.yaml")
+        with open(written, "w") as fh:
+            fh.write("demo: true\n")
+        self.cfg.backup = {"password_file": word, "destinations": [{"type": "local", "path": target}]}
+        made = backup.run(self.cfg, written, backup.parse(self.cfg.backup), log2n=14)["file"]
+        admin, viewer = self.client(), self.client(user="viewer")
+        self.assertEqual(viewer.get("/api/backup/files").status_code, 403)
+        self.assertIn(made, [f["name"] for f in admin.get("/api/backup/files").json()["files"]])
+        self.assertNotIn(target, admin.get("/api/backup/files").text)
+
+        self.assertEqual(admin.post(f"/api/backup/files/{made}", json={"own_password": "wrong"}).status_code, 403)
+        for name in ("..%2Fpw", "pw", "backup-20000101-000000.tar.gz.enc"):
+            self.assertEqual(self.post(admin, f"/api/backup/files/{name}").status_code, 404, name)
+        got = self.post(admin, f"/api/backup/files/{made}")
+        with open(os.path.join(target, made), "rb") as fh:
+            data = fh.read()
+        self.assertEqual((got.status_code, got.content), (200, data))
+
+        def send(c, body, own=PW, theirs=""):
+            words = json.dumps({"own_password": own, "backup_password": theirs}).encode() + b"\n"
+            return c.post(f"/api/backup/upload?name={made}", content=words + body,
+                          headers={"Content-Type": "application/octet-stream"})
+
+        self.assertEqual(admin.post("/api/backup/upload", content=b"no line of passwords").status_code, 422)
+
+        self.assertEqual(send(viewer, data).status_code, 403)
+        self.assertEqual(send(admin, data, own="wrong").status_code, 403)
+        self.assertEqual(send(admin, data, theirs="another long password").status_code, 409)
+        self.assertEqual(send(admin, b"not a backup" * 10).status_code, 409)
+        folder = backup.upload_folder(self.cfg)
+        self.assertEqual(os.listdir(folder), [])                     # nothing refused is kept
+        reply = send(admin, data + b"")
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(os.listdir(folder), [made])
+        self.assertTrue(reply.json()["command"].endswith(f"install.sh --restore {os.path.join(folder, made)}"))
+        rows = sqlite3.connect(self.cfg.database).execute("SELECT action FROM admin_journal").fetchall()
+        self.assertIn(("backup_download",), rows)
+        self.assertIn(("backup_upload",), rows)
 
     def test_rule_ends_sessions_from_elsewhere(self):
         admin, away = self.client(), self.client(AWAY, "viewer")

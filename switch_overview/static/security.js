@@ -158,7 +158,55 @@ function backupCard(d) {
   secRow("Password file", b.password === "set" ? "set" : el("span", { class: "failed" }, `⚠ ${b.password}`)),
   secRow("Last scheduled backup", result), last && last.error ? el("p", { class: "failed" }, `⚠ ${last.error}`) : null, dests,
   el("p", { class: "muted" }, "On the server: set up with ", el("code", {}, "sudo ./install.sh --setup backup"), ", restore with ",
-    el("code", {}, "sudo ./install.sh --restore FILE"), ". Every update makes a backup first."));
+    el("code", {}, "sudo ./install.sh --restore FILE"), ". Every update makes a backup first."),
+  ...backupFiles());
+}
+
+// Backup now, the backups on this server for download, and a backup sent to the server for a restore
+function backupFiles() {
+  const msg = el("p", { class: "muted trace-note", role: "status" }), list = el("div", {});
+  const own = el("input", { type: "password", autocomplete: "current-password" });
+  const theirs = el("input", { type: "password", autocomplete: "off" });
+  const file = el("input", { type: "file", accept: ".enc" });
+  const command = el("p", {});
+  const refused = async (r) => (await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`;
+  const download = async (name) => {
+    msg.textContent = "";
+    const r = await fetch(`/api/backup/files/${encodeURIComponent(name)}`, { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ own_password: own.value }) });
+    seenChanges = null;                                  // journaled: the page must not redraw over what is shown
+    if (!r.ok) { msg.textContent = await refused(r); return; }
+    const url = URL.createObjectURL(await r.blob()), a = el("a", { href: url, download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  };
+  const upload = async () => {
+    const chosen = file.files[0];
+    command.replaceChildren();
+    if (!chosen) { msg.textContent = "Choose a backup file first."; return; }
+    msg.textContent = "Checking the backup …";
+    const r = await fetch(`/api/backup/upload?name=${encodeURIComponent(chosen.name)}`, { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: new Blob([JSON.stringify({ own_password: own.value, backup_password: theirs.value }), "\n", chosen]) });
+    seenChanges = null;
+    if (!r.ok) { msg.textContent = await refused(r); return; }
+    const done = await r.json();
+    theirs.value = "";
+    msg.textContent = "The backup opens and is complete. To restore it, run on the server:";
+    command.replaceChildren(el("code", { translate: "no" }, done.command));
+  };
+  const load = () => api("/api/backup/files").then((d) => {
+    list.replaceChildren(secTable(["Backup on this server", "Size", ""], d.files.slice(0, 20).map((f) => el("tr", {},
+      el("td", { translate: "no" }, f.name), el("td", {}, `${(f.size / 1e6).toFixed(1)} MB`),
+      el("td", {}, el("button", { class: "btn light", type: "button", onclick: () => download(f.name) }, "Download")))), "No backup on this server yet."));
+  }).catch((e) => { list.replaceChildren(el("p", { class: "muted" }, e.message)); });
+  load();
+  return [el("div", { class: "card-row" }, el("button", { class: "btn light", type: "button", onclick: () => backupNow(msg).then(load) }, "Backup now")),
+    el("div", { class: "admin-form" }, el("label", {}, "Your own password (for download and upload)", own)),
+    list,
+    el("div", { class: "admin-form" }, el("label", {}, "Restore: backup file", file), el("label", {}, "Its backup password (empty = the current one)", theirs),
+      el("button", { class: "btn light", type: "button", onclick: upload }, "Upload and check")),
+    msg, command];
 }
 
 // what a user who is not an administrator may open; the server applies sites and VLAN lists to it

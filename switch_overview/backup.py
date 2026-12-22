@@ -636,6 +636,40 @@ DEFAULT_FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__
 PATH_UNIT = "/etc/systemd/system/switch-overview-backup.path"
 
 
+# --- the files in the folders on this server, for download and for restore -------------------
+MAX_UPLOAD = 512 << 20
+
+
+def upload_folder(cfg) -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(cfg.database)), "uploads")
+
+
+def costly(path: str) -> bool:
+    """Whether opening this file asks for more memory or time than a backup of this program does (a made-up header)."""
+    with open(path, "rb") as fh:
+        header = fh.read(HEADER_SIZE)
+    if len(header) != HEADER_SIZE:
+        return False                                    # not a backup: said by open_backup
+    _magic, _version, _kdf, log2n, r, p, *_rest = _HEADER.unpack(header)
+    return log2n > LOG2_N or r > R or p > P
+
+
+def files(bcfg: BackupCfg) -> list[dict[str, Any]]:
+    """The backups in the local and NFS destinations and in the program's backup folder, the newest first.
+    Only regular files with a backup's name: nothing else can be asked for."""
+    found: dict[str, dict[str, Any]] = {}
+    for folder in (*(d.path for d in bcfg.destinations if d.type in ("local", "nfs")), PRE_UPGRADE_DIR, DEFAULT_FOLDER):
+        try:
+            with os.scandir(folder) as entries:
+                for e in entries:
+                    if NAME_RE.match(e.name) and e.is_file(follow_symlinks=False) and e.name not in found:
+                        info = e.stat(follow_symlinks=False)
+                        found[e.name] = {"name": e.name, "size": info.st_size, "at": info.st_mtime, "path": e.path}
+        except OSError:
+            continue                    # not there (yet), or a share that is not mounted
+    return sorted(found.values(), key=lambda f: f["name"], reverse=True)
+
+
 def failed(cfg, error: str) -> None:
     """A scheduled backup that could not even start: remembered, so it is shown and not retried at once."""
     _write_status(cfg, {"at": time.time(), "ok": False, "pre_upgrade": False, "destinations": [], "error": error[:500]})

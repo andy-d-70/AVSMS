@@ -682,6 +682,8 @@ sudo -u switchoverview /opt/switch-overview/venv/bin/python -m switch_overview \
 - Destinations, one or more: local folder; **NFS** (mount it in `/etc/fstab` first; a missing
   mount is an error, never the local disk); **scp** (the installer makes an SSH key on request
   and shows the host key to confirm); **SMB** (install `smbclient` yourself).
+- *Admin > Security* (administrators, own password): download the backups that lie on this server, or
+  upload one; it is checked and the page shows the restore command to run.
 - The restore keeps the replaced files as `*.pre-restore-DATE`.
 
 ## Uninstall

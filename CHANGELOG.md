@@ -7,6 +7,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ```
 + Vendor list opened from a port: a yellow arrow points at the device you came from
 + Switch view: a blue arrow marks the current uplink port(s), all members of a link aggregation
++ Security page: download the backups on this server, upload one to restore it; Backup now there too
 + Backup now, with the result in a popup; a destination "folder on this server" gets the default folder
 + SNMP traps: the last traps received, and why one was refused
 + Installer: offers to open UDP 162 for SNMP traps from the switch network (ufw)
@@ -44,7 +45,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ~ No PoE restart, cable test or patching on a disabled port; PoE restart only while the port delivers power
 ~ SNMP settings dialog says when a switch is read with v2c and written with the system-wide v3 user
 ~ Search: a switch is one result, followed by the ports of other switches where it is seen (LLDP)
-~ Site list: the hint about older versions is shorter: "firmware/bootcode drift"
+~ Site list: the hint about older versions is short: "! Firmware", beside the site name
 ~ Older firmware or boot code is compared within a series; only a ! after the name on the switch tile
 ~ Popups for switch actions sit centred right below the switch
 ~ Enable or disable ports, PoE restart, cable test: read only what is checked, much less to wait for

@@ -195,11 +195,10 @@ function chip(vid, names, tagged) {
 // Models whose front panel has all ports in one row (add only after checking the hardware).
 const SINGLE_ROW = new Set(["M4250-8G2XF-PoE+", "M4250-10G2F-PoE+", "M4250-10G2XF-PoE+"]);
 const VLANS_SHOWN = 5;                // more tagged VLANs than this: "T" on the panel, folded list
-// The ports that lead towards the network's root: spanning tree's root port; on the root switch itself the port
-// to a router. A link aggregation counts with all its members.
+// The ports that lead towards the network's root: spanning tree's root port (the root switch has none). A link
+// aggregation counts with all its members.
 function uplinkPorts(ports) {
-  let found = ports.filter((p) => p.stpx?.root_port);
-  if (!found.length) found = ports.filter((p) => (p.neighbors || []).some((n) => n.router));
+  const found = ports.filter((p) => p.stpx?.root_port);
   const lags = new Set(found.map((p) => p.lag).filter(Boolean));
   return new Set([...found, ...ports.filter((p) => lags.has(p.lag))].filter((p) => p.oper === "up").map((p) => p.port));
 }
@@ -2181,7 +2180,7 @@ const poeOf = (switches) => poeSum(switches.filter((s) => s.summary?.poe).map((s
 // PoE budget of the offline and disabled switches, in watts
 const poeAway = (switches) => Math.round(switches.filter((s) => s.disabled || s.error).reduce((n, s) => n + (s.summary?.poe?.total || 0), 0));
 // at the same place on every site row; no version numbers
-const olderMark = (n) => (n ? el("span", { class: "older", title: `${n} switch(es) have an older firmware or boot code` }, `⚠ ${n} firmware/bootcode drift`) : null);
+const olderMark = (n) => (n ? el("span", { class: "older", title: `${n} switch(es) have an older firmware or boot code` }, "! Firmware") : null);
 // the load of a site as a bar; offline and disabled switches are not counted
 function poeLoad(switches) {
   const here = switches.filter((s) => s.summary?.poe && !s.disabled && !s.error).map((s) => s.summary.poe);
