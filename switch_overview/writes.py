@@ -3,7 +3,8 @@
 
 Security: off until an administrator enters a write user and switches it on for single switches
 (both ask for the own password). Administrators only. SNMPv3 with authentication AND encryption,
-with a user of its own. The only objects ever set are pethPsePortAdminEnable and the three LED modes.
+with a user of its own. This module sets only pethPsePortAdminEnable and the three LED modes; patching.py, baseline.py,
+portadmin.py and portops.py write through the same session and name what they set.
 A switch is bound to the address it had when writes were switched on. PoE is refused on links to known
 switches and on link aggregations.
 
@@ -35,7 +36,7 @@ log = logging.getLogger("switch_overview.writes")
 KEY, PENDING = "writes", "poe_pending"
 AUTH = ("SHA", "SHA224", "SHA256", "SHA384", "SHA512")
 PRIV = ("AES", "AES192", "AES256", "AES192C", "AES256C")
-DEFAULTS: dict[str, Any] = {"user": "", "auth": "SHA512", "priv": "AES", "sealed": "", "switches": {}}
+DEFAULTS: dict[str, Any] = {"user": "", "auth": "SHA512", "priv": "AES", "sealed": "", "switches": {}, "off_s": 0}
 
 ADMIN_OID = "1.3.6.1.2.1.105.1.1.1.3.1."     # pethPsePortAdminEnable.1.<port>: 1 = on, 2 = off
 STATUS_OID = "1.3.6.1.2.1.105.1.1.1.6.1."    # pethPsePortDetectionStatus.1.<port>: 3 = delivering power
@@ -323,6 +324,76 @@ class Cycler:
             raise Refused(409, "this port is a link to another switch")
         return sw, creds
 
+    async def plan_many(self, sid: str, ports: list[int]) -> tuple[config.SwitchCfg, dict[str, str], list[dict[str, Any]]]:
+        """Several ports at once: one row per port; "skip" says why a port is left out."""
+        sw, creds = await self.ready(sid)
+        store = self.state["store"]
+        if not await self.state["poller"].poll(sw):
+            raise Refused(502, "the switch does not answer")
+        snap = ((await store.aget(sid)) or {}).get("snapshot") or {}
+        if not str(snap.get("model") or "").upper().startswith(MODELS):
+            raise Refused(409, "restarting PoE has not been tried on this switch model yet")
+        names = neighbors.names_of(await asyncio.to_thread(store.snapshots_all))
+        remembered = (await asyncio.to_thread(store.uplink_ports_all)).get(sid, {})
+        by_number = {p.get("port"): p for p in snap.get("ports") or []}
+        rows = []
+        for port in ports:
+            found = by_number.get(port) or {}
+            skip = ("this port has no PoE" if not found.get("poe") else
+                    "part of a link aggregation" if found.get("lag") else
+                    "a link to another switch" if remembered.get(port) or any(
+                        neighbors.known_switch(self.cfg, sid, n, names) for n in neighbors.of(found)) else
+                    "PoE is switched off: it is left that way" if found.get("poe") == "disabled" else "")
+            rows.append({"port": port, "name": found.get("name") or str(port), "skip": skip})
+        return sw, creds, rows
+
+    async def begin_many(self, sid: str, ports: list[int], user: dict[str, Any], origin: str) -> list[dict[str, Any]]:
+        """One port after the other, each as a single restart (power is put back also after an error or a crash)."""
+        if sid in self.busy:
+            raise Refused(409, "a PoE restart is running on this switch: wait for it")
+        self.busy.add(sid)
+        try:
+            sw, creds, rows = await self.plan_many(sid, ports)
+            todo = [r["port"] for r in rows if not r["skip"]]
+            if not todo:
+                raise Refused(409, "none of these ports can be restarted")
+            off_s = load(await asyncio.to_thread(self.state["store"].settings_get))["off_s"] or OFF_S
+        except BaseException:
+            self.busy.discard(sid)
+            raise
+        for key in [k for k in self.jobs if k[0] == sid and isinstance(k[1], int)]:
+            del self.jobs[key]
+        for port in todo:
+            self.jobs[sid, port] = {"state": "waiting", "text": "Waiting …"}
+        self._spawn(self._many(sw, creds, todo, off_s, user, origin))
+        return rows
+
+    async def _many(self, sw: config.SwitchCfg, creds: dict[str, str], ports: list[int], off_s: int,
+                    user: dict[str, Any], origin: str) -> None:
+        stuck = False
+        try:
+            for port in ports:
+                self.busy.add(sw.id)                      # each single restart frees the switch when it ends
+                try:
+                    admin, _ = await self.io(sw, creds, port, None)
+                    if admin != ON:
+                        self.jobs[sw.id, port] = {"state": "failed", "text": "PoE is switched off on this port: left that way"}
+                        continue
+                except ConnectionError as exc:
+                    self.jobs[sw.id, port] = {"state": "failed", "text": f"Not restarted: {exc}"}
+                    continue
+                await self._note(f"{sw.id}|{port}", {"host": sw.host, "at": time.time()})
+                self.jobs[sw.id, port] = {"state": "running", "text": "PoE is off …"}
+                await self._cycle(sw, creds, port, user, origin, off_s)
+                if (stuck := self.jobs[sw.id, port]["state"] == "stuck"):       # busy until its power is back
+                    return
+        finally:
+            for port in ports:
+                if self.jobs[sw.id, port]["state"] == "waiting":
+                    self.jobs[sw.id, port] = {"state": "failed", "text": "Not restarted"}
+            if not stuck:
+                self.busy.discard(sw.id)
+
     async def begin(self, sid: str, port: int, user: dict[str, Any], origin: str) -> None:
         if sid in self.busy:
             raise Refused(409, "a PoE restart is running on this switch: wait for it")
@@ -340,7 +411,8 @@ class Cycler:
             self.busy.discard(sid)
             raise
         self.jobs[sid, port] = {"state": "running", "text": "PoE is off …"}
-        self._spawn(self._cycle(sw, creds, port, user, origin))
+        off_s = load(await asyncio.to_thread(self.state["store"].settings_get))["off_s"] or OFF_S
+        self._spawn(self._cycle(sw, creds, port, user, origin, off_s))
 
     def warm(self, sid: str) -> None:
         """An administrator opened a switch that has actions: open the session now, in the background."""
@@ -480,7 +552,7 @@ class Cycler:
         return False
 
     async def _cycle(self, sw: config.SwitchCfg, creds: dict[str, str], port: int,
-                     user: dict[str, Any], origin: str) -> None:
+                     user: dict[str, Any], origin: str, off_s: int | None = None) -> None:
         key, job = (sw.id, port), self.jobs[sw.id, port]
         problem, on = "", False
         try:
@@ -488,7 +560,7 @@ class Cycler:
                 if (await self.io(sw, creds, port, OFF))[0] != OFF:
                     problem = "the switch did not take the change"
                 else:
-                    await asyncio.sleep(OFF_S)
+                    await asyncio.sleep(OFF_S if off_s is None else off_s)
             except ConnectionError as exc:
                 problem = str(exc)
             # also after an error: an "off" without an answer may have arrived
@@ -588,6 +660,11 @@ class WriteSettings(BaseModel):
     own_password: str = Field("", max_length=authmod.MAX_PASSWORD)
 
 
+class OffTime(BaseModel):
+    model_config = {"extra": "forbid"}
+    seconds: int = Field(ge=2, le=60)
+
+
 class DarkMode(BaseModel):
     model_config = {"extra": "forbid"}
     on: bool
@@ -610,7 +687,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, con
     def shown(values: dict[str, Any]) -> dict[str, Any]:
         on = [s.name for s in cfg.all_switches() if values["switches"].get(s.id) == s.host]
         return {"user": values["user"], "auth": values["auth"], "priv": values["priv"], "has_keys": bool(values["sealed"]),
-                "choices": {"auth": AUTH, "priv": PRIV}, "switches": on}
+                "choices": {"auth": AUTH, "priv": PRIV}, "switches": on, "off_s": values["off_s"] or OFF_S}
 
     @app.get("/api/writes")
     async def settings_shown(user=Depends(admin)):
@@ -641,6 +718,16 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, con
         request.state.journal_detail = "set" if name else "removed"
         return shown(values)
 
+    @app.post("/api/writes/off-time", dependencies=[Depends(same_origin)])
+    async def off_time(body: OffTime, request: Request, user=Depends(admin)):
+        async with saving:
+            values = await current()
+            if values["off_s"] != body.seconds:
+                values["off_s"] = body.seconds
+                await run(state["store"].settings_set, {KEY: json.dumps(values)})
+        request.state.journal_detail = f"{body.seconds} s"
+        return shown(values)
+
     @app.get("/api/writes/switch/{switch_id}")
     async def switch_shown(switch_id: str, user=Depends(admin)):
         sw = cfg.switch(switch_id)
@@ -652,7 +739,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, con
         if values["switches"].get(sw.id) == sw.host and ready:
             state["poe"].warm(sw.id)                   # the session is open when somebody clicks
         leds = state["poe"].leds_now.get(sw.id) or ((await state["store"].aget(sw.id) or {}).get("snapshot") or {}).get("leds")
-        return {"enabled": values["switches"].get(sw.id) == sw.host, "ready": ready, "own_v3": own_credentials(sw) is not None, "jobs": jobs,
+        return {"enabled": values["switches"].get(sw.id) == sw.host, "ready": ready, "own_v3": own_credentials(sw) is not None, "jobs": jobs, "off_s": values["off_s"] or OFF_S,
                 "leds": leds}
 
     @app.post("/api/writes/switch", dependencies=[Depends(same_origin)])

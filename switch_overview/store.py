@@ -1972,6 +1972,17 @@ class Store:
             self._db.executemany("INSERT OR IGNORE INTO tag_items VALUES (?, ?, ?)", items)
             self._db.executemany("INSERT OR IGNORE INTO tag_users VALUES (?, ?, ?)", users)
 
+    def tag_site(self, site_id: str, add: tuple[str, str] | None, remove: str | None) -> bool:
+        """Put a tag (name, colour; an existing name keeps its colour) on one site and/or take one off. True: changed."""
+        with self._transaction():
+            before = self._db.total_changes
+            if remove is not None:
+                self._db.execute("DELETE FROM tag_items WHERE tag=? AND kind='site' AND item=?", (remove, site_id))
+            if add is not None:
+                self._db.execute("INSERT OR IGNORE INTO tags VALUES (?, ?)", add)
+                self._db.execute("INSERT OR IGNORE INTO tag_items VALUES (?, 'site', ?)", (add[0], site_id))
+            return self._db.total_changes != before
+
     def _removed(self, kept: dict[str, str]) -> list[str]:
         return [r[0] for r in self._db.execute("SELECT DISTINCT tag FROM tag_groups") if r[0] not in kept]
 

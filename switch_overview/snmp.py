@@ -125,8 +125,13 @@ FAN_STATES = {**FAN_STATES, 10: "normal (code 10)"}
 TEMP_STATES = {0: "low", 1: "ok", 2: "warning", 3: "critical", 4: "shutdown", 5: "not present", 6: "not operational"}
 HEALTHY = {"not present", "ok", "powering up", "standby", "normal (code 10)"}
 NO_LIGHT = -40000
+# vendor MIBs: agentPethPsePortEntry (power in mW, fault code) and agentSwitchCpuProcessGroup (CPU %, memory in KB)
+NETGEAR_PETH_MW, NETGEAR_PETH_FAULT = (f"1.3.6.1.4.1.4526.10.15.1.1.1.{n}" for n in (2, 9))
+MEM_FREE, MEM_ALL, CPU_60S = (f"1.3.6.1.4.1.4526.10.1.1.4.{n}" for n in (1, 2, 12))
+POE_FAULTS = {1: "no main power", 2: "short circuit", 3: "overload", 4: "power denied", 5: "too hot", 6: "start failed"}
 HEALTH_COLUMNS = [NETGEAR_CIST, FAN_STATE, FAN_RPM, PSU_STATE, TEMP_STATE, TEMP_C,
-                  SFP_TEMP, SFP_VOLT, SFP_BIAS, SFP_TX, SFP_RX, SFP_LOS, SFP_FAULT]
+                  SFP_TEMP, SFP_VOLT, SFP_BIAS, SFP_TX, SFP_RX, SFP_LOS, SFP_FAULT,
+                  NETGEAR_PETH_MW, NETGEAR_PETH_FAULT, MEM_FREE, MEM_ALL, CPU_60S]
 
 REQUIRED = {IF_OPER, IF_NAME}
 TEXT_COLUMNS = {IF_NAME, IF_ALIAS, ENT_MODEL, ENT_FIRMWARE, ENT_SERIAL, Q_VLAN_NAME,
@@ -662,6 +667,14 @@ def _ordered(table: dict[str, Any]) -> list[tuple[str, Any]]:
     return sorted(table.items(), key=lambda kv: [int(x) if x.isdigit() else 0 for x in kv[0].split(".")])
 
 
+def load_of(w: dict[str, dict[str, Any]]) -> dict[str, int]:
+    """{"cpu": percent over 60 s, "mem": percent in use}, each only if the switch says it."""
+    one = lambda column: next((v for v in (w.get(column) or {}).values() if isinstance(v, int)), None)
+    cpu, free, total = one(CPU_60S), one(MEM_FREE), one(MEM_ALL)
+    return {**({"cpu": cpu} if cpu is not None and 0 <= cpu <= 100 else {}),
+            **({"mem": round(100 * (total - free) / total)} if total and free is not None and 0 <= free <= total else {})}
+
+
 def health(w: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     """Temperature, fans and power supplies; None if the switch reports none of them."""
     problems: list[str] = []
@@ -686,7 +699,7 @@ def health(w: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     if not (fans or psus or temps):
         return None
     return {"temp": max(temps) if temps else None, "fans": [{"state": s, "rpm": r} for s, r in zip(fans, rpm + [""] * len(fans))],
-            "psus": psus, "problems": problems[:20]}
+            "psus": psus, **load_of(w), "problems": problems[:20]}
 
 
 def optics(w: dict[str, dict[str, Any]]) -> dict[int, dict[str, Any]]:
@@ -822,6 +835,9 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
         parts = k.split(".")
         if len(parts) == 2 and parts[0] == "1":
             poe[int(parts[1])] = POE_STATES.get(v, str(v))
+    mw, fault = ({int(k.split(".")[1]): v for k, v in (w.get(oid) or {}).items()
+                  if k.startswith("1.") and k.count(".") == 1 and isinstance(v, int)}
+                 for oid in (NETGEAR_PETH_MW, NETGEAR_PETH_FAULT))
     poe_class: dict[int, int] = {}                # only meaningful while power is delivered
     for k, v in w.get(PETH_CLASS, {}).items():
         parts = k.split(".")
@@ -869,6 +885,8 @@ def build_snapshot(sw: SwitchCfg, sysv: dict[str, Any], w: dict[str, dict[str, A
             "untagged": untagged,
             "tagged": sorted(member_tagged.get(ifindex, set()) - set(untagged)),
             "poe": poe.get(portno),
+            **({"poe_mw": mw[portno]} if mw.get(portno) else {}),
+            **({"poe_fault": POE_FAULTS[fault[portno]]} if fault.get(portno) in POE_FAULTS else {}),
             **({"poe_class": poe_class[portno]} if portno in poe_class else {}),
             "neighbors": lldp.get(ifindex, []),
             # a port without link blocks nothing worth showing

@@ -17,8 +17,9 @@ Only the latest release gets fixes.
 
 ## What the app is meant to protect
 
-- It reads switches over SNMP. The only writes, off by default: PoE off and on at a port, the LED modes of a switch,
-  the untagged VLAN of an access port, the baseline settings an
+- It reads switches over SNMP. The only writes, off by default: PoE off and on at ports, the LED modes of a switch,
+  the untagged VLAN of an access port, a port's description and its enabled/disabled state (never disabling an uplink),
+  the cable test, the fan mode (never off), the baseline settings an
   administrator ticks for correction (allowed per switch on its own), and "save the configuration". Administrators only, switched on per switch,
   SNMPv3 with encryption and a write user of its own (docs/POE.md, docs/PATCHING.md).
 - Optional SNMP traps (off by default): the one port open to the network besides the web UI. Only SNMPv3 with

@@ -35,7 +35,12 @@ function writesCard(initial) {
     } catch (err) { adminError(msg, err); }
   });
   show();
-  return setCard("Switch actions", "Lets administrators restart a device by its PoE port, blink the LEDs of a switch to find it (Locate) and turn its LEDs off (Dark mode). Off by default. Nothing else is written to a switch.", status, form, msg,
+  const offS = el("input", { type: "number", min: "2", max: "60", value: String(data.off_s), onchange: async () => {
+    try { data = await api("/api/writes/off-time", { method: "POST", body: JSON.stringify({ seconds: Number(offS.value) }) }); msg.textContent = "Saved."; }
+    catch (err) { adminError(msg, err); }
+  } });
+  const offRow = el("div", { class: "admin-form" }, el("label", {}, "PoE restart: seconds without power", offS));
+  return setCard("Switch actions", "Lets administrators restart a device by its PoE port, blink the LEDs of a switch to find it (Locate) and turn its LEDs off (Dark mode). Also allows enabling and disabling ports, port descriptions, the cable test and the fan mode. Off by default.", status, form, offRow, msg,
     el("p", { class: "muted" }, "A switch that is set to SNMPv3 with authentication and encryption writes with its own user (Admin > Baseline > SNMP): this write user is only for switches that are still on v2c. On each such switch, under System > SNMP: create an SNMPv3 user of its own with access mode \"read/write\", this name, both protocols and passwords. Then enable the actions at the page of the switch."));
 }
 
@@ -127,7 +132,7 @@ function switchActions(sw, redraw) {
     }
   };
   const restart = async (p) => {
-    let question = `Restart PoE on port ${p.port}${p.alias ? ` (${p.alias})` : ""}? Power is off for 5 seconds and the device on it restarts.`;
+    let question = `Restart PoE on port ${p.port}${p.alias ? ` (${p.alias})` : ""}? Power is off for ${data.off_s || 5} seconds and the device on it restarts.`;
     if (p.tagged.length > 1) question += "\n\nThis port carries several tagged VLANs. Make sure that it does not feed a switch.";
     if (!window.confirm(question)) return;
     note = { [p.port]: "Checking the port …" };
@@ -146,11 +151,12 @@ function switchActions(sw, redraw) {
     tools,
     card: setCard("Switch actions", "Restart PoE, Locate and Dark mode for administrators.", body, msg),
     line: (p) => {
-      if (!data.enabled || !p.poe) return "";
+      if (!data.enabled) return "";
+      if (!p.poe) return portButtons(sw, p);
       const job = data.jobs[p.port], text = note[p.port] || (job && job.text);
       const button = el("button", { class: "btn light", type: "button", onclick: () => restart(p) }, "Restart PoE");
       button.disabled = running() || note[p.port] === "Checking the port …";
-      return el("div", {}, button, text ? el("p", { class: job && job.state === "stuck" ? "alert" : "muted", role: "status" }, text) : null);
+      return el("div", {}, button, text ? el("p", { class: job && job.state === "stuck" ? "alert" : "muted", role: "status" }, text) : null, portButtons(sw, p));
     },
   };
 }

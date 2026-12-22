@@ -354,12 +354,25 @@ async def read(sw: config.SwitchCfg) -> dict[str, Any]:
 
 # --- correcting ------------------------------------------------------------------
 def _inet(host: str) -> tuple[int, bytes]:
-    """InetAddressType and value: ipv4, ipv6 or a DNS name."""
+    """InetAddressType and value: ipv4, ipv6 or a DNS name. The switches take the address as text, not packed
+    (seen on hardware for IPv4: packed bytes are refused; IPv6 not tried)."""
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return 16, host.encode()
-    return (1 if ip.version == 4 else 2), ip.packed
+    return (1 if ip.version == 4 else 2), str(ip).encode()
+
+
+def _requests(binds: list[tuple[str, Any]]) -> list[tuple[list[tuple[str, Any]], bool]]:
+    """One step as the requests the switch accepts: [(binds, may be refused)]. A new row in the syslog or NTP
+    table needs more than one (seen on hardware); everything else is sent as it is."""
+    oid, value = binds[-1]
+    if value == 4 and oid.startswith(LOG_HOST + "7."):
+        # creating the row is answered with an error at times but leaves it behind; then type, address, the rest
+        return [([binds[-1]], True)] + [([bind], False) for bind in binds[:-1]]
+    if value == 4 and oid.startswith(NTP + "11."):
+        return [(binds, False), ([(oid, 1)], False)]        # a new row is not in service until set to active
+    return [(binds, False)]
 
 
 def _free(used: set[int], highest: int) -> int:
@@ -432,14 +445,28 @@ async def send(sw: config.SwitchCfg, creds: dict[str, str], steps: list[tuple[st
     """Writes the steps with the write user; -> what the switch refused."""
     failed = []
     await writes.warm(sw, creds)        # one harmless read: a kept session that went stale is replaced here
+    async def ask(binds):
+        link = await writes._link(sw, creds)
+        async with link.lock:
+            await link.ask(hl.set_cmd, *[hl.ObjectType(hl.ObjectIdentity(o), _value(v)) for o, v in binds])
+
     for what, binds in steps:
-        try:
-            link = await writes._link(sw, creds)
-            async with link.lock:
-                await link.ask(hl.set_cmd, *[hl.ObjectType(hl.ObjectIdentity(o), _value(v)) for o, v in binds])
-        except ConnectionError as exc:
-            writes._drop(sw.id)
-            failed.append(f"{what}: {exc}")
+        requests = _requests(binds)
+        for request, may_be_refused in requests:
+            try:
+                await ask(request)
+            except ConnectionError as exc:
+                if may_be_refused:
+                    continue
+                failed.append(f"{what}: {exc}")
+                oid, value = binds[-1]
+                if value == 4 and oid.startswith(LOG_HOST + "7."):
+                    try:
+                        await ask([(oid, 6)])               # do not leave a half-made row behind
+                    except ConnectionError:
+                        pass
+                writes._drop(sw.id)
+                break
     return failed
 
 

@@ -1064,3 +1064,5 @@ html.working::after { content:""; position:fixed; top:0; left:0; width:100%; hei
 .menu details a { padding-left:28px; }
 .snmp-own label.check { display:flex; flex-direction:row; align-items:center; gap:8px; margin:4px 0; }
 .snmp-own label.check input { width:auto; margin:0; }
+.ports-pick { max-height:240px; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:6px 10px; margin-bottom:8px; }
+.mt8 { margin-top:8px; }

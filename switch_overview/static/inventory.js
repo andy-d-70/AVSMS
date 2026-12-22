@@ -24,7 +24,36 @@ const INV_COLUMNS = [
   ["seen", "Last seen", 11, (s) => invSeen(s.last_ok), (s) => s.last_ok || 0],
   ["comment", "Comment", 18, (s) => s.comment || ""],
 ];
-const invView = { sort: "site", dir: 1, vendor: "", sites: new Set(), hidden: new Set(), showHidden: false, picked: new Set() };
+const invView = { sort: "site", dir: 1, vendor: "", sites: new Set(), hidden: new Set(), showHidden: false, picked: new Set(), refreshing: false };
+
+// Reads the ticked sites now (all listed ones when none is ticked), then draws the page with what came back.
+async function invRefresh(ids, button) {
+  invView.refreshing = true;
+  button.disabled = true;
+  button.textContent = "Refreshing …";
+  try {
+    let waiting = 0;
+    for (const id of ids) {
+      const r = await api(`/api/site-refresh/${encodeURIComponent(id)}`, { method: "POST" });
+      if (r.wait) waiting += 1;
+    }
+    for (let i = 0; i < 90; i += 1) {                       // at most three minutes
+      const found = await api("/api/site-refresh");
+      if (!found.sites.some((id) => ids.includes(id))) break;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    if (waiting === ids.length) window.alert("Just refreshed: wait a minute before the next refresh.");
+  } catch (e) {
+    window.alert(e.message);
+  } finally {
+    invView.refreshing = false;
+    if (location.hash === "#/inventory") await render();
+  }
+}
+
+function invGrouped() {
+  try { return localStorage.getItem("inventoryBySite") === "1"; } catch { return false; }
+}
 
 // rows a user takes out of their own list: kept on the server, so they stay out
 async function keepHidden(kind, items, hidden) {
@@ -50,6 +79,7 @@ function renderInventory(data) {
   const sorted = (rows) => {
     const col = INV_COLUMNS.find(([k]) => k === invView.sort), value = col[4] || col[3];
     return [...rows].sort((a, b) => {
+      if (invGrouped() && a.site !== b.site) return a.site.localeCompare(b.site, undefined, { numeric: true });
       const x = value(a), y = value(b);
       return (typeof x === "string" ? x.localeCompare(y, undefined, { numeric: true }) : x - y) * invView.dir
         || a.name.localeCompare(b.name, undefined, { numeric: true });
@@ -119,7 +149,8 @@ function renderInventory(data) {
     listed.length ? el("div", { class: "card scroll" }, el("table", { class: "ports" },
       el("thead", {}, el("tr", {}, el("th", {}, tick("Select all listed", listed.every((s) => invView.picked.has(s.id)),
         (on) => { for (const s of listed) if (on) invView.picked.add(s.id); else invView.picked.delete(s.id); })), ...columns().map(head), el("th", {}, ""))),
-      el("tbody", {}, ...listed.map(line)))) : el("p", { class: "muted" }, "No switch to list."));
+      el("tbody", {}, ...listed.flatMap((s, i) => (invGrouped() && s.site !== listed[i - 1]?.site
+        ? [el("tr", { class: "group" }, el("th", { colspan: String(columns().length + 2), translate: "no" }, s.site)), line(s)] : [line(s)]))))) : el("p", { class: "muted" }, "No switch to list."));
   };
   const spec = () => {
     const rows = shown(), sites = data.sites.filter((s) => invView.sites.has(s.id)).map((s) => s.name);
@@ -158,6 +189,13 @@ function renderInventory(data) {
       draw();
     }))),
     el("div", { class: "filter-row" },
+      pick("Group by site", invGrouped(), (on) => {
+        try { localStorage.setItem("inventoryBySite", on ? "1" : "0"); } catch { /* not kept */ }
+        draw();
+      }),
+      el("button", { type: "button", class: "btn light", title: "Read the switches of the ticked sites now (all sites when none is ticked)",
+        ...(invView.refreshing ? { disabled: "" } : {}),
+        onclick: (e) => invRefresh(data.sites.filter((s) => !invView.sites.size || invView.sites.has(s.id)).map((s) => s.id), e.target) }, "Refresh"),
       el("button", { type: "button", class: "btn light", title: "The list as shown, as a PDF", onclick: async () => {
         try { await downloadList(spec(), await handoutChoice()); } catch (e) { window.alert(e.message); }
       } }, "Handout (PDF)"),

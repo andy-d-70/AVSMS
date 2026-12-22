@@ -999,6 +999,8 @@ async function openSnmp(sw) {
         copy_from: from, profile, ...more }) });
       dialog.close();
       await render();
+      window.alert(more.reset ? `✔ ${sw.name}: back to the default SNMP settings.` : more.anyway ? `✘ ${sw.name}: SNMP settings saved, but the switch did not answer with them.`
+        : `✔ ${sw.name}: SNMP settings saved, the switch answered.`);
     } catch (e) {
       msg.textContent = "";
       if (e.message.startsWith("NOANSWER: ")) {
@@ -1055,6 +1057,8 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
   }
   if (me.admin || canOn(site, "discover")) menu.append(item("Rack …", () => openPlace(sw)));
   if (me.admin) menu.append(item("SNMP settings …", () => openSnmp(sw)));
+  if (me.admin && sw.kind !== "router") menu.append(item("Enable or disable ports …", () => openPortAdmin(sw)), item("Restart PoE on ports …", () => openPoeCycle(sw)),
+    item("Fan mode …", () => openFan(sw)), item("Event log …", () => openEvents(sw)));
   if (sw.kind === "router" && me.admin) {
     const switches = [...new Map(sites.flatMap((s) => s.switches).map((x) => [x.id, x])).values()];
     menu.append(item("Declare standby link …", () => declareLink(sw, switches)));
@@ -1259,6 +1263,8 @@ function siteMenu(site, sites, discovered, arrange) {
   const below = family(sites, site).length - 1;
   if (me.admin) {
     menu.append(el("hr"));
+    menu.append(item("Add tag …", () => openSiteTag(site, "add")));
+    if (site.tags?.length) menu.append(item("Replace tag …", () => openSiteTag(site, "replace")), item("Remove tag …", () => openSiteTag(site, "remove")));
     if (site.switches?.length) menu.append(item("SNMP access of the switches …", () => openSiteSnmp(site)));
     if (!site.parent) menu.append(item("New subsite …", () => newSite(site)));
     else menu.append(item("Make it a top-level site", () => putUnder(site, null)));
@@ -1269,6 +1275,71 @@ function siteMenu(site, sites, discovered, arrange) {
     : me.admin ? item("Remove site from overview", () => removeSite(site))
       : el("p", {}, "Set on the Settings page: only an administrator can remove it."));
   return burger(menu, site.name);
+}
+
+// add, replace or remove a colour tag of one site; the tag itself and who may see it stay as they are
+async function openSiteTag(site, what) {
+  let all;
+  try { all = (await api("/api/tags")).tags; } catch (e) { window.alert(e.message); return; }
+  const here = new Set((site.tags || []).map((t) => t.name));
+  const old = el("select", { required: "" }, ...[...here].map((n) => el("option", { value: n, translate: "no" }, n)));
+  const pick = el("select", {}, el("option", { value: "" }, "New tag"), ...all.filter((t) => !here.has(t.name)).map((t) => el("option", { value: t.name, translate: "no" }, t.name)));
+  const name = el("input", { maxlength: "24" }), color = el("input", { type: "color", value: "#3e63dd" });
+  const fresh = el("div", {}, el("label", {}, "Name", name), el("label", {}, "Colour", color));
+  pick.addEventListener("change", () => { fresh.hidden = !!pick.value; });
+  rackDialog(`${what === "add" ? "Add tag" : what === "remove" ? "Remove tag" : "Replace tag"}: ${site.name}`, [
+    what === "add" ? "" : el("label", {}, "Tag of this site", old),
+    what === "remove" ? "" : el("div", {}, el("label", {}, what === "add" ? "Tag" : "New tag instead", pick), fresh),
+  ], "Save", () => api(`/api/sites/${encodeURIComponent(site.id)}/tags`, { method: "POST", body: JSON.stringify({
+    remove: what === "add" ? "" : old.value, add: what === "remove" ? "" : pick.value || name.value, color: color.value }) }));
+}
+
+// enable or disable ports of one switch: a preview first, uplinks are never touched (the server refuses the whole request)
+async function openPortAdmin(sw) {
+  let d;
+  try { d = await api(`/api/switches/${encodeURIComponent(sw.id)}`); } catch (e) { window.alert(e.message); return; }
+  const ports = (d.data?.ports || []).filter((p) => p.type !== "vlan" && p.ifindex);
+  const dialog = el("dialog", { class: "dialog snmp-own" });
+  const msg = el("p", { class: "error", role: "alert" }), result = el("div", { role: "status" });
+  const action = el("select", {}, el("option", { value: "down" }, "Disable"), el("option", { value: "up" }, "Enable"));
+  const boxes = ports.map((p) => {
+    const box = el("input", { type: "checkbox", value: String(p.port) });
+    return { box, row: el("label", { class: "check" }, box, " ", el("span", { translate: "no" }, `${p.name || p.port}`), el("span", { class: "muted" }, ` · ${p.admin === "down" ? "disabled" : "enabled"}`)) };
+  });
+  const confirm = el("button", { type: "button", class: "btn approve", hidden: "" }, "Confirm");
+  const body = () => ({ ports: boxes.filter((b) => b.box.checked).map((b) => Number(b.box.value)), up: action.value === "up" });
+  const call = async (path) => api(`/api/switches/${encodeURIComponent(sw.id)}/ports-admin${path}`, { method: "POST", body: JSON.stringify(body()) });
+  const preview = async () => {
+    msg.textContent = ""; confirm.hidden = true;
+    if (!body().ports.length) { msg.textContent = "Choose at least one port."; return; }
+    try {
+      const r = await call("/preview");
+      result.replaceChildren(...r.rows.map((x) => el("p", { class: x.refused ? "error" : "" },
+        `${x.refused ? "✘" : x.change ? "→" : "="} `, el("span", { translate: "no" }, x.name), `: ${x.refused ? `not allowed, ${x.refused}` : x.change ? `${x.now} → ${x.to}` : `already ${x.now}`}`, x.unknown && !x.refused && x.to === "down" ? el("span", { class: "muted" }, " · ", "No neighbour data: check that it is not an uplink") : null)),
+        ...(r.blocked ? [el("p", { class: "error" }, "Nothing is changed: an uplink must stay enabled. Take it out of the choice.")] : []));
+      confirm.hidden = r.blocked;
+    } catch (e) { result.replaceChildren(); msg.textContent = e.message; }
+  };
+  confirm.addEventListener("click", async () => {
+    confirm.hidden = true; msg.textContent = "";
+    try {
+      const r = await call("");
+      const good = r.results.every((x) => x.ok);
+      result.replaceChildren(el("p", {}, el("b", {}, good ? "✔ OK" : "✘ Not OK")),
+        ...r.results.map((x) => el("p", { class: x.ok ? "" : "error" }, `${x.ok ? "✔" : "✘"} `, el("span", { translate: "no" }, x.name), `: ${x.now}`)));
+      await render();
+    } catch (e) { result.replaceChildren(); msg.textContent = e.message; }
+  });
+  const form = el("form", {}, el("label", {}, "Action", action), el("p", {}, el("b", {}, "Ports")),
+    el("div", { class: "ports-pick" }, ...boxes.map((b) => b.row)), result,
+    el("div", { class: "buttons" }, el("button", { type: "button", class: "btn light", onclick: preview }, "Preview"), confirm,
+      el("button", { type: "button", class: "btn light", onclick: () => dialog.close() }, "Close")));
+  form.addEventListener("submit", (e) => e.preventDefault());
+  action.addEventListener("change", () => { result.replaceChildren(); confirm.hidden = true; });
+  dialog.append(el("h3", {}, "Enable or disable ports"), el("p", { translate: "no" }, sw.name), form, msg);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 // an SNMP profile for all or chosen switches of a site: tested first, applied only to the ones where the test worked
@@ -2066,7 +2137,7 @@ function poeLoad(switches) {
 const POE_CLASS = ["up to 15.4 W", "up to 4 W", "up to 7 W", "up to 15.4 W", "up to 30 W"];     // IEEE 802.3af/at, power at the switch
 
 // temperature, fans and power supplies, as the switch reports them
-function healthCard(h, poe, acks = {}, onAck = null, snmp = null) {
+function healthCard(h, poe, acks = {}, onAck = null, snmp = null, hw = null) {
   const count = (list) => [...list.reduce((m, s) => m.set(s, (m.get(s) || 0) + 1), new Map())].map(([s, n]) => `${n} ${s}`).join(", ");
   const fact = (name, value, bad) => (value ? el("span", { class: bad ? "fact bad" : "fact" }, el("b", {}, `${name} `), value) : null);
   const open = h.problems.filter((p) => !acks[p]);
@@ -2080,6 +2151,10 @@ function healthCard(h, poe, acks = {}, onAck = null, snmp = null) {
     fact("Fans", h.fans.length ? `${count(h.fans.map((f) => f.state))}${rpm.length ? ` · ${[...new Set([Math.min(...rpm), Math.max(...rpm)])].join("–")} rpm` : ""}` : "", failed("Fan")),
     fact("Power", count(h.psus), failed("Power")),
     fact("PoE", poe ? `${poe.used} of ${poe.total} W` : "", false),
+    fact("CPU", h.cpu === undefined ? "" : `${h.cpu} %`, false),
+    fact("Memory", h.mem === undefined ? "" : `${h.mem} %`, false),
+    fact("Firmware", hw?.firmware || "", false),
+    fact("Boot code", hw?.boot || "", false),
     fact("SNMP", snmp ? `v${snmp}` : "", false),
     ...h.problems.map(problem));
 }
@@ -2234,8 +2309,8 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
     return;
   }
   const mayAck = !peek && !sw.preview && canOn(sites.sites.find((s) => s.id === sw.site.id), "switches");
-  if (d.health || d.poe_budget || sw.snmp_version) content.append(healthCard(d.health || { temp: null, fans: [], psus: [], problems: [] }, d.poe_budget, sw.acked || {},
-    mayAck ? (problem, ack) => acknowledge(sw.id, problem, ack).then(render) : null, sw.snmp_version));
+  if (d.health || d.poe_budget || sw.snmp_version || d.hw?.firmware) content.append(healthCard(d.health || { temp: null, fans: [], psus: [], problems: [] }, d.poe_budget, sw.acked || {},
+    mayAck ? (problem, ack) => acknowledge(sw.id, problem, ack).then(render) : null, sw.snmp_version, d.hw));
 
   const names = d.vlans || {}, types = sw.vlan_types || {};
   const detail = el("div", { class: "detail" });
@@ -2279,7 +2354,8 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
         line("Link aggregation", p.lag),
         line("Errors", p.errors ? `${p.errors[0]} in · ${p.errors[1]} out` : "", "Counted by the switch since it started"),
         line("Description", p.alias),
-        line("PoE", p.poe_class === undefined ? p.poe : `${p.poe} · class ${p.poe_class} (${POE_CLASS[p.poe_class]})`), line("ifName", p.name), ...(hasSfp ? opticLines(p.optic) : [])), poe ? poe.line(p) : "", vlanList(p),
+        line("PoE", p.poe_class === undefined ? p.poe : `${p.poe} · class ${p.poe_class} (${POE_CLASS[p.poe_class]})`),
+        ...(p.poe_mw ? [line("PoE power", `${(p.poe_mw / 1000).toFixed(1)} W`)] : []), ...(p.poe_fault ? [line("PoE fault", p.poe_fault)] : []), line("ifName", p.name), ...(hasSfp ? opticLines(p.optic) : [])), poe ? poe.line(p) : "", vlanList(p),
       several ? neighborList(p) : (only && actions(sw, p, only, found, discover)) || "");
   };
 

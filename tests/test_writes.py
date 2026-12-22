@@ -10,7 +10,7 @@ from unittest import mock
 
 from starlette.testclient import TestClient
 
-from switch_overview import auth, config, store, web, writes
+from switch_overview import auth, config, portops, snmp, store, web, writes
 
 PASSWORD = "correct-horse-battery"
 ORIGIN = {"origin": "http://testserver"}
@@ -72,8 +72,30 @@ class WritesTest(unittest.TestCase):
                     raise ConnectionError("no answer")
             return self.admin_state, self.status
 
+        async def admin_set(sw, creds, ifindexes, value):
+            self.admin_sets.append((sw.host, list(ifindexes), value))
+            return [value] * len(ifindexes)
+
+        self.admin_sets = []
         self.poll, self.poe = poll, poe
-        self.app = web.create_app(self.cfg, poll_fn=poll, poe_fn=poe, led_fn=led)
+        self.puts: list[list] = []
+        self.objects: dict[str, object] = {}
+
+        async def put(sw, creds, binds):
+            self.puts.append(list(binds))
+            for oid, value in binds:
+                if oid.startswith(snmp.IF_ALIAS):
+                    self.ports[int(oid.rsplit(".", 1)[1]) - 1]["alias"] = value.decode()
+                self.objects[oid] = 2 if oid == portops.CABLE_STATUS else value
+
+        async def get(sw, creds, oids):
+            return [self.objects.get(o, 0) for o in oids]
+
+        async def events(sw):
+            return [{"at": "1 days", "text": "Link Up: 0/1"}]
+
+        self.app = web.create_app(self.cfg, poll_fn=poll, poe_fn=poe, led_fn=led, admin_fn=admin_set,
+                                  port_ops={"put": put, "get": get, "events": events})
         self.admin = TestClient(self.app, headers=ORIGIN, client=("192.0.2.50", 1))
         self.admin.__enter__()
         self.addCleanup(self.admin.__exit__, None, None, None)
@@ -110,6 +132,75 @@ class WritesTest(unittest.TestCase):
 
     def pending(self):
         return self.store.settings_get().get(writes.PENDING, "")
+
+    def ports_admin(self, ports, up, code=200, path="", who=None):
+        return self.post(f"/api/switches/one/ports-admin{path}", {"ports": ports, "up": up}, code, who)
+
+    def test_description_cable_test_fan_and_events(self):
+        self.post("/api/switches/one/ports/1/description", {"text": "x"}, 403)          # not switched on yet
+        self.assertEqual(self.puts, [])
+        self.enable()
+        self.post("/api/switches/one/ports/1/description", {"text": " Stage left "})
+        self.assertEqual(self.puts, [[(f"{snmp.IF_ALIAS}.1", b"Stage left")]])
+        self.post("/api/switches/one/ports/1/description", {"text": "a\nb"}, 422)
+        self.puts.clear()
+        self.objects.update({portops.CABLE_RESULT: 2, portops.CABLE_AT: 7})
+        with mock.patch.object(portops, "CABLE_WAIT_S", 0):
+            found = self.post("/api/switches/one/ports/1/cable-test")
+            self.assertEqual((found["result"], found["fault_m"]), ("open", 7))
+            self.puts.clear()
+            for uplink in (2, 3):                                        # neighbour switch, link aggregation
+                self.post(f"/api/switches/one/ports/{uplink}/cable-test", code=409)
+            self.assertEqual(self.puts, [])
+        self.post("/api/switches/one/fan", {"mode": "quiet"})
+        self.assertEqual(self.admin.get("/api/switches/one/fan").json(), {"mode": "quiet"})
+        self.post("/api/switches/one/fan", {"mode": "off"}, 422)        # the fans are never switched off
+        self.assertEqual(self.admin.get("/api/switches/one/events").json()["events"][0]["text"], "Link Up: 0/1")
+
+    def test_poe_restart_of_several_ports(self):
+        self.enable()
+        rows = self.post("/api/switches/one/poe-cycle/preview", {"ports": [1, 2, 3, 4]})["rows"]
+        self.assertEqual([(r["port"], bool(r["skip"])) for r in rows], [(1, False), (2, True), (3, True), (4, True)])
+        self.assertEqual(self.sets, [])
+        self.post("/api/switches/one/poe-cycle", {"ports": [1, 2, 3, 4]})
+        for _ in range(100):
+            state = self.admin.get("/api/switches/one/poe-cycle").json()
+            if not state["running"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual({k: v["state"] for k, v in state["jobs"].items()}, {"1": "done"})
+        self.assertEqual([(p, v) for _, p, v in self.sets], [(1, 2), (1, 1)])
+        self.assertEqual(self.pending(), "")
+
+    def test_off_time_is_a_setting(self):
+        self.post("/api/writes/off-time", {"seconds": 1}, 422)
+        self.assertEqual(self.post("/api/writes/off-time", {"seconds": 8})["off_s"], 8)
+
+    def test_ports_can_be_disabled_after_a_preview_and_never_an_uplink(self):
+        self.enable()
+        shown = self.ports_admin([1, 4], False, path="/preview")
+        self.assertEqual([(r["port"], r["change"], r["refused"]) for r in shown["rows"]], [(1, True, None), (4, True, None)])
+        self.assertEqual(self.admin_sets, [])                                   # a preview writes nothing
+        done = self.ports_admin([1, 4], False)
+        self.assertTrue(all(r["ok"] for r in done["results"]))
+        self.assertEqual(self.admin_sets, [("192.0.2.11", [1, 4], 2)])
+        for blocked in ([2], [3], [1, 2]):                                      # neighbour switch, link aggregation, one of both
+            self.admin_sets.clear()
+            self.assertIn("not changed", self.ports_admin(blocked, False, 409)["detail"])
+            self.assertTrue(self.ports_admin(blocked, False, path="/preview")["blocked"])
+            self.assertEqual(self.admin_sets, [])                               # all or nothing
+        self.assertEqual(self.ports_admin([2, 3], True)["results"][0]["ok"], True)   # enabling is always allowed
+
+    def test_ports_admin_needs_an_administrator_and_writes_switched_on(self):
+        self.ports_admin([1], False, 403)                                       # not switched on yet
+        self.enable()
+        self.post("/api/users/htpasswd/viewer", {"role": "viewer", "sites": ["hall"], "own_password": PASSWORD})
+        viewer = TestClient(self.app, headers=ORIGIN, client=("192.0.2.51", 1))
+        viewer.__enter__()
+        self.addCleanup(viewer.__exit__, None, None, None)
+        self.sign_in(viewer, "viewer")
+        self.ports_admin([1], False, 403, who=viewer)
+        self.ports_admin([99], False, 404)                                      # no such port
 
     def test_off_by_default(self):
         self.restart(code=403)

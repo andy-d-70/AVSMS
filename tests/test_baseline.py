@@ -1,4 +1,5 @@
 """Switch baseline: what is checked, what is listed, and what may be written."""
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -133,6 +134,53 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(baseline.plan(rows, [], True, tables, scalars), [], "only what is ticked")
         with self.assertRaises(ValueError):
             baseline.plan(rows, ["ssh"], False, tables, {**scalars, baseline.SSH_KEYS: 4})
+
+
+class SendTest(unittest.IsolatedAsyncioTestCase):
+    """The requests a new syslog or NTP row takes, as the switch accepted them."""
+
+    async def run_send(self, steps, refuse):
+        asked = []
+
+        class Link:
+            lock = asyncio.Lock()
+
+            async def ask(self, cmd, *binds):
+                asked.append(len(binds))
+                if len(asked) in refuse:
+                    raise ConnectionError("commitFailed")
+
+        async def link(sw, creds):
+            return Link()
+
+        async def warm(sw, creds):
+            pass
+
+        with mock.patch.object(baseline.writes, "_link", link), mock.patch.object(baseline.writes, "warm", warm), \
+                mock.patch.object(baseline.writes, "_drop", lambda sid: None), \
+                mock.patch.object(baseline.hl, "ObjectType", lambda *a: a):
+            failed = await baseline.send(mock.Mock(id="one"), {}, steps)
+        return asked, failed
+
+    def steps(self, name, item):
+        scalars, tables = answers()
+        rows = baseline.compare({name: [item]}, baseline.decode(scalars, tables), {})
+        return baseline.plan(rows, [name], False, tables, scalars)
+
+    def test_addresses_are_written_and_read_as_text(self):
+        steps = self.steps("ntp", "192.0.2.10")
+        self.assertIn((baseline.NTP + "3.1", b"192.0.2.10"), steps[0][1])
+        self.assertEqual(baseline._host_text(1, b"192.0.2.10\0"), "192.0.2.10", "the switch adds a zero byte")
+
+    async def test_ntp_row_is_activated(self):
+        self.assertEqual(await self.run_send(self.steps("ntp", "192.0.2.10"), ()), ([3, 1], []))
+
+    async def test_syslog_row_one_request_after_another(self):
+        steps = self.steps("syslog_hosts", "192.0.2.5:1514 udp")
+        self.assertEqual(await self.run_send(steps, (1,)), ([1, 1, 1, 1], []), "a refused create is expected")
+        asked, failed = await self.run_send(steps, (3,))
+        self.assertEqual(asked, [1, 1, 1, 1], "create, type, address refused, then the row is removed")
+        self.assertEqual(len(failed), 1)
 
 
 class PageTest(unittest.TestCase):

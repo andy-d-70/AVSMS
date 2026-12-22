@@ -73,6 +73,7 @@ class PageTest(unittest.TestCase):
         self.assertFalse(admin.get(url).json()["own"])
 
     def test_v3_only_after_a_read_and_a_write_worked(self):
+        snmpown._passed.clear()
         admin = self.client()
         self.cfg.demo = False
         url = f"/api/switches/{self.cfg.all_switches()[0].id}/snmp"
@@ -139,6 +140,35 @@ class PageTest(unittest.TestCase):
         store = self.app.state.patch_poller().store
         store.arp_source_set("192.0.2.77", f"@profile:{pid}")
         self.assertEqual(admin.delete(f"/api/snmp-profiles/{pid}").status_code, 409)
+
+
+    def test_saving_does_not_ask_again_after_a_passed_test(self):
+        snmpown._passed.clear()
+        self.addCleanup(snmpown._passed.clear)
+        admin = self.client()
+        self.cfg.demo = False
+        url = f"/api/switches/{self.cfg.all_switches()[0].id}/snmp"
+        worked = [{"step": "Read", "ok": True, "detail": ""}, {"step": "Write", "ok": True, "detail": ""}]
+        with mock.patch.object(snmptest, "run", mock.AsyncMock(return_value=worked)) as ran:
+            self.assertEqual(admin.post(f"{url}/test", json={"values": V3}).status_code, 200)
+            self.assertEqual(ran.await_count, 1)
+            with mock.patch.object(type(self.app.state.patch_poller()), "refresh", mock.AsyncMock()):
+                self.assertEqual(admin.post(url, json={"values": V3}).status_code, 200)
+            self.assertEqual(ran.await_count, 1)            # not tested again
+        self.assertEqual(admin.get(url).json()["version"], "3")
+
+    def test_other_settings_than_the_tested_ones_are_tested_again(self):
+        snmpown._passed.clear()
+        self.addCleanup(snmpown._passed.clear)
+        admin = self.client()
+        self.cfg.demo = False
+        url = f"/api/switches/{self.cfg.all_switches()[0].id}/snmp"
+        worked = [{"step": "Read", "ok": True, "detail": ""}, {"step": "Write", "ok": True, "detail": ""}]
+        failed = [{"step": "Read", "ok": False, "detail": "no answer"}]
+        with mock.patch.object(snmptest, "run", mock.AsyncMock(side_effect=[worked, failed])):
+            admin.post(f"{url}/test", json={"values": V3})
+            r = admin.post(url, json={"values": {**V3, "auth_key": "another-auth-key"}})
+        self.assertEqual(r.status_code, 409)
 
 
 if __name__ == "__main__":

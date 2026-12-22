@@ -67,6 +67,14 @@ class Link(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class SiteTag(BaseModel):
+    add: str = Field("", max_length=24)
+    color: str = ""                                  # only for a tag that does not exist yet
+    remove: str = Field("", max_length=24)
+
+    model_config = {"extra": "forbid"}
+
+
 class Grant(BaseModel):
     source: Literal["htpasswd", "local", "ldap", "oidc"]
     username: str = Field(max_length=64)
@@ -120,6 +128,29 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, confirm, s
     @app.get("/api/tags")
     async def get_tags(user=Depends(admin)):
         return await listing()
+
+    @app.post("/api/sites/{site_id}/tags", dependencies=[Depends(same_origin)])
+    async def site_tags(site_id: str, body: SiteTag, user=Depends(admin)):
+        """Add, remove or replace (both) a tag on this site only; the tag itself and its grants are not touched."""
+        if not cfg.site(site_id):
+            raise HTTPException(404, "unknown site")
+        colors, _, _ = await asyncio.to_thread(state["store"].tags_all)
+        add, name = None, body.add.strip()
+        if name:
+            known = next((n for n in colors if n.casefold() == name.casefold()), None)
+            if known:
+                add = (known, colors[known])
+            elif not name.isprintable() or not COLOR_RE.match(body.color):
+                raise HTTPException(422, "a new tag needs a printable name and a colour #rrggbb")
+            elif len(colors) >= MAX_TAGS:
+                raise HTTPException(422, "too many tags")
+            else:
+                add = (name, body.color.lower())
+        if not add and not body.remove:
+            raise HTTPException(422, "no tag chosen")
+        if await asyncio.to_thread(state["store"].tag_site, site_id, add, body.remove or None):
+            log.warning("user %s changed the colour tags of site %s", user["username"], site_id)
+        return {"ok": True}
 
     @app.post("/api/tags", dependencies=[Depends(same_origin)])
     async def set_tags(body: Tags, user=Depends(admin)):

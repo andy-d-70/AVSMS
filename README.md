@@ -98,7 +98,7 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 **Overview and search**
 - Site list; move any switch to another site from its ☰ menu; a switch can be shown in several sites; racks (Inventory > Racks) with a place per switch and other devices (server, firewall, patch panel …)
 - Find any device as you type, by name, IP, MAC address or vendor: switch, port and VLAN
-- Colour tags on sites and switches; give a user or an LDAP/SSO group a tag and they see what carries it
+- Colour tags on sites and switches (add, replace or remove a site's tag from its ☰ menu); give a user or an LDAP/SSO group a tag and they see what carries it
 - Heartbeat line next to the version: green, red when a switch does not answer, amber for hardware or server problems; click it for the list and acknowledge items
 - Light, dark or automatic colour mode; phone-sized layout
 - Disable a switch that is offline on purpose: not polled, shown greyed
@@ -106,6 +106,8 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 **Switch page**
 - Front panel: port colour = untagged VLAN, strip = tagged VLANs; port details with neighbour, MAC, vendor, PoE, errors, SFP values
 - Hardware health: temperature, fans, power supplies and SFP optics (not on every model)
+- Firmware, boot code, CPU and memory load; PoE watts and fault per port (not yet verified on hardware)
+- Administrators, where switch actions are enabled: enable or disable ports, restart PoE on several ports, port description, cable test, fan mode; the switch's own event log (not yet verified on hardware)
 - Link aggregation, port error counters, PoE budget (per switch, per site, in total) and PoE class (0-4); history of VLAN and port changes
 - Live view (read again every 10 to 60 seconds); handout of a switch as a one-page PDF (A4/A3/Letter/Legal) or PNG
 
@@ -133,7 +135,7 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 - IGMP snooping advice, switch warnings and polling status on the Network page (administrators)
 
 **Inventory and export**
-- Inventory menu: *Switches* (administrators): switches of all or chosen sites with vendor, IP, model, serial number, firmware, MAC, uptime, status; sortable, filter by vendor; PDF handout and CSV. *Vendors*: client devices by vendor. *Devices*: all client devices with comments, sort, PDF, CSV and the FreeRADIUS export for MAC authentication
+- Inventory menu: *Switches* (administrators): switches of all or chosen sites with vendor, IP, model, serial number, firmware, MAC, uptime, status; refresh now, group by site; sortable, filter by vendor; PDF handout and CSV. *Vendors*: client devices by vendor. *Devices*: all client devices with comments, sort, PDF, CSV and the FreeRADIUS export for MAC authentication
 - NetBox export: CSV files for the bulk import (sites, devices, VLANs, interfaces, cables between known switches); no IP addresses, nothing is sent to NetBox
 
 **Users, rights and security**
@@ -157,7 +159,8 @@ NETGEAR AV Line switches:
 - **Read:** ports, VLANs, neighbours, PoE and link state by SNMP v2c; hardware health
 - **Traps:** link and PoE traps of a switch arrive over SNMPv3 and show up as events
 - **Write (optional, off by default, SNMPv3 with a write user of its own, enabled per switch):**
-  - restart the device on a PoE port (some series): [docs/POE.md](docs/POE.md)
+  - restart the device on a PoE port (some series): [docs/POE.md](docs/POE.md); on several ports at once (not yet verified on hardware)
+  - enable or disable ports (never an uplink), set a port's description, cable test, fan mode (not yet verified on hardware)
   - patch an access port into another untagged VLAN and save the switch configuration (some series, beta): [docs/PATCHING.md](docs/PATCHING.md)
   - **Locate** (blink a switch's LEDs to find it in the rack) and **Dark mode** (LEDs off), on firmware with LED control
   - correct settings that differ from your **switch baseline** and save the configuration, allowed per switch on its own (not yet verified on hardware)
@@ -278,7 +281,7 @@ the first administrator and their networks. Keep the real config outside the rep
 | System | `sysName`, `sysDescr`, `sysUpTime`, `sysLocation`, `entPhysicalModelName`; serial number, firmware and MAC address: `entPhysicalSerialNum`, `entPhysicalSoftwareRev` (else the version in `sysDescr`), `entPhysicalClass`, `dot1dBaseBridgeAddress` (not yet checked on real switches) |
 | Ports | `ifName`, `ifAlias`, `ifType`, `ifAdminStatus`, `ifOperStatus`, `ifHighSpeed` |
 | VLANs | `dot1qPvid`, `dot1qVlanStaticName`, `dot1qVlanCurrentEgressPorts`, `dot1qVlanCurrentUntaggedPorts` (static tables as fallback), `dot1dBasePortIfIndex` |
-| PoE | `pethPsePortDetectionStatus`, `pethPsePortPowerClassifications`, `pethMainPsePower`, `pethMainPseConsumptionPower` |
+| PoE | `pethPsePortDetectionStatus`, `pethPsePortPowerClassifications`, `pethMainPsePower`, `pethMainPseConsumptionPower`; NETGEAR `1.3.6.1.4.1.4526.10.15.1.1.1` `.2` (watts) and `.9` (fault) per port |
 | Routers and firewalls | MikroTik interface list (`1.3.6.1.4.1.14988.1.1.24.1.1`: name, comment, type); `IF-MIB` names, type, state, speed, alias; `ifMtu`, `ifPhysAddress`; `ipAdEntIfIndex`, `ipAdEntNetMask` |
 | Errors, aggregation | `ifInErrors`, `ifOutErrors`, `dot3adAggPortAttachedAggID` |
 | Device search | `dot1qTpFdbPort`, `dot1qVlanFdbId`, `ipNetToMediaPhysAddress`, `ipNetToPhysicalPhysAddress` (untested on gateways) |
@@ -286,6 +289,7 @@ the first administrator and their networks. Keep the real config outside the rep
 | Spanning tree | NETGEAR `1.3.6.1.4.1.4526.10.1.2.15`: `.11.1.1` and `.9.1.5` (port state), `.9.1.12` (path cost), `.9.1.1` and `.9.1.4` (edge port operating, configured), `.9.1.17` Root Guard, `.9.1.18` TCN Guard, `.7.1.2`, `.7.1.4`, `.7.1.6` (MSTP, RSTP, STP BPDUs received, added up), `.9.1.13` BPDU Guard, `.9.1.14` BPDU Filter, `.9.1.16` Auto Edge, `.9.1.19` Loop Guard, `.9.1.9` designated bridge (with `.10.1.3.0`, the own bridge id: inferred root port), `.10.1` (bridge priority). Decoded against a switch configuration; the places and meanings are the same in the MIBs of all series; not yet seen live on every series |
 | IGMP snooping | NETGEAR `1.3.6.1.4.1.4526.10.1.2.8` (places from the published NETGEAR MIBs): `.6.1.1.2` global, `.7.1.1.7` router port per interface, `.8.1.1.1` per VLAN, `.20.1.1.1` and `.20.2.1.2` querier; protocol 2 of the same tables is MLD; learnt groups from Q-BRIDGE `dot1qTpGroupEgressPorts` (capped at 4000), standard `dot1qForwardAllPorts`. Router ports learnt from queries have no NETGEAR table. Not yet checked live |
 | Traps (received) | `linkDown`, `linkUp` (`ifIndex`, `ifAdminStatus`), `pethPsePortOnOffNotification` (`pethPsePortDetectionStatus`); `snmpEngineID` is read for the keys. Other traps only cause a poll |
+| Load and event log | NETGEAR `1.3.6.1.4.1.4526.10.1.1.4` `.1`, `.2` (memory), `.12` (CPU, 60 s); trap log `.10.1.1.2.4.1` `.2`, `.3` (read when opened) |
 | Health | NETGEAR box services `1.3.6.1.4.1.4526.10.43.1`: fans, power supplies, temperature, SFP diagnostics (codes as in NETGEAR-BOXSERVICES-PRIVATE-MIB) |
 
 ## Tests

@@ -33,6 +33,9 @@ If the switch's address changes later, enable the actions again.
 
 **Locate** and **Dark mode** are above the front panel. For a restart, click a PoE port and press **Restart PoE**. The app asks first, then shows when the port delivers power again.
 
+**Several ports:** switch ☰ > *Restart PoE on ports*: tick, preview, confirm; one port after the other, with the progress
+shown. Uplinks, link aggregations and ports without PoE are left out. How long the power stays off: *Settings > Switches*.
+
 - Refused on links to known switches and on link aggregations. A switch the app does not know is not
   recognised: check what the port feeds.
 - If "on" cannot be confirmed, the app says so and keeps trying for 10 minutes, also after a restart of the app.

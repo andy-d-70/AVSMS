@@ -5,6 +5,17 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ Switch view: PoE watts and fault per port, CPU and memory
++ Switch ☰ (administrators): restart PoE on several ports, fan mode, event log
++ Port details (administrators, switch actions enabled): set the description, cable test
++ Settings: how long a PoE restart keeps the power off
++ Site ☰ (administrators): add, replace or remove a tag of the site
+~ SNMP settings of a switch: Save says whether the switch answered with the new settings
++ Inventory > Switches: Refresh button (ticked sites, or all) and Group by site
++ Switch view: firmware and boot code next to the SNMP version
+- Baseline: NTP and syslog servers can be written on M4250 (address as text, new rows set up and activated step by step)
++ Switch ☰: Enable or disable ports (administrators): preview first, never an uplink (the whole request is refused), journaled
+~ SNMP settings of a switch: Save does not ask the switch again right after a passed Test (10 minutes, same settings)
 - Site list: the PoE figures no longer run into the next column when switches are offline or disabled (the text wraps)
 + Site ☰: SNMP access of the switches: apply an SNMP profile to all or chosen switches, tested first, only the working ones are changed
 + Network scan and manual add: choose an SNMP profile (a profile in use by an added switch cannot be deleted)

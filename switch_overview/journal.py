@@ -64,6 +64,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("DELETE", "/api/vlan-groups/{gid}"): "vlan_group_delete",
     ("POST", "/api/switches/{switch_id}/snmp/test"): "switch_snmp_test",
     ("POST", "/api/sites/{site_id}/snmp"): "site_snmp",
+    ("POST", "/api/switches/{switch_id}/ports-admin"): "ports_admin",
     ("POST", "/api/snmp-profiles"): "snmp_profile_save",
     ("POST", "/api/snmp-profiles/{pid}/copy"): "snmp_profile_copy",
     ("DELETE", "/api/snmp-profiles/{pid}"): "snmp_profile_delete",
@@ -105,6 +106,12 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/arp-sources"): "arp_add",
     ("POST", "/api/arp-sources/remove"): "arp_remove",
     ("POST", "/api/tags"): "tags_change",
+    ("POST", "/api/sites/{site_id}/tags"): "tags_change",
+    ("POST", "/api/switches/{switch_id}/ports/{port}/description"): "port_description",
+    ("POST", "/api/switches/{switch_id}/poe-cycle"): "poe_cycle",
+    ("POST", "/api/switches/{switch_id}/ports/{port}/cable-test"): "cable_test",
+    ("POST", "/api/switches/{switch_id}/fan"): "fan_mode",
+    ("POST", "/api/writes/off-time"): "writes_off_time",
     ("POST", "/api/lists"): "list_save",
     ("DELETE", "/api/lists/{list_id}"): "list_delete",
     ("POST", "/api/roles"): "role_change",
@@ -137,6 +144,8 @@ OWN = {
 NOT_A_CHANGE = {
     ("POST", "/api/baseline/check"),           # reads the switches again
     ("POST", "/api/baseline/syntax"),
+    ("POST", "/api/switches/{switch_id}/ports-admin/preview"),      # only looks
+    ("POST", "/api/switches/{switch_id}/poe-cycle/preview"),      # only looks
     ("POST", "/api/stp/refresh"),
     ("POST", "/api/login"), ("POST", "/api/login/otp"), ("POST", "/api/session"),
     ("POST", "/api/me/otp/setup"), ("POST", "/api/reset/request"), ("POST", "/api/update-check"),

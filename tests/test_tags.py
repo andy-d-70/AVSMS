@@ -49,6 +49,22 @@ class TagTest(unittest.TestCase):
         self.assertEqual(self.vera.get("/api/discovered").json()["entries"], [])        # she may discover, but not here
         self.assertEqual(self.vera.post("/api/discovered/check", json={"address": "203.0.113.5", "snmp_from": "vault-core"}).status_code, 422)
 
+    def test_add_replace_and_remove_on_one_site(self):
+        self.save([self.ROOMS], [], [self.vera_gets("Rooms")])
+        post = lambda body, who=None: (who or self.boss).post("/api/sites/open/tags", json=body)
+        self.assertEqual(post({"add": "rooms"}, self.vera).status_code, 403)
+        self.assertEqual(post({"add": "rooms"}).status_code, 200)
+        data = self.boss.get("/api/tags").json()
+        self.assertEqual(data["items"], [{"tag": "Rooms", "kind": "site", "item": "open"}])
+        self.assertEqual(post({"remove": "Rooms", "add": "Stage", "color": "#112233"}).status_code, 200)
+        data = self.boss.get("/api/tags").json()
+        self.assertEqual([i["tag"] for i in data["items"]], ["Stage"])
+        self.assertEqual(len(data["users"]), 1, "who may see a tag stays as it was")
+        self.assertEqual(post({"remove": "Stage"}).status_code, 200)
+        self.assertEqual(self.boss.get("/api/tags").json()["items"], [])
+        for bad in ({}, {"add": "New"}, {"add": "New", "color": "red"}):
+            self.assertEqual(post(bad).status_code, 422, bad)
+
     def test_only_administrators_and_only_valid_input(self):
         self.assertEqual(self.vera.get("/api/tags").status_code, 403)
         self.assertEqual(self.save([self.ROOMS], [], [], client=self.vera).status_code, 403)

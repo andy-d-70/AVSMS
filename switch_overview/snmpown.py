@@ -7,7 +7,9 @@ are never sent to the browser.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import time
 from dataclasses import asdict, replace
 from typing import Any
 
@@ -61,6 +63,20 @@ def creds_of(current: config.SnmpCreds, values: dict[str, str]) -> config.SnmpCr
     if version == "2c" and "community" not in merged:
         raise config.ConfigError("a community is needed")
     return config._creds({}, merged)
+
+
+TESTED_S = 600                  # a passed test counts for this long
+_passed: dict[tuple, float] = {}  # (switch id, address, what was tested) -> when; in memory only, never the keys themselves
+
+
+def _finger(sw: config.SwitchCfg, creds: config.SnmpCreds) -> tuple:
+    return (sw.id, sw.host, hashlib.sha256(repr(sorted(asdict(creds).items())).encode()).hexdigest())
+
+
+def tested(sw: config.SwitchCfg, creds: config.SnmpCreds) -> bool:
+    """Did exactly these settings pass the read and write test on this switch a moment ago (the Test button)?"""
+    when = _passed.get(_finger(sw, creds))
+    return when is not None and time.monotonic() - when < TESTED_S
 
 
 def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administrator, same_origin,
@@ -159,7 +175,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
         if cfg.demo:
             return {"steps": [{"step": "Read", "ok": True, "detail": "demo: no switch is asked"},
                               {"step": "Write", "ok": True, "detail": "demo: no switch is asked"}]}
-        return {"steps": await snmptest.run(sw, creds)}
+        steps = await snmptest.run(sw, creds)
+        if all(x["ok"] for x in steps):
+            for old in [k for k, t in _passed.items() if time.monotonic() - t >= TESTED_S]:
+                del _passed[old]
+            _passed[_finger(sw, creds)] = time.monotonic()      # Save does not ask the switch again
+        return {"steps": steps}
 
     @app.post("/api/switches/{switch_id}/snmp", dependencies=[Depends(same_origin)])
     async def change(switch_id: str, body: Change, request: Request, user=Depends(administrator)):
@@ -171,7 +192,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, administra
                 creds = await chosen(sw, body)
             except config.ConfigError as exc:
                 raise HTTPException(422, str(exc).removeprefix("snmp_defaults: ")) from None
-            if creds.version == "3" and sw.snmp.version != "3" and not cfg.demo:
+            if tested(sw, creds):
+                pass                                    # the Test button just proved these settings: not asked again
+            elif creds.version == "3" and sw.snmp.version != "3" and not cfg.demo:
                 # moving to v3: only after a read AND a write with the v3 user worked; otherwise the switch stays as it is
                 steps = await snmptest.run(sw, creds)
                 if not all(x["ok"] for x in steps):

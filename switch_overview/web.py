@@ -29,7 +29,7 @@ from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
 from .status import OF_SWITCHES
-from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portlimits, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, snmpown, snmpprofiles, stpadvice, stpfix, subsites, sso as ssomod, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
+from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portadmin, portlimits, portops, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, snmpown, snmpprofiles, stpadvice, stpfix, subsites, sso as ssomod, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -329,7 +329,7 @@ def listed(user: dict[str, Any], names: tuple[str, ...]) -> bool:
 
 def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dns=None, releases_fn=None,
                sso=None, mail_fn=None, engine_fn=None, poe_fn=None,
-               led_fn=None, patch_fn=None) -> FastAPI:
+               led_fn=None, patch_fn=None, admin_fn=None, port_ops=None) -> FastAPI:
     web = WebCfg(**cfg.web)
     auth_cfg = authmod.parse(cfg.auth)
     cookie = "__Host-session" if web.secure else "session"
@@ -428,6 +428,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         await state["switchlog"].apply()
         await state["baseline"].start()
         app.state.writes_poller = lambda: state["poller"]   # for the tests
+        state["port_admin_io"] = worker.wrap(admin_fn or portadmin.set_admin)
+        given = port_ops or {}
+        state["port_ops_io"] = {name: worker.wrap(given.get(name) or getattr(portops, name)) for name in ("put", "get", "events")}
         state["patch"] = patching.Patcher(state, cfg, state["poe"], worker.wrap(patch_fn or patching.on_device))
         await state["patch"].start()
         app.state.patch_busy = lambda: state["poe"].busy    # for the tests
@@ -1655,6 +1658,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     portlimits.register(app, state, cfg, administrator, same_origin)
     snmpown.register(app, state, cfg, administrator, same_origin, inventory_lock, reapply)
     snmpprofiles.register(app, state, cfg, administrator, same_origin)
+    portadmin.register(app, state, cfg, administrator, same_origin)
+    portops.register(app, state, cfg, administrator, same_origin)
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc):
