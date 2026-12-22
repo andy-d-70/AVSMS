@@ -377,8 +377,8 @@ function tile(sw, here, mayAck = false) {
     : sw.last_ok ? `updated ${age(sw.last_ok)}` : "no data yet";
   return el("a", { class: sw.disabled ? "tile disabled" : sw.error ? `tile offline${sw.offline_ack ? " acked" : " alarm"}` : "tile", href: `#/switch/${encodeURIComponent(sw.id)}` },
     picture,
-    sw.older ? el("span", { class: "older" }, "⚠ older firmware or boot code") : null,
-    el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname", translate: "no" }, sw.name), vrrpMark(sw.vrrp), tagDots(sw), spinner(`w:${sw.id}`)),
+    el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname", translate: "no" }, sw.name),
+      sw.older ? el("span", { class: "older mark", title: "Older firmware or boot code than another switch of this series" }, "!") : null, vrrpMark(sw.vrrp), tagDots(sw), spinner(`w:${sw.id}`)),
     el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
     otherSites(sw, here).length || sum.problems?.length || sw.rack || sum.stp_blocked ? el("div", { class: "t4" }, rackMark(sw), hardware(sum.problems), blockedMark(sum), alsoMark(sw, here)) : null,
     sw.error && !sw.disabled ? (sw.offline_ack ? el("div", { class: "t4 ackline" }, `✓ acknowledged by ${sw.offline_ack.by}`)
@@ -2335,7 +2335,7 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
   }
   const mayAck = !peek && !sw.preview && canOn(sites.sites.find((s) => s.id === sw.site.id), "switches");
   if (d.missing) content.append(el("p", { class: "alert" }, `The switch did not deliver: ${d.missing.join(", ")}. A restart of the switch may help.`));
-  if (sw.older) content.append(el("p", { class: "older" }, "⚠ Older firmware or boot code than another switch of this model"));
+  if (sw.older) content.append(el("p", { class: "older" }, "⚠ Older firmware or boot code than another switch of this series"));
   if (d.health || d.poe_budget || sw.snmp_version || d.hw?.firmware) content.append(healthCard(d.health || { temp: null, fans: [], psus: [], problems: [] }, d.poe_budget, sw.acked || {},
     mayAck ? (problem, ack) => acknowledge(sw.id, problem, ack).then(render) : null, sw.snmp_version, d.hw));
 

@@ -11,7 +11,8 @@ Notes for what is not released yet go under `Unreleased`; rename it to the versi
 
 ### On the switch
 The switch ☰ now has *Enable or disable ports*, *Restart PoE on ports*, *Fan mode* and *Event log*; a port's details have
-*Description* and *Cable test* (the link is down during the test). They need switch actions enabled for that switch.
+*Description*, *Cable test* (the link is down during the test) and
+*Disable port* / *Enable port* (never an uplink). They need switch actions enabled for that switch.
 
 ### Sites and inventory
 The site ☰ adds, replaces or removes a tag. Inventory > Switches has *Refresh* and *Group by site*.

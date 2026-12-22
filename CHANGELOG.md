@@ -5,11 +5,13 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
-+ Hint where a switch has older firmware or boot code than another one of its model (site list, tile, switch view)
++ Port details: Disable port / Enable port
+~ Older firmware or boot code is compared within a series; only a ! after the name on the switch tile
+~ Popups for switch actions sit centred right below the switch
++ Hint where a switch has older firmware or boot code than another one of its series (site list, tile, switch view)
 + Switch ☰ (administrators): Rediscover switch, SNMP debug
 - A switch that does not deliver a table is said so; without the interface types the ports are found by their names
 ~ Enable or disable ports, PoE restart, cable test: read only what is checked, much less to wait for
-~ Popups for switch actions sit in the lower part of the window, the ports stay in sight
 ~ Site list: a site stays one line high; PoE of offline or disabled switches is a short mark (mouse over for the text)
 ~ Site list: ☰ stands before the site name, at the same place on every site
 ~ The violet bar at the top stays on while a job runs on the server (refresh, scan, PoE restart, patching, baseline check)

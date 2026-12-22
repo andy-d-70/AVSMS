@@ -4,11 +4,25 @@
 
 const swPath = (sw, rest) => `/api/switches/${encodeURIComponent(sw.id)}${rest}`;
 
-// a popup about a switch sits in the lower part of the window, so that its ports stay in sight
+// a popup about a switch sits centred right below the picture of that switch
 function sheet(dialog) {
   dialog.classList.add("sheet");
-  const picture = document.querySelector(".frontcard svg");
-  if (picture) window.scrollTo(0, picture.getBoundingClientRect().top + window.scrollY - (document.querySelector(".topbar")?.offsetHeight || 0) - 12);
+  const picture = document.querySelector(".frontcard svg"), head = document.querySelector(".topbar")?.offsetHeight || 0;
+  if (!picture) return;
+  // the page may be drawn again while the popup is open: then take the new picture
+  const box = () => (picture.isConnected ? picture : document.querySelector(".frontcard svg") || picture).getBoundingClientRect();
+  // move the page only if the switch is out of sight or leaves no room below it
+  if (box().top < head || box().bottom > window.innerHeight - 280) window.scrollTo(0, box().top + window.scrollY - head - 12);
+  const place = () => {
+    const r = box(), top = Math.min(Math.max(r.bottom + 12, head + 8), window.innerHeight - 220);
+    const left = Math.min(Math.max(r.left + r.width / 2 - dialog.offsetWidth / 2, 8), document.documentElement.clientWidth - dialog.offsetWidth - 8);
+    Object.assign(dialog.style, { margin: "0", top: `${top}px`, bottom: "auto", left: `${left}px`, right: "auto",
+      maxHeight: `${window.innerHeight - top - 8}px` });
+  };
+  place();
+  window.addEventListener("scroll", place, { passive: true });
+  window.addEventListener("resize", place);
+  dialog.addEventListener("close", () => { window.removeEventListener("scroll", place); window.removeEventListener("resize", place); });
   // what the switch answered must not stay below the edge of the popup
   new MutationObserver(() => dialog.querySelector('[role="status"]')?.lastElementChild?.scrollIntoView({ block: "nearest" }))
     .observe(dialog, { childList: true, subtree: true });
@@ -115,6 +129,7 @@ function portButtons(sw, p) {
     const text = el("input", { maxlength: "64", value: p.alias || "" });
     rackDialog(`Description of port ${p.port}`, [el("label", {}, "Description", text)], "Save",
       () => api(swPath(sw, `/ports/${p.port}/description`), { method: "POST", body: JSON.stringify({ text: text.value }) }));
+    sheet([...document.querySelectorAll("dialog[open]")].pop());
   };
   const cable = async (e) => {
     if (!window.confirm(`Test the cable of port ${p.port}? The link is down during the test (up to 30 seconds).`)) return;
@@ -127,6 +142,23 @@ function portButtons(sw, p) {
     } catch (err) { out.textContent = err.message; }
     button.disabled = false;
   };
-  return el("div", { class: "mt8" }, el("button", { type: "button", class: "btn light", onclick: describe }, "Description …"),
-    p.media === "fiber" ? "" : el("button", { type: "button", class: "btn light ml8", onclick: cable }, "Cable test"), out);
+  const off = p.admin === "down";
+  const power = async (e) => {
+    const which = `${p.port}${p.alias ? ` (${p.alias})` : ""}`;
+    let question = off ? `Enable port ${which}?` : `Disable port ${which}? The link goes down and the device on it is cut off.`;
+    if (!off && p.tagged.length > 1) question += "\n\nThis port carries several tagged VLANs. Make sure that it does not feed a switch.";
+    if (!window.confirm(question)) return;
+    const button = e.target;
+    button.disabled = true;
+    out.textContent = "Asking the switch …";
+    try {
+      const r = await api(swPath(sw, "/ports-admin"), { method: "POST", body: JSON.stringify({ ports: [p.port], up: off }) });
+      if (r.results.every((x) => x.ok)) { await render(); return; }
+      out.textContent = "The switch did not take the change.";
+    } catch (err) { out.textContent = err.message; }
+    button.disabled = false;
+  };
+  return el("div", { class: "mt8" }, el("div", { class: "portbtns" }, el("button", { type: "button", class: "btn light", onclick: describe }, "Description …"),
+    p.media === "fiber" ? "" : el("button", { type: "button", class: "btn light", onclick: cable }, "Cable test"),
+    el("button", { type: "button", class: "btn light", onclick: power }, off ? "Enable port" : "Disable port")), out);
 }

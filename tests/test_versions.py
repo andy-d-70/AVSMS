@@ -15,6 +15,12 @@ class OlderTest(unittest.TestCase):
         self.assertEqual(versions.older(status), {"a", "d"})
 
 
+    def test_a_series_is_compared_and_never_two_series(self):
+        status = {"a": said("M4250-26G4XF-PoE+", "1.0"), "b": said("M4250-10G2F-PoE+", "2.0"),
+                  "c": said("M4300-8X8F", "3.0"), "d": said("M4350-24G4XF", "4.0")}
+        self.assertEqual(versions.older(status), {"a"})
+
+
 class MissingTableTest(unittest.TestCase):
     def test_without_types_the_names_tell_the_ports(self):
         w = {column: {} for column in snmp.COLUMNS}
