@@ -5,6 +5,11 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ## Unreleased
 
 ```
++ RouterOS version of MikroTik routers, on the tile and the router page (not yet verified on hardware)
++ Screen sizes (debug options): when a size was seen last
+- Site list: a row could run past the right edge of a smaller window
+- After enabling a port the link is read again within seconds, not at the next poll
+- A port change no longer waits for a running poll of the switch
 + Port details: Disable port / Enable port
 ~ Older firmware or boot code is compared within a series; only a ! after the name on the switch tile
 ~ Popups for switch actions sit centred right below the switch

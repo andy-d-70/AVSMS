@@ -9,9 +9,18 @@ from . import config, writes
 
 
 async def patch(state: dict[str, Any], switch_id: str, changes: dict[int, dict[str, Any]]) -> None:
-    """After a write. Waits for a running poll, which may have read the old value and would store it over the new one."""
-    async with state["poller"].locks.setdefault(switch_id, asyncio.Lock()):
-        await asyncio.to_thread(state["store"].ports_patch, switch_id, changes)
+    """After a write: stored at once, so that nobody waits. A running poll may have read the old value and would store it
+    over the new one: then it is stored once more when that poll is done."""
+    lock = state["poller"].locks.setdefault(switch_id, asyncio.Lock())
+
+    async def again() -> None:
+        async with lock:
+            await asyncio.to_thread(state["store"].ports_patch, switch_id, changes)
+
+    busy = lock.locked()
+    await asyncio.to_thread(state["store"].ports_patch, switch_id, changes)
+    if busy:
+        state["poller"]._spawn(again())
 
 
 async def ports(state: dict[str, Any], sw: config.SwitchCfg, numbers: list[int]) -> tuple[dict[str, Any], dict[int, dict[str, Any]]]:

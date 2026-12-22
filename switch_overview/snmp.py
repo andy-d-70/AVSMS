@@ -448,6 +448,7 @@ async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
 
 # --- RouterOS (MikroTik) polling ---------------------------------------------
 # mtxrInterfaceTable: 1.3.6.1.4.1.14988.1.1.24.1.1
+_MTX_VERSION = "1.3.6.1.4.1.14988.1.1.4.4.0"       # MIKROTIK-MIB mtxrLicVersion: the RouterOS version
 _MIKROTIK_IF = "1.3.6.1.4.1.14988.1.1.24.1.1"
 _MTX_IF_NAME    = f"{_MIKROTIK_IF}.2"
 _MTX_IF_COMMENT = f"{_MIKROTIK_IF}.3"
@@ -522,8 +523,9 @@ async def _poll_router(sw: SwitchCfg) -> dict[str, Any]:
     t0 = time.monotonic()
     s = Session(sw)
     await s.open()
-    sysv = await s.get([SYS_DESCR, SYS_NAME])
+    sysv = await s.get([SYS_DESCR, SYS_NAME, _MTX_VERSION])
     descr = text(sysv.get(SYS_DESCR)) or ""
+    version = (text(sysv.get(_MTX_VERSION)) or "")[:40]        # other routers have no such object
     sys_name = text(sysv.get(SYS_NAME)) or sw.name
 
     columns = (_MTX_IF_NAME, _MTX_IF_COMMENT, _MTX_IF_TYPE, IF_NAME, IF_TYPE, IF_OPER, IF_HIGH_SPEED, IF_MTU, IF_MAC,
@@ -538,6 +540,7 @@ async def _poll_router(sw: SwitchCfg) -> dict[str, Any]:
         "model": sw.model or ("RouterOS" if "RouterOS" in descr else "pfSense" if "pfsense" in descr.lower() else detect_model(descr) or "Router"),
         "kind": "router",
         "interfaces": interfaces,
+        **({"hw": {"firmware": version}} if version else {}),
         "took": round(time.monotonic() - t0, 2),
     }
 
@@ -651,6 +654,18 @@ async def look(sw: SwitchCfg, ifindexes: list[int]) -> dict[int, dict[str, Any]]
             name = await s.get([f"{IF_NAME}.{lag}"])
             out[i]["lag"] = text(name.get(f"{IF_NAME}.{lag}")) or str(lag)
     return out
+
+
+async def link(sw: SwitchCfg, ifindexes: list[int]) -> dict[int, dict[str, Any]]:
+    """State and speed of some ports: {ifindex: {"oper", "speed"}}; a port without an answer is left out."""
+    s = Session(sw)
+    await s.open()
+    oids = [f"{column}.{i}" for i in ifindexes for column in (IF_OPER, IF_HIGH_SPEED)]
+    found: dict[str, Any] = {}
+    for at in range(0, len(oids), 20):
+        found.update(await s.get(oids[at:at + 20]))
+    return {i: {"oper": OPER_STATES.get(found[f"{IF_OPER}.{i}"], "unknown"), "speed": found.get(f"{IF_HIGH_SPEED}.{i}") or 0}
+            for i in ifindexes if isinstance(found.get(f"{IF_OPER}.{i}"), int)}
 
 
 async def _poll_switch(sw: SwitchCfg) -> dict[str, Any]:

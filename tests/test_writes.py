@@ -98,8 +98,14 @@ class WritesTest(unittest.TestCase):
             return {p["ifindex"]: {"admin": p["admin"], "neighbors": p["neighbors"], **({"lag": p["lag"]} if p.get("lag") else {})}
                     for p in self.ports if p["ifindex"] in ifindexes}
 
+        self.links = []
+
+        async def link(sw, ifindexes):
+            self.links.append(list(ifindexes))
+            return {i: {"oper": "down" if i == 4 else "up", "speed": 0 if i == 4 else 1000} for i in ifindexes}
+
         self.app = web.create_app(self.cfg, poll_fn=poll, poe_fn=poe, led_fn=led, admin_fn=admin_set,
-                                  port_ops={"put": put, "get": get, "events": events, "look": look})
+                                  port_ops={"put": put, "get": get, "events": events, "look": look, "link": link})
         self.admin = TestClient(self.app, headers=ORIGIN, client=("192.0.2.50", 1))
         self.admin.__enter__()
         self.addCleanup(self.admin.__exit__, None, None, None)
@@ -198,6 +204,17 @@ class WritesTest(unittest.TestCase):
             self.assertTrue(self.ports_admin(blocked, False, path="/preview")["blocked"])
             self.assertEqual(self.admin_sets, [])                               # all or nothing
         self.assertEqual(self.ports_admin([2, 3], True)["results"][0]["ok"], True)   # enabling is always allowed
+
+    def test_the_link_of_enabled_ports_is_read_and_stored(self):
+        self.post("/api/switches/one/ports-admin/link", {"ports": [1]}, 403)      # not switched on
+        self.enable()
+        self.ports_admin([1, 4], False)
+        self.ports_admin([1, 4], True)
+        found = self.post("/api/switches/one/ports-admin/link", {"ports": [1, 4, 99]})
+        self.assertEqual((found, self.links), ({"up": [1], "changed": True}, [[1, 4]]))
+        ports = {p["port"]: p for p in self.admin.get("/api/switches/one").json()["data"]["ports"]}
+        self.assertEqual((ports[1]["oper"], ports[1]["speed"]), ("up", 1000))
+        self.assertFalse(self.post("/api/switches/one/ports-admin/link", {"ports": [1]})["changed"])
 
     def test_ports_admin_needs_an_administrator_and_writes_switched_on(self):
         self.ports_admin([1], False, 403)                                       # not switched on yet

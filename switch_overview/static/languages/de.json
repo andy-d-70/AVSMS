@@ -2364,6 +2364,7 @@
  "Only missing tagged VLANs are added, on ports in general mode; nothing is removed, so the management VLAN stays. Trunk ports (also Auto-Trunks) are advice only. Writing is not verified on hardware yet.": "Nur fehlende Tagged-VLANs werden hinzugefügt, auf Ports im Modus General; nichts wird entfernt, das Management-VLAN bleibt also. Trunk-Ports (auch Auto-Trunks) nur als Hinweis. Das Schreiben ist noch nicht an Hardware geprüft.",
  "something else is running on this switch: wait for it": "auf diesem Switch läuft gerade etwas anderes: bitte warten",
  "Still missing: {}": "Fehlt noch: {}",
+ "the switch does not answer": "der Switch antwortet nicht",
  "the switch does not answer the poll": "der Switch antwortet nicht auf die Abfrage",
  "VLAN links": "VLAN-Verbindungen",
  "VLAN {}: {}": "VLAN {}: {}",

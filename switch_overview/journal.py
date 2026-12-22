@@ -146,6 +146,7 @@ NOT_A_CHANGE = {
     ("POST", "/api/baseline/check"),           # reads the switches again
     ("POST", "/api/baseline/syntax"),
     ("POST", "/api/switches/{switch_id}/ports-admin/preview"),      # only looks
+    ("POST", "/api/switches/{switch_id}/ports-admin/link"),         # only looks
     ("POST", "/api/switches/{switch_id}/poe-cycle/preview"),      # only looks
     ("POST", "/api/stp/refresh"),
     ("POST", "/api/login"), ("POST", "/api/login/otp"), ("POST", "/api/session"),

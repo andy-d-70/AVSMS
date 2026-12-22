@@ -1,11 +1,13 @@
 """MikroTik routers in the web UI, and the recorded browser sizes (python -m unittest -v)."""
+import asyncio
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from switch_overview import auth, config, demo, inventory, sizes, snmp
+from switch_overview import auth, config, demo, inventory, sizes, snmp, store, versions
 from switch_overview.models import is_router
 from switch_overview.web import create_app
 
@@ -19,6 +21,23 @@ async def poll(sw):
     return {"sys": {"name": sw.name, "descr": DESCR}, "model": "RouterOS", "kind": "router",
             "interfaces": [{"name": "vlan30", "type": "vlan", "comment": "office", "vlan": 30},
                            {"name": "ether1", "type": "ether", "oper": "up"}]}
+
+
+class VersionTest(unittest.TestCase):
+    def test_routeros_version_is_read(self):
+        class Session:
+            def __init__(self, sw): pass
+            async def open(self): pass
+            async def get(self, oids): return {snmp.SYS_DESCR: "RouterOS test", snmp._MTX_VERSION: "7.1.2"}
+            async def walk(self, oid): return {}
+        with mock.patch.object(snmp, "Session", Session):
+            found = asyncio.run(snmp._poll_router(mock.Mock(model="")))
+        self.assertEqual(found["hw"], {"firmware": "7.1.2"})
+        self.assertEqual(store.summarize(found)["firmware"], "7.1.2")
+
+    def test_routers_are_not_compared_for_older_firmware(self):
+        status = {n: {"summary": {"model": "RouterOS", "firmware": v, "ifaces": []}} for n, v in (("a", "7.1"), ("b", "7.2"))}
+        self.assertEqual(versions.older(status), set())
 
 
 class Base(unittest.TestCase):

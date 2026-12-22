@@ -284,7 +284,7 @@ the first administrator and their networks. Keep the real config outside the rep
 | Ports | `ifName`, `ifAlias`, `ifType`, `ifAdminStatus`, `ifOperStatus`, `ifHighSpeed` |
 | VLANs | `dot1qPvid`, `dot1qVlanStaticName`, `dot1qVlanCurrentEgressPorts`, `dot1qVlanCurrentUntaggedPorts` (static tables as fallback), `dot1dBasePortIfIndex` |
 | PoE | `pethPsePortDetectionStatus`, `pethPsePortPowerClassifications`, `pethMainPsePower`, `pethMainPseConsumptionPower`; NETGEAR `1.3.6.1.4.1.4526.10.15.1.1.1` `.2` (watts) and `.9` (fault) per port |
-| Routers and firewalls | MikroTik interface list (`1.3.6.1.4.1.14988.1.1.24.1.1`: name, comment, type); `IF-MIB` names, type, state, speed, alias; `ifMtu`, `ifPhysAddress`; `ipAdEntIfIndex`, `ipAdEntNetMask` |
+| Routers and firewalls | MikroTik interface list (`1.3.6.1.4.1.14988.1.1.24.1.1`: name, comment, type); `IF-MIB` names, type, state, speed, alias; `ifMtu`, `ifPhysAddress`; `ipAdEntIfIndex`, `ipAdEntNetMask`; RouterOS version `mtxrLicVersion` (not yet verified on a router) |
 | Errors, aggregation | `ifInErrors`, `ifOutErrors`, `dot3adAggPortAttachedAggID` |
 | Device search | `dot1qTpFdbPort`, `dot1qVlanFdbId`, `ipNetToMediaPhysAddress`, `ipNetToPhysicalPhysAddress` (untested on gateways) |
 | Neighbors | `lldpRemSysName`, `lldpRemPortDesc`, `lldpRemPortId`, `lldpRemPortIdSubtype`, `lldpRemChassisId`, `lldpRemManAddrTable` |

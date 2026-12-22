@@ -954,30 +954,43 @@ details.fold { margin-top:20px; }        /* not the arrow buttons of the sidebar
 .map-wrap .lasso { fill:rgba(110,70,220,.12); stroke:var(--accent); stroke-width:2; stroke-dasharray:6 4; pointer-events:none; }
 .switch-node.picked .body, g.picked .body { stroke:var(--accent); stroke-width:4; }
 
-/* site lines: the same figure at the same place on every site. Where one line is too narrow (it is wider with the
-   subsite or disabled column), the PoE figures take a second line, still in one column. */
+/* site lines: one line per site, the same figure at the same place on every site. The name column has a fixed width (a hint
+   goes under the name), the description takes what is left and is cut short. Where the line is too narrow the PoE figures
+   take a second line, and below that the figures stand under the name. Nothing runs past the edge. */
 @media (min-width:701px) {
   .site-row { container-type:inline-size; }
+  .site-row .head.title { flex:none; width:340px; flex-wrap:wrap; align-content:center; row-gap:2px; text-align:left; }
+  .site-row .head.title .older { flex-basis:100%; padding-left:34px; }
+  .site-row .head.rest { min-width:0; }
+  .site-row .head.rest > .desc { flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .stats.columns { gap:4px 16px; white-space:nowrap; }
   .stats.columns > span { flex:none; }
   .stats.columns .col-sub, .stats.columns .col-off { min-width:80px; }
   .stats.columns .col-switches { min-width:82px; }
   .stats.columns .col-routers { min-width:64px; }
-  .stats.columns .col-poe { width:430px; }       /* one line: what is offline is a short mark in its own column */
+  .stats.columns .col-poe { width:390px; }       /* one line: what is offline is a short mark in its own column */
+  .stats.columns .col-poe svg { width:90px; }
   .stats.columns .col-poe .poe-text { display:inline-block; vertical-align:middle; }
   .stats.columns .col-away { min-width:88px; }
   .stats.columns .col-poe .poe-load b { display:inline-block; min-width:40px; text-align:right; }
   .stats.columns .col-state { min-width:112px; }
 }
-@container (max-width:1040px) {
-  .stats.columns { flex:1 1 0; flex-wrap:wrap; justify-content:flex-end; }
+@container (max-width:1220px) {
+  .stats.columns { flex:0 1 430px; flex-wrap:wrap; justify-content:flex-end; }
   .stats.columns::after { content:""; flex-basis:100%; order:1; }
   .stats.columns .col-poe { order:2; }
 }
-@container (max-width:1230px) {
-  .stats.columns:has(.col-sub, .col-off) { flex:1 1 0; flex-wrap:wrap; justify-content:flex-end; }
+@container (max-width:1420px) {
+  .stats.columns:has(.col-sub, .col-off) { flex:0 1 600px; flex-wrap:wrap; justify-content:flex-end; }
   .stats.columns:has(.col-sub, .col-off)::after { content:""; flex-basis:100%; order:1; }
   .stats.columns:has(.col-sub, .col-off) .col-poe { order:2; }
+}
+@container (max-width:920px) {
+  .site-row .headline { flex-wrap:wrap; }
+  .site-row .head.title { width:auto; flex:1 1 0; }
+  .site-row .head.rest { flex:1 0 100%; flex-wrap:wrap; row-gap:8px; padding:0 20px 14px; }
+  .site-row .head.rest > .desc { flex-basis:100%; }
+  .stats.columns, .stats.columns:has(.col-sub, .col-off) { flex:1 1 0; }
 }
 /* a search field with its list under it */
 .picker { position:relative; flex:0 1 420px; }

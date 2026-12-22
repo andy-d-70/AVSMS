@@ -379,7 +379,7 @@ function tile(sw, here, mayAck = false) {
     picture,
     el("div", { class: "t1", title: sw.name }, dot(state(sw)), el("span", { class: "tname", translate: "no" }, sw.name),
       sw.older ? el("span", { class: "older mark", title: "Older firmware or boot code than another switch of this series" }, "!") : null, vrrpMark(sw.vrrp), tagDots(sw), spinner(`w:${sw.id}`)),
-    el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, sum.model || "")),
+    el("div", { class: "t2" }, el("span", { class: "ip" }, sw.host), el("span", {}, [sum.model, router && sum.firmware].filter(Boolean).join(" · "))),
     otherSites(sw, here).length || sum.problems?.length || sw.rack || sum.stp_blocked ? el("div", { class: "t4" }, rackMark(sw), hardware(sum.problems), blockedMark(sum), alsoMark(sw, here)) : null,
     sw.error && !sw.disabled ? (sw.offline_ack ? el("div", { class: "t4 ackline" }, `✓ acknowledged by ${sw.offline_ack.by}`)
       : mayAck ? el("button", { type: "button", class: "ack tile-ack", title: "Known, for example planned: stop the red pulse until it answers again",
@@ -597,7 +597,7 @@ function renderSites(data, discovered = []) {
           head("title", el("span", { class: "chev" }, open ? "▼" : "▶"),
             el("span", { class: "site-lead" }, el("span", { class: "name", translate: "no" }, site.name), tagDots(site), spinner(`s:${site.id}`)),
             olderMark(inside.filter((s) => s.older).length)),
-          head("rest", el("span", { class: "muted" }, site.description || ""),
+          head("rest", el("span", { class: "muted desc", title: site.description || "" }, site.description || ""),
             el("span", { class: "stats columns" }, col("sub", below ? `${below} subsite${below === 1 ? "" : "s"}` : ""),
               col("switches", `${inside.length} switch${inside.length === 1 ? "" : "es"}`),
               col("routers", allRouters.length ? `${allRouters.length} router${allRouters.length === 1 ? "" : "s"}` : ""),
@@ -1311,6 +1311,19 @@ async function openSiteTag(site, what) {
     remove: what === "add" ? "" : old.value, add: what === "remove" ? "" : pick.value || name.value, color: color.value }) }));
 }
 
+// the link of an enabled port comes up some seconds later: ask for those ports, not for the whole switch
+async function followLink(sw, ports) {
+  const where = location.hash;
+  for (const wait of [3000, 3000, 4000, 6000, 10000]) {
+    await new Promise((r) => setTimeout(r, wait));
+    if (location.hash !== where) return;
+    let r;
+    try { r = await api(`/api/switches/${encodeURIComponent(sw.id)}/ports-admin/link`, { method: "POST", body: JSON.stringify({ ports }) }); } catch { return; }
+    if (r.changed && location.hash === where) await render();
+    if (r.up.length === ports.length) return;
+  }
+}
+
 // enable or disable ports of one switch: a preview first, uplinks are never touched (the server refuses the whole request)
 async function openPortAdmin(sw) {
   let d;
@@ -1346,6 +1359,7 @@ async function openPortAdmin(sw) {
       result.replaceChildren(el("p", {}, el("b", {}, good ? "✔ OK" : "✘ Not OK")),
         ...r.results.map((x) => el("p", { class: x.ok ? "" : "error" }, `${x.ok ? "✔" : "✘"} `, el("span", { translate: "no" }, x.name), `: ${x.now}`)));
       await render();
+      if (body().up && good) followLink(sw, body().ports);
     } catch (e) { result.replaceChildren(); msg.textContent = e.message; }
   });
   const form = el("form", {}, el("label", {}, "Action", action), el("p", {}, el("b", {}, "Ports")),
@@ -2330,6 +2344,7 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
     const tools = !listed ? [] : [
       liveControl(sites, sw, peek) && el("button", { class: "btn light panel-refresh", type: "button", title: "Refresh", onclick: render }, "↻ Refresh"),
       liveControl(sites, sw, peek), ...handoutControls({ ...sw, data: asSwitch(d) })].filter(Boolean);
+    if (d.hw?.firmware) content.append(el("p", { class: "muted" }, el("b", {}, "Firmware "), d.hw.firmware));
     content.append(routerCard(d, listed ? sw : null, panelMenu(), tools));
     return;
   }
@@ -3539,7 +3554,8 @@ function sizesCard() {
   const body = el("div", {}), msg = el("p", { class: "muted trace-note", role: "status" });
   const columns = [["Device", (r) => r.device], ["Browser", (r) => r.standalone ? `${r.browser} (home screen)` : r.browser], ["Screen", (r) => r.screen],
     ["Window", (r) => r.view], ["Pixel ratio", (r) => r.dpr], ["Page", (r) => r.page], ["Tallest page", (r) => r.height],
-    ["Screens to scroll", (r) => (r.height / Number(r.view.split("x")[1])).toFixed(1)], ["Seen", (r) => r.count]];
+    ["Screens to scroll", (r) => (r.height / Number(r.view.split("x")[1])).toFixed(1)], ["Seen", (r) => r.count],
+    ["Last seen", (r) => new Date(r.last * 1000).toLocaleString("sv-SE").slice(0, 16)]];
   const csv = el("button", { class: "btn light", type: "button", title: "As sorted here, widths and heights in columns of their own" }, "Export CSV");
   api("/api/client-size").then((d) => {
     let sort = "Seen", dir = -1;

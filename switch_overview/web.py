@@ -432,6 +432,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         given = port_ops or {}
         state["port_ops_io"] = {name: worker.wrap(given.get(name) or getattr(portops, name)) for name in ("put", "get", "events")}
         state["port_ops_io"]["look"] = worker.wrap(given.get("look") or snmp.look)
+        state["port_ops_io"]["link"] = worker.wrap(given.get("link") or snmp.link)
         state["patch"] = patching.Patcher(state, cfg, state["poe"], worker.wrap(patch_fn or patching.on_device))
         await state["patch"].start()
         app.state.patch_busy = lambda: state["poe"].busy    # for the tests

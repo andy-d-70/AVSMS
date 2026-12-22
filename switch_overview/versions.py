@@ -19,7 +19,7 @@ def older(status: dict[str, dict[str, Any]]) -> set[str]:
     """status: {switch id: {"summary": {"model", "firmware", "boot"}}}, offline ones with what they said last.
     A version that is not known counts neither way."""
     newest: dict[tuple[str, str], tuple[int, ...]] = {}
-    said = [(sid, (st.get("summary") or {})) for sid, st in status.items()]
+    said = [(sid, s) for sid, st in status.items() if "ifaces" not in (s := st.get("summary") or {})]     # routers are not compared
     for _sid, s in said:
         for what in ("firmware", "boot"):
             if (kind := series(s.get("model"))) and (v := _number(s.get(what))):

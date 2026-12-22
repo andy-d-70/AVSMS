@@ -153,7 +153,7 @@ function portButtons(sw, p) {
     out.textContent = "Asking the switch …";
     try {
       const r = await api(swPath(sw, "/ports-admin"), { method: "POST", body: JSON.stringify({ ports: [p.port], up: off }) });
-      if (r.results.every((x) => x.ok)) { await render(); return; }
+      if (r.results.every((x) => x.ok)) { await render(); if (off) followLink(sw, [p.port]); return; }
       out.textContent = "The switch did not take the change.";
     } catch (err) { out.textContent = err.message; }
     button.disabled = false;
