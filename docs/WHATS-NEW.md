@@ -7,7 +7,8 @@ exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 Notes for what is not released yet go under `Unreleased`; rename it to the version at the release.
 
-## Unreleased
+## 0.2.8-beta
+Released: 2026-12-23
 
 ### On the switch
 The switch ☰ now has *Enable or disable ports*, *Restart PoE on ports*, *Fan mode* and *Event log*; a port's details have
@@ -16,6 +17,11 @@ The switch ☰ now has *Enable or disable ports*, *Restart PoE on ports*, *Fan m
 
 ### Sites and inventory
 The site ☰ adds, replaces or removes a tag. Inventory > Switches has *Refresh* and *Group by site*.
+
+### Backups
+*Admin > Security* has *Backup now*, *Download*, *Upload and check* (the page then shows the restore
+command), *Delete* and *Delete all but the newest*. A new installation asks whether to restore a backup:
+copy the file to the new server first. Restore is not yet verified on a real server.
 
 ## 0.2.7-beta
 Released: 2026-12-20

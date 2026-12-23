@@ -12,7 +12,7 @@ patched where. In an AV network the question is usually "what is on that port, a
 dark?" This answers it in the browser, without a login on each switch. Small footprint: a modest VM
 is enough. No Docker, never runs as root. English and German.
 
-> **Status: BETA 0.2.7. Well tested on Debian 13.** [What has been verified on real hardware](#tested-on-real-hardware).
+> **Status: BETA 0.2.8. Well tested on Debian 13.** [What has been verified on real hardware](#tested-on-real-hardware).
 
 Formerly *Switch Overview*; folders, the service and the commands keep the name `switch-overview` for now.
 
@@ -162,7 +162,8 @@ NETGEAR AV Line switches:
 - **Write (optional, off by default, SNMPv3 with a write user of its own, enabled per switch):**
   - restart the device on a PoE port (some series): [docs/POE.md](docs/POE.md); on several ports at once (not yet verified on hardware)
   - cable test (same result as the NETGEAR Engage controller)
-  - enable or disable ports (never an uplink), set a port's description, fan mode (not yet verified on hardware)
+  - enable or disable ports (never an uplink)
+  - set a port's description, fan mode (not yet verified on hardware)
   - patch an access port into another untagged VLAN and save the switch configuration (some series, beta): [docs/PATCHING.md](docs/PATCHING.md)
   - **Locate** (blink a switch's LEDs to find it in the rack) and **Dark mode** (LEDs off), on firmware with LED control
   - correct settings that differ from your **switch baseline** and save the configuration, allowed per switch on its own (not yet verified on hardware)

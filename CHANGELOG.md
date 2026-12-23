@@ -2,7 +2,7 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.2.8-beta (2026-12-23)
 
 ```
 + Vendor list opened from a port: a yellow arrow points at the device you came from
