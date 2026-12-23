@@ -168,7 +168,6 @@ function backupFiles() {
   const own = el("input", { type: "password", autocomplete: "current-password" });
   const theirs = el("input", { type: "password", autocomplete: "off" });
   const file = el("input", { type: "file", accept: ".enc" });
-  const command = el("p", {});
   const refused = async (r) => (await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`;
   const download = async (name) => {
     msg.textContent = "";
@@ -182,7 +181,6 @@ function backupFiles() {
   };
   const upload = async () => {
     const chosen = file.files[0];
-    command.replaceChildren();
     if (!chosen) { msg.textContent = "Choose a backup file first."; return; }
     msg.textContent = "Checking the backup …";
     const r = await fetch(`/api/backup/upload?name=${encodeURIComponent(chosen.name)}`, { method: "POST", credentials: "same-origin",
@@ -190,12 +188,21 @@ function backupFiles() {
       body: new Blob([JSON.stringify({ own_password: own.value, backup_password: theirs.value }), "\n", chosen]) });
     seenChanges = null;
     if (!r.ok) { msg.textContent = await refused(r); return; }
-    const done = await r.json();
     theirs.value = "";
-    msg.textContent = "The backup opens and is complete. To restore it, run on the server:";
-    command.replaceChildren(el("code", { translate: "no" }, done.command));
+    msg.textContent = "The backup opens and is complete.";
+    await load();
   };
+  const remove = async () => {
+    const r = await fetch("/api/backup/upload", { method: "DELETE", credentials: "same-origin" });
+    seenChanges = null;
+    msg.textContent = r.ok ? "" : await refused(r);
+    await load();
+  };
+  const waiting = el("div", {});
   const load = () => api("/api/backup/files").then((d) => {
+    waiting.replaceChildren(...d.uploaded.map((u) => el("div", { class: "card-row" },
+      el("span", {}, "Uploaded. To restore it, run on the server:"), " ", el("code", { translate: "no" }, u.command), " ",
+      el("button", { class: "btn light", type: "button", onclick: remove }, "Delete upload"))));
     list.replaceChildren(secTable(["Backup on this server", "Size", ""], d.files.slice(0, 20).map((f) => el("tr", {},
       el("td", { translate: "no" }, f.name), el("td", {}, `${(f.size / 1e6).toFixed(1)} MB`),
       el("td", {}, el("button", { class: "btn light", type: "button", onclick: () => download(f.name) }, "Download")))), "No backup on this server yet."));
@@ -206,7 +213,7 @@ function backupFiles() {
     list,
     el("div", { class: "admin-form" }, el("label", {}, "Restore: backup file", file), el("label", {}, "Its backup password (empty = the current one)", theirs),
       el("button", { class: "btn light", type: "button", onclick: upload }, "Upload and check")),
-    msg, command];
+    msg, waiting];
 }
 
 // what a user who is not an administrator may open; the server applies sites and VLAN lists to it

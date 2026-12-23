@@ -8,6 +8,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + Vendor list opened from a port: a yellow arrow points at the device you came from
 + Switch view: a blue arrow marks the current uplink port(s), all members of a link aggregation
 + Security page: download the backups on this server, upload one to restore it; Backup now there too
++ Installer: a new installation can restore a backup, also with --restore
++ An uploaded backup is deleted after its restore, or with Delete upload
 + Backup now, with the result in a popup; a destination "folder on this server" gets the default folder
 + SNMP traps: the last traps received, and why one was refused
 + Installer: offers to open UDP 162 for SNMP traps from the switch network (ufw)

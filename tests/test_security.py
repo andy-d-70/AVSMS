@@ -237,6 +237,17 @@ class SecurityPageTest(unittest.TestCase):
         self.assertIn(("backup_download",), rows)
         self.assertIn(("backup_upload",), rows)
 
+        waiting = admin.get("/api/backup/files").json()["uploaded"]
+        self.assertEqual(waiting, [{"name": made, "command": reply.json()["command"]}])
+        self.assertEqual(viewer.delete("/api/backup/upload").status_code, 403)
+        self.assertEqual(admin.delete("/api/backup/upload").status_code, 200)
+        self.assertEqual(os.listdir(folder), [])
+        self.assertTrue(os.path.exists(os.path.join(target, made)))          # only the uploaded copy
+        self.assertEqual(admin.delete("/api/backup/upload").status_code, 404)
+        self.assertEqual(admin.get("/api/backup/files").json()["uploaded"], [])
+        rows = sqlite3.connect(self.cfg.database).execute("SELECT action FROM admin_journal").fetchall()
+        self.assertIn(("backup_upload_delete",), rows)
+
     def test_rule_ends_sessions_from_elsewhere(self):
         admin, away = self.client(), self.client(AWAY, "viewer")
         r = self.post(admin, "/api/security/ip-rules/htpasswd/viewer", cidrs=["192.0.2.50", "192.0.2.50/32"])

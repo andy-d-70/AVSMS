@@ -124,7 +124,28 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
             bcfg = backupmod.parse(cfg.backup)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
-        return {"files": [{k: f[k] for k in ("name", "size", "at")} for f in await run(backupmod.files, bcfg)]}
+        return {"files": [{k: f[k] for k in ("name", "size", "at")} for f in await run(backupmod.files, bcfg)],
+                "uploaded": [{"name": n, "command": restore_command(n)} for n in await run(uploaded)]}
+
+    def uploaded() -> list[str]:
+        try:
+            return sorted(n for n in os.listdir(backupmod.upload_folder(cfg)) if backupmod.NAME_RE.match(n))
+        except FileNotFoundError:
+            return []
+
+    def restore_command(name: str) -> str:
+        app_dir = os.path.dirname(backupmod.DEFAULT_FOLDER)
+        return f"sudo {app_dir}/install.sh --restore {os.path.join(backupmod.upload_folder(cfg), name)}"
+
+    @app.delete("/api/backup/upload", dependencies=[Depends(same_origin)])
+    async def backup_upload_delete(request: Request, user=Depends(admin)):
+        names = await run(uploaded)
+        if not names:
+            raise HTTPException(404, "there is no uploaded backup")
+        for name in names:
+            await run(os.unlink, os.path.join(backupmod.upload_folder(cfg), name))
+        request.state.journal_detail = ", ".join(names)
+        return {"ok": True}
 
     # a POST: the own password goes in the body, never in an address
     @app.post("/api/backup/files/{name}", dependencies=[Depends(same_origin)])
@@ -191,8 +212,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(temp)
         request.state.journal_detail = name
-        app_dir = os.path.dirname(backupmod.DEFAULT_FOLDER)
-        return {"file": name, "size": size, "command": f"sudo {app_dir}/install.sh --restore {target}"}
+        return {"file": name, "size": size, "command": restore_command(name)}
 
     @app.get("/api/security")
     async def overview(request: Request, user=Depends(admin)):

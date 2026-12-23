@@ -264,7 +264,7 @@ The number of wrong passwords before a lockout and its duration can be changed o
 The heartbeat warns when switches still use the community `public` or `private`: anyone on the network can read them. Set your own on the switch and in config.yaml, or use SNMPv3.
 
 ### Encrypted backups
-Every update now makes a backup first; if that fails, nothing is changed. Scheduled backups go to a local folder, an NFS mount, a server by scp or an SMB share. They are encrypted with a password you choose on the server (`install.sh --setup backup`); **without it no backup can be opened**, so keep it safe. Each backup is opened and checked before it is copied. Restore with `install.sh --restore FILE`.
+Every update now makes a backup first; if that fails, nothing is changed. Scheduled backups go to a local folder, an NFS mount, a server by scp or an SMB share. They are encrypted with a password you choose on the server (`install.sh --setup backup`); **without it no backup can be opened**, so keep it safe. Each backup is opened and checked before it is copied. Restore with `install.sh --restore FILE`; a new installation can start from a backup.
 
 ### Routers on the map
 MikroTik RouterOS routers appear as tiles and on the map.

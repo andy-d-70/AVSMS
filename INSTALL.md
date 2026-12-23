@@ -666,7 +666,7 @@ the last 10 are kept). If it fails, nothing is changed and the update stops.
 
 ```bash
 sudo /opt/switch-overview/install.sh --setup backup            # password, keys, first schedule
-sudo /opt/switch-overview/install.sh --restore FILE            # asks before it replaces anything
+sudo /opt/switch-overview/install.sh --restore FILE            # asks before it replaces anything; new server: below
 sudo -u switchoverview /opt/switch-overview/venv/bin/python -m switch_overview \
   --config /etc/switch-overview/config.yaml backup verify FILE   # also: run, list
 ```
@@ -683,8 +683,14 @@ sudo -u switchoverview /opt/switch-overview/venv/bin/python -m switch_overview \
   mount is an error, never the local disk); **scp** (the installer makes an SSH key on request
   and shows the host key to confirm); **SMB** (install `smbclient` yourself).
 - *Admin > Security* (administrators, own password): download the backups that lie on this server, or
-  upload one; it is checked and the page shows the restore command to run.
+  upload one; it is checked and the page shows the restore command to run. The uploaded file is
+  deleted after a successful restore, or with *Delete upload*.
 - The restore keeps the replaced files as `*.pre-restore-DATE`.
+- **New server:** copy the backup there (`scp`), clone as for a new installation and run
+  `sudo ./install.sh`; answer *Restore from a backup* with `y` (or `sudo ./install.sh --restore FILE`).
+  It asks the backup password and skips the setup the backup answers. Not in a backup: your own
+  TLS certificate, the SSH key and SMB credentials for backups, firewall rules. New server name or
+  address: `--setup web`. Restore on a new server: not yet tested on a real one.
 
 ## Uninstall
 

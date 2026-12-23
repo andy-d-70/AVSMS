@@ -10,7 +10,8 @@
 #   --non-interactive    ask nothing
 #   --setup WHAT         ask again: web, snmp, discovery, proxy (outbound), ldap, sso, logs, backup
 #   --version TAG        switch to this newer release, then install it
-#   --restore FILE       put an encrypted backup back (the current state is backed up first)
+#   --restore FILE       put an encrypted backup back (the replaced files are kept); on a new
+#                        server: install and restore
 #   --uninstall          remove the service; asks before deleting anything else
 #   --uninstall --purge  remove service, config, users, data, account and app
 set -euo pipefail
@@ -35,7 +36,8 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 
 tmp_config=
-trap '[[ -z $tmp_config ]] || rm -f "$tmp_config"' EXIT
+restore_work=     # an unpacked backup holds every secret: never left behind
+trap '[[ -z $tmp_config ]] || rm -f "$tmp_config"; [[ -z $restore_work ]] || rm -rf -- "$restore_work"' EXIT
 
 # ask VAR "question" [default] - repeats until there is an answer
 ask() {
@@ -715,46 +717,82 @@ fi
 
 # --- restore ------------------------------------------------------------------
 # Puts an encrypted backup back. It is opened and fully checked first (password from the
-# password file, or asked); the current files are kept next to the new ones (*.pre-restore-TIME).
-restore_backup() {
-    local file=$1 work db ts htp
-    [[ -f $CONFIG && -x venv/bin/python ]] || die "install first (sudo ./install.sh), then restore"
-    ((interactive)) || die "--restore needs a terminal"
-    step "Restore $file"
-    work=$(mktemp -d "$STATE_DIR/.restore.XXXXXX")
-    chown "$SVC_USER:$SVC_GROUP" "$work"
-    chmod 700 "$work"
-    if ! (umask 077; as_user venv/bin/python -m switch_overview --config "$CONFIG" backup extract "$file" "$work/files"); then
-        rm -rf -- "$work"
+# password file, or asked). On an installed server the current files are kept next to the new
+# ones (*.pre-restore-TIME); on a new one it replaces the setup questions.
+restore_ts=
+
+installed() { [[ -x venv/bin/python && -e $CONFIG ]] && ! cmp -s "$CONFIG" config.example.yaml; }
+
+# open_backup_file FILE CONFIG [extract options] - checked and unpacked into $restore_work/out/files
+open_backup_file() {
+    local file=$1 config=$2
+    shift 2
+    # not below the service user's own folders: it could swap entries for links while root copies
+    restore_work=$(mktemp -d "$ETC_DIR/.restore.XXXXXX")
+    # a copy: the service user often cannot read where the file was put (a home directory). Only
+    # a backup is handed over: a link in the upload folder must not show it another file
+    if ! cp -- "$file" "$restore_work/backup.enc" || [[ $(head -c 8 "$restore_work/backup.enc" | tr -d '\0') != SOBACKUP ]]; then
+        die "NOT RESTORED: $file is not a backup of this program; nothing was changed"
+    fi
+    mkdir "$restore_work/out"
+    chown "$SVC_USER:$SVC_GROUP" "$restore_work/out"
+    chgrp "$SVC_GROUP" "$restore_work" "$restore_work/backup.enc"
+    chmod 750 "$restore_work"
+    chmod 640 "$restore_work/backup.enc"
+    if ! app "$config" --log-level error backup extract "$@" "$restore_work/backup.enc" "$restore_work/out/files"; then
         die "NOT RESTORED: the backup cannot be opened (see above); nothing was changed"
     fi
+    chown -R root:root "$restore_work"       # from here on only root can change what is copied
+    [[ -z $(find "$restore_work" -type l) ]] || die "NOT RESTORED: a link in the unpacked backup; nothing was changed"
+}
+
+# place_backup DATABASE - puts the unpacked files where the app reads them
+place_backup() {
+    local db=$1 htp
+    restore_ts=$(date +%Y%m%d-%H%M%S)
+    keep_old() { if [[ -e $1 ]]; then mv -f -- "$1" "$1.pre-restore-$restore_ts"; fi; }
+    keep_old "$db"; keep_old "$db-wal"; keep_old "$db-shm"       # an old WAL would spoil the restored file
+    install -m 600 -o "$SVC_USER" -g "$SVC_GROUP" "$restore_work/out/files/data.db" "$db"
+    if [[ -f $restore_work/out/files/otp.key ]]; then
+        keep_old "$(dirname -- "$db")/otp.key"
+        install -m 600 -o "$SVC_USER" -g "$SVC_GROUP" "$restore_work/out/files/otp.key" "$(dirname -- "$db")/otp.key"
+    fi
+    if [[ -f $restore_work/out/files/config.yaml ]]; then
+        [[ ! -e $CONFIG ]] || cp -p -- "$CONFIG" "$CONFIG.pre-restore-$restore_ts"
+        install -m 640 -o root -g "$SVC_GROUP" "$restore_work/out/files/config.yaml" "$CONFIG"
+    fi
+    if [[ -f $restore_work/out/files/htpasswd ]]; then
+        htp=$(helper get "$CONFIG" auth.htpasswd); htp=${htp:-$USERS}
+        [[ ! -e $htp ]] || cp -p -- "$htp" "$htp.pre-restore-$restore_ts"
+        install -m 640 -o root -g "$SVC_GROUP" "$restore_work/out/files/htpasswd" "$htp"
+    fi
+    rm -rf -- "$restore_work"
+}
+
+# delete_upload FILE DATABASE - a file uploaded in the web page has done its job; others stay
+delete_upload() {
+    local folder
+    folder=$(realpath -m -- "$(dirname -- "$2")/uploads")
+    [[ $(dirname -- "$1") == "$folder" ]] || return 0
+    as_user rm -f -- "$1" && echo "The uploaded file was deleted from the server." \
+        || echo "WARNING: the uploaded file could not be deleted: $1"
+}
+
+restore_backup() {       # on an installed server
+    local file=$1 db
+    ((interactive)) || die "--restore needs a terminal"
+    step "Restore $file"
+    open_backup_file "$file" "$CONFIG"
     echo "This replaces the database, config, OTP key and htpasswd file with those of the backup."
     echo "The current files stay next to them as *.pre-restore-<time>."
     if ! no_yes "Restore now? The service is stopped meanwhile."; then
-        rm -rf -- "$work"
+        rm -rf -- "$restore_work"
         echo "not restored"
         exit 0
     fi
     if [[ $mode == systemd ]]; then systemctl stop "$UNIT" || true; else as_pm2 stop "$UNIT" >/dev/null 2>&1 || true; fi
-    ts=$(date +%Y%m%d-%H%M%S)
     db=$(helper get "$CONFIG" database); db=${db:-$STATE_DIR/data.db}
-    keep_old() { if [[ -e $1 ]]; then mv -f -- "$1" "$1.pre-restore-$ts"; fi; }
-    keep_old "$db"; keep_old "$db-wal"; keep_old "$db-shm"       # an old WAL would spoil the restored file
-    install -m 600 -o "$SVC_USER" -g "$SVC_GROUP" "$work/files/data.db" "$db"
-    if [[ -f $work/files/otp.key ]]; then
-        keep_old "$(dirname -- "$db")/otp.key"
-        install -m 600 -o "$SVC_USER" -g "$SVC_GROUP" "$work/files/otp.key" "$(dirname -- "$db")/otp.key"
-    fi
-    if [[ -f $work/files/config.yaml ]]; then
-        cp -p -- "$CONFIG" "$CONFIG.pre-restore-$ts"
-        install -m 640 -o root -g "$SVC_GROUP" "$work/files/config.yaml" "$CONFIG"
-    fi
-    if [[ -f $work/files/htpasswd ]]; then
-        htp=$(helper get "$CONFIG" auth.htpasswd); htp=${htp:-$USERS}
-        [[ ! -e $htp ]] || cp -p -- "$htp" "$htp.pre-restore-$ts"
-        install -m 640 -o root -g "$SVC_GROUP" "$work/files/htpasswd" "$htp"
-    fi
-    rm -rf -- "$work"
+    place_backup "$db"
     app "$CONFIG" check-config >/dev/null || echo "WARNING: the restored config does not pass the check (see above)"
     if [[ $mode == systemd ]]; then
         busy systemctl start "$UNIT" || die "RESTORED, but the service does not start: journalctl -u $UNIT"
@@ -762,11 +800,40 @@ restore_backup() {
         busy as_pm2 restart "$UNIT" || die "RESTORED, but the app does not start: pm2 logs $UNIT"
     fi
     echo
-    echo "RESTORED from $(basename -- "$file"). Old files: *.pre-restore-$ts"
+    echo "RESTORED from $(basename -- "$file"). Old files: *.pre-restore-$restore_ts"
+    delete_upload "$file" "$db"
     echo "Sessions in the restored database may still be valid; users log in again if not."
 }
+
+restore_new() {          # during a first installation: the backup answers the setup questions
+    local file=$1 db=$STATE_DIR/data.db theirs pwfile
+    step "Restore $file"
+    open_backup_file "$file" "$APP_DIR/config.example.yaml" --ask
+    if [[ -f $restore_work/out/files/config.yaml ]]; then
+        theirs=$(helper get "$restore_work/out/files/config.yaml" database)
+        if [[ -n $theirs && $theirs != "$db" ]]; then
+            rm -rf -- "$restore_work"
+            die "NOT RESTORED: the backup keeps its database in $theirs. Install without a restore, set the same 'database' in $CONFIG, then: sudo $APP_DIR/install.sh --restore FILE"
+        fi
+    fi
+    place_backup "$db"
+    echo "RESTORED from $(basename -- "$file")."
+    echo "Not in a backup: your own TLS certificate, SSH key and SMB credentials for backups,"
+    echo "firewall rules. A new server name or address may need: sudo ./install.sh --setup web"
+    remember web
+    remember discovery
+    pwfile=$(backup_password_file)
+    if [[ ! -s $pwfile ]]; then
+        step "Backup password of this server"
+        set_backup_password "$pwfile" "$SVC_GROUP"
+    fi
+}
+
 if [[ -n $restore ]]; then
-    restore_backup "$restore"; exit 0
+    ((interactive)) || die "--restore needs a terminal"
+    if installed; then
+        restore_backup "$restore"; exit 0
+    fi
 fi
 
 # --- software ----------------------------------------------------------------
@@ -895,6 +962,19 @@ first_switch() {
 }
 
 step "Configuration"
+new_config() { [[ ! -e $CONFIG ]] || cmp -s "$CONFIG" config.example.yaml; }
+if [[ -z $restore ]] && ((interactive)) && new_config && no_yes "Restore from a backup of an earlier installation?"; then
+    while true; do
+        ask restore "Backup file, with its path"
+        restore=$(realpath -e -- "$restore" 2>/dev/null) && [[ -f $restore ]] && break
+        echo "no such file (copy it to this server first, e.g. with scp)"
+        restore=
+    done
+fi
+if [[ -n $restore ]]; then
+    new_config || die "NOT RESTORED: $CONFIG is there already; install first, then: sudo $APP_DIR/install.sh --restore FILE"
+    restore_new "$restore"
+fi
 if [[ -e $CONFIG ]] && ! cmp -s "$CONFIG" config.example.yaml; then
     echo "keeping existing $CONFIG"
 else
