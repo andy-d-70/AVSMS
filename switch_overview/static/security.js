@@ -198,6 +198,29 @@ function backupFiles() {
     msg.textContent = r.ok ? "" : await refused(r);
     await load();
   };
+  // under systemd the backup service deletes: wait until the files are gone
+  const deleted = async (r) => {
+    seenChanges = null;
+    if (!r.ok) { msg.textContent = await refused(r); return; }
+    const { names } = await r.json();
+    msg.textContent = "Deleting …";
+    for (let i = 0; i < 20; i++) {
+      const d = await api("/api/backup/files");
+      if (!d.files.some((f) => f.deletable && names.includes(f.name))) { msg.textContent = "Deleted."; await load(); return; }
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+    msg.textContent = "Not deleted yet: see the log of the backup service.";
+    await load();
+  };
+  const removeFile = async (name) => {
+    if (!window.confirm(`Delete the backup ${name} from this server?`)) return;
+    await deleted(await fetch(`/api/backup/files/${encodeURIComponent(name)}`, { method: "DELETE", credentials: "same-origin" }));
+  };
+  const removeAll = async () => {
+    if (!window.confirm("Delete all backups on this server except the newest one?")) return;
+    await deleted(await fetch("/api/backup/delete-all", { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ own_password: own.value }) }));
+  };
   const waiting = el("div", {});
   const load = () => api("/api/backup/files").then((d) => {
     waiting.replaceChildren(...d.uploaded.map((u) => el("div", { class: "card-row" },
@@ -205,11 +228,14 @@ function backupFiles() {
       el("button", { class: "btn light", type: "button", onclick: remove }, "Delete upload"))));
     list.replaceChildren(secTable(["Backup on this server", "Size", ""], d.files.slice(0, 20).map((f) => el("tr", {},
       el("td", { translate: "no" }, f.name), el("td", {}, `${(f.size / 1e6).toFixed(1)} MB`),
-      el("td", {}, el("button", { class: "btn light", type: "button", onclick: () => download(f.name) }, "Download")))), "No backup on this server yet."));
+      el("td", {}, el("button", { class: "btn light", type: "button", onclick: () => download(f.name) }, "Download"), " ",
+        f.deletable ? el("button", { class: "btn light", type: "button", onclick: () => removeFile(f.name) }, "Delete") : null))), "No backup on this server yet."),
+      ...(d.files.filter((f) => f.deletable).length > 1
+        ? [el("div", { class: "card-row" }, el("button", { class: "btn light", type: "button", onclick: removeAll }, "Delete all but the newest"))] : []));
   }).catch((e) => { list.replaceChildren(el("p", { class: "muted" }, e.message)); });
   load();
   return [el("div", { class: "card-row" }, el("button", { class: "btn light", type: "button", onclick: () => backupNow(msg).then(load) }, "Backup now")),
-    el("div", { class: "admin-form" }, el("label", {}, "Your own password (for download and upload)", own)),
+    el("div", { class: "admin-form" }, el("label", {}, "Your own password (for download, upload and Delete all)", own)),
     list,
     el("div", { class: "admin-form" }, el("label", {}, "Restore: backup file", file), el("label", {}, "Its backup password (empty = the current one)", theirs),
       el("button", { class: "btn light", type: "button", onclick: upload }, "Upload and check")),

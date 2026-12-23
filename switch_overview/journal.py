@@ -129,6 +129,8 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/backup/files/{name}"): "backup_download",
     ("POST", "/api/backup/upload"): "backup_upload",
     ("DELETE", "/api/backup/upload"): "backup_upload_delete",
+    ("DELETE", "/api/backup/files/{name}"): "backup_delete",
+    ("POST", "/api/backup/delete-all"): "backup_delete_all",
 }
 # these write their own, more exact entry
 OWN = {

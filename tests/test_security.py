@@ -1,5 +1,8 @@
 """Security page and the login network gate (python -m unittest -v)."""
+import argparse
 import asyncio
+import contextlib
+import io
 import json
 import os
 import dataclasses
@@ -7,9 +10,11 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
+from switch_overview import __main__ as cli
 from switch_overview import auth, backup, config, demo, otp, sso
 from switch_overview.store import Store
 from switch_overview.web import create_app
@@ -247,6 +252,76 @@ class SecurityPageTest(unittest.TestCase):
         self.assertEqual(admin.get("/api/backup/files").json()["uploaded"], [])
         rows = sqlite3.connect(self.cfg.database).execute("SELECT action FROM admin_journal").fetchall()
         self.assertIn(("backup_upload_delete",), rows)
+
+    def test_backups_are_deleted_only_on_this_server(self):
+        nowhere = os.path.join(self.tmp.name, "none")     # never the real folders of an installation on this machine
+        for name in ("PRE_UPGRADE_DIR", "DEFAULT_FOLDER"):
+            patch = mock.patch.object(backup, name, nowhere)
+            patch.start()
+            self.addCleanup(patch.stop)
+        here, share = os.path.join(self.tmp.name, "out"), os.path.join(self.tmp.name, "share")
+        names = [f"backup-202601{day:02d}-000000.tar.gz.enc" for day in (1, 2, 3)]
+        for folder, kept in ((here, names), (share, names[:1])):
+            os.makedirs(folder)
+            for name in kept:
+                with open(os.path.join(folder, name), "w") as fh:
+                    fh.write("x")
+        self.cfg.backup = {"destinations": [{"type": "local", "path": here}, {"type": "nfs", "path": share}]}
+        admin, viewer = self.client(), self.client(user="viewer")
+        self.assertEqual(viewer.delete(f"/api/backup/files/{names[1]}").status_code, 403)
+        self.assertEqual(viewer.post("/api/backup/delete-all", json={"own_password": PW}).status_code, 403)
+        for name in ("pw", "..%2Fpw", "backup-20000101-000000.tar.gz.enc"):
+            self.assertEqual(admin.delete(f"/api/backup/files/{name}").status_code, 404, name)
+        self.assertEqual(admin.delete(f"/api/backup/files/{names[1]}").json(), {"names": [names[1]]})
+        self.assertEqual(sorted(os.listdir(here)), [names[0], names[2]])
+        self.assertEqual(admin.post("/api/backup/delete-all", json={"own_password": "wrong"}).status_code, 403)
+        self.assertEqual(self.post(admin, "/api/backup/delete-all").json(), {"names": [names[0]]})
+        self.assertEqual(os.listdir(here), [names[2]])                  # the newest stays
+        self.assertEqual(os.listdir(share), [names[0]])                 # a share is never touched
+        listed = {f["name"]: f["deletable"] for f in admin.get("/api/backup/files").json()["files"]}
+        self.assertEqual(listed, {names[2]: True, names[0]: False})
+        self.assertEqual(self.post(admin, "/api/backup/delete-all").status_code, 409)
+        with open(os.path.join(share, "backup-20260104-000000.tar.gz.enc"), "w") as fh:
+            fh.write("x")
+        self.assertEqual(self.post(admin, "/api/backup/delete-all").status_code, 409)
+        self.assertEqual(os.listdir(here), [names[2]])
+        rows = sqlite3.connect(self.cfg.database).execute("SELECT action FROM admin_journal").fetchall()
+        self.assertIn(("backup_delete",), rows)
+        self.assertIn(("backup_delete_all",), rows)
+
+    def test_a_delete_request_starts_no_backup(self):
+        backup.request_delete(self.cfg, ["backup-20260101-000000.tar.gz.enc"])
+        self.assertFalse(backup.take_request(self.cfg))
+        self.assertEqual(backup.take_deletes(self.cfg), ["backup-20260101-000000.tar.gz.enc"])
+        self.assertEqual(backup.take_deletes(self.cfg), [])
+        for first, second in ((backup.request, None), (None, backup.request)):     # either order: "Backup now" stays
+            if first:
+                first(self.cfg)
+            backup.request_delete(self.cfg, ["backup-20260101-000000.tar.gz.enc"])
+            if second:
+                second(self.cfg)
+            self.assertTrue(backup.take_request(self.cfg))
+            backup.take_deletes(self.cfg)
+
+    def test_under_systemd_the_backup_unit_deletes(self):
+        here = os.path.join(self.tmp.name, "out")
+        os.makedirs(here)
+        name = "backup-20260101-000000.tar.gz.enc"
+        with open(os.path.join(here, name), "w") as fh:
+            fh.write("x")
+        self.cfg.backup = {"destinations": [{"type": "local", "path": here}]}
+        unit = os.path.join(self.tmp.name, "unit.path")
+        open(unit, "w").close()
+        nowhere = os.path.join(self.tmp.name, "none")
+        with mock.patch.object(backup, "PATH_UNIT", unit), mock.patch.dict(os.environ, {"INVOCATION_ID": "x"}), \
+                mock.patch.object(backup, "PRE_UPGRADE_DIR", nowhere), mock.patch.object(backup, "DEFAULT_FOLDER", nowhere):
+            self.assertEqual(self.client().delete(f"/api/backup/files/{name}").status_code, 200)
+            self.assertEqual(os.listdir(here), [name])                  # the app itself removes nothing
+            args = argparse.Namespace(action="run", if_due=True, config="unused", pre_upgrade_dir=None)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.cmd_backup(self.cfg, args), 0)     # what the unit runs
+            self.assertEqual(os.listdir(here), [])
+            self.assertFalse(os.path.exists(backup.request_path(self.cfg)))
 
     def test_rule_ends_sessions_from_elsewhere(self):
         admin, away = self.client(), self.client(AWAY, "viewer")

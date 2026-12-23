@@ -684,7 +684,8 @@ sudo -u switchoverview /opt/switch-overview/venv/bin/python -m switch_overview \
   and shows the host key to confirm); **SMB** (install `smbclient` yourself).
 - *Admin > Security* (administrators, own password): download the backups that lie on this server, or
   upload one; it is checked and the page shows the restore command to run. The uploaded file is
-  deleted after a successful restore, or with *Delete upload*.
+  deleted after a successful restore, or with *Delete upload*. *Delete* removes one backup, *Delete all
+  but the newest* the others; only in folders on this server, never on NFS, scp or SMB.
 - The restore keeps the replaced files as `*.pre-restore-DATE`.
 - **New server:** copy the backup there (`scp`), clone as for a new installation and run
   `sudo ./install.sh`; answer *Restore from a backup* with `y` (or `sudo ./install.sh --restore FILE`).

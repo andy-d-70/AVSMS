@@ -10,6 +10,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + Security page: download the backups on this server, upload one to restore it; Backup now there too
 + Installer: a new installation can restore a backup, also with --restore
 + An uploaded backup is deleted after its restore, or with Delete upload
++ Security page: delete a backup on this server, or all but the newest
 + Backup now, with the result in a popup; a destination "folder on this server" gets the default folder
 + SNMP traps: the last traps received, and why one was refused
 + Installer: offers to open UDP 162 for SNMP traps from the switch network (ufw)
@@ -33,6 +34,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 + SNMP settings of a switch: Test button (read, then the location written back unchanged) with ok / not ok per step, no secrets shown
 + Switch view: SNMP version (v2c or v3) shown next to temperature and PoE (administrators)
 + SNMP settings of a switch: use an SNMP profile (or the default), then Test and Save
+- Installer: a first installation with nothing newer no longer asks, where Enter stopped it
 - After disabling or enabling ports, link, PoE and neighbour are read again for a minute; a disabled port shows neither neighbour nor power
 - Router: its uplinks and standby link are coloured in the site list too; the port details no longer jump
 - A neighbour's port number is shown rather than the description typed on that port

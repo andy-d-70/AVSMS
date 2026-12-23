@@ -378,6 +378,8 @@ def cmd_backup(cfg: config.AppCfg, args) -> int:
             return 0
         if args.action == "run":
             if args.if_due:                             # the timer: quiet unless the schedule says so
+                for name in backup.delete(bcfg, backup.take_deletes(cfg)):    # asked for in the web page
+                    print(f"backup {name}: deleted")
                 if not (asked or backup.due(cfg, bcfg)):
                     return 0
                 try:

@@ -519,6 +519,8 @@ offer_release() {
             || die "$want_version: no such release, or not newer than the installed ${here:-code}"
     elif ((!${#tags[@]} && !dev)); then
         echo "installed: ${here:-unknown} - there is nothing newer"
+        # a first installation goes on: there is nothing installed to leave as it is
+        if [[ ! -e $CONFIG ]] || cmp -s "$CONFIG" "$APP_DIR/config.example.yaml"; then return 0; fi
         ask choice "Run the installation checks anyway (y/N)" "n"
         [[ $choice =~ ^[yYjJ] ]] || { echo "Stopped, nothing was changed."; exit 0; }
         return 0

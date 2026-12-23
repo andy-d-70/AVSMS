@@ -610,15 +610,72 @@ def request_path(cfg) -> str:
 
 
 def request(cfg) -> None:
-    os.close(os.open(request_path(cfg), os.O_WRONLY | os.O_CREAT, 0o600))
+    os.close(os.open(request_path(cfg), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
 
 
 def take_request(cfg) -> bool:
+    """Whether a backup was asked for. The file is also there, saying "delete", only to start the unit."""
     try:
+        with open(request_path(cfg), "rb") as fh:
+            word = fh.read(16)
         os.unlink(request_path(cfg))
     except OSError:
         return False
-    return True
+    return word != b"delete"
+
+
+# deleting goes the same way: the names are left in a file and the backup unit removes them
+def delete_path(cfg) -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(cfg.database)), "backup.delete")
+
+
+def request_delete(cfg, names: list[str]) -> None:
+    fd = os.open(delete_path(cfg), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.write(fd, "".join(f"{n}\n" for n in names).encode())
+    finally:
+        os.close(fd)
+    try:                                    # a waiting "Backup now" stays one
+        fd = os.open(request_path(cfg), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return
+    try:
+        os.write(fd, b"delete")
+    finally:
+        os.close(fd)
+
+
+def take_deletes(cfg) -> list[str]:
+    taken = delete_path(cfg) + ".taken"
+    try:                            # renamed first: what is asked for meanwhile starts a new list
+        os.replace(delete_path(cfg), taken)
+        with open(taken, encoding="utf-8", errors="replace") as fh:
+            names = fh.read().split()
+        os.unlink(taken)
+    except OSError:
+        return []
+    return names
+
+
+def local_folders(bcfg: BackupCfg) -> list[str]:
+    """The backup folders on this server itself: only there a backup is ever deleted by hand."""
+    return [*(d.path for d in bcfg.destinations if d.type == "local"), PRE_UPGRADE_DIR, DEFAULT_FOLDER]
+
+
+def delete(bcfg: BackupCfg, names: list[str]) -> list[str]:
+    """Removes these backups from the folders on this server; anything not named like a backup is left alone."""
+    removed = set()
+    for folder in local_folders(bcfg):
+        for name in names:
+            if NAME_RE.match(name):
+                try:
+                    os.unlink(os.path.join(folder, name))
+                    removed.add(name)
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    log.warning("backup: cannot delete %s in %s: %s", name, folder, exc.strerror)
+    return sorted(removed)
 
 
 def running(cfg) -> bool:
@@ -667,6 +724,9 @@ def files(bcfg: BackupCfg) -> list[dict[str, Any]]:
                         found[e.name] = {"name": e.name, "size": info.st_size, "at": info.st_mtime, "path": e.path}
         except OSError:
             continue                    # not there (yet), or a share that is not mounted
+    local = local_folders(bcfg)
+    for name, f in found.items():          # "deletable": a copy lies on this server (not only on a share)
+        f["deletable"] = any(os.path.isfile(os.path.join(folder, name)) for folder in local)
     return sorted(found.values(), key=lambda f: f["name"], reverse=True)
 
 

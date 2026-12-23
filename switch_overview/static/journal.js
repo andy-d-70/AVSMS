@@ -8,7 +8,7 @@ const ACTION_LABELS = {
   login: "Signed in", logout: "Signed out", login_failed: "Sign-in FAILED", ip_refused: "Sign-in refused (network)", lockout: "Account locked out",
   user_add: "Added user", user_change: "Changed user", user_delete: "Deleted user",
   otp_reset: "Reset OTP", otp_exempt: "Exempted from OTP", otp_unexempt: "Removed OTP exemption",
-  otp_setup: "Set up OTP", otp_backup_codes: "New backup codes", backup_now: "Backup started by hand", backup_download: "Downloaded a backup", backup_upload: "Uploaded a backup", backup_upload_delete: "Deleted the uploaded backup", otp_disable: "Removed own OTP",
+  otp_setup: "Set up OTP", otp_backup_codes: "New backup codes", backup_now: "Backup started by hand", backup_download: "Downloaded a backup", backup_upload: "Uploaded a backup", backup_upload_delete: "Deleted the uploaded backup", backup_delete: "Deleted a backup", backup_delete_all: "Deleted old backups", otp_disable: "Removed own OTP",
   password_change: "Changed own password", password_reset: "Reset password by mail",
   switch_enable: "Enabled switch", switch_disable: "Disabled switch", switch_add: "Added switch", switch_unadd: "Took switch out of a site",
   switch_move: "Moved switch", switch_sites: "Changed sites of switch", switch_remove: "Removed switch", discover: "Discovered", discovered_forget: "Forgot discovered device",

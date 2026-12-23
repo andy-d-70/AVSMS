@@ -16,6 +16,7 @@ def part(first: str, after: str) -> str:
 
 # the real functions; the "new installer" it restarts only says what it got
 SCRIPT = "\n".join(['set -euo pipefail', 'APP_DIR=$1; interactive=$2; want_version=$3; uninstall=0; args=(--systemd)',
+                    'CONFIG=$1.config',
                     part("die() {", "tmp_config="), part("# ask VAR", "ask_secret() {"),
                     part("# --- newer release", "# --- service account"), 'echo "CONTINUED"'])
 
@@ -33,6 +34,8 @@ class ReleaseOfferTest(unittest.TestCase):
         self.git(None, "init", "-q", "-b", "main", str(self.origin))
         self.release("v0.1.0-beta", 1)
         self.git(None, "clone", "-q", str(self.origin), str(self.app))
+        self.config = Path(f"{self.app}.config")                # an installation that exists
+        self.config.write_text("demo: true\n")
 
     def git(self, where, *args, env=None):
         command = ["git", *(["-C", str(where)] if where else []), *args]
@@ -64,6 +67,12 @@ class ReleaseOfferTest(unittest.TestCase):
         self.assertIn("CONTINUED", self.offer("y\n").stdout)             # the installation checks on request
         self.assertNotIn("CONTINUED", self.offer("n\n").stdout)
         self.assertEqual(self.installed(), "v0.1.0-beta")
+
+    def test_a_first_installation_goes_on_without_asking(self):
+        self.config.unlink()
+        out = self.offer("").stdout
+        self.assertIn("nothing newer", out)
+        self.assertIn("CONTINUED", out)
 
     def test_the_development_version_is_offered_and_never_recommended(self):
         self.release("unreleased work", 2)                              # on main, but no release

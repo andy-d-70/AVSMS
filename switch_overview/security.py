@@ -124,7 +124,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
             bcfg = backupmod.parse(cfg.backup)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
-        return {"files": [{k: f[k] for k in ("name", "size", "at")} for f in await run(backupmod.files, bcfg)],
+        return {"files": [{k: f[k] for k in ("name", "size", "at", "deletable")} for f in await run(backupmod.files, bcfg)],
                 "uploaded": [{"name": n, "command": restore_command(n)} for n in await run(uploaded)]}
 
     def uploaded() -> list[str]:
@@ -146,6 +146,38 @@ def register(app: FastAPI, state: dict[str, Any], cfg, admin, confirm, same_orig
             await run(os.unlink, os.path.join(backupmod.upload_folder(cfg), name))
         request.state.journal_detail = ", ".join(names)
         return {"ok": True}
+
+    async def remove_backups(request: Request, bcfg, names: list[str]) -> dict[str, Any]:
+        if through_systemd():       # the app may not write the backup folders: the backup unit deletes
+            await run(backupmod.request_delete, cfg, names)
+        else:
+            await run(backupmod.delete, bcfg, names)
+        request.state.journal_detail = ", ".join(names)[:500]
+        return {"names": names}
+
+    async def deletable() -> tuple[Any, list[dict[str, Any]]]:
+        try:
+            bcfg = backupmod.parse(cfg.backup)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return bcfg, await run(backupmod.files, bcfg)
+
+    @app.delete("/api/backup/files/{name}", dependencies=[Depends(same_origin)])
+    async def backup_delete(name: str, request: Request, user=Depends(admin)):
+        bcfg, found = await deletable()
+        if not any(f["name"] == name and f["deletable"] for f in found):
+            raise HTTPException(404, "there is no backup of this name")
+        return await remove_backups(request, bcfg, [name])
+
+    # all but the newest, so that one click never leaves no backup at all
+    @app.post("/api/backup/delete-all", dependencies=[Depends(same_origin)])
+    async def backup_delete_all(body: _Body, request: Request, user=Depends(admin)):
+        await confirm(user, body.own_password, dangerous=True)
+        bcfg, found = await deletable()
+        names = [f["name"] for f in found if f["deletable"]][1:]      # the newest one on this server stays
+        if not names:
+            raise HTTPException(409, "there is nothing to delete: the newest backup stays")
+        return await remove_backups(request, bcfg, names)
 
     # a POST: the own password goes in the body, never in an address
     @app.post("/api/backup/files/{name}", dependencies=[Depends(same_origin)])
