@@ -180,7 +180,7 @@ class Colors(BaseModel):
         return {vid: snmp.text(t)[:64] for vid, t in v.items()}     # shown as text only
 
 
-LOGIN_DEFAULTS = {"heading": "AV Switch Management System", "subtitle": "Read-only VLAN and port overview"}
+LOGIN_DEFAULTS = {"heading": "AV Switch Management System", "subtitle": "AV Switch Management System"}
 
 
 # General options for everybody; a user may override them in the browser. key: (default, allowed values)
@@ -1049,6 +1049,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
 
         return {
             **({"removed": removal.listing(cfg)} if user["admin"] else {}),
+            **({"dismissed": [{"host": h, **v} for h, v in sorted((await asyncio.to_thread(state["store"].dismissed_all)).items())]}
+               if user["admin"] else {}),
             "title": await headline(),
             "poll_interval_s": cfg.poll_interval_s,
             "vlan_colors": await vlan_colors("", user), "vlan_types": await vlan_types("", user),

@@ -714,7 +714,7 @@ function renderSites(data, discovered = []) {
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
     me.can_edit_colors && (me.admin || data.sites.some((s) => canOn(s, "colors"))) ? el("button", { class: "btn light", type: "button", onclick: () => openImport(data) }, "Import VLAN colours") : null),
     !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", tagBar || "", list, discoveredFolder(discovered, managed(data.sites)) || "",
-    removedCard(data.removed) || "");
+    removedCard(data.removed) || "", dismissedCard(data.dismissed) || "");
   $("#sites").replaceChildren(el("div", { class: "layout dash" }, side.node, main));
   followRefresh();               // a refresh that was started before this page was drawn goes on showing its circle
   if (wantSite) { showSite(wantSite); wantSite = null; }
@@ -969,6 +969,12 @@ async function forgetEntry(e) {
   catch (err) { window.alert(err.message); }
 }
 
+async function dismissEntry(e) {
+  if (!window.confirm(`Stop offering ${e.host} for discovery? An administrator can restore it on the Sites page, under "Not asked again".`)) return;
+  try { await api("/api/explore/dismiss", { method: "POST", body: JSON.stringify({ address: e.host, name: e.name || "" }) }); await render(); }
+  catch (err) { window.alert(err.message); }
+}
+
 async function setEnabled(sw, enabled) {
   if (!enabled && !window.confirm(`Disable ${sw.name}? It is not polled again until somebody enables it.`)) return;
   try {
@@ -1146,6 +1152,19 @@ function removedCard(removed) {
       el("td", { class: "choices" }, el("button", { class: "btn light", type: "button", onclick: () => restore(r) }, "Restore")))))));
 }
 
+function dismissedCard(dismissed) {
+  if (!dismissed || !dismissed.length) return null;
+  const restore = async (d) => {
+    try { await api(`/api/explore/dismissed/${encodeURIComponent(d.host)}/restore`, { method: "POST" }); await render(); }
+    catch (e) { window.alert(e.message); }
+  };
+  return el("div", { class: "card discovered" },
+    el("div", { class: "card-head" }, el("h2", {}, "Not asked again"), el("span", { class: "muted" }, "Addresses discovery stopped offering")),
+    el("table", { class: "ports" }, el("tbody", {}, ...dismissed.map((d) => el("tr", {}, el("td", { class: "num" }, d.host),
+      el("td", { class: "muted" }, d.name || ""),
+      el("td", { class: "choices" }, el("button", { class: "btn light", type: "button", onclick: () => restore(d) }, "Restore")))))));
+}
+
 // "☰" menu of one row. A popover lies above the table, so it is never clipped.
 function entryMenu(e, sites, selection) {
   const menu = el("div", { class: "menu", popover: "auto" });
@@ -1176,6 +1195,7 @@ function entryItems(menu, e, sites) {
       ...(me.admin ? [item("New site …", () => openAdd(e, "new"))] : []), el("hr"));
   }
   menu.append(item("Look up DNS again", () => lookUp(e).then(render, (err) => window.alert(err.message))));
+  if (!e.switch_id) menu.append(item("Don't ask about this again", () => dismissEntry(e)));
   if (e.added || !e.switch_id) menu.append(item("Remove", () => forgetEntry(e)));
 }
 
@@ -1741,6 +1761,16 @@ const exploreRow = (cls, ...content) => $("#explore-list").append(el("div", { cl
 const exploreLine = (...content) => exploreRow("found-row", ...content);
 const deviceRow = (isSwitch, name, details, ...more) => exploreRow(isSwitch ? "found-row" : "found-row other",
   el("b", {}, name), el("span", {}, details), ...(isSwitch ? [] : [el("span", {}, "not a switch")]), ...more);
+// a button to stop discovery from ever offering this address again, until restored on the Sites page
+function dismissBtn(address, name) {
+  const btn = el("button", { class: "btn act", type: "button" }, "Don't ask again");
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try { await api("/api/explore/dismiss", { method: "POST", body: JSON.stringify({ address, name: name || "" }) }); btn.replaceWith(el("span", { class: "muted" }, "won't ask again")); }
+    catch (e) { btn.disabled = false; window.alert(e.message); }
+  };
+  return btn;
+}
 
 // -> the answer; {ok: false} if refused; null if the login ended
 async function askOne(t) {
@@ -1751,11 +1781,11 @@ async function askOne(t) {
     if (r.ok) {
       deviceRow(r.entry.switch, r.entry.name || r.address, `${r.entry.model || "unknown model"} · ${r.address}`,
         el("span", { class: "muted" }, `${t.from_name} port ${t.port}`));
-    } else exploreLine(el("span", { class: "muted" }, `${t.address} did not answer`));
+    } else exploreLine(el("span", { class: "muted" }, `${t.address} did not answer`), dismissBtn(t.address, t.name));
     return r;
   } catch (e) {
     if (e instanceof LoginRequired) { $("#explore").close(); return null; }
-    exploreLine(el("span", { class: "muted" }, `${t.address}: ${e.message}`));
+    exploreLine(el("span", { class: "muted" }, `${t.address}: ${e.message}`), dismissBtn(t.address, t.name));
     return { ok: false };
   }
 }
@@ -1766,7 +1796,8 @@ function skipped(plan) {
   return [plan.in_overview ? `${plan.in_overview} already in the overview` : "",
     plan.known ? `${plan.known} already discovered` : "",
     plan.no_address ? `${plan.no_address} announce no IPv4 management address` : "",
-    plan.outside ? `${plan.outside} outside discovery.networks (${outside.join(", ")}${plan.outside > outside.length ? ", …" : ""})` : ""]
+    plan.outside ? `${plan.outside} outside discovery.networks (${outside.join(", ")}${plan.outside > outside.length ? ", …" : ""})` : "",
+    plan.dismissed ? `${plan.dismissed} not asked again` : ""]
     .filter(Boolean).join(", ");
 }
 
@@ -1774,14 +1805,14 @@ function skipped(plan) {
 async function neighbourPlan(request, progress) {
   const parts = [];
   for (let i = 0; request.nodes && i < request.nodes.length; i += 20) parts.push({ ...request, nodes: request.nodes.slice(i, i + 20) });
-  const plan = { targets: [], known: 0, outside: 0, in_overview: 0, no_address: 0, outside_addresses: [], failed: [], listed: [] };
+  const plan = { targets: [], known: 0, outside: 0, in_overview: 0, no_address: 0, dismissed: 0, outside_addresses: [], failed: [], listed: [] };
   const asked = new Set();
   for (const [i, part] of (parts.length ? parts : [request]).entries()) {
     if (exploring.stop) break;
     if (parts.length > 1) progress(`${i * 20} of ${request.nodes.length}`);
     const p = await api("/api/explore/targets", { method: "POST", body: JSON.stringify(part) });
     for (const t of p.targets) if (!asked.has(t.address)) { asked.add(t.address); plan.targets.push(t); }
-    for (const key of ["known", "outside", "in_overview", "no_address"]) plan[key] += p[key];
+    for (const key of ["known", "outside", "in_overview", "no_address", "dismissed"]) plan[key] += p[key];
     plan.outside_addresses.push(...p.outside_addresses);
     plan.failed.push(...p.failed); plan.listed.push(...p.listed);
   }
@@ -1803,7 +1834,7 @@ async function explore(title, request, quiet = false) {
     stop.hidden = true;
     if (run.stop) return;
     const aside = skipped(plan);
-    for (const f of plan.failed) exploreLine(el("span", { class: "muted" }, `${f.name} could not be read: ${f.reason}`));
+    for (const f of plan.failed) exploreLine(el("span", { class: "muted" }, `${f.name} could not be read: ${f.reason}`), dismissBtn(f.host, f.name));
     const n = plan.targets.length;
     if (!n) {
       head.textContent = `No new neighbour to ask.${aside ? ` (${aside})` : ""}`;
@@ -1862,7 +1893,7 @@ async function crawl(depth) {
         if (run.stop) break;
         head.textContent = `Hop ${hop}: reading neighbours … (${run.asked} asked, ${answered} answered)`;
         const plan = await api("/api/explore/targets", { method: "POST", body: JSON.stringify(request) });
-        for (const f of plan.failed) exploreLine(el("span", { class: "muted" }, `${f.name} could not be read: ${f.reason}`));
+        for (const f of plan.failed) exploreLine(el("span", { class: "muted" }, `${f.name} could not be read: ${f.reason}`), dismissBtn(f.host, f.name));
         first = first || plan;
         for (const d of plan.listed) if (d.switch) walk(d.host);
         for (const t of plan.targets) {
@@ -2652,6 +2683,7 @@ const ICONS = {
   video: [["rect", { x: 2, y: 6, width: 14, height: 12, rx: 2 }], ["path", { d: "M16 10l6-3v10l-6-3z" }]],
   computer: [["rect", { x: 4, y: 5, width: 16, height: 10, rx: 1.5 }], ["path", { d: "M2 19h20" }]],
   printer: [["rect", { x: 3, y: 9, width: 18, height: 8, rx: 1.5 }], ["path", { d: "M7 9V4h10v5M7 14h10v6H7z" }]],
+  ap: [["rect", { x: 7, y: 15, width: 10, height: 3.5, rx: 1.3 }], ["path", { d: "M12 15v-3" }], ["path", { d: "M8.3 8.3a5.2 5.2 0 0 1 7.4 0M5.8 5.8a8.8 8.8 0 0 1 12.4 0" }]],
 };
 // a link for those who have the vendor lists, else the name
 // from = { switch, port, mac } of the device it was clicked on: the list points at it
@@ -2662,9 +2694,9 @@ const vendorLink = (name, title, from) => {
   const hash = `#/devices/${encodeURIComponent("=" + name)}`;
   return el("a", { class: "nlink", href: hash, title, onclick: () => { cameFrom = from ? { ...from, mac: hexOnly(from.mac), hash } : null; } }, name);
 };
-function vendorIcon(vendor) {
-  if (!vendor) return "";
-  const kind = (VENDOR_KINDS.find(([, re]) => re.test(vendor)) || [])[0];
+function vendorIcon(vendor, isAp) {
+  if (!vendor && !isAp) return "";
+  const kind = isAp ? "ap" : (VENDOR_KINDS.find(([, re]) => re.test(vendor)) || [])[0];
   const node = svg("svg", { class: "vicon", viewBox: "0 0 24 24", "aria-hidden": "true" });
   if (kind) {
     node.setAttribute("fill", "none"); node.setAttribute("stroke", "currentColor");
@@ -2676,7 +2708,7 @@ function vendorIcon(vendor) {
     svg("circle", { cx: 12, cy: 12, r: 11, fill: `hsl(${hue} 45% 42%)` }, node);
     svg("text", { x: 12, y: 16.5, "text-anchor": "middle", "font-size": 13, "font-weight": 700, fill: "#fff" }, node).textContent = (vendor.match(/\p{L}|\p{N}/u) || ["?"])[0].toUpperCase();
   }
-  node.setAttribute("title", vendor);
+  node.setAttribute("title", vendor ? (isAp ? `${vendor} (access point)` : vendor) : "access point");
   return node;
 }
 
@@ -2687,8 +2719,10 @@ function devicesCard(sw, showPort, portRows) {
   const here = viewed, cells = new Map();
   const rows = () => {
     const list = d.ports.flatMap((p) => p.neighbors.map((n) => ({ port: p.port, name: neighbor(n) || n.address || "unknown", ips: n.address ? [n.address] : [],
-      mac: n.vendor === undefined ? "" : n.chassis, vendor: n.vendor || "", dns: "", vlan: null, seen: null, switch_id: n.switch_id, trunk: p.tagged?.length ? p.tagged.length + (p.untagged ? 1 : 0) : 0, lldp: n.sys_name || "", raw: neighborRaw(n), theirs: neighborPort(n) || "" })));
+      mac: n.vendor === undefined ? "" : n.chassis, vendor: n.vendor || "", dns: "", vlan: null, seen: null, switch_id: n.switch_id, trunk: p.tagged?.length ? p.tagged.length + (p.untagged ? 1 : 0) : 0, lldp: n.sys_name || "", raw: neighborRaw(n), theirs: neighborPort(n) || "", ap: !!n.ap })));
+    const downPorts = new Set(d.ports.filter((p) => p.admin === "down").map((p) => p.port));
     for (const c of here.devices?.items || []) {
+      if (downPorts.has(c.port)) continue;    // a disabled port shows no client, same as no neighbour
       // the same device as an LLDP neighbour of that port: one line
       const same = list.find((r) => r.port === c.port && !r.seen && ((c.lldp && r.lldp === c.lldp) || r.ips.some((ip) => c.ips.includes(ip))));
       const extra = { mac: c.mac.replace(/(..)(?=.)/g, "$1:"), vendor: c.vendor, dns: c.dns || "", vlan: c.vlan, seen: c.seen, tags: c.tags };
@@ -2744,7 +2778,7 @@ function devicesCard(sw, showPort, portRows) {
         el("td", { class: "num" }, String(r.port)),
         el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name, r.type ? " " : null, typeMark(r.type),
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
-        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor), tagDots(r), r.vendor ? vendorLink(r.vendor, "All devices of this vendor", { switch: sw.id, port: r.port, mac: r.mac }) : ""),
+        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor, r.ap), tagDots(r), r.vendor ? vendorLink(r.vendor, "All devices of this vendor", { switch: sw.id, port: r.port, mac: r.mac }) : ""),
         el("td", {}, r.vlan !== null ? String(r.vlan) : r.trunk ? `trunk (${r.trunk} VLANs)` : ""), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
     count.textContent = !here.devices ? "looking …" : words.length ? `${found.filter((r) => !r.fold).length} match`
       : here.pinned === null ? "click a port, or search above" : `port ${here.pinned}: ${found.filter((r) => !r.fold).length} seen`;

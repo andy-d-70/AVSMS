@@ -21,7 +21,7 @@ The site ☰ adds, replaces or removes a tag. Inventory > Switches has *Refresh*
 ### Backups
 *Admin > Security* has *Backup now*, *Download*, *Upload and check* (the page then shows the restore
 command), *Delete* and *Delete all but the newest*. A new installation asks whether to restore a backup:
-copy the file to the new server first. Restore is not yet verified on a real server.
+copy the file to the new server first.
 
 ## 0.2.7-beta
 Released: 2026-12-20

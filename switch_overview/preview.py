@@ -51,6 +51,13 @@ class Through(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class Dismiss(BaseModel):
+    address: str = Field(max_length=64)
+    name: str = Field("", max_length=200)
+
+    model_config = {"extra": "forbid"}
+
+
 def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_origin,
              entry, described, decorate, vlan_colors, vlan_types, probe, visible) -> None:
     kept: dict[str, tuple[float, str, dict | None, str | None]] = {}   # address -> when, settings, data, error
@@ -128,10 +135,11 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
         sys_names = neighbors.names((sid, (st.get("summary") or {}).get("sys_name"), own.get(sid, ())) for sid, st in status.items())
         hosts = {s.host for s in cfg.all_switches()}
         shared = await asyncio.to_thread(store.virtual_addresses)
+        dismissed = await asyncio.to_thread(store.dismissed_all)
         found, seen, known, outside, failed = [], set(), set(), set(), []
-        own_switches, silent = set(), set()               # neighbours skipped, for the explanation
+        own_switches, silent, ignored = set(), set(), set()   # neighbours skipped, for the explanation
         behind = [listed.get(s[len(FOUND):]) for s in dict.fromkeys(sources) if s.startswith(FOUND)]
-        behind = [r for r in behind if r and visible(r, user)]
+        behind = [r for r in behind if r and visible(r, user) and r["host"] not in dismissed]
 
         async def neighbours_of(row: dict[str, Any]):
             try:
@@ -149,7 +157,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
                     continue
                 data, error = answers[row["host"]]
                 if error:
-                    failed.append({"name": row["found_name"] or row["host"], "reason": error})
+                    failed.append({"host": row["host"], "name": row["found_name"] or row["host"], "reason": error})
                 data, own, name = copy.deepcopy(data), "", row["found_name"] or row["host"]
             else:
                 sw = mine.switch(source)
@@ -172,6 +180,9 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
                     if not address:
                         silent.add((n.get("sys_name") or f"{source} {port['port']} {i}").casefold())
                         continue
+                    if address in dismissed:
+                        ignored.add(address)
+                        continue
                     if address in listed:
                         known.add(address)
                     elif address not in seen:
@@ -187,7 +198,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
                  for a in sorted(known) if visible(listed[a], user)]
         return {"targets": found, "known": len(known), "listed": again, "outside": len(outside),
                 "in_overview": len(own_switches), "no_address": len(silent), "outside_addresses": sorted(outside)[:10],
-                "failed": failed, "skipped": max(0, len(behind) - PER_REQUEST)}
+                "failed": failed, "skipped": max(0, len(behind) - PER_REQUEST), "dismissed": len(ignored)}
 
     @app.post("/api/explore/probe", dependencies=[Depends(same_origin)])
     async def through(body: Through, user=Depends(discoverer)):
@@ -210,3 +221,32 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, discoverer, same_
         if any(s.host == address for s in cfg.all_switches()):     # also one this user may not see
             raise HTTPException(409, "there is nothing to ask at this address")
         return await probe(parent, address, user, row["seen_on"], row["seen_port"], body.host, body.port)
+
+    def only_admins(user: dict[str, Any]) -> None:
+        """The list holds addresses from every site, and a dismissal counts for everybody."""
+        if not user["admin"]:
+            raise HTTPException(403, "administrators only")
+
+    @app.post("/api/explore/dismiss", dependencies=[Depends(same_origin)])
+    async def dismiss(body: Dismiss, user=Depends(discoverer)):
+        """Stop offering this address for discovery, until it is restored."""
+        try:
+            address = neighbors.probe_address(cfg, {"address": body.address})
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        store = state["store"]
+        await asyncio.to_thread(store.dismissed_add, address, body.name, time.time())
+        # the list row goes too, unless it is a switch of the overview or one this user may not see
+        row = next((r for r in await asyncio.to_thread(store.discovered_all) if r["host"] == address), None)
+        if row and visible(row, user) and not any(s.host == address for s in cfg.all_switches()):
+            await asyncio.to_thread(store.discovered_delete, address, None)
+        log.warning("user %s dismissed %s: not offered again", user["username"], address)
+        return {"ok": True}
+
+    @app.post("/api/explore/dismissed/{host}/restore", dependencies=[Depends(same_origin)])
+    async def undismiss(host: str, user=Depends(discoverer)):
+        only_admins(user)
+        if not await asyncio.to_thread(state["store"].dismissed_remove, host):
+            raise HTTPException(404, "not on the list")
+        log.warning("user %s restored %s to discovery", user["username"], host)
+        return {"ok": True}

@@ -389,6 +389,8 @@ def lldp_neighbors(w: dict[str, dict[str, Any]], near: str = "") -> dict[int, li
         # a bridge that is not an access point (0x10) or a telephone (0x04, they have a small switch)
         if isinstance(caps, bytes) and caps and caps[0] & 0x20 and not caps[0] & 0x14:
             entry["bridge"] = True
+        if isinstance(caps, bytes) and caps and caps[0] & 0x10:
+            entry["ap"] = True
         who: set = set()
         if chassis.get(".".join(index)):
             who.add(("chassis", chassis[".".join(index)]))
@@ -416,6 +418,9 @@ def lldp_neighbors(w: dict[str, dict[str, Any]], near: str = "") -> dict[int, li
             best = max((m["address"] for m in members if m.get("address")), key=lambda a: common_bits(a, near), default="")
             if common_bits(best, near) >= NEAR_BITS:
                 device["address"] = best
+            for flag in ("bridge", "ap"):
+                if any(m.get(flag) for m in members):
+                    device[flag] = True
             if len(members) > 1:
                 device["entries"] = len(members)
             out.setdefault(port, []).append(device)

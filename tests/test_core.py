@@ -145,6 +145,15 @@ class SnmpParseTest(unittest.TestCase):
         self.assertEqual(snmp.lldp_neighbors(w, "192.0.2.1")[1][0]["address"], "192.0.2.9")
         self.assertEqual(snmp.lldp_neighbors(w)[1][0]["address"], "198.51.100.2")
 
+    def test_an_access_point_stays_one_when_its_entries_are_merged(self):
+        w = {c: {} for c in snmp.COLUMNS}
+        w[snmp.LLDP_REM_SYS_NAME] = {"0.1.1": b"ap", "0.1.2": b"ap"}
+        w[snmp.LLDP_REM_CHASSIS_ID] = {"0.1.1": b"A", "0.1.2": b"A"}
+        w[snmp.LLDP_REM_PORT_ID] = {"0.1.1": b"eth0"}           # the fuller entry says nothing of its kind
+        w[snmp.LLDP_REM_PORT_DESC] = {"0.1.1": b"uplink"}
+        w[snmp.LLDP_REM_CAPS] = {"0.1.2": bytes([0x10])}
+        self.assertTrue(snmp.lldp_neighbors(w)[1][0]["ap"])
+
     def test_neighbor_limit(self):
         w = {snmp.LLDP_REM_SYS_NAME: {f"0.1.{i}": f"d{i}".encode() for i in range(200)}}
         self.assertEqual(len(snmp.lldp_neighbors(w)[1]), snmp.MAX_NEIGHBORS)

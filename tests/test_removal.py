@@ -216,6 +216,40 @@ class ExploreTest(Base):
         self.assertFalse([n for n in client.get("/api/topology").json()["nodes"] if n.get("found")])
 
 
+class DismissTest(Base):
+    def test_not_offered_again_until_an_administrator_restores_it(self):
+        client = self.begin(admin=True)
+        host = self.discover(client)
+        nodes = [f"found:{host}"]
+        step = client.post("/api/explore/targets", json={"nodes": nodes}).json()["targets"]
+        away = step[0]["address"]
+        url = "/api/explore/dismiss"
+        self.assertEqual(client.post(url, json={"address": away}, headers={"Origin": "https://evil.example"}).status_code, 403)
+        self.assertEqual(client.post(url, json={"address": "198.51.100.9"}).status_code, 422)
+        self.assertEqual(client.post(url, json={"address": away, "name": "other"}).status_code, 200)
+        plan = client.post("/api/explore/targets", json={"nodes": nodes}).json()
+        self.assertNotIn(away, [t["address"] for t in plan["targets"]])
+        self.assertEqual(plan["dismissed"], 1)
+        self.assertEqual([d["host"] for d in client.get("/api/sites").json()["dismissed"]], [away])
+        self.assertEqual(client.post(f"/api/explore/dismissed/{away}/restore").status_code, 200)
+        self.assertEqual(client.post(f"/api/explore/dismissed/{away}/restore").status_code, 404)
+        plan = client.post("/api/explore/targets", json={"nodes": nodes}).json()
+        self.assertIn(away, [t["address"] for t in plan["targets"]])
+
+    def test_the_row_of_the_discovered_list_goes(self):
+        client = self.begin(admin=True)
+        host = self.discover(client)
+        self.assertEqual(client.post("/api/explore/dismiss", json={"address": host}).status_code, 200)
+        self.assertEqual(client.get("/api/discovered").json()["entries"], [])
+
+    def test_the_list_is_for_administrators(self):
+        client = self.begin()                                # may discover, is no administrator
+        host = self.discover(client)
+        self.assertEqual(client.post("/api/explore/dismiss", json={"address": host}).status_code, 200)
+        self.assertNotIn("dismissed", client.get("/api/sites").json())
+        self.assertEqual(client.post(f"/api/explore/dismissed/{host}/restore").status_code, 403)
+
+
 class ProxyHostTest(Base):
     def test_forwarded_host_counts_from_a_trusted_proxy_only(self):
         client = self.begin(admin=True)

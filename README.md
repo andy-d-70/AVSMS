@@ -119,7 +119,7 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 
 **Topology map and discovery**
 - Map from LLDP for all sites or any selection, with VLAN highlighting; several neighbours per port; ports blocked by spanning tree are dashed; links SNMP cannot see (a standby uplink) can be declared; VRRP / CARP addresses are not drawn as devices
-- Optional LLDP discovery: all neighbours of a site, step by step from the map, hop by hop, or a network range scan; add found switches (or ones entered by IP or host name) to a site; look at a discovered switch without adding it
+- Optional LLDP discovery: all neighbours of a site, step by step from the map, hop by hop, or a network range scan; add found switches (or ones entered by IP or host name) to a site; look at a discovered switch without adding it; stop offering an address for discovery (administrators restore it)
 - Routers and firewalls (MikroTik RouterOS 7.x; pfSense prepared, untested) as diamond nodes above the cores; polled with the same credentials; their interfaces are shown to administrators only
 
 **Alerts and messages**
@@ -150,7 +150,7 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 - SNMP v2c or v3 per switch for reading; standard MIBs plus NETGEAR tables for spanning tree and health
 - Data in SQLite, polled every 15 minutes and refreshed when a switch is opened; server status page (CPU, memory, disk, certificate, logins, a week of history, what each SNMP table costs in a poll, and a measurement of one switch table by table)
 - HTTPS via reverse proxy or built in (self-signed or own certificate); log file with rotation set up by the installer
-- Encrypted backups (AES-256-GCM, operator's password) to local, NFS, scp or SMB, each one checked by opening it; every update backs up first and stops if that fails; restore with `install.sh --restore` or during a new installation (the latter not yet tested on a real server)
+- Encrypted backups (AES-256-GCM, operator's password) to local, NFS, scp or SMB, each one checked by opening it; every update backs up first and stops if that fails; restore with `install.sh --restore` or during a new installation
 - Update check on click only; optional password reset by mail (SMTP or Microsoft 365): [docs/MAIL.md](docs/MAIL.md)
 
 ## Tested on real hardware

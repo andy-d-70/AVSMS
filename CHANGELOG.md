@@ -2,6 +2,14 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
++ Discovery: Don't ask again for a neighbour; administrators restore it on the Sites page
+- Devices of a switch: the access point symbol was missing
+- Devices of a switch: a disabled port still showed the client seen there before
+```
+
 ## 0.2.8-beta (2026-12-23)
 
 ```

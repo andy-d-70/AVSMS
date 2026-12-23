@@ -12,6 +12,7 @@ const ACTION_LABELS = {
   password_change: "Changed own password", password_reset: "Reset password by mail",
   switch_enable: "Enabled switch", switch_disable: "Disabled switch", switch_add: "Added switch", switch_unadd: "Took switch out of a site",
   switch_move: "Moved switch", switch_sites: "Changed sites of switch", switch_remove: "Removed switch", discover: "Discovered", discovered_forget: "Forgot discovered device",
+  discovery_dismiss: "Stopped discovery offering an address", discovery_restore: "Let discovery offer an address again",
   restore: "Restored removed item", site_add: "Added site", site_change: "Changed site", site_delete: "Deleted site", site_parent: "Moved site",
   order: "Changed order", order_reset: "Reset order", tag_order: "Changed the order of tags", switch_comment: "Commented switches", scan: "Scanned a network", scan_clear: "Cleared scan results", network_forget: "Forgot network",
   arp_add: "Added address source", arp_remove: "Removed address source",

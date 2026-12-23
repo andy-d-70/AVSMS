@@ -73,6 +73,8 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/discovered/{host}/move"): "switch_move",
     ("POST", "/api/discovered/{host}/unadd"): "switch_unadd",
     ("DELETE", "/api/discovered/{host}"): "discovered_forget",
+    ("POST", "/api/explore/dismiss"): "discovery_dismiss",
+    ("POST", "/api/explore/dismissed/{host}/restore"): "discovery_restore",
     ("POST", "/api/switches/{switch_id}/ports/{port}/discover"): "discover",
     ("POST", "/api/switches/{switch_id}/move"): "switch_move",
     ("POST", "/api/switches/{switch_id}/sites"): "switch_sites",

@@ -421,6 +421,11 @@ CREATE TABLE IF NOT EXISTS discovered (
     via         TEXT NOT NULL DEFAULT '',    -- reported by this not-added device, port below;
     via_port    INTEGER NOT NULL DEFAULT 0   -- seen_on is then where that chain started
 );
+CREATE TABLE IF NOT EXISTS dismissed (     -- addresses discovery stops offering, until restored here
+    host  TEXT PRIMARY KEY,                -- the address; may or may not also be in 'discovered'
+    name  TEXT NOT NULL DEFAULT '',        -- what it called itself or its switch/port, for the list
+    since REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS users (
     source     TEXT NOT NULL,       -- local (created in the UI) | htpasswd | ldap
     username   TEXT NOT NULL,       -- ldap: lower case
@@ -1505,6 +1510,19 @@ class Store:
     def removed_all(self) -> dict[tuple[str, str], float]:
         with self._lock:
             return {(k, i): s for k, i, s in self._db.execute("SELECT kind, id, since FROM removed")}
+
+    def dismissed_all(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            return {h: {"name": n, "since": s} for h, n, s in
+                    self._db.execute("SELECT host, name, since FROM dismissed")}
+
+    def dismissed_add(self, host: str, name: str, since: float) -> None:
+        with self._transaction():
+            self._db.execute("INSERT OR REPLACE INTO dismissed VALUES (?, ?, ?)", (host, name, since))
+
+    def dismissed_remove(self, host: str) -> bool:
+        with self._transaction():
+            return self._db.execute("DELETE FROM dismissed WHERE host=?", (host,)).rowcount > 0
 
     def remove(self, kind: str, ident: str, switch_ids: list[str]) -> None:
         """A config.yaml site or switch. Permissions, colours and map of a site are kept for a

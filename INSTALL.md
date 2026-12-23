@@ -691,7 +691,7 @@ sudo -u switchoverview /opt/switch-overview/venv/bin/python -m switch_overview \
   `sudo ./install.sh`; answer *Restore from a backup* with `y` (or `sudo ./install.sh --restore FILE`).
   It asks the backup password and skips the setup the backup answers. Not in a backup: your own
   TLS certificate, the SSH key and SMB credentials for backups, firewall rules. New server name or
-  address: `--setup web`. Restore on a new server: not yet tested on a real one.
+  address: `--setup web`.
 
 ## Uninstall
 

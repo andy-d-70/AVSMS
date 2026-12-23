@@ -10,7 +10,7 @@ from typing import Any, Sequence
 
 BAR, ACCENT, INK, MUTED, LINE, PAGE = "#172033", "#6d4bd8", "#1f2328", "#6a737d", "#e1e4e8", "#eef0f3"
 LOGO = ("#7c5cff", "#2a9d8f", "#e9c46a", "#e76f51")
-HEADING, SUBTITLE = "AV Switch Management System", "Read-only VLAN and port overview"
+HEADING, SUBTITLE = "AV Switch Management System", "AV Switch Management System"
 
 TEXTS = {
     "en": {"open": "Open in the app", "auto": "Automatic mail, do not reply", "From": "From", "About": "About", "Sent": "Sent",
