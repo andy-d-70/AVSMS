@@ -2454,10 +2454,10 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
   // The neighbour of the port: always the same eight lines, so that the panel does not jump from port to port.
   // An LLDP neighbour is first; else the one device the address table has seen there; what is unknown stays blank.
   viewed.shown = null;
-  const clientsOn = (p) => (viewed.devices?.items || []).filter((c) => c.port === p.port && !c.uplink);
+  const clientsOn = (p) => seenDevices([p], viewed.devices?.items).filter((c) => c.port === p.port && !c.uplink);
   const neighborBlock = (p, several, only) => {
     const devs = clientsOn(p);
-    const same = only && devs.find((c) => (c.lldp && c.lldp === only.sys_name) || (only.address && c.ips.includes(only.address)));
+    const same = only && devs.find((c) => neighbourMacs(only).includes(c.mac.toLowerCase()) || (c.lldp && c.lldp === only.sys_name) || (only.address && c.ips.includes(only.address)));
     const one = !only && !several && devs.length === 1 ? devs[0] : null;
     const c = same || one;
     let name = "", theirs = "", address = "", desc = "", hover = "";
@@ -2714,17 +2714,24 @@ function vendorIcon(vendor, isAp) {
 
 // What hangs off this switch: the LLDP neighbours, and the client devices seen in its MAC table
 const DEVICES_SHOWN = 25;
+// the address table remembers a device for a while: on a disabled port it is not shown, like the neighbour
+const seenDevices = (ports, items) => {
+  const off = new Set(ports.filter((p) => p.admin === "down").map((p) => p.port));
+  return (items || []).filter((c) => !off.has(c.port));
+};
+
+// the MACs an LLDP neighbour names itself with, as the address table writes them
+const neighbourMacs = (n) => [n.chassis, n.port_id].map((v) => String(v || "").toLowerCase().replace(/[:-]/g, "")).filter((v) => /^[0-9a-f]{12}$/.test(v));
+
 function devicesCard(sw, showPort, portRows) {
   const d = sw.data, body = el("tbody"), count = el("span", { class: "muted" }), more = el("button", { class: "btn light", type: "button" });
   const here = viewed, cells = new Map();
   const rows = () => {
     const list = d.ports.flatMap((p) => p.neighbors.map((n) => ({ port: p.port, name: neighbor(n) || n.address || "unknown", ips: n.address ? [n.address] : [],
-      mac: n.vendor === undefined ? "" : n.chassis, vendor: n.vendor || "", dns: "", vlan: null, seen: null, switch_id: n.switch_id, trunk: p.tagged?.length ? p.tagged.length + (p.untagged ? 1 : 0) : 0, lldp: n.sys_name || "", raw: neighborRaw(n), theirs: neighborPort(n) || "", ap: !!n.ap })));
-    const downPorts = new Set(d.ports.filter((p) => p.admin === "down").map((p) => p.port));
-    for (const c of here.devices?.items || []) {
-      if (downPorts.has(c.port)) continue;    // a disabled port shows no client, same as no neighbour
+      mac: n.vendor === undefined ? "" : n.chassis, vendor: n.vendor || "", dns: "", vlan: null, seen: null, switch_id: n.switch_id, trunk: p.tagged?.length ? p.tagged.length + (p.untagged ? 1 : 0) : 0, lldp: n.sys_name || "", raw: neighborRaw(n), theirs: neighborPort(n) || "", ap: !!n.ap, macs: neighbourMacs(n) })));
+    for (const c of seenDevices(d.ports, here.devices?.items)) {
       // the same device as an LLDP neighbour of that port: one line
-      const same = list.find((r) => r.port === c.port && !r.seen && ((c.lldp && r.lldp === c.lldp) || r.ips.some((ip) => c.ips.includes(ip))));
+      const same = list.find((r) => r.port === c.port && !r.seen && (r.macs.includes(c.mac.toLowerCase()) || (c.lldp && r.lldp === c.lldp) || r.ips.some((ip) => c.ips.includes(ip))));
       const extra = { mac: c.mac.replace(/(..)(?=.)/g, "$1:"), vendor: c.vendor, dns: c.dns || "", vlan: c.vlan, seen: c.seen, tags: c.tags };
       if (same) Object.assign(same, extra, { ips: [...new Set([...same.ips, ...c.ips])] });
       else list.push({ port: c.port, name: c.dns || c.lldp || c.ips[0] || (c.vendor ? `${c.vendor.split(",")[0].slice(0, 28)} device` : deviceName(extra.mac)),
@@ -2765,7 +2772,7 @@ function devicesCard(sw, showPort, portRows) {
     }
     for (const [port, td] of cells) {         // what the address table saw there, except the neighbour that has its own column
       const known = new Set(sw.data.ports.find((p) => p.port === port)?.neighbors.map((n) => neighbor(n)));
-      const mine = (here.devices?.items || []).filter((c) => c.port === port && !c.uplink && !(c.lldp && known.has(c.lldp)))
+      const mine = seenDevices(sw.data.ports, here.devices?.items).filter((c) => c.port === port && !c.uplink && !(c.lldp && known.has(c.lldp)))
         .map((c) => c.dns || c.lldp || c.ips[0] || (c.vendor || "").split(",")[0].slice(0, 28) || c.mac);
       td.textContent = mine.length ? mine[0] + (mine.length > 1 ? ` +${mine.length - 1}` : "") : "";
       td.title = mine.join("\n");

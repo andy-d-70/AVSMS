@@ -154,6 +154,21 @@ class SnmpParseTest(unittest.TestCase):
         w[snmp.LLDP_REM_CAPS] = {"0.1.2": bytes([0x10])}
         self.assertTrue(snmp.lldp_neighbors(w)[1][0]["ap"])
 
+    def test_capabilities_sent_as_two_octets_with_an_empty_first_one(self):
+        w = {c: {} for c in snmp.COLUMNS}
+        w[snmp.LLDP_REM_SYS_NAME] = {"0.1.1": b"ap", "0.2.1": b"core", "0.3.1": b"ap2"}
+        w[snmp.LLDP_REM_CAPS] = {"0.1.1": bytes([0x00, 0x30]), "0.2.1": bytes([0x00, 0x28]), "0.3.1": bytes([0x30, 0x00])}
+        found = snmp.lldp_neighbors(w)
+        self.assertEqual([(found[n][0].get("ap"), found[n][0].get("bridge")) for n in (1, 2, 3)],
+                         [(True, None), (None, True), (True, None)])
+
+    def test_a_chassis_mac_written_as_text_counts(self):
+        w = {c: {} for c in snmp.COLUMNS}
+        w[snmp.LLDP_REM_SYS_NAME] = {"0.1.1": b"a", "0.2.1": b"b", "0.3.1": b"c"}
+        w[snmp.LLDP_REM_CHASSIS_ID] = {"0.1.1": b"02:00:00:00:00:0A", "0.2.1": b"02-00-00-00-00-0b", "0.3.1": b"not a mac"}
+        found = snmp.lldp_neighbors(w)
+        self.assertEqual([found[n][0].get("chassis") for n in (1, 2, 3)], ["02:00:00:00:00:0a", "02:00:00:00:00:0b", None])
+
     def test_neighbor_limit(self):
         w = {snmp.LLDP_REM_SYS_NAME: {f"0.1.{i}": f"d{i}".encode() for i in range(200)}}
         self.assertEqual(len(snmp.lldp_neighbors(w)[1]), snmp.MAX_NEIGHBORS)

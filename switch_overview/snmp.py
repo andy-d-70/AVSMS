@@ -210,6 +210,7 @@ def _val(v: Any) -> Any:
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MAX_TEXT = 255
+_MAC_TEXT = re.compile(r"[0-9a-fA-F]{2}([:-])(?:[0-9a-fA-F]{2}\1){4}[0-9a-fA-F]{2}")
 
 
 def text(v: Any) -> str:
@@ -386,10 +387,12 @@ def lldp_neighbors(w: dict[str, dict[str, Any]], near: str = "") -> dict[int, li
         if index in addresses:
             entry["address"] = max(addresses[index], key=lambda a: common_bits(a, near))
         caps = w.get(LLDP_REM_CAPS, {}).get(".".join(index))
+        # the first octet that says anything: some switches send two, with an empty one first
+        bits = next((b for b in caps if b), 0) if isinstance(caps, bytes) else 0
         # a bridge that is not an access point (0x10) or a telephone (0x04, they have a small switch)
-        if isinstance(caps, bytes) and caps and caps[0] & 0x20 and not caps[0] & 0x14:
+        if bits & 0x20 and not bits & 0x14:
             entry["bridge"] = True
-        if isinstance(caps, bytes) and caps and caps[0] & 0x10:
+        if bits & 0x10:
             entry["ap"] = True
         who: set = set()
         if chassis.get(".".join(index)):
@@ -397,6 +400,8 @@ def lldp_neighbors(w: dict[str, dict[str, Any]], near: str = "") -> dict[int, li
             raw = chassis[".".join(index)]
             if isinstance(raw, bytes) and len(raw) == 6:       # a MAC address: lets the list of devices
                 entry["chassis"] = raw.hex(":")                # tell a neighbour switch from its clients
+            elif _MAC_TEXT.fullmatch(written := text(raw)):    # some devices write the MAC out as text
+                entry["chassis"] = written.lower().replace("-", ":")
         if entry.get("sys_name") and entry.get("address"):
             who.add(("name", entry["sys_name"].casefold(), entry["address"]))
         groups = ports.setdefault(int(index[1]), [])

@@ -7,7 +7,9 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 ```
 + Discovery: Don't ask again for a neighbour; administrators restore it on the Sites page
 - Devices of a switch: the access point symbol was missing
-- Devices of a switch: a disabled port still showed the client seen there before
+- Switches and access points were not recognised from LLDP where the switch sends the capabilities in two bytes
+- Port details: MAC and vendor were blank for a neighbour that writes its MAC as text
+- A disabled port still showed the client seen there before (port details, port table, devices list)
 ```
 
 ## 0.2.8-beta (2026-12-23)
