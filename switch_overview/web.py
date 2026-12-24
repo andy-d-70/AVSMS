@@ -1112,6 +1112,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if snapshot:
             state["patch"].overlay(sw.id, snapshot)
             await decorate(sw.id, snapshot, seen)
+            topology.declared_on(seen, await asyncio.to_thread(state["store"].links_declared), sw.id,
+                                 snapshot.get("ports") or [], bool(user["admin"]))
             if not user["admin"] and snapshot.get("kind") == "router":
                 snapshot["interfaces"] = []
         changes = await asyncio.to_thread(state["store"].changes_of, sw.id)

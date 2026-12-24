@@ -6,10 +6,12 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
 ```
 + Discovery: Don't ask again for a neighbour; administrators restore it on the Sites page
++ Access point symbol on the front panel, in the port table and in the port details
++ A declared standby link shows on the switch port too, marked as declared by hand
 - Devices of a switch: the access point symbol was missing
 - Switches and access points were not recognised from LLDP where the switch sends the capabilities in two bytes
 - Port details: MAC and vendor were blank for a neighbour that writes its MAC as text
-- A disabled port still showed the client seen there before (port details, port table, devices list)
+- A port that is disabled or has no link still showed the device seen there before
 ```
 
 ## 0.2.8-beta (2026-12-23)

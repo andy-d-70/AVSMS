@@ -2465,6 +2465,7 @@
  "{} of them say over LLDP that they are a switch": "{} davon melden über LLDP, dass sie ein Switch sind",
  "{}. Set the type anyway?": "{}. Typ trotzdem setzen?",
  "blue: uplink · amber: standby": "blau: Uplink · gelb: Reserve",
+ "Declared by hand: the router sends nothing on this port while it is on standby": "Von Hand eingetragen: Der Router sendet auf diesem Port nichts, solange er in Bereitschaft ist",
  "declared standby link": "eingetragene Reserve-Verbindung",
  "detected (LLDP)": "erkannt (LLDP)",
  "How it is known": "Woher bekannt",

@@ -318,6 +318,19 @@ def add_declared(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, An
             "off": a in cfg.disabled or b in cfg.disabled})
 
 
+def declared_on(seen: AppCfg, declared: list[dict[str, Any]], switch_id: str, ports: list[dict[str, Any]], admin: bool) -> None:
+    """Puts the declared links on the ports of a switch page: a router sends nothing on a standby port.
+    Only routers the viewer sees; the name of the router's interface for administrators, as on the map."""
+    for d in declared:
+        router = seen.switch(d["router_id"])
+        if d["switch_id"] != switch_id or not router:
+            continue
+        for port in ports:
+            if port.get("port") == d["switch_port"] and not port.get("access"):
+                port.setdefault("declared", []).append(
+                    {"router_id": router.id, "router": router.name, "interface": d["router_port"] if admin else ""})
+
+
 def router_uplinks(cfg: AppCfg, rows: dict[str, dict[str, Any]], declared: list[dict[str, Any]], rid: str) -> list[dict[str, Any]]:
     """Where a router hangs: switch ports that see it over LLDP, and the links declared for it (a standby uplink).
     "interface" is the router's name for its end, empty where the switch does not learn it."""

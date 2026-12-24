@@ -273,6 +273,12 @@ function panel(model, ports, { mini = false, onSelect = null, poe = null, oneRow
         fill: p.vid !== null ? textOn(color(p.vid)) : p.tagged.length ? "#222" : "#fff" }, body).textContent = p.port;
     }
     if (p.disabled) svg("path", { d: `M${px + 6},${py + 5} l${w - 12},${h - 10} M${px + w - 6},${py + 5} l-${w - 12},${h - 10}`, stroke: "#fff", "stroke-width": 2.5 }, g);
+    if (p.ap && !mini) {     // access point: on the side that faces the other row, the colour strip has the other one
+      const badge = svg("g", { class: "ap-mark", transform: `translate(${px - 6} ${isTop ? py + h - 9 : py - 7})`, color: "#fff" }, g);
+      svg("circle", { cx: 8, cy: 8, r: 8.5, fill: "#1f6feb", stroke: "#fff", "stroke-width": 1 }, badge);
+      const icon = svg("g", { transform: "translate(2 2) scale(0.5)", fill: "none", stroke: "#fff", "stroke-width": 2.4, "stroke-linecap": "round", "stroke-linejoin": "round" }, badge);
+      for (const [tag, attrs] of ICONS.ap) svg(tag, attrs, icon);
+    }
     const strip = p.tagged.length > 0 && p.tagged.length <= VLANS_SHOWN;
     if (strip) {     // colour strip: above the top row, below the bottom row
       const seg = w / p.tagged.length, sy = isTop ? y - 9 : y + h + (p.fiber ? 6 : 7);
@@ -2459,9 +2465,11 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
     const devs = clientsOn(p);
     const same = only && devs.find((c) => neighbourMacs(only).includes(c.mac.toLowerCase()) || (c.lldp && c.lldp === only.sys_name) || (only.address && c.ips.includes(only.address)));
     const one = !only && !several && devs.length === 1 ? devs[0] : null;
-    const c = same || one;
+    const hand = !only && !several ? p.declared?.[0] : null;      // declared by hand: the port itself says nothing
+    const c = hand ? null : same || one;
     let name = "", theirs = "", address = "", desc = "", hover = "";
-    if (several) name = `${p.neighbors.length} neighbours, listed below`;
+    if (hand) { name = hand.router; theirs = hand.interface; }
+    else if (several) name = `${p.neighbors.length} neighbours, listed below`;
     else if (only) { name = neighbor(only); theirs = neighborPort(only) || ""; address = only.address || ""; desc = only.port_desc || ""; hover = neighborRaw(only); }
     else if (devs.length > 1) name = `${devs.length} devices, listed below the ports`;
     else if (one) name = one.dns || one.lldp || one.ips[0] || (one.vendor ? `${one.vendor.split(",")[0].slice(0, 28)} device` : "");
@@ -2472,9 +2480,10 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
     const vlans = new Set([...p.untagged, ...p.tagged]).size;
     const trunk = p.neighbors.some((x) => x.switch_id) || p.tagged.length > 1 ? `Trunk · ${vlans} VLAN${vlans === 1 ? "" : "s"}` : "";
     const cell = (k, v, title) => el("div", { class: "row", title: title || v || "" }, el("span", {}, k), el("span", {}, v || ""));
-    return el("div", { class: "nbr fixed" }, cell("Neighbour", name, hover), cell("Its port", theirs, hover), cell("Address", address),
+    const who = el("div", { class: "row", title: hover || name }, el("span", {}, "Neighbour"), el("span", {}, apMark(p.neighbors), hand ? switchLink(hand.router_id, name) : name || ""));
+    return el("div", { class: "nbr fixed" }, who, cell("Its port", theirs, hover), cell("Address", address),
       cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Vendor"), el("span", {}, maker ? vendorLink(maker, "All devices of this vendor", { switch: sw.id, port: p.port, mac }) : "")),
-      cell("DNS name", (c && c.dns) || (only && only.dns) || ""), cell("Its description", desc), cell("Connection", trunk));
+      cell("DNS name", (c && c.dns) || (only && only.dns) || ""), cell("Its description", desc), cell("Connection", hand ? "declared standby link" : trunk, hand ? DECLARED_NOTE : trunk));
   };
   // the devices of the address table arrive after the panel: draw the shown port again, without making it the chosen one
   viewed.redetail = () => { if (viewed.shown !== null && d.ports.some((q) => q.port === viewed.shown)) select(viewed.shown, false, true); };
@@ -2531,7 +2540,7 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
   const up = uplinkPorts(d.ports);
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber" || p.media === "combo", up: p.oper === "up",
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged, locked: lockedKind(p),
-    blocked: p.oper === "up" && p.stp === "blocked", uplink: up.has(p.port), hint: portHint(p) })), { onSelect: select, poe: d.poe_budget });
+    blocked: p.oper === "up" && p.stp === "blocked", uplink: up.has(p.port), ap: p.neighbors.some((n) => n.ap), hint: portHint(p) })), { onSelect: select, poe: d.poe_budget });
 
   const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
   const LEGEND_SHOWN = 12;
@@ -2587,11 +2596,12 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
 
   const neighborCell = (p) => {
     if (p.neighbors.length > 1) {
-      return el("td", { title: p.neighbors.map((n) => neighbor(n)).join(", ") }, `${p.neighbors.length} neighbours`);
+      return el("td", { title: p.neighbors.map((n) => neighbor(n)).join(", ") }, apMark(p.neighbors), `${p.neighbors.length} neighbours`);
     }
-    const n = p.neighbors[0];
+    const n = p.neighbors[0], hand = p.declared?.[0];
+    if (!n && hand) return el("td", { title: DECLARED_NOTE }, switchLink(hand.router_id, hand.router), el("span", { class: "muted" }, " · ", "declared standby link"));
     if (!n) return el("td", {});
-    return el("td", { title: neighborRaw(n) }, n.switch_id ? switchLink(n.switch_id, neighbor(n) || "known switch") : neighbor(n));
+    return el("td", { title: neighborRaw(n) }, apMark(p.neighbors), n.switch_id ? switchLink(n.switch_id, neighbor(n) || "known switch") : neighbor(n));
   };
   const row = (p) => {
     if (lockedKind(p)) {
@@ -2714,11 +2724,15 @@ function vendorIcon(vendor, isAp) {
 
 // What hangs off this switch: the LLDP neighbours, and the client devices seen in its MAC table
 const DEVICES_SHOWN = 25;
-// the address table remembers a device for a while: on a disabled port it is not shown, like the neighbour
+// the address table remembers a device for a while: on a port without a link it is not shown, like the neighbour
 const seenDevices = (ports, items) => {
-  const off = new Set(ports.filter((p) => p.admin === "down").map((p) => p.port));
+  const off = new Set(ports.filter((p) => p.admin === "down" || p.oper === "down").map((p) => p.port));
   return (items || []).filter((c) => !off.has(c.port));
 };
+
+const DECLARED_NOTE = "Declared by hand: the router sends nothing on this port while it is on standby";
+// the access point symbol for a port whose neighbour says it is one
+const apMark = (list) => (list.some((n) => n.ap) ? vendorIcon("", true) : "");
 
 // the MACs an LLDP neighbour names itself with, as the address table writes them
 const neighbourMacs = (n) => [n.chassis, n.port_id].map((v) => String(v || "").toLowerCase().replace(/[:-]/g, "")).filter((v) => /^[0-9a-f]{12}$/.test(v));

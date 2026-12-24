@@ -38,6 +38,8 @@ class BatchTest(Base):
         self.assertEqual(post(admin, body).status_code, 200)
         link = [l for l in admin.get("/api/topology").json()["links"] if l.get("declared")]
         self.assertEqual([(l["a"], l["b"], l["a_name"], l["b_port"]) for l in link], [("gate", "sw-1", "ether1", port)])
+        on_port = lambda c: [p.get("declared") for p in c.get("/api/switches/sw-1").json()["data"]["ports"] if p["port"] == port]
+        self.assertEqual([(d["router_id"], d["interface"]) for d in on_port(admin)[0]], [("gate", "ether1")])
         self.assertEqual(admin.delete(f"/api/declared-links/{link[0]['declared']}", headers=ORIGIN).status_code, 200)
         self.assertEqual([l for l in admin.get("/api/topology").json()["links"] if l.get("declared")], [])
 
@@ -78,6 +80,17 @@ class VirtualAddressTest(unittest.TestCase):
         rows = vlans.summed([item, {**item, "vlan": None, "seen": None}, {**item, "vendor": ""}], "vendor")
         self.assertEqual(rows, [{"name": "Acme", "count": 2, "seen": 0,
                                  "sites": {"Hall": {"count": 2, "switches": ["sw-1"], "vlans": [30]}}}])
+
+    def test_declared_link_on_the_switch_port_shows_only_what_the_viewer_may_see(self):
+        router = type("Sw", (), {"id": "r", "name": "Router"})()
+        seen = lambda known: type("Cfg", (), {"switch": lambda self, i: known.get(i)})()
+        link = [{"router_id": "r", "router_port": "ether1", "switch_id": "s", "switch_port": 1}]
+        for known, admin, port, want in (({"r": router}, True, {"port": 1}, ["ether1"]),
+                                         ({"r": router}, False, {"port": 1}, [""]),
+                                         ({}, False, {"port": 1}, None),
+                                         ({"r": router}, False, {"port": 1, "access": "outside"}, None)):
+            topology.declared_on(seen(known), link, "s", [port], admin)
+            self.assertEqual([d["interface"] for d in port["declared"]] if "declared" in port else None, want)
 
     def test_declared_link_is_down_without_a_port(self):
         data = {"nodes": [{"id": "r"}, {"id": "s"}], "links": []}

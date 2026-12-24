@@ -473,6 +473,7 @@
  "Debug: where does the colour come from": "Debug: where does the colour come from",
  "Declare standby link …": "Declare standby link …",
  "Declared a link": "Declared a link",
+ "Declared by hand: the router sends nothing on this port while it is on standby": "Declared by hand: the router sends nothing on this port while it is on standby",
  "Declared link, set by an administrator: red when one of its two ports has no link.": "Declared link, set by an administrator: red when one of its two ports has no link.",
  "declared standby link": "declared standby link",
  "Default": "Default",

@@ -677,10 +677,12 @@ async def look(sw: SwitchCfg, ports: dict[int, int]) -> dict[int, dict[str, Any]
 
 
 def settle(port: dict[str, Any]) -> dict[str, Any]:
-    """A port as shown: no empty PoE values, and nothing of a link on a disabled port (the switch keeps the LLDP
-    neighbour until it times out)."""
+    """A port as shown: no empty PoE values, nothing of a link on a disabled port, and no neighbour without a link
+    (the switch keeps the LLDP neighbour until it times out)."""
     if port.get("admin") == "down":
         port.update(oper="down", speed=0, neighbors=[], poe_mw=0, poe_class=None)
+    elif port.get("oper") == "down" and port.get("neighbors"):
+        port["neighbors"] = []
     for key in ("poe_mw", "poe_class"):
         if key in port and (port[key] is None or (key == "poe_mw" and not port[key])):
             del port[key]

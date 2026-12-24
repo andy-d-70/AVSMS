@@ -162,6 +162,11 @@ class SnmpParseTest(unittest.TestCase):
         self.assertEqual([(found[n][0].get("ap"), found[n][0].get("bridge")) for n in (1, 2, 3)],
                          [(True, None), (None, True), (True, None)])
 
+    def test_a_port_without_a_link_shows_no_neighbour(self):
+        seen = [{"sys_name": "old"}]
+        for port, left in (({"admin": "up", "oper": "down"}, []), ({"admin": "down", "oper": "up"}, []), ({"admin": "up", "oper": "up"}, seen)):
+            self.assertEqual(snmp.settle({**port, "neighbors": list(seen)})["neighbors"], left)
+
     def test_a_chassis_mac_written_as_text_counts(self):
         w = {c: {} for c in snmp.COLUMNS}
         w[snmp.LLDP_REM_SYS_NAME] = {"0.1.1": b"a", "0.2.1": b"b", "0.3.1": b"c"}
