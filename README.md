@@ -104,7 +104,7 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 - Disable a switch that is offline on purpose: not polled, shown greyed
 
 **Switch page**
-- Front panel: port colour = untagged VLAN, strip = tagged VLANs; port details with neighbour, MAC, vendor, PoE, errors, SFP values
+- Front panel: port colour = untagged VLAN, strip = tagged VLANs; port details with neighbour, MAC, vendor, PoE, errors, SFP values; arrows mark the uplink and links to other switches (from spanning tree), access points (LLDP) have a symbol
 - Hardware health: temperature, fans, power supplies and SFP optics (not on every model)
 - Firmware, boot code, CPU and memory load; PoE watts and fault per port (not yet verified on hardware)
 - Administrators, where switch actions are enabled: enable or disable ports, restart PoE on several ports, port description, cable test, fan mode; the switch's own event log (of these only the cable test is verified on hardware)
@@ -118,7 +118,7 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 - Comments on devices (the MAC address is the asset) and on switches, bulk edit; export of selected devices as a FreeRADIUS users file for MAC authentication
 
 **Topology map and discovery**
-- Map from LLDP for all sites or any selection, with VLAN highlighting; several neighbours per port; ports blocked by spanning tree are dashed; links SNMP cannot see (a standby uplink) can be declared; VRRP / CARP addresses are not drawn as devices
+- Map from LLDP for all sites or any selection, with VLAN highlighting; several neighbours per port; ports blocked by spanning tree are dashed; links SNMP cannot see (a standby uplink) can be declared; VRRP / CARP addresses are not drawn as devices; a declared link also shows on the switch port, and puts a router the switch already sees on its physical port
 - Optional LLDP discovery: all neighbours of a site, step by step from the map, hop by hop, or a network range scan; add found switches (or ones entered by IP or host name) to a site; look at a discovered switch without adding it; stop offering an address for discovery (administrators restore it)
 - Routers and firewalls (MikroTik RouterOS 7.x; pfSense prepared, untested) as diamond nodes above the cores; polled with the same credentials; their interfaces are shown to administrators only
 
