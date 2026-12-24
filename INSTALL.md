@@ -598,6 +598,8 @@ discovery:
 On each switch enable SNMP **read-only** access for the server's IP
 (web UI: *System > SNMP*): a v2c community, or better an SNMPv3 user with
 authentication and encryption (e.g. SHA + AES). Enter the same values in the config.
+SNMP v2c sends the community unencrypted with every read: use it only on a trusted management network, with a
+community that is read-only and used nowhere else. Otherwise use SNMPv3.
 
 ### Restart PoE, Locate, Dark mode (optional, off by default)
 
