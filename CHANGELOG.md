@@ -6,6 +6,7 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
 ```
 + Discovery: Don't ask again for a neighbour; administrators restore it on the Sites page
++ Front panel: a blue arrow down marks links to other switches
 + Access point symbol on the front panel, in the port table and in the port details
 + A declared standby link shows on the switch port too, marked as declared by hand
 + Declare a link for a router the switch already sees: it then shows as uplink on the router's physical port

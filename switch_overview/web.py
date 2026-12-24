@@ -1088,6 +1088,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
             for lldp in port["neighbors"]:
                 other_id = neighbors.known_switch(cfg, own_id, lldp, sys_names)
                 lldp["switch_id"] = other_id
+                if other_id and cfg.switch(other_id).kind == "router":
+                    lldp["router"] = True
                 chassis = (lldp.get("chassis") or "").replace(":", "")
                 if len(chassis) == 12:                  # a MAC address: say it and who made it
                     lldp["vendor"] = clients.vendor(chassis)

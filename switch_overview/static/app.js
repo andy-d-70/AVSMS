@@ -203,6 +203,16 @@ function uplinkPorts(ports) {
   return new Set([...found, ...ports.filter((p) => lags.has(p.lag))].filter((p) => p.oper === "up").map((p) => p.port));
 }
 
+// ports towards other switches, only where spanning tree says which way is up (there is a root port, or this is the root);
+// a router is not below the switch
+function downlinkPorts(d, up) {
+  if (!up.size && !d.rstp?.root) return new Set();
+  const live = d.ports.filter((p) => p.oper === "up" && p.stp !== "blocked" && !up.has(p.port));
+  const found = live.filter((p) => p.neighbors.some((n) => !n.router && !n.ap && (n.switch_id || n.bridge)));
+  const lags = new Set(found.map((p) => p.lag).filter(Boolean));
+  return new Set([...found, ...live.filter((p) => lags.has(p.lag))].map((p) => p.port));
+}
+
 let panelCount = 0;
 // PoE load: green below 70 %, amber up to 90 %, red above
 const poePercent = (used, total) => Math.round((100 * used) / total);
@@ -300,6 +310,11 @@ function panel(model, ports, { mini = false, onSelect = null, poe = null, oneRow
       const sign = svg("g", {}, g);
       svg("path", { d: `M${cx},${base - 10} l-5,6 h3 v4 h4 v-4 h3 z`, fill: UPLINK_FILL }, sign);
       svg("title", {}, sign).textContent = "Current uplink";
+    });
+    if (p.downlink && !mini) signs.push((cx, base) => {                   // an arrow down: another switch hangs here
+      const sign = svg("g", {}, g);
+      svg("path", { d: `M${cx},${base} l-5,-6 h3 v-4 h4 v4 h3 z`, fill: UPLINK_FILL }, sign);
+      svg("title", {}, sign).textContent = "Downlink";
     });
     const base = isTop ? y - (strip ? 11 : 3) : y + h + (p.fiber ? 12 : 13) + (strip ? 8 : 0);
     signs.forEach((draw, i) => draw(px + w / 2 + (i - (signs.length - 1) / 2) * 12, base));
@@ -2538,10 +2553,10 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
           el("span", { class: how === "untagged" ? "how u" : "how", title: how }, how === "untagged" ? "U" : "T"));
       })));
   };
-  const up = uplinkPorts(d.ports);
+  const up = uplinkPorts(d.ports), down = downlinkPorts(d, up);
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber" || p.media === "combo", up: p.oper === "up",
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged, locked: lockedKind(p),
-    blocked: p.oper === "up" && p.stp === "blocked", uplink: up.has(p.port), ap: p.neighbors.some((n) => n.ap), hint: portHint(p) })), { onSelect: select, poe: d.poe_budget });
+    blocked: p.oper === "up" && p.stp === "blocked", uplink: up.has(p.port), downlink: down.has(p.port), ap: p.neighbors.some((n) => n.ap), hint: portHint(p) })), { onSelect: select, poe: d.poe_budget });
 
   const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
   const LEGEND_SHOWN = 12;
