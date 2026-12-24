@@ -2,7 +2,7 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.2.9-beta (2026-12-24)
 
 ```
 + Discovery: Don't ask again for a neighbour; administrators restore it on the Sites page
@@ -14,6 +14,8 @@ Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 - Switches and access points were not recognised from LLDP where the switch sends the capabilities in two bytes
 - Port details: MAC and vendor were blank for a neighbour that writes its MAC as text
 - A port that is disabled or has no link still showed the device seen there before
+~ Router menu: "Declare standby link" is now "Declare link"
+~ Login page and mail subtitle: AV Switch Management System
 ```
 
 ## 0.2.8-beta (2026-12-23)

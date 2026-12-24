@@ -56,7 +56,7 @@ def poller(cfg: config.AppCfg):
     core = cfg.switch(CORE)
 
     def link(port: dict, to, port_id: str) -> None:
-        port.update(oper="up", speed=10000, alias="Uplink", pvid=40, untagged=[40],
+        port.update(oper="up", stp="forwarding", speed=10000, alias="Uplink", pvid=40, untagged=[40],
                     tagged=[10, 11, 20, 30, 50],
                     neighbors=[{"sys_name": to.name.replace(" ", "-"), "port_desc": port_id,
                                 "port_id": port_id, "address": to.host}])
@@ -65,7 +65,7 @@ def poller(cfg: config.AppCfg):
         last = sw.host.rsplit(".", 1)[1]
         return {"sys": {"name": sw.name, "descr": "RouterOS (demo)"}, "model": "RouterOS", "kind": "router", "interfaces": [
             {"name": "ether1", "type": "ether", "oper": "up", "speed": 1000},
-            {"name": "ether2", "type": "ether", "oper": "down"},
+            {"name": "ether2", "type": "ether", "oper": "up", "speed": 1000},       # to the standby port of the core
             {"name": "vlan30", "type": "vlan", "comment": "office", "vlan": 30, "ips": [f"198.51.100.{last}/24"]},
             {"name": "vrrp30", "type": "vrrp", "mac": "00:00:5e:00:01:1e", "ips": ["198.51.100.254/32"]}]}
 
@@ -77,9 +77,20 @@ def poller(cfg: config.AppCfg):
         if sw.id == CORE:
             gateways = [r for r in cfg.all_switches() if r.kind == "router"]
             for port, other in zip(ports, others + gateways):
-                link(port, other, "uplink")
+                link(port, other, "vrrp30" if other.kind == "router" else "uplink")     # RouterOS names a virtual one
+            for port in ports[len(others) + len(gateways):][:1]:         # where the second router waits: it says nothing
+                port.update(oper="up", stp="forwarding", speed=10000, alias="Router standby", pvid=40, untagged=[40], tagged=[30], neighbors=[])
         elif sw in others:
             link(ports[-1], core, f"0/{others.index(sw) + 1}")
+            ports[-1]["stpx"] = {"root_port": True}                      # the way to the core
+            if sw.id == "stage-left":
+                ports[3].update(oper="up", stp="forwarding", speed=1000, alias="Access point", pvid=40, untagged=[40], tagged=[10, 30],
+                                neighbors=[{"sys_name": "wifi-stage", "port_desc": "eth0", "address": "203.0.113.77",
+                                            "ap": True}])
+            if sw.id == "foh-rack":                                      # a switch that is not added in the program
+                ports[4].update(oper="up", stp="forwarding", speed=1000, alias="Lighting switch", pvid=50, untagged=[50], tagged=[],
+                                neighbors=[{"sys_name": "lighting-switch", "port_desc": "port 1",
+                                            "address": "203.0.113.90", "bridge": True}])
         return snap
 
     return poll
@@ -121,6 +132,11 @@ def record(cfg: config.AppCfg) -> dict:
             client.post(path, json=body).raise_for_status()
 
         post("/api/router-pairs", {"router_id": "gateway-a", "backup_id": "gateway-b"})
+        core = get(f"/api/switches/{CORE}", keep=False)["data"]["ports"]
+        behind = {n.get("switch_id"): p["port"] for p in core for n in p["neighbors"]}
+        for router, port_name, port in (("gateway-a", "ether1", behind["gateway-a"]),       # in use: the switch hears it
+                                        ("gateway-a", "ether2", max(behind.values()) + 1)):         # standby
+            post("/api/declared-links", {"router_id": router, "router_port": port_name, "switch_id": CORE, "switch_port": port})
         for text in ("Rehearsal on Friday from 14:00: please do not patch in the Main Hall.",
                      "New in this demo: patch ports, restart PoE, Locate and Dark mode (all simulated)."):
             post("/api/intercom/announce", {"to": "all", "name": "", "text": text})
@@ -139,6 +155,9 @@ def record(cfg: config.AppCfg) -> dict:
         switches = [sw.id for sw in cfg.all_switches() if sw.kind == "switch"]
         for path in [f"{p}" for i in switches for p in (f"/api/port-limits/{i}", f"/api/switches/{i}/snmp")]:
             get(path)
+        for sw in cfg.all_switches():
+            if sw.kind == "router":
+                get(f"/api/routers/{sw.id}/uplinks")
         get("/api/vendors")
         get("/api/vendors?by=maker&q=")
         for maker in answers["/api/vendors"]["vendors"]:                      # the lists of devices by maker

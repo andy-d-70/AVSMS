@@ -7,6 +7,22 @@ exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 Notes for what is not released yet go under `Unreleased`; rename it to the version at the release.
 
+## 0.2.9-beta
+Released: 2026-12-24
+
+### On the front panel
+A blue arrow up marks the way to the network, a blue arrow down a link to another switch. Both follow
+spanning tree: without a direction there is no arrow. An access point that says so over LLDP has its own
+symbol at the port, in the port table and in the port details.
+
+### Routers
+*Declare link* in the router's menu (administrators) ties a physical router port to a switch port. Where the
+switch hears the router on that port, it shows as uplink; where not, as standby link, also on the switch port.
+RouterOS often names only its virtual interfaces, so declare the physical one.
+
+### Discovery
+*Don't ask again* stops offering a neighbour you will not add. Administrators restore it on the Sites page.
+
 ## 0.2.8-beta
 Released: 2026-12-23
 
