@@ -1044,7 +1044,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                 mine = [i.get("name") for i in ((rows.get(router.id) or {}).get("snapshot") or {}).get("interfaces") or []
                         if str(i.get("type", "")).startswith(("ether", "wlan", "wifi"))][:64]
                 found = topology.router_uplinks(cfg, rows, declared, router.id)
-                links[router.id] = [1 if any(u["interface"] == name and not u["declared"] for u in found)
+                links[router.id] = [1 if any(u["interface"] == name and (not u["declared"] or u.get("active")) for u in found)
                                     else 2 if any(u["interface"] == name for u in found) else 0 for name in mine]
 
         return {

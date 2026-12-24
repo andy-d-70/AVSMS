@@ -81,6 +81,22 @@ class VirtualAddressTest(unittest.TestCase):
         self.assertEqual(rows, [{"name": "Acme", "count": 2, "seen": 0,
                                  "sites": {"Hall": {"count": 2, "switches": ["sw-1"], "vlans": [30]}}}])
 
+    def test_a_declared_link_the_switch_hears_is_an_uplink_in_use(self):
+        sw = type("Sw", (), {"id": "s", "name": "Core", "kind": "switch", "host": "192.0.2.10"})()
+        router = type("Sw", (), {"id": "r", "name": "Router", "kind": "router", "host": "192.0.2.2"})()
+        all_ = {"s": sw, "r": router}
+        cfg = type("Cfg", (), {"all_switches": lambda self: all_.values(), "switch": lambda self, i: all_.get(i), "disabled": {}})()
+        rows = {"r": {"summary": {"sys_name": "gw"}, "snapshot": self.ROUTER}, "s": {"snapshot": {"ports": [
+            {"port": 1, "oper": "up", "neighbors": [{"sys_name": "gw", "address": "192.0.2.2", "port_id": "vrrp1"}]},
+            {"port": 2, "oper": "up", "neighbors": []}]}}}
+        link = lambda i, port: {"id": i, "router_id": "r", "router_port": "ether1", "switch_id": "s", "switch_port": port}
+        found = topology.router_uplinks(cfg, rows, [link(1, 1), link(2, 2)], "r")
+        self.assertEqual([(u["port"], u["interface"], u["declared"], u.get("active")) for u in found],
+                         [(1, "ether1", 1, True), (2, "ether1", 2, None)])
+        data = {"nodes": [{"id": "r"}, {"id": "s"}], "links": [{"a": "s", "b": "r", "a_port": 1, "b_port": None}]}
+        topology.add_declared(data, cfg, rows, [link(1, 1)], True)
+        self.assertEqual([(l.get("declared"), l.get("b_name")) for l in data["links"]], [(None, "ether1")])
+
     def test_declared_link_on_the_switch_port_shows_only_what_the_viewer_may_see(self):
         router = type("Sw", (), {"id": "r", "name": "Router"})()
         seen = lambda known: type("Cfg", (), {"switch": lambda self, i: known.get(i)})()

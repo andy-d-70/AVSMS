@@ -426,6 +426,7 @@ function routerPanel(d, sw, menu, tools = []) {
     const mark = el("span", { class: "box" }); mark.style.background = color(i.vlan);
     return el("span", { class: "item" }, mark, el("b", { translate: "no" }, `${i.vlan} ${i.comment || i.name}`), el("span", { class: "muted", translate: "no" }, (i.ips || []).join(", ")));
   })) : null);
+  const inUse = (u) => !u.declared || u.active;           // seen over LLDP; a declared link alone is a standby one
   const draw = (uplinks) => {
     const of = (i) => uplinks.filter((u) => u.interface === i.name);
     const where = (u) => `${u.switch}, port ${u.port}`;
@@ -438,18 +439,18 @@ function routerPanel(d, sw, menu, tools = []) {
       detail.replaceChildren(...[el("h4", { translate: "no" }, i.name), row("Link", i.oper === "up" && i.speed ? speed(i) : i.oper || "–"),
         row("Type", i.type), row("VLAN", i.vlan ? String(i.vlan) : ""), row("IP address", (i.ips || []).join(", ")), row("MAC address", i.mac),
         row("MTU", i.mtu ? String(i.mtu) : ""), row("Comment", i.comment),
-        row("Uplink", of(i).filter((u) => !u.declared).map(where).join(" · ") || "–"),       // always both: the view must not jump
-        row("Standby link", of(i).filter((u) => u.declared).map(where).join(" · ") || "–")].filter(Boolean));
+        row("Uplink", of(i).filter(inUse).map(where).join(" · ") || "–"),       // always both: the view must not jump
+        row("Standby link", of(i).filter((u) => !inUse(u)).map(where).join(" · ") || "–")].filter(Boolean));
     };
     const ports = list.map((i, n) => {
       const mine = of(i), up = i.oper === "up";
-      const fill = mine.some((u) => !u.declared) ? UPLINK_FILL : mine.length ? STANDBY_FILL : up ? "#3ddc84" : null;
+      const fill = mine.some(inUse) ? UPLINK_FILL : mine.length ? STANDBY_FILL : up ? "#3ddc84" : null;
       return { port: n + 1, fiber: false, up: up || mine.length > 0, vid: null, tagged: [], fill, hint: [i.name, i.oper || "–", ...mine.map((u) => `→ ${where(u)}`)] };
     });
     front = panel(d.model, ports, { oneRow: true, onSelect: show });
     front.node.addEventListener("mouseleave", () => { if (pinned) show(pinned); else detail.replaceChildren(); });
     show(Math.max(1, list.findIndex((i) => i.oper === "up") + 1), true);
-    const kind = (u) => (u.declared ? "declared standby link" : "detected (LLDP)");
+    const kind = (u) => (u.active ? "detected (LLDP), port declared" : u.declared ? "declared standby link" : "detected (LLDP)");
     const remove = (u) => el("button", { type: "button", class: "btn light", onclick: async () => {
       if (!window.confirm("Remove this declared link?")) return;
       try { await api(`/api/declared-links/${u.declared}`, { method: "DELETE" }); await render(); } catch (e) { window.alert(e.message); }
@@ -995,7 +996,7 @@ async function readAgain(sw) {
 }
 
 // "☰" of a switch, on its tile and on its page: only what is possible for this one
-// a link SNMP cannot see (a standby uplink): router interface to switch port
+// a link SNMP cannot see (a standby uplink), or the router's physical interface of one the switch sees
 async function declareLink(n, switches) {
   let d;
   try { d = (await api(`/api/switches/${encodeURIComponent(n.id)}`)).data; } catch (e) { window.alert(e.message); return; }
@@ -1004,7 +1005,7 @@ async function declareLink(n, switches) {
   const sw = el("select", { required: "" }, el("option", { value: "" }, "–"),
     ...switches.map((x) => el("option", { value: x.id, translate: "no" }, x.name)));
   const number = el("input", { type: "number", min: "1", max: "10000", required: "" });
-  rackDialog(`Standby link of ${n.name}`, [el("label", {}, "Router interface", port), el("label", {}, "Switch", sw),
+  rackDialog(`Link of ${n.name}`, [el("label", {}, "Router interface", port), el("label", {}, "Switch", sw),
     el("label", {}, "Switch port", number)], "Save", () => api("/api/declared-links", { method: "POST",
     body: JSON.stringify({ router_id: n.id, router_port: port.value, switch_id: sw.value, switch_port: Number(number.value) }) }));
 }
@@ -1106,7 +1107,7 @@ function switchMenu(sw, site, sites, { onPage = false, into = null } = {}) {
     item("Rediscover switch", () => rediscover(sw)), item("SNMP debug …", () => openSnmpDebug(sw)));
   if (sw.kind === "router" && me.admin) {
     const switches = [...new Map(sites.flatMap((s) => s.switches).map((x) => [x.id, x])).values()];
-    menu.append(item("Declare standby link …", () => declareLink(sw, switches)));
+    menu.append(item("Declare link …", () => declareLink(sw, switches)));
     menu.append(item("VRRP backup router …", () => setBackup(sw, sites)));
   }
   const removing = me.admin && !sw.added ? [item("Remove from overview", () => removeSwitch(sw))] : [];
@@ -2470,7 +2471,7 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
     let name = "", theirs = "", address = "", desc = "", hover = "";
     if (hand) { name = hand.router; theirs = hand.interface; }
     else if (several) name = `${p.neighbors.length} neighbours, listed below`;
-    else if (only) { name = neighbor(only); theirs = neighborPort(only) || ""; address = only.address || ""; desc = only.port_desc || ""; hover = neighborRaw(only); }
+    else if (only) { name = neighbor(only); theirs = p.declared?.find((x) => x.router_id === only.switch_id)?.interface || neighborPort(only) || ""; address = only.address || ""; desc = only.port_desc || ""; hover = neighborRaw(only); }
     else if (devs.length > 1) name = `${devs.length} devices, listed below the ports`;
     else if (one) name = one.dns || one.lldp || one.ips[0] || (one.vendor ? `${one.vendor.split(",")[0].slice(0, 28)} device` : "");
     if (c) address = address || c.ips.join(", ");

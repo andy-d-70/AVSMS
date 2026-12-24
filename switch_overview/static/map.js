@@ -747,7 +747,7 @@ function renderMap(full, chosen, extra) {
       if (l.mismatch && st.warn) svg("text", { x: cx, y: cy + 6, class: "warn" }, g).textContent = "⚠";
       const about = () => [
         ...(l.declared ? ["Declared link, set by an administrator: red when one of its two ports has no link."] : []),
-        `${nameOf(l.a)}${l.a_port !== null ? ` port ${l.a_port}` : l.a_name ? ` ${l.a_name}` : ""} ↔ ${nameOf(l.b)}${l.b_port !== null ? ` port ${l.b_port}` : ""}`,
+        `${nameOf(l.a)}${l.a_port !== null ? ` port ${l.a_port}` : l.a_name ? ` ${l.a_name}` : ""} ↔ ${nameOf(l.b)}${l.b_port !== null ? ` port ${l.b_port}` : l.b_name ? ` ${l.b_name}` : ""}`,
         `${l.up ? speedText(l.speed) || "up" : "down"}`,
         ...(l.off ? ["One end is disabled: as last seen."] : []),
         ...(l.blocked ? ["Blocked by spanning tree: no traffic on this link."] : []),

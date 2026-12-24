@@ -308,6 +308,13 @@ def add_declared(data: dict[str, Any], cfg: AppCfg, rows: dict[str, dict[str, An
         if a not in shown or b not in shown:
             continue
         port = _port_of(rows, b, d["switch_port"])
+        detected = next((l for l in data["links"] if not l.get("declared")
+                         and ((l["a"], l["b"], l.get("b_port")) == (a, b, d["switch_port"])
+                              or (l["b"], l["a"], l.get("a_port")) == (a, b, d["switch_port"]))), None)
+        if detected:                        # in use and seen by the switch: one line, with the router's interface
+            if admin:
+                detected["a_name" if detected["a"] == a else "b_name"] = d["router_port"]
+            continue
         mine = next((i for i in ((rows.get(a) or {}).get("snapshot") or {}).get("interfaces") or []
                      if i.get("name") == d["router_port"]), None)
         data["links"].append({
@@ -353,8 +360,12 @@ def router_uplinks(cfg: AppCfg, rows: dict[str, dict[str, Any]], declared: list[
         if d["router_id"] != rid or not sw:
             continue
         port = _port_of(rows, sw.id, d["switch_port"]) or {}
+        # the switch hears the router on that very port: then it is an uplink in use, and the declaration says
+        # which physical interface it is (a router may announce only its virtual ones)
+        seen_there = [u for u in found if u["declared"] is None and (u["switch_id"], u["port"]) == (sw.id, d["switch_port"])]
+        found = [u for u in found if u not in seen_there]
         found.append({"switch_id": sw.id, "switch": sw.name, "port": d["switch_port"], "interface": d["router_port"],
-                      "declared": d["id"], "up": port.get("oper") == "up", "blocked": port.get("stp") == "blocked"})
+                      "declared": d["id"], **({"active": True} if seen_there else {}), "up": port.get("oper") == "up", "blocked": port.get("stp") == "blocked"})
     return found
 
 
