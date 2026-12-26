@@ -51,6 +51,7 @@ const BASELINE_ZONES = [
 ];
 let baselineScope = "";                         // "" = all sites
 let baselineSwitch = "";                        // the switch looked at: none until one is searched for
+let baselineProfile = "";                       // the named baseline in the editor: "" = the default one
 // Copies what a log window shows. Without HTTPS the browser has no clipboard: then the text is selected and copied the old way
 function copyButton(box) {
   const button = el("button", { class: "btn light", type: "button" }, "Copy");
@@ -160,7 +161,9 @@ function renderBaseline(d) {
   const shown = (v) => (Array.isArray(v) ? v.join(", ") || "–" : v ?? "–");
 
   // --- the editor ----------------------------------------------------------
-  const own = baselineScope ? (d.baseline.sites || {})[baselineScope] || {} : d.baseline.global || {};
+  const names = Object.keys(d.baseline.profiles);
+  const current = names.includes(baselineProfile) ? baselineProfile : d.baseline.default;
+  const own = baselineScope ? d.baseline.sites[baselineScope] || {} : d.baseline.profiles[current];
   const inputs = d.fields.map((f) => {
     const value = own[f.name];
     const input = f.choices
@@ -207,15 +210,44 @@ function renderBaseline(d) {
     ...d.sites.map((s) => el("option", { value: s.id, translate: "no" }, s.name)));
   scope.value = baselineScope;
   scope.addEventListener("change", () => { baselineScope = scope.value; renderBaseline(d); });
-  const save = () => post("/api/baseline", { site: baselineScope, values: Object.fromEntries(inputs.map(({ f, typed }) => [f.name, typed()])) });
+  // --- the named baselines, and which one a site uses -----------------------
+  const named = (choice, first) => {
+    const select = el("select", {}, ...(first ? [el("option", { value: "" }, first)] : []), ...names.map((n) => el("option", { value: n, translate: "no" }, n)));
+    select.value = choice;
+    return select;
+  };
+  const which = named(current);
+  which.addEventListener("change", () => { baselineProfile = which.value; renderBaseline(d); });
+  const act = (action, to = "", name = current) => post("/api/baseline/profiles", { action, name, to });
+  const ask = async (question, then) => {
+    const name = (prompt(question) || "").trim();
+    if (name) { const before = baselineProfile; baselineProfile = name; if (!await then(name)) baselineProfile = before; }
+  };
+  const small = (text, onclick) => el("button", { type: "button", class: "btn light", onclick }, text);
+  const assigned = named(d.baseline.assign[`site:${baselineScope}`] || "", "As above it (default)");
+  assigned.addEventListener("change", () => post("/api/baseline/assign", { kind: "site", id: baselineScope, name: assigned.value }));
+  const profileRow = baselineScope
+    ? el("div", { class: "card-row" }, el("span", { class: "muted" }, "Baseline of this site"), assigned)
+    : [el("div", { class: "card-row" }, el("span", { class: "muted" }, "Named baseline"), which,
+      el("span", { class: "muted" }, current === d.baseline.default ? "the default" : "")),
+    el("div", { class: "card-row" },
+      small("New …", () => ask("Name of the new baseline", (n) => act("add", "", n))),
+      small("Copy …", () => ask("Name of the new baseline", (n) => act("copy", n))),
+      small("Rename …", () => ask("New name", (n) => act("rename", n))),
+      current === d.baseline.default ? null : small("Make default", () => act("default")),
+      current === d.baseline.default ? null : small("Delete", () => { if (confirm(`Delete the baseline ${current}?`)) act("delete"); }))];
+  const save = () => post("/api/baseline", { site: baselineScope, profile: current, values: Object.fromEntries(inputs.map(({ f, typed }) => [f.name, typed()])) });
   const editor = el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Baseline"), scope,
     el("span", { class: "spacer" }), el("button", { type: "button", class: "btn primary", onclick: save }, "Save")),
-    el("p", { class: "muted pad" }, "An empty entry is not checked. A site's entry replaces the one for all sites. Lists take one entry per line."),
+    el("p", { class: "muted pad" }, "An empty entry is not checked. A site's entry replaces the one of its named baseline. Lists take one entry per line."),
+    ...[profileRow].flat(),
     ...inputs.flatMap(({ f, input, help, wrong }) => [f.name === "tz_hours" ? zoneRow : null, el("div", { class: "card-row" },
       el("span", { class: "muted" }, el("span", {}, BASELINE_LABELS[f.name] || f.label), ...(f.write ? [] : [" ", el("span", {}, "(compared only)")])), input, help, wrong)]));
 
   // --- the differences -----------------------------------------------------
   const one = (sw) => {
+    const mine = named(sw.own_profile, "As the site says");
+    mine.addEventListener("change", () => post("/api/baseline/assign", { kind: "switch", id: sw.id, name: mine.value }));
     const open = sw.rows.filter((r) => r.state !== "ok" && r.state !== "shown");
     const may = sw.writable && sw.allowed;
     const fixable = open.filter((r) => r.fix && may);
@@ -259,6 +291,7 @@ function renderBaseline(d) {
       el("span", { class: "muted" }, sw.error ? `Not reached: ${sw.error}` : !sw.rows.length ? "Not checked yet"
         : open.length ? `${open.length} to look at` : "As in the baseline"),
       el("span", { class: "spacer" }),
+      names.length > 1 ? el("span", { class: "muted", translate: "no" }, sw.profile) : null, names.length > 1 ? mine : null,
       sw.rows.filter((r) => r.state === "differs" || r.state === "extra").length > 1
         ? el("button", { type: "button", class: "btn light", onclick: acceptAll }, "Accept all") : null,
       el("button", { type: "button", class: "btn light", onclick: checkOne }, "Check now"),

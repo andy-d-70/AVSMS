@@ -169,6 +169,21 @@ const STP_ROLES = { core: "Core (root)", backup: "Backup root", distribution: "D
 const stpOpen = (p) => p.issues.length && !p.ack;         // an acknowledged port does not count
 
 function renderStpAdvisor(d) {
+  const setIgnored = async (kind, id, ignore) => {
+    const note = ignore ? prompt("Why is this intended? (may stay empty)") : "";
+    if (note === null) return;
+    try {
+      await api("/api/stp/ignore", { method: "POST", body: JSON.stringify({ kind, switch_id: id, ignore, note: note.trim() }) });
+      stpKnown.at = 0;
+      await render();
+    } catch (e) { if (!(e instanceof LoginRequired)) alert(e.message); }
+  };
+  const act = (text, onclick) => el("button", { type: "button", class: "btn light", onclick }, text);
+  const recommended = (s) => (s.recommended === null ? ["✓"] : s.ignored
+    ? [el("span", { class: "muted", title: [s.ignored.by, s.ignored.note].filter(Boolean).join(": ") }, `→ ${s.recommended} ignored`), " ",
+      act("Undo", () => setIgnored("priority", s.id, false))]
+    : [`→ ${s.recommended}`, " ", act("Ignore", () => setIgnored("priority", s.id, true))]);
+  const changing = (s) => s.recommended !== null && !s.ignored;
   const num = (v) => (v === null ? "–" : String(v));
   const network = (n) => el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", { translate: "no" }, n.name),
     el("span", { class: "muted" }, `${n.switches.length} switches`)),
@@ -178,7 +193,13 @@ function renderStpAdvisor(d) {
         el("td", { class: `stp-d${Math.min(s.depth, 8)}` }, el("a", { href: `#/switch/${encodeURIComponent(s.id)}`, translate: "no" }, s.name)),
         el("td", {}, el("span", {}, STP_ROLES[s.role]), ...(s.suggested ? [" ", el("span", { class: "muted" }, "(suggested)")] : [])),
         el("td", { class: "num" }, num(s.priority)),
-        el("td", { class: s.recommended === null ? "num" : "num stp-change" }, s.recommended === null ? "✓" : `→ ${s.recommended}`)))))));
+        el("td", { class: changing(s) ? "num stp-change" : "num" }, ...recommended(s))))))));
+  const aside = (d.ignored || []).length ? el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Ignored warnings")),
+    el("div", { class: "tables" }, el("table", { class: "ports" },
+      el("thead", {}, el("tr", {}, ...["Switch", "Warning", "Note", "By", ""].map((h) => el("th", {}, h)))),
+      el("tbody", {}, ...d.ignored.map((i) => el("tr", {}, el("td", { translate: "no" }, i.name), el("td", {}, "STP priority of the switch"),
+        el("td", { translate: "no" }, i.note || "–"), el("td", { translate: "no" }, i.by),
+        el("td", {}, act("Undo", () => setIgnored(i.kind, i.switch_id, false))))))))) : null;
   // the issues once more, per switch: a click opens that switch
   const stpIssues = el("section", { class: "card stp-card" });
   const choices = [];
@@ -205,8 +226,9 @@ function renderStpAdvisor(d) {
     finder,
     ...d.plan.map(network),
     stpIssues,
+    aside,
     // "nothing to improve" must not stand under a tree that recommends a change
-    !d.advice.length && d.plan.some((n) => n.switches.some((s) => s.recommended !== null)) ? null : el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice")),
+    !d.advice.length && d.plan.some((n) => n.switches.some(changing)) ? null : el("section", { class: "card stp-card" }, el("div", { class: "card-head" }, el("h2", {}, "Spanning tree advice")),
       el("div", { class: "stp-list" }, ...(d.advice.length ? warnFirst(d.advice).map((a) => el("div", { class: `stp-item ${a.level}` }, ...adviceBody(a)))
         : [el("p", { class: "pad" }, d.networks === 0 ? "No linked switches found (links come from LLDP), so there is no spanning tree to judge." : "Nothing to improve in what is read: the root is the best connected switch, there is a backup, and no faster link is blocked.")])),
       el("p", { class: "muted pad" }, d.note))].filter(Boolean)));

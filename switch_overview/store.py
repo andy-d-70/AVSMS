@@ -2001,8 +2001,10 @@ class Store:
             snapshot = json.loads(row[0])
             for port in snapshot.get("ports") or []:
                 if port.get("port") in changes:
+                    before = port.get("oper")
                     port.update(changes[port["port"]])
                     snmp.settle(port)
+                    snmp.link_changed(port, before)
             self._db.execute("UPDATE switch_state SET snapshot=?, summary=? WHERE switch_id=?",
                              (json.dumps(snapshot, separators=(",", ":")),
                               json.dumps(summarize(snapshot), separators=(",", ":")), switch_id))

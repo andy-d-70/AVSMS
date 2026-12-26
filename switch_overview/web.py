@@ -29,7 +29,7 @@ from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
 from .status import OF_SWITCHES
-from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portadmin, portlimits, portops, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, snmpown, snmpprofiles, stpadvice, stpfix, subsites, sso as ssomod, versions, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
+from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, devicetypes, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portadmin, portlimits, portops, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, snmpown, snmpprofiles, stpadvice, stpfix, subsites, sso as ssomod, versions, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -181,6 +181,12 @@ class Colors(BaseModel):
 
 
 LOGIN_DEFAULTS = {"heading": "AV Switch Management System", "subtitle": "AV Switch Management System"}
+OLD_LOGIN_DEFAULTS = {"subtitle": "Read-only VLAN and port overview"}      # saved unchanged by the form: still a default
+
+
+def login_text(stored: dict[str, str], key: str) -> str:
+    value = stored.get(f"login_{key}")
+    return value if value and value != OLD_LOGIN_DEFAULTS.get(key) else LOGIN_DEFAULTS[key]
 
 
 # General options for everybody; a user may override them in the browser. key: (default, allowed values)
@@ -646,7 +652,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     def brand() -> tuple[str, str]:
         """Heading and subtitle of the login page, for the mails."""
         stored = state["store"].settings_get()
-        return (stored.get("login_heading") or LOGIN_DEFAULTS["heading"], stored.get("login_subtitle") or LOGIN_DEFAULTS["subtitle"])
+        return (login_text(stored, "heading"), login_text(stored, "subtitle"))
 
     async def require_user(request: Request) -> dict[str, Any]:
         # a page that draws itself again after somebody else's change says so: that is not activity
@@ -964,7 +970,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     async def login_page():
         stored = await asyncio.to_thread(state["store"].settings_get)
         provider = state["auth"].cfg.oidc
-        return {**{key: stored.get(f"login_{key}") or default for key, default in LOGIN_DEFAULTS.items()},
+        return {**{key: login_text(stored, key) for key in LOGIN_DEFAULTS},
                 "sso": provider.button if provider else "",
                 "reset": mail.load(stored.get("mail"))["method"] != "off"}
 
@@ -973,7 +979,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if not user["admin"]:
             raise HTTPException(403, "only administrators change the login page")
         await asyncio.to_thread(state["store"].settings_set,
-                                {f"login_{k}": v for k, v in body.model_dump().items()})
+                                {f"login_{k}": "" if v == LOGIN_DEFAULTS[k] else v for k, v in body.model_dump().items()})
         log.warning("user %s changed the text of the login page", user["username"])
         return await login_page()
 
@@ -1098,6 +1104,21 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
                     lldp["added"] = {"host": other.host, "site": seen.site(other.site_id).name}
         await name_neighbours(snapshot)
 
+    async def mark_access_points(switch_id: str, snapshot: dict[str, Any]) -> None:
+        """Ports with a device an administrator typed as AP (LLDP does not always say it)."""
+        store = state["store"]
+        types = {m: t for m, t in devicetypes.load(await asyncio.to_thread(store.settings_get)).items() if t == "AP"}
+        if not types:
+            return
+        sightings = (await asyncio.to_thread(store.clients_of, switch_id))[0] if cfg.client_search_days else {}
+        links = {p.get("port") for p in snapshot.get("ports") or []
+                 if any(n.get("switch_id") or n.get("bridge") for n in neighbors.of(p))}
+        found = devicetypes.on_ports(types, {switch_id: {"snapshot": snapshot}}, sightings, switch_id, links,
+                                     time.time() - 2.5 * cfg.poll_interval_s)
+        for port in snapshot.get("ports") or []:
+            if port.get("port") in found and port.get("oper") == "up":
+                port["ap"] = True
+
     async def watcher(request: Request, live: bool = False) -> dict[str, Any]:
         return await user_of(request, active=not live and request.headers.get("x-background") != "1")      # auto-refresh alone must not keep a login alive
 
@@ -1114,6 +1135,8 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if snapshot:
             state["patch"].overlay(sw.id, snapshot)
             await decorate(sw.id, snapshot, seen)
+            if user["admin"]:                          # device types are the administrators' notes
+                await mark_access_points(sw.id, snapshot)
             topology.declared_on(seen, await asyncio.to_thread(state["store"].links_declared), sw.id,
                                  snapshot.get("ports") or [], bool(user["admin"]))
             if not user["admin"] and snapshot.get("kind") == "router":
@@ -1639,7 +1662,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     status.register(app, state, cfg, web, require_user)
     sizes.register(app, state, require_user, same_origin)
     freeze.register(app, state, require_user, same_origin)
-    stpadvice.register(app, state, cfg, require_user)
+    stpadvice.register(app, state, cfg, require_user, same_origin)
     igmp.register(app, state, cfg, require_user)
     assets.register(app, state, cfg, require_user, same_origin)
     comments.register(app, state, cfg, require_user, same_origin)

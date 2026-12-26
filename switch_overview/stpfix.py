@@ -157,7 +157,10 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, same_origi
         values = await run(state["store"].settings_get)
         may_write, allowed = writes.load(values), baseline.load(values, baseline.ALLOWED)
         found = await current()
+        aside = stpadvice.ignored(values)
         for entry in found:
+            if f"priority:{entry['id']}" in aside:
+                entry["priority"] = None
             sw = cfg.switch(entry["id"])
             entry["writable"] = may_write["switches"].get(sw.id) == sw.host and bool(may_write["sealed"])
             entry["allowed"] = allowed.get(sw.id) == sw.host

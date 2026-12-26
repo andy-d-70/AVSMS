@@ -626,8 +626,18 @@ hears the device by LLDP and recognises it: by its address or MAC address on any
 name no other device has. With VRRP or CARP, add each real address, not the shared one. Add the device
 like a switch (*Add switch*), or under `routers:` in `config.yaml`. SNMP is read only; use your own community.
 
-**MikroTik:** *IP > SNMP* enabled, community limited to this server; *IP > Neighbors > Discovery
-Settings* with LLDP on the ports to the switches.
+**MikroTik:** *IP > SNMP* enabled, community limited to this server. Discovery: put only the physical ports
+to the switches (also the standby ones) into their own interface list, so the router introduces itself with
+those ports and not only with its VLAN and VRRP interfaces. Replace the port names with yours:
+
+```
+/interface list add name=switch-links
+/interface list member add list=switch-links interface=sfp-sfpplus1
+/interface list member add list=switch-links interface=sfp-sfpplus2
+/ip neighbor discovery-settings set discover-interface-list=switch-links
+```
+
+Discovery (also the one WinBox uses) then works on these ports only; add others you still need to the list.
 
 **pfSense** (menu names may differ by version; not yet tested with this app):
 

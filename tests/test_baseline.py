@@ -50,6 +50,17 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(baseline.wanted(base, ["s", "s/x"]), {"location": "c", "ssh": "on"})
         self.assertEqual(baseline.wanted(base, ["other"]), {"location": "a", "ssh": "on"})
 
+    def test_named_baselines(self):
+        old = {"global": {"location": "a"}, "sites": {"s": {"ssh": "on"}}}
+        self.assertEqual(baseline.wanted(old, ["s"], "one"), {"location": "a", "ssh": "on"})
+        base = baseline.normal(old)
+        base["profiles"]["Stage"] = {"location": "b"}
+        base["assign"] = {"site:s": "Stage", "switch:two": "Default", "switch:three": "gone"}
+        self.assertEqual(baseline.wanted(base, ["s"], "one"), {"location": "b", "ssh": "on"})
+        self.assertEqual(baseline.wanted(base, ["s"], "two"), {"location": "a", "ssh": "on"})
+        self.assertEqual(baseline.used(base, ["s"], "three"), "Stage")
+        self.assertEqual(baseline.used(base, ["other"]), "Default")
+
     def test_compare(self):
         found = baseline.decode(*answers())
         self.assertEqual((found["syslog_hosts"], found["dns"], found["gateway"], found["ecdsa_key"], found["dsa_key"]),
@@ -293,6 +304,19 @@ class PageTest(unittest.TestCase):
         self.assertEqual(self.rows(), {"ssh": "ok", "telnet": "ok", "location": "ok"})
         self.post("/save", {"switch_id": self.sid})
         self.assertEqual(self.sent[-1], ("save configuration", [(baseline.SAVE, 1)]))
+
+        # a second baseline, chosen for this switch, renamed and deleted again
+        self.post("/profiles", {"action": "copy", "name": "Default", "to": "Stage"})
+        self.post("/profiles", {"action": "add", "name": "stage"}, 409)
+        self.post("/profiles", {"action": "add", "name": "x"}, 403, self.viewer)
+        self.post("", {"profile": "Stage", "values": {"location": "Stage"}})
+        self.post("/assign", {"kind": "switch", "id": self.sid, "name": "Stage"})
+        self.assertEqual(self.rows(), {"location": "differs"})
+        self.post("/profiles", {"action": "rename", "name": "Stage", "to": "Hall B"})
+        self.assertEqual(self.admin.get("/api/baseline").json()["switches"][0]["profile"], "Hall B")
+        self.post("/profiles", {"action": "delete", "name": "Default"}, 409)
+        self.post("/profiles", {"action": "delete", "name": "Hall B"})
+        self.assertEqual(self.rows(), {"ssh": "ok", "telnet": "ok", "location": "ok"})
 
         # the differences are for administrators only, also for a user who has system messages on
         self.assertTrue([m for m in self.store.messages_all() if m["topic"] == "baseline"])

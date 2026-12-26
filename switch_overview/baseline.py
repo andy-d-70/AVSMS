@@ -153,9 +153,29 @@ def load(values: dict[str, str], key: str = KEY) -> dict[str, Any]:
     return stored if isinstance(stored, dict) else {}
 
 
-def wanted(baseline: dict[str, Any], sites: list[str]) -> dict[str, Any]:
+FIRST_PROFILE, MAX_PROFILES = "Default", 20
+
+
+def normal(base: dict[str, Any]) -> dict[str, Any]:
+    """The stored baselines in today's shape: named ones, the default among them, who uses which, and what a site
+    replaces. What older versions stored as "global" is the baseline "Default"."""
+    profiles = base.get("profiles") or {FIRST_PROFILE: base.get("global") or {}}
+    default = base.get("default") if base.get("default") in profiles else next(iter(profiles))
+    return {"profiles": profiles, "default": default, "sites": base.get("sites") or {}, "assign": base.get("assign") or {}}
+
+
+def used(base: dict[str, Any], sites: list[str], switch_id: str = "") -> str:
+    """The name of the baseline for a switch: its own choice, else the nearest site's, else the default."""
+    base = normal(base)
+    for key in (f"switch:{switch_id}", *(f"site:{s}" for s in reversed(sites))):
+        if base["assign"].get(key) in base["profiles"]:
+            return base["assign"][key]
+    return base["default"]
+
+
+def wanted(baseline: dict[str, Any], sites: list[str], switch_id: str = "") -> dict[str, Any]:
     """The baseline for a switch; sites: its site and the parents, the outermost first. The nearer one wins."""
-    out = dict(baseline.get("global") or {})
+    out = dict(normal(baseline)["profiles"][used(baseline, sites, switch_id)])
     for sid in sites:
         out.update((baseline.get("sites") or {}).get(sid) or {})
     return out
@@ -197,9 +217,9 @@ def receiver_entry(values: dict[str, str]) -> str:
     return f"{set_['address']}:{set_['port']} udp" if set_.get("enabled") and set_.get("address") else ""
 
 
-def expected(base: dict[str, Any], sites: list[str], values: dict[str, str]) -> dict[str, Any]:
+def expected(base: dict[str, Any], sites: list[str], values: dict[str, str], switch_id: str = "") -> dict[str, Any]:
     """What a switch should say: the baseline, with the app added to the syslog servers while it receives."""
-    want = wanted(base, sites)
+    want = wanted(base, sites, switch_id)
     if (mine := receiver_entry(values)) and mine not in want.get("syslog_hosts", []):
         want["syslog_hosts"] = [*want.get("syslog_hosts", []), mine]
     return want
@@ -555,7 +575,7 @@ class Checker:
         found = (results.get(sw.id) or {}).get("found")
         if found is None:
             return []
-        return compare(expected(base, self.sites_of(sw), values), found, accepted.get(sw.id) or {})
+        return compare(expected(base, self.sites_of(sw), values, sw.id), found, accepted.get(sw.id) or {})
 
     async def check(self, sw: config.SwitchCfg) -> tuple[dict, dict] | None:
         """Reads one switch and keeps the answer; -> the raw answers, None when it did not answer."""
@@ -576,7 +596,7 @@ class Checker:
             before = results.get(sw.id) or {}
             found = decode(scalars, tables)
             accepted = load(values, ACCEPTED).get(sw.id) or {}
-            rows = compare(expected(load(values), self.sites_of(sw), values), found, accepted)
+            rows = compare(expected(load(values), self.sites_of(sw), values, sw.id), found, accepted)
             differs = sorted(r["item"] for r in rows if r["state"] == "differs")
             if found != before.get("found") or differs != before.get("differs"):
                 new = [FIELDS[i]["label"] for i in differs if i not in (before.get("differs") or [])]
@@ -615,8 +635,23 @@ class Checker:
 
 
 class Baseline(BaseModel):
-    site: str = Field("", max_length=255)               # "" = for all sites
+    site: str = Field("", max_length=255)               # "" = a named baseline, else what this site replaces
+    profile: str = Field("", max_length=40)             # "" = the default one
     values: dict[str, str | list[str]] = Field(max_length=64)
+    model_config = {"extra": "forbid"}
+
+
+class Profile(BaseModel):
+    action: str = Field(pattern="^(add|copy|rename|delete|default)$")
+    name: str = Field(min_length=1, max_length=40)
+    to: str = Field("", max_length=40)                  # copy, rename: the new name
+    model_config = {"extra": "forbid"}
+
+
+class Assign(BaseModel):
+    kind: str = Field(pattern="^(site|switch)$")
+    id: str = Field(max_length=255)
+    name: str = Field("", max_length=40)                # "": no own choice
     model_config = {"extra": "forbid"}
 
 
@@ -704,10 +739,12 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
             switches.append({"id": sw.id, "name": sw.name, "site": cfg.label(site) if site else "",
                              "checked": checker.times.get(sw.id), "error": checker.errors.get(sw.id),
                              "writable": may_write["switches"].get(sw.id) == sw.host and (bool(may_write["sealed"]) or writes.own_credentials(sw) is not None),
-                             "allowed": allowed.get(sw.id) == sw.host, "rows": checker.rows(sw, values, parsed)})
+                             "allowed": allowed.get(sw.id) == sw.host, "rows": checker.rows(sw, values, parsed),
+                             "profile": used(parsed[0], checker.sites_of(sw), sw.id),
+                             "own_profile": normal(parsed[0])["assign"].get(f"switch:{sw.id}", "")})
         fields = [{"name": n, "label": f["label"], "kind": f["kind"], "write": f["write"],
                    "choices": list(f["map"].values()) if f["kind"] == "choice" else None} for n, f in FIELDS.items() if not f.get("show")]
-        return {"fields": fields, "baseline": load(values), "sites": [{"id": s.id, "name": cfg.label(s)} for s in cfg.sites],
+        return {"fields": fields, "baseline": normal(load(values)), "sites": [{"id": s.id, "name": cfg.label(s)} for s in cfg.sites],
                 "switches": switches, "running": bool(checker.manual and not checker.manual.done()), "demo": cfg.demo,
                 "receiver": receiver_entry(values)}
 
@@ -720,18 +757,71 @@ def register(app: FastAPI, state: dict[str, Any], cfg: config.AppCfg, admin, sam
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         async with saving:
-            stored = load(await run(state["store"].settings_get))
+            stored = normal(load(await run(state["store"].settings_get)))
+            if body.profile and body.profile not in stored["profiles"]:
+                raise HTTPException(404, "unknown baseline")
             if body.site:
-                sites = stored.setdefault("sites", {})
+                sites = stored["sites"]
                 sites[body.site] = values
                 if not values:
                     del sites[body.site]
             else:
-                stored["global"] = values
-            empty = not stored.get("global") and not stored.get("sites")
-            await run(state["store"].settings_set, {KEY: "" if empty else json.dumps(stored)})
-        request.state.journal_detail = body.site or "all sites"
+                stored["profiles"][body.profile or stored["default"]] = values
+            await keep(stored)
+        request.state.journal_detail = body.site or body.profile or "default"
         return {"values": values}
+
+    async def keep(stored: dict[str, Any]) -> None:
+        empty = list(stored["profiles"]) == [FIRST_PROFILE] and not any(stored["profiles"].values()) and not stored["sites"]
+        await run(state["store"].settings_set, {KEY: "" if empty else json.dumps(stored)})
+
+    @app.post("/api/baseline/profiles", dependencies=[Depends(same_origin)])
+    async def profile(body: Profile, request: Request, user=Depends(admin)):
+        async with saving:
+            stored = normal(load(await run(state["store"].settings_get)))
+            profiles, name, to = stored["profiles"], body.name.strip(), body.to.strip()
+            if body.action != "add" and name not in profiles:
+                raise HTTPException(404, "unknown baseline")
+            new = name if body.action == "add" else to if body.action in ("copy", "rename") else ""
+            if body.action in ("add", "copy", "rename"):
+                if not new or not new.isprintable():
+                    raise HTTPException(422, "a name is needed")
+                if new.casefold() in {p.casefold() for p in profiles if not (body.action == "rename" and p == name)}:
+                    raise HTTPException(409, "there is a baseline of this name already")
+                if body.action != "rename" and len(profiles) >= MAX_PROFILES:
+                    raise HTTPException(409, f"at most {MAX_PROFILES} baselines")
+            if body.action in ("add", "copy"):
+                profiles[new] = dict(profiles[name]) if body.action == "copy" else {}
+            elif body.action == "default":
+                stored["default"] = name
+            elif body.action == "rename":
+                profiles[new] = profiles.pop(name)
+                stored["default"] = new if stored["default"] == name else stored["default"]
+                stored["assign"] = {k: new if v == name else v for k, v in stored["assign"].items()}
+            else:
+                if name == stored["default"]:
+                    raise HTTPException(409, "choose another default first")
+                del profiles[name]                        # who used it falls back to the site's choice or the default
+                stored["assign"] = {k: v for k, v in stored["assign"].items() if v != name}
+            await keep(stored)
+        request.state.journal_detail = f"{body.action} {name}{f' to {to}' if to else ''}"
+        return {"ok": True}
+
+    @app.post("/api/baseline/assign", dependencies=[Depends(same_origin)])
+    async def assign(body: Assign, request: Request, user=Depends(admin)):
+        if not (cfg.site(body.id) if body.kind == "site" else switch(body.id)):
+            raise HTTPException(404, f"unknown {body.kind}")
+        async with saving:
+            stored = normal(load(await run(state["store"].settings_get)))
+            if body.name and body.name not in stored["profiles"]:
+                raise HTTPException(404, "unknown baseline")
+            if body.name:
+                stored["assign"][f"{body.kind}:{body.id}"] = body.name
+            else:
+                stored["assign"].pop(f"{body.kind}:{body.id}", None)
+            await keep(stored)
+        request.state.journal_detail = f"{body.kind} {body.id}: {body.name or 'as before'}"
+        return {"ok": True}
 
     @app.post("/api/baseline/syntax", dependencies=[Depends(same_origin)])
     async def syntax(body: Baseline, user=Depends(admin)):      # while typing: the same rules as saving, stores nothing

@@ -9,11 +9,13 @@ The NETGEAR spanning tree tables are read as "inferred, unverified" (see the REA
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections import defaultdict
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from . import neighbors, topology
 from .config import AppCfg
@@ -317,10 +319,59 @@ NOTE = ("Advice from the last polls: bridge priority, root and blocked ports of 
         "The client port checks follow one baseline (edge, Root Guard and TCN Guard on, unused ports shut). This list changes nothing on a switch.")
 
 
-def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user) -> None:
+# Warnings an administrator has decided to ignore, one per warning and switch: {"priority:<switch>": {note, by, at}}.
+# The kinds that can be ignored; more warnings join here.
+IGNORED, KINDS = "stp_ignored", ("priority",)
+
+
+def ignored(values: dict[str, str]) -> dict[str, dict[str, Any]]:
+    try:
+        found = json.loads(values.get(IGNORED) or "{}")
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+class Ignore(BaseModel):
+    kind: str = Field(max_length=20)
+    switch_id: str = Field(max_length=255)
+    ignore: bool = True
+    note: str = Field("", max_length=200)
+    model_config = {"extra": "forbid"}
+
+
+def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, same_origin) -> None:
+    saving = asyncio.Lock()
+
+    @app.post("/api/stp/ignore", dependencies=[Depends(same_origin)])
+    async def ignore(body: Ignore, request: Request, user=Depends(require_user)):
+        if not user["admin"]:
+            raise HTTPException(403, "only administrators ignore spanning tree warnings")
+        if body.kind not in KINDS or (body.ignore and not cfg.switch(body.switch_id)):
+            raise HTTPException(404, "unknown warning or switch")
+        async with saving:
+            found = ignored(await asyncio.to_thread(state["store"].settings_get))
+            key = f"{body.kind}:{body.switch_id}"
+            if body.ignore:
+                found[key] = {"note": body.note.strip(), "by": user["username"], "at": time.time()}
+            else:
+                found.pop(key, None)
+            await asyncio.to_thread(state["store"].settings_set, {IGNORED: json.dumps(found) if found else ""})
+        request.state.journal_detail = f"{body.switch_id}: {body.kind} warning {'ignored' if body.ignore else 'shown again'}"
+        return {"ok": True}
+
     @app.get("/api/stp")
     async def stp(user=Depends(require_user)):
         if not user["admin"]:
             raise HTTPException(403, "only administrators see the spanning tree advice")
         rows = await asyncio.to_thread(state["store"].snapshots_all)
-        return await asyncio.to_thread(advise, cfg, rows)
+        result = await asyncio.to_thread(advise, cfg, rows)
+        aside = ignored(await asyncio.to_thread(state["store"].settings_get))
+        for network in result["plan"]:
+            for line in network["switches"]:
+                if note := aside.get(f"priority:{line['id']}"):
+                    line["ignored"] = {"note": note.get("note", ""), "by": note.get("by", "")}
+        names = {sw.id: sw.name for sw in cfg.all_switches()}
+        result["ignored"] = [{"kind": kind, "switch_id": sid, "name": names.get(sid, sid), "note": v.get("note", ""), "by": v.get("by", "")}
+                             for key, v in sorted(aside.items()) for kind, _, sid in [key.partition(":")]]
+        return result

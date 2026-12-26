@@ -40,6 +40,24 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(versions.older(status), set())
 
 
+class NeighbourTest(unittest.TestCase):
+    def test_what_the_router_discovered_is_put_on_its_interfaces(self):
+        tables = {snmp.IF_NAME: {"1": "sfp1", "2": "ether1"},
+                  snmp._MTX_NB_IF: {"1": 1, "2": 1, "3": 99},
+                  snmp._MTX_NB_NAME: {"1": "core-a", "2": "core-a", "3": "elsewhere"},
+                  snmp._MTX_NB_IP: {"1": "192.0.2.20", "2": bytes([192, 0, 2, 20])},
+                  snmp._MTX_NB_MAC: {"1": bytes.fromhex("02005e100001"), "2": bytes.fromhex("02005e100001")}}
+        self.assertEqual(snmp.router_neighbors(tables),
+                         {"sfp1": [{"name": "core-a", "address": "192.0.2.20", "mac": "02:00:5e:10:00:01"}]})
+
+
+class LinkChangeTest(unittest.TestCase):
+    def test_old_sfp_levels_go_when_the_link_changes(self):
+        port = {"oper": "down", "optic": {"rx": -3.0, "los": False, "tx": -2.0}}
+        snmp.link_changed(port, "up")
+        self.assertEqual(port["optic"], {"tx": -2.0})
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

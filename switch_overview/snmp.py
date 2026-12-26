@@ -460,6 +460,9 @@ async def poll_switch(sw: SwitchCfg) -> dict[str, Any]:
 # mtxrInterfaceTable: 1.3.6.1.4.1.14988.1.1.24.1.1
 _MTX_VERSION = "1.3.6.1.4.1.14988.1.1.4.4.0"       # MIKROTIK-MIB mtxrLicVersion: the RouterOS version
 _MIKROTIK_IF = "1.3.6.1.4.1.14988.1.1.24.1.1"
+# MIKROTIK-MIB mtxrNeighborTable: what the router itself has discovered, with the interface (ifIndex) it was seen on
+_MTX_NEIGHBOR = "1.3.6.1.4.1.14988.1.1.11.1.1"
+_MTX_NB_IP, _MTX_NB_MAC, _MTX_NB_NAME, _MTX_NB_IF = (f"{_MTX_NEIGHBOR}.{n}" for n in (2, 3, 6, 8))
 _MTX_IF_NAME    = f"{_MIKROTIK_IF}.2"
 _MTX_IF_COMMENT = f"{_MIKROTIK_IF}.3"
 _MTX_IF_TYPE    = f"{_MIKROTIK_IF}.4"
@@ -517,6 +520,26 @@ def router_interfaces(w: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def router_neighbors(w: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, str]]]:
+    """{interface name: devices the router discovered there}."""
+    names = {i: text(v) or "" for i, v in _num(w.get(IF_NAME, {})).items()}
+    out: dict[str, list[dict[str, str]]] = {}
+    for key, ifindex in w.get(_MTX_NB_IF, {}).items():
+        here = names.get(ifindex) if isinstance(ifindex, int) else None
+        if not here:
+            continue
+        ip, mac = w.get(_MTX_NB_IP, {}).get(key), w.get(_MTX_NB_MAC, {}).get(key)
+        if isinstance(ip, bytes) and len(ip) == 4:
+            ip = ".".join(map(str, ip))
+        entry = {"name": text(w.get(_MTX_NB_NAME, {}).get(key)) or "", "address": str(text(ip) or ""),
+                 "mac": mac.hex(":") if isinstance(mac, bytes) and len(mac) == 6 else ""}
+        entry = {k: v for k, v in entry.items() if v and v != "0.0.0.0"}
+        seen = out.setdefault(here, [])
+        if entry and entry not in seen and len(seen) < MAX_NEIGHBORS:
+            seen.append(entry)
+    return out
+
+
 def _prefix(mask: Any) -> int | None:
     """A netmask as the table gives it (four bytes or dotted text) as a prefix length."""
     if isinstance(mask, bytes) and len(mask) == 4:
@@ -539,11 +562,16 @@ async def _poll_router(sw: SwitchCfg) -> dict[str, Any]:
     sys_name = text(sysv.get(SYS_NAME)) or sw.name
 
     columns = (_MTX_IF_NAME, _MTX_IF_COMMENT, _MTX_IF_TYPE, IF_NAME, IF_TYPE, IF_OPER, IF_HIGH_SPEED, IF_MTU, IF_MAC,
-               IF_ALIAS, IP_IF, IP_MASK)
+               IF_ALIAS, IP_IF, IP_MASK, _MTX_NB_IP, _MTX_NB_MAC, _MTX_NB_NAME, _MTX_NB_IF)
     found = await asyncio.gather(*[s.walk(c) for c in columns], return_exceptions=True)
     if isinstance(found[0], BaseException) and isinstance(found[3], BaseException):
         raise found[3]                                   # neither interface table answers
-    interfaces = router_interfaces({c: {} if isinstance(t, BaseException) else t for c, t in zip(columns, found)})
+    tables = {c: {} if isinstance(t, BaseException) else t for c, t in zip(columns, found)}
+    interfaces = router_interfaces(tables)
+    heard = router_neighbors(tables)
+    for entry in interfaces:
+        if entry["name"] in heard:
+            entry["neighbors"] = heard[entry["name"]]
 
     return {
         "sys": {"name": sys_name, "descr": descr},
@@ -674,6 +702,12 @@ async def look(sw: SwitchCfg, ports: dict[int, int]) -> dict[int, dict[str, Any]
             name = await s.get([f"{IF_NAME}.{lag}"])
             out[i]["lag"] = text(name.get(f"{IF_NAME}.{lag}")) or str(lag)
     return out
+
+
+def link_changed(port: dict[str, Any], before: str | None) -> None:
+    """A port read on its own: the SFP levels are from the last full poll, so after a link change they are old."""
+    if port.get("optic") and port.get("oper") != before:
+        port["optic"] = {k: v for k, v in port["optic"].items() if k not in ("rx", "los")}
 
 
 def settle(port: dict[str, Any]) -> dict[str, Any]:

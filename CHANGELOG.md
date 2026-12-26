@@ -2,6 +2,18 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
+## Unreleased
+
+```
++ MikroTik: the router's own neighbour table shows per port on the router page
++ Access point symbol also for a device an administrator typed as AP (administrators)
++ Baseline: several named switch baselines with a default, chosen per site or switch
++ STP advisor: a priority recommendation can be ignored, with a note, and shown again
+- Discover all neighbours of a switch: Don't ask again was missing
+- A saved copy of the old login page subtitle stayed after the update
+- SFP: an old receive level was shown next to "signal lost" or after a link change
+```
+
 ## 0.2.9-beta (2026-12-24)
 
 ```

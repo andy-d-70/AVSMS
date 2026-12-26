@@ -454,6 +454,7 @@ function routerPanel(d, sw, menu, tools = []) {
       detail.replaceChildren(...[el("h4", { translate: "no" }, i.name), row("Link", i.oper === "up" && i.speed ? speed(i) : i.oper || "–"),
         row("Type", i.type), row("VLAN", i.vlan ? String(i.vlan) : ""), row("IP address", (i.ips || []).join(", ")), row("MAC address", i.mac),
         row("MTU", i.mtu ? String(i.mtu) : ""), row("Comment", i.comment),
+        row("Neighbour", (i.neighbors || []).map((n) => n.name || n.address || n.mac).join(" · ") || "–"),
         row("Uplink", of(i).filter(inUse).map(where).join(" · ") || "–"),       // always both: the view must not jump
         row("Standby link", of(i).filter((u) => !inUse(u)).map(where).join(" · ") || "–")].filter(Boolean));
     };
@@ -1784,11 +1785,11 @@ const exploreLine = (...content) => exploreRow("found-row", ...content);
 const deviceRow = (isSwitch, name, details, ...more) => exploreRow(isSwitch ? "found-row" : "found-row other",
   el("b", {}, name), el("span", {}, details), ...(isSwitch ? [] : [el("span", {}, "not a switch")]), ...more);
 // a button to stop discovery from ever offering this address again, until restored on the Sites page
-function dismissBtn(address, name) {
+function dismissBtn(address, name, done) {
   const btn = el("button", { class: "btn act", type: "button" }, "Don't ask again");
   btn.onclick = async () => {
     btn.disabled = true;
-    try { await api("/api/explore/dismiss", { method: "POST", body: JSON.stringify({ address, name: name || "" }) }); btn.replaceWith(el("span", { class: "muted" }, "won't ask again")); }
+    try { await api("/api/explore/dismiss", { method: "POST", body: JSON.stringify({ address, name: name || "" }) }); done?.(); btn.replaceWith(el("span", { class: "muted" }, "won't ask again")); }
     catch (e) { btn.disabled = false; window.alert(e.message); }
   };
   return btn;
@@ -2091,10 +2092,13 @@ async function discoverAll(sw) {
   for (const p of sw.data.ports) {
     for (const n of p.neighbors) if (!n.switch_id && n.address && !targets.has(n.address)) targets.set(n.address, p.port);
   }
+  try {                                            // addresses not to be asked again
+    for (const d of (await api("/api/sites")).dismissed || []) targets.delete(d.host);
+  } catch (e) { if (e instanceof LoginRequired) return; }
   if (!targets.size) { mine.bulk = { done: true, total: 0, results: [], skipped: [] }; drawBulk(); return; }
   const list = [...targets.keys()];
   if (!window.confirm(`Ask ${list.length} neighbour(s)?\n\nThe SNMP credentials of this switch are sent to each of these addresses that is inside discovery.networks, whatever kind of device it is:\n\n${list.slice(0, 20).join("\n")}${list.length > 20 ? "\n…" : ""}`)) return;
-  const bulk = mine.bulk = { done: false, stop: false, total: list.length, results: [], skipped: [] };
+  const bulk = mine.bulk = { done: false, stop: false, total: list.length, results: [], skipped: [], dismissed: new Set() };
   const here = () => viewed === mine && !bulk.stop && location.hash === `#/switch/${encodeURIComponent(sw.id)}`;
   drawBulk();
   for (const [address, port] of targets) {
@@ -2120,13 +2124,14 @@ function drawBulk() {
   const head = !b.total ? "No neighbour with an address to ask (known switches are left out)."
     : `${b.done ? (asked < b.total ? "Stopped" : "Done") : "Asking"}: ${asked} of ${b.total} · ${answered.length} answered · ${silent.length} silent · ${b.skipped.length} not asked`;
   const line = (port, ...rest) => el("div", { class: "found-row" }, el("span", { class: "num" }, `Port ${port}`), ...rest);
+  const forget = (address) => (b.dismissed.has(address) ? el("span", { class: "muted" }, "won't ask again") : dismissBtn(address, "", () => b.dismissed.add(address)));
   box.replaceChildren(el("div", { class: "bulk" },
     el("div", { class: "bulk-head" }, el("b", {}, head),
       b.done ? null : el("button", { class: "btn light", type: "button", onclick: () => { b.stop = true; } }, "Stop")),
     ...answered.map((r) => line(r.port, el("b", {}, r.entry.name || r.address), el("span", {}, `${r.entry.model || "unknown model"} · ${r.address}`),
       el("span", { class: "choices" }, ...entryActions(r.entry)))),
-    ...silent.map((r) => line(r.port, el("span", { class: "muted" }, `${r.address} did not answer`))),
-    ...b.skipped.map((r) => line(r.port, el("span", { class: "muted" }, `${r.address}: ${r.reason}`))),
+    ...silent.map((r) => line(r.port, el("span", { class: "muted" }, `${r.address} did not answer`), forget(r.address))),
+    ...b.skipped.map((r) => line(r.port, el("span", { class: "muted" }, `${r.address}: ${r.reason}`), forget(r.address))),
     answered.length ? el("p", { class: "muted" }, "Also listed under “Discovered switches” on the Sites page.") : null));
 }
 // the mouseover of a port on the front panel: the main facts, without clicking
@@ -2273,8 +2278,8 @@ function healthCard(h, poe, acks = {}, onAck = null, snmp = null, hw = null) {
 function opticLines(o) {
   const row = (k, v, bad) => el("div", { class: bad ? "row bad" : "row", title: v }, el("span", {}, k), el("span", {}, v));
   if (!o) return ["SFP receive", "SFP transmit", "SFP module"].map((k) => row(k, "–"));
-  const power = (v) => (v === null || v === undefined ? "no light" : `${v.toFixed(1)} dBm`);
-  return [row("SFP receive", `${power(o.rx)}${o.los ? " · signal lost" : ""}`, o.los), row("SFP transmit", power(o.tx)),
+  const power = (v) => (v === null ? "no light" : v === undefined ? "–" : `${v.toFixed(1)} dBm`);
+  return [row("SFP receive", o.los ? "signal lost" : power(o.rx), o.los), row("SFP transmit", power(o.tx)),
     row("SFP module", [o.temp !== undefined ? `${o.temp} °C` : "", o.volt !== undefined ? `${o.volt.toFixed(2)} V` : "",
       o.fault && o.fault !== "No Fault" ? o.fault : ""].filter(Boolean).join(" · ") || "–")];
 }
@@ -2496,7 +2501,7 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
     const vlans = new Set([...p.untagged, ...p.tagged]).size;
     const trunk = p.neighbors.some((x) => x.switch_id) || p.tagged.length > 1 ? `Trunk · ${vlans} VLAN${vlans === 1 ? "" : "s"}` : "";
     const cell = (k, v, title) => el("div", { class: "row", title: title || v || "" }, el("span", {}, k), el("span", {}, v || ""));
-    const who = el("div", { class: "row", title: hover || name }, el("span", {}, "Neighbour"), el("span", {}, apMark(p.neighbors), hand ? switchLink(hand.router_id, name) : name || ""));
+    const who = el("div", { class: "row", title: hover || name }, el("span", {}, "Neighbour"), el("span", {}, apMark(p), hand ? switchLink(hand.router_id, name) : name || ""));
     return el("div", { class: "nbr fixed" }, who, cell("Its port", theirs, hover), cell("Address", address),
       cell("MAC address", mac), el("div", { class: "row" }, el("span", {}, "Vendor"), el("span", {}, maker ? vendorLink(maker, "All devices of this vendor", { switch: sw.id, port: p.port, mac }) : "")),
       cell("DNS name", (c && c.dns) || (only && only.dns) || ""), cell("Its description", desc), cell("Connection", hand ? "declared standby link" : trunk, hand ? DECLARED_NOTE : trunk));
@@ -2556,7 +2561,7 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
   const up = uplinkPorts(d.ports), down = downlinkPorts(d, up);
   front = panel(d.model, d.ports.map((p) => ({ port: p.port, fiber: p.media === "fiber" || p.media === "combo", up: p.oper === "up",
     disabled: p.admin === "down", vid: p.untagged.length ? p.untagged[0] : null, tagged: p.tagged, locked: lockedKind(p),
-    blocked: p.oper === "up" && p.stp === "blocked", uplink: up.has(p.port), downlink: down.has(p.port), ap: p.neighbors.some((n) => n.ap), hint: portHint(p) })), { onSelect: select, poe: d.poe_budget });
+    blocked: p.oper === "up" && p.stp === "blocked", uplink: up.has(p.port), downlink: down.has(p.port), ap: isAp(p), hint: portHint(p) })), { onSelect: select, poe: d.poe_budget });
 
   const used = [...new Set(d.ports.flatMap((p) => [...p.untagged, ...p.tagged]))].sort((a, b) => a - b);
   const LEGEND_SHOWN = 12;
@@ -2612,12 +2617,12 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
 
   const neighborCell = (p) => {
     if (p.neighbors.length > 1) {
-      return el("td", { title: p.neighbors.map((n) => neighbor(n)).join(", ") }, apMark(p.neighbors), `${p.neighbors.length} neighbours`);
+      return el("td", { title: p.neighbors.map((n) => neighbor(n)).join(", ") }, apMark(p), `${p.neighbors.length} neighbours`);
     }
     const n = p.neighbors[0], hand = p.declared?.[0];
     if (!n && hand) return el("td", { title: DECLARED_NOTE }, switchLink(hand.router_id, hand.router), el("span", { class: "muted" }, " · ", "declared standby link"));
     if (!n) return el("td", {});
-    return el("td", { title: neighborRaw(n) }, apMark(p.neighbors), n.switch_id ? switchLink(n.switch_id, neighbor(n) || "known switch") : neighbor(n));
+    return el("td", { title: neighborRaw(n) }, apMark(p), n.switch_id ? switchLink(n.switch_id, neighbor(n) || "known switch") : neighbor(n));
   };
   const row = (p) => {
     if (lockedKind(p)) {
@@ -2748,7 +2753,8 @@ const seenDevices = (ports, items) => {
 
 const DECLARED_NOTE = "Declared by hand: the router sends nothing on this port while it is on standby";
 // the access point symbol for a port whose neighbour says it is one
-const apMark = (list) => (list.some((n) => n.ap) ? vendorIcon("", true) : "");
+const isAp = (p) => !!p.ap || p.neighbors.some((n) => n.ap);          // p.ap: a device there was given the type AP
+const apMark = (p) => (isAp(p) ? vendorIcon("", true) : "");
 
 // the MACs an LLDP neighbour names itself with, as the address table writes them
 const neighbourMacs = (n) => [n.chassis, n.port_id].map((v) => String(v || "").toLowerCase().replace(/[:-]/g, "")).filter((v) => /^[0-9a-f]{12}$/.test(v));
@@ -2815,7 +2821,7 @@ function devicesCard(sw, showPort, portRows) {
         el("td", { class: "num" }, String(r.port)),
         el("td", { title: r.raw || "" }, r.switch_id ? switchLink(r.switch_id, r.name) : r.name, r.type ? " " : null, typeMark(r.type),
           r.uplink ? el("small", { class: "muted" }, " behind a link to another switch") : null),
-        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor, r.ap), tagDots(r), r.vendor ? vendorLink(r.vendor, "All devices of this vendor", { switch: sw.id, port: r.port, mac: r.mac }) : ""),
+        el("td", {}, r.theirs || ""), el("td", {}, r.ips.join(", ")), el("td", {}, r.dns), el("td", { class: "mono" }, r.mac), el("td", {}, vendorIcon(r.vendor, r.ap || r.type === "AP"), tagDots(r), r.vendor ? vendorLink(r.vendor, "All devices of this vendor", { switch: sw.id, port: r.port, mac: r.mac }) : ""),
         el("td", {}, r.vlan !== null ? String(r.vlan) : r.trunk ? `trunk (${r.trunk} VLANs)` : ""), el("td", { class: "muted" }, r.seen ? age(r.seen) : "now"))));
     count.textContent = !here.devices ? "looking …" : words.length ? `${found.filter((r) => !r.fold).length} match`
       : here.pinned === null ? "click a port, or search above" : `port ${here.pinned}: ${found.filter((r) => !r.fold).length} seen`;

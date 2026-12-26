@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from pysnmp.hlapi.v3arch import asyncio as hl
 from pysnmp.proto.api import v2c
@@ -160,6 +161,13 @@ class TrapTest(unittest.TestCase):
         self.ports[1]["oper"] = "down"                      # or a poll in between reports it up again
         self.send(number)
         self.assertEqual(self.events(self.admin), [("one", 2, "down")])
+        async def settled():                                # a refresh of the addresses must not bring them back
+            while self.monitor.syncing is not None:
+                await asyncio.sleep(0.01)
+        stop = mock.patch.object(self.monitor, "sync", new=mock.AsyncMock())
+        stop.start()
+        self.addCleanup(stop.stop)
+        self.portal.call(settled)
         self.monitor.hosts = {}                             # an address that is no switch
         self.send(number, port_number=3)
         self.assertEqual(self.monitor.counters["unknown_source"], 1)

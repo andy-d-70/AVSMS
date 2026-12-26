@@ -145,12 +145,29 @@ class ApiTest(unittest.TestCase):
         self.assertIn("advice", r.json())
         self.assertIn("note", r.json())
 
+    def test_a_warning_can_be_ignored_and_shown_again(self):
+        sid = self.cfg.all_switches()[0].id
+        body = {"kind": "priority", "switch_id": sid, "note": "lab"}
+        self.assertEqual(self.vera.post("/api/stp/ignore", json=body).status_code, 403)
+        self.assertEqual(self.boss.post("/api/stp/ignore", json={**body, "kind": "other"}).status_code, 404)
+        r = self.boss.post("/api/stp/ignore", json=body)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual([(i["switch_id"], i["note"]) for i in self.boss.get("/api/stp").json()["ignored"]], [(sid, "lab")])
+        self.boss.post("/api/stp/ignore", json={**body, "ignore": False})
+        self.assertEqual(self.boss.get("/api/stp").json()["ignored"], [])
+
 
 def client(n, **stpx):
     return {"port": n, "name": f"0/{n}", "oper": "up", "admin": "up", "stp": "forwarding", "neighbors": [], "stpx": stpx}
 
 
 GOOD = {"edge": True, "root_guard": True, "tcn_guard": True, "bpdu": 0}
+
+
+class IgnoreTest(unittest.TestCase):
+    def test_stored_values(self):
+        self.assertEqual(stpadvice.ignored({}), {})
+        self.assertEqual(stpadvice.ignored({stpadvice.IGNORED: "nonsense"}), {})
 
 
 class ClientPortTest(unittest.TestCase):

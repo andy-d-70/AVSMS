@@ -51,6 +51,14 @@ class WebTest(unittest.TestCase):
     def login(self, user="alice", pw=PW):
         return self.client.post("/api/login", json={"username": user, "password": pw})
 
+    def test_a_saved_old_subtitle_counts_as_the_default(self):
+        import sqlite3
+        db = sqlite3.connect(self.cfg.database)
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('login_subtitle', 'Read-only VLAN and port overview')")
+        db.commit()
+        db.close()
+        self.assertEqual(self.client.get("/api/login-page").json()["subtitle"], "AV Switch Management System")
+
     def test_requires_login(self):
         for path in ("/api/me", "/api/sites", "/api/switches/sw-1"):
             self.assertEqual(self.client.get(path).status_code, 401, path)
