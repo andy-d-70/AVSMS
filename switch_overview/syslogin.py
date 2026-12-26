@@ -19,7 +19,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import baseline, snmp
+from . import baseline, snmp, winport
 from .config import AppCfg
 
 log = logging.getLogger("switch_overview.syslogin")
@@ -104,7 +104,7 @@ class Receiver(asyncio.DatagramProtocol):
         await self.stop()
         set_ = baseline.load(await asyncio.to_thread(self.state["store"].settings_get), baseline.RECEIVER)
         self.hours, self.error = set_.get("hours") or DEFAULT_HOURS, ""
-        if not set_.get("enabled") or self.cfg.demo:
+        if not set_.get("enabled") or self.cfg.demo or winport.portable:      # the portable app listens to nobody
             return
         self.sources = await asyncio.to_thread(self._addresses)
         try:

@@ -2,16 +2,41 @@
 
 Per version: `+` feature added, `-` bug fixed, `~` change. One line each.
 
-## Unreleased
+## 0.3.0-beta (2026-12-26)
+
+**New: AV Switch Management System for Windows (beta).** Take the app with you: unzip, start `AVSwitch.exe`, and a
+tray icon and a short guide lead to your first switch. No server, no administrator rights. Run it from the folder for
+a day, or install it for your user and update it later with your data kept. Export your setup to one encrypted file
+and import it into the next installation, a Linux server's backup included.
+
+**Not in the Windows app** (it is made for one person on one PC; use the Linux server for these):
+
+- user accounts, roles, single sign-on and LDAP: there is one local user, `admin`
+- mail and Teams notifications, password reset by mail, messages between users, bug and feature reports
+- SNMP trap receiver, syslog receiver and syslog forwarding
+- access from other computers, HTTPS and the Security page
+- scheduled backups to NFS, SCP or SMB destinations (instead: a folder, daily while the app runs)
+- the setup check and the built-in update (instead: start the new version and answer *Yes*)
+- vendor names, unless you put the IEEE list into `data\oui.txt`
+- monitoring while the app is closed
+
+The program is not signed, so Windows may warn at the first start. There is no Mac version yet.
 
 ```
 + MikroTik: the router's own neighbour table shows per port on the router page
 + Access point symbol also for a device an administrator typed as AP (administrators)
 + Baseline: several named switch baselines with a default, chosen per site or switch
 + STP advisor: a priority recommendation can be ignored, with a note, and shown again
++ API user (optional, read only): VLAN types and colours are read from a NETGEAR switch on Refresh, with a Test button
++ Windows portable app with tray icon and first-steps guide (beta, unsigned)
++ Windows portable app: export and import of the setup, backups into a folder; server features left out
++ Windows app: install or update into one folder of the user, data kept; or run from the unzipped folder
++ STP baseline for client ports (Admin > Baseline > STP), check only, empty until you fill it
 - Discover all neighbours of a switch: Don't ask again was missing
 - A saved copy of the old login page subtitle stayed after the update
 - SFP: an old receive level was shown next to "signal lost" or after a link change
+- A site with no switches said all reachable
+~ STP advisor: client port settings are checked only as the STP baseline says (was fixed in the program)
 ```
 
 ## 0.2.9-beta (2026-12-24)

@@ -94,6 +94,9 @@ class StpFixTest(unittest.TestCase):
 
     def test_only_client_ports_of_an_allowed_switch(self):
         self.assertEqual(self.viewer.get("/api/stp/switches").status_code, 403)
+        self.assertEqual(self.admin.get("/api/stp/profile").json()["checked"], [], "the baseline starts empty")
+        self.assertEqual(self.viewer.post("/api/stp/profile", json={"checked": []}).status_code, 403)
+        self.assertEqual(self.admin.post("/api/stp/profile", json={"checked": ["root_guard"]}).status_code, 200)
         every = self.admin.get("/api/stp/switches").json()["switches"]
         self.assertEqual(sorted(s["name"] for s in every), ["one", "two"], "the search finds every switch")
         ports = {p["port"]: p for p in self.one()["ports"]}
@@ -135,6 +138,7 @@ class StpFixTest(unittest.TestCase):
         return next(p for p in self.one()["ports"] if p["port"] == number)
 
     def test_a_spare_is_acknowledged_until_it_gets_a_link_or_is_taken_back(self):
+        self.admin.post("/api/stp/profile", json={"checked": ["root_guard", "unused_shut"]})
         self.ack(403, self.viewer, ports=[3], reason="spare")
         self.ack(400, ports=[3], reason=" ")
         self.ack(400, ports=[2], reason="spare")                    # it has a link

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import calendar
 import contextlib
-import fcntl
 import hashlib
 import io
 import json
@@ -28,6 +27,7 @@ import subprocess
 import tarfile
 import tempfile
 import time
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any, BinaryIO
 
@@ -36,10 +36,11 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from . import __version__
+from . import __version__, winport
 
 log = logging.getLogger("switch_overview.backup")
 
+BINARY = getattr(os, "O_BINARY", 0)          # Windows: no newline translation
 MAGIC = b"SOBACKUP"
 VERSION = 1
 KDF_SCRYPT = 1
@@ -324,7 +325,7 @@ def write_backup(out_path: str, files: dict[str, str], password: str, work: str,
     _copy_db(files["data.db"], db_copy)
     manifest: dict[str, Any] = {"format": VERSION, "app": __version__, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                                 "files": {}}
-    fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | BINARY, 0o600)
     try:
         with os.fdopen(fd, "wb") as raw:
             enc = EncryptWriter(raw, password, log2n)
@@ -372,7 +373,7 @@ def open_backup(path: str, password: str, into: str | None, work: str | None = N
                         digest = hashlib.sha256()
                         keep = into is not None or member.name in ("data.db", "config.yaml")
                         dest = os.path.join(target, member.name)
-                        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600) if keep else None
+                        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | BINARY, 0o600) if keep else None
                         with (os.fdopen(fd, "wb") if fd is not None else io.BytesIO()) as out:
                             while block := src.read(CHUNK):
                                 digest.update(block)
@@ -385,7 +386,7 @@ def open_backup(path: str, password: str, into: str | None, work: str | None = N
             raise BackupError("the backup's file list or checksums do not match")
         if "data.db" not in got:
             raise BackupError("the backup has no database")
-        con = sqlite3.connect(f"file:{os.path.join(target, 'data.db')}?mode=ro", uri=True)
+        con = sqlite3.connect(Path(target, "data.db").resolve().as_uri() + "?mode=ro", uri=True)
         try:
             result = con.execute("PRAGMA integrity_check").fetchone()[0]
         except sqlite3.DatabaseError as exc:
@@ -450,7 +451,7 @@ def _to_local(file: str, d: Destination, keep: int, pre_upgrade: bool) -> None:
     name = os.path.basename(file)
     tmp = os.path.join(d.path, f".{name}.part")
     try:
-        with open(file, "rb") as src, open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as dst:
+        with open(file, "rb") as src, open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | BINARY, 0o600), "wb") as dst:
             while block := src.read(CHUNK):
                 dst.write(block)
             dst.flush()
@@ -681,10 +682,10 @@ def delete(bcfg: BackupCfg, names: list[str]) -> list[str]:
 def running(cfg) -> bool:
     with open(os.path.join(os.path.dirname(os.path.abspath(cfg.database)), ".backup.lock"), "a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            winport.try_lock(lock)
         except OSError:
             return True
-        fcntl.flock(lock, fcntl.LOCK_UN)
+        winport.unlock(lock)
     return False
 
 
@@ -745,7 +746,7 @@ def run(cfg, config_path: str, bcfg: BackupCfg, pre_upgrade_dir: str | None = No
     lock = open(os.path.join(state, ".backup.lock"), "a")
     for left in range(9, -1, -1):       # "is one running?" (running()) holds the lock for an instant: not a backup
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            winport.try_lock(lock)
             break
         except OSError:
             if not left:
@@ -785,7 +786,7 @@ def run(cfg, config_path: str, bcfg: BackupCfg, pre_upgrade_dir: str | None = No
         detail = status.get("file", "") + (f"; failed: {', '.join(failed)}" if failed else "") + \
             (f"; {status['error']}" if status.get("error") else "")
         _journal(cfg.database, ("pre_upgrade_" if pre_upgrade_dir else "") + ("backup_ok" if status["ok"] else "backup_failed"), detail)
-        fcntl.flock(lock, fcntl.LOCK_UN)
+        winport.unlock(lock)
         lock.close()
     return status
 
@@ -809,7 +810,7 @@ def main(argv: list[str] | None = None) -> int:
         if problem:
             print(problem, file=sys.stderr)
         return 1 if problem else 0
-    if os.geteuid() == 0:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
         sys.exit("Refusing to run as root. Run it as the service user.")
     logging.basicConfig(level="WARNING", format="%(levelname)s %(message)s")
     try:

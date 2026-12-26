@@ -7,6 +7,30 @@ exactly as its version (e.g. `0.1.5-beta`): the program opens the section of the
 Under it, a line `Released: 2026-12-09` gives the date shown next to the version.
 Notes for what is not released yet go under `Unreleased`; rename it to the version at the release.
 
+## 0.3.0-beta
+Released: 2026-12-26
+
+### Windows portable app (beta)
+The same switch functions on one Windows PC, without installation. A tray icon starts and stops it, a short guide
+leads to the first switch, and *Admin > Backup and import* takes the setup to the next installation. To update,
+start the new version's `AVSwitch.exe` and answer *Yes*: it replaces the installed program and keeps the data.
+
+Not in the Windows app: other users and roles, mail and Teams, messages, trap and syslog receivers, access from
+other computers, HTTPS, scheduled backups to servers or shares, and the built-in update. Nothing is monitored while
+it is closed.
+
+### VLAN types and colours from the switch
+Optional: enter a read-only user under *Admin > Baseline > SNMP*, *API user*, and try it with *Test*. An
+administrator's *Refresh* then reads types and colours of NETGEAR AV Line switches.
+
+### STP baseline
+*Admin > Baseline > STP* says which client port settings the STP advisor checks. **It is empty at first**, so the
+advisor no longer reports Root Guard, TCN Guard or unused ports until you tick them.
+
+### Baselines and routers
+Several named switch baselines, chosen per site or switch. The router page shows the neighbour table of a
+MikroTik router.
+
 ## 0.2.9-beta
 Released: 2026-12-24
 

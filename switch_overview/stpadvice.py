@@ -47,6 +47,23 @@ def _components(ids: set[str], links: list[dict[str, Any]]) -> list[set[str]]:
     return found
 
 
+# The STP baseline for client ports: what an administrator wants checked. Empty (the start): no setting is checked.
+# name -> (the value the port should have, the kind of the finding)
+PROFILE = {"admin_edge": (True, "adminedge"), "auto_edge": (True, "autoedge"), "bpdu_guard": (True, "guard"), "root_guard": (True, "root"),
+           "loop_guard": (False, "loop"), "tcn_guard": (True, "tcn"), "unused_shut": (None, "unused")}
+# offered by "Fill with recommended values": only what vendor and protocol documentation support
+RECOMMENDED = ("admin_edge", "auto_edge", "bpdu_guard", "root_guard", "loop_guard")
+CHECKED = "stp_profile"
+
+
+def profile(values: dict[str, str]) -> frozenset[str]:
+    try:
+        found = json.loads(values.get(CHECKED) or "[]")
+    except ValueError:
+        return frozenset()
+    return frozenset(n for n in found if n in PROFILE) if isinstance(found, list) else frozenset()
+
+
 LISTED_PORTS = 12
 RECENT_S = 7 * 86400          # a BPDU counter that rose within a week: something behind the port still sends
 
@@ -155,11 +172,12 @@ def plan_network(group: set[str], info: dict[str, dict[str, Any]], links: list[d
     return {"name": names.get(core, core), "switches": rows, "diameter": _diameter(parent)}
 
 
-def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, str]) -> tuple[list[dict[str, Any]], int]:
+def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, str],
+                 wanted: frozenset[str] = frozenset()) -> tuple[list[dict[str, Any]], int]:
     """Advice on the ports that devices are plugged into (not a link to another switch, not part of an aggregation).
     Uses the per port values of the NETGEAR table (snmp.stp_port); a switch that gave none is left out."""
     sys_names = neighbors.names_of(rows)
-    found: dict[str, dict[str, list[tuple[str, list[int]]]]] = {k: {} for k in ("edge", "bpdu", "bpdu_now", "root", "tcn", "unused", "guard", "autoedge", "filter")}
+    found: dict[str, dict[str, list[tuple[str, list[int]]]]] = {k: {} for k in ("edge", "bpdu", "bpdu_now", "filter", *(kind for _, kind in PROFILE.values()))}
     read, now = 0, time.time()
     for sw in cfg.all_switches():
         snap = (rows.get(sw.id) or {}).get("snapshot")
@@ -176,7 +194,7 @@ def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, 
             more, up, shut = port.get("stpx") or {}, port.get("oper") == "up", port.get("admin") == "down"
             if shut:
                 continue
-            if not up and not port.get("neighbors"):
+            if "unused_shut" in wanted and not up and not port.get("neighbors"):
                 bad["unused"].append(port["port"])
             if more.get("edge") is False and up and port.get("stp") == "forwarding":
                 bad["edge"].append(port["port"])
@@ -184,16 +202,17 @@ def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, 
                 bad["bpdu_now"].append(port["port"])
             elif (more.get("bpdu") or 0) > 0:
                 bad["bpdu"].append(port["port"])
-            if up and (more.get("admin_edge") or more.get("edge")) and more.get("bpdu_guard") is False:
-                bad["guard"].append(port["port"])
-            if up and more.get("auto_edge") is False and not more.get("admin_edge"):
-                bad["autoedge"].append(port["port"])
-            if more.get("bpdu_filter") is True:
+            if more.get("bpdu_filter") is True:            # a hazard, said with every baseline
                 bad["filter"].append(port["port"])
-            if more.get("root_guard") is False:
-                bad["root"].append(port["port"])
-            if more.get("tcn_guard") is False:
-                bad["tcn"].append(port["port"])
+            for name in wanted - {"unused_shut"}:
+                want, kind = PROFILE[name]
+                # BPDU Guard is in effect only on a port that is, or is set to be, an edge port
+                if name == "bpdu_guard" and not (up and (more.get("admin_edge") or more.get("edge"))):
+                    continue
+                if name == "auto_edge" and (not up or more.get("admin_edge")):
+                    continue
+                if more.get(name) is (not want):
+                    bad[kind].append(port["port"])
         for kind, numbers in bad.items():
             if numbers:
                 found[kind].setdefault(sw.id, []).append(("", numbers))
@@ -216,14 +235,16 @@ def client_ports(cfg: AppCfg, rows: dict[str, dict[str, Any]], names: dict[str, 
     add("info", "Client ports with Auto Edge off", "Auto Edge is off and the port is not set as an edge port by hand, so it never becomes one by itself.", "autoedge")
     add("warn", "Client ports with BPDU Filter on", "The port neither sends nor accepts BPDUs, so a loop made behind it is never seen by spanning tree. "
         "Use it only where you really need it.", "filter")
-    add("info", "Client ports without Root Guard", "Your baseline has Root Guard on every client port, so a device behind it can never become the root.", "root")
-    add("info", "Client ports without TCN Guard", "Your baseline has TCN Guard on every client port, so a device that comes and goes does not "
+    add("info", "Client ports not set as edge ports", "Your STP baseline wants admin edge on for client ports, so a port forwards as soon as its link is up.", "adminedge")
+    add("info", "Client ports without Root Guard", "Your STP baseline has Root Guard on every client port, so a device behind it can never become the root.", "root")
+    add("info", "Client ports with Loop Guard on", "Your STP baseline has Loop Guard off on client ports: it is meant for links to other switches.", "loop")
+    add("info", "Client ports without TCN Guard", "Your STP baseline has TCN Guard on every client port, so a device that comes and goes does not "
         "flush the address tables of the network.", "tcn")
-    add("info", "Unused ports that are not shut down", "Your baseline shuts unused ports down. These are enabled with no link and no neighbour.", "unused")
+    add("info", "Unused ports that are not shut down", "Your STP baseline shuts unused ports down. These are enabled with no link and no neighbour.", "unused")
     return out, read
 
 
-def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]], wanted: frozenset[str] = frozenset()) -> dict[str, Any]:
     names = {sw.id: sw.name for sw in cfg.all_switches()}
     info: dict[str, dict[str, Any]] = {}
     for sw in cfg.all_switches():
@@ -308,7 +329,7 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "(The root port is inferred: a forwarding port whose segment is led by another bridge.)", [])
         advice[-1]["ports"] = _listed(root_guarded, names)
         advice[-1]["kind"] = "rootport"
-    advice += client_ports(cfg, rows, names)[0]
+    advice += client_ports(cfg, rows, names, wanted)[0]
     order = {"warn": 0, "info": 1}
     advice.sort(key=lambda a: order[a["level"]])
     return {"advice": advice, "networks": len(networks), "plan": plan, "checked": len(info), "note": NOTE}
@@ -316,7 +337,7 @@ def advise(cfg: AppCfg, rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 NOTE = ("Advice from the last polls: bridge priority, root and blocked ports of the NETGEAR table (its meaning is inferred, not verified), "
         "and the LLDP links; for client ports also edge, Root Guard, TCN Guard BPDU Guard, Auto Edge, BPDU Filter and the BPDUs received (MSTP, RSTP, STP; places from the NETGEAR MIBs). "
-        "The client port checks follow one baseline (edge, Root Guard and TCN Guard on, unused ports shut). This list changes nothing on a switch.")
+        "Which client port settings are checked is set under Admin > Baseline > STP. This list changes nothing on a switch.")
 
 
 # Warnings an administrator has decided to ignore, one per warning and switch: {"priority:<switch>": {note, by, at}}.
@@ -330,6 +351,11 @@ def ignored(values: dict[str, str]) -> dict[str, dict[str, Any]]:
     except ValueError:
         return {}
     return found if isinstance(found, dict) else {}
+
+
+class Profile(BaseModel):
+    checked: list[str] = Field(max_length=len(PROFILE))
+    model_config = {"extra": "forbid"}
 
 
 class Ignore(BaseModel):
@@ -360,13 +386,32 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, require_user, sam
         request.state.journal_detail = f"{body.switch_id}: {body.kind} warning {'ignored' if body.ignore else 'shown again'}"
         return {"ok": True}
 
+    @app.get("/api/stp/profile")
+    async def get_profile(user=Depends(require_user)):
+        if not user["admin"]:
+            raise HTTPException(403, "only administrators see the spanning tree advice")
+        checked = profile(await asyncio.to_thread(state["store"].settings_get))
+        return {"checked": sorted(checked), "recommended": list(RECOMMENDED)}
+
+    @app.post("/api/stp/profile", dependencies=[Depends(same_origin)])
+    async def set_profile(body: Profile, request: Request, user=Depends(require_user)):
+        if not user["admin"]:
+            raise HTTPException(403, "only administrators change the STP baseline")
+        if unknown := set(body.checked) - set(PROFILE):
+            raise HTTPException(422, f"unknown setting: {sorted(unknown)[0][:40]}")
+        checked = sorted(set(body.checked))
+        await asyncio.to_thread(state["store"].settings_set, {CHECKED: json.dumps(checked) if checked else ""})
+        request.state.journal_detail = f"STP: {', '.join(checked) or 'empty'}"
+        return {"ok": True}
+
     @app.get("/api/stp")
     async def stp(user=Depends(require_user)):
         if not user["admin"]:
             raise HTTPException(403, "only administrators see the spanning tree advice")
         rows = await asyncio.to_thread(state["store"].snapshots_all)
-        result = await asyncio.to_thread(advise, cfg, rows)
-        aside = ignored(await asyncio.to_thread(state["store"].settings_get))
+        values = await asyncio.to_thread(state["store"].settings_get)
+        result = await asyncio.to_thread(advise, cfg, rows, profile(values))
+        aside = ignored(values)
         for network in result["plan"]:
             for line in network["switches"]:
                 if note := aside.get(f"priority:{line['id']}"):

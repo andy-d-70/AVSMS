@@ -1,6 +1,6 @@
 # Installation (Debian / Ubuntu Server)
 
-Version 0.2.9 beta. **Well tested on Debian 13** (guided install, systemd). **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
+Version 0.3.0 beta. **Well tested on Debian 13** (guided install, systemd). **Not yet tested:** Ubuntu, pm2, `--user`, `--uninstall`, LDAP, single sign-on and mail
 with a real provider. Newer functions (network scan, autodiscover, map discovery, device search, hardware health,
 several sites, change history, live view, the outbound proxy and the installer's newest questions) are tested with demo data and test servers only.
 All commands as an admin user with `sudo`. The app itself never runs as root.
@@ -18,7 +18,7 @@ no stable release exists, the newest pre-release; if you run the newest stable r
 is the development version (commits after the last release, not a release): never recommended. A number picks
 another one, `0` stays (use that when you run it only to apply a config change). If there is nothing newer, it
 asks whether to run the installation checks anyway; **Enter stops**. It only goes forward. Without questions:
-`install.sh --version TAG` (a release tag, e.g. `v0.2.9-beta`).
+`install.sh --version TAG` (a release tag, e.g. `v0.3.0-beta`).
 
 Coming from 0.1.2 or earlier, once: `sudo git -C /opt/switch-overview pull`, then the installer.
 
@@ -28,20 +28,20 @@ itself: it asks the old one, which only holds a link. Installed before that? Onc
 ```bash
 sudo git -C /opt/switch-overview remote set-url origin https://github.com/andy-d-70/av-switch-management.git
 sudo git -C /opt/switch-overview fetch --force --tags origin
-sudo git -C /opt/switch-overview reset --hard v0.2.9-beta
+sudo git -C /opt/switch-overview reset --hard v0.3.0-beta
 sudo /opt/switch-overview/install.sh
 ```
 
 `reset --hard` replaces the program files and drops changes made to them by hand (check first with
 `sudo git -C /opt/switch-overview status --short`). Configuration, users and data stay. The history was rewritten,
 so the installer cannot do this step itself. Running the development version? Use `origin/main` instead of
-`v0.2.9-beta`. Otherwise `d` in the installer takes the development version.
+`v0.3.0-beta`. Otherwise `d` in the installer takes the development version.
 
 Installed before 2026-12-17? The project's history was rewritten that day, and the installer of those versions
 cannot move to a newer release by itself. Once (needs unchanged files in `/opt/switch-overview`; data and settings are not touched):
 
 ```bash
-sudo git -C /opt/switch-overview fetch --force --tags origin && sudo git -C /opt/switch-overview reset --hard v0.2.9-beta && sudo /opt/switch-overview/install.sh
+sudo git -C /opt/switch-overview fetch --force --tags origin && sudo git -C /opt/switch-overview reset --hard v0.3.0-beta && sudo /opt/switch-overview/install.sh
 ```
 
 **`sudo /opt/switch-overview/install.sh` updates all prerequisites** (the Debian packages listed
@@ -61,7 +61,7 @@ proxy (`install.sh --setup proxy`). The reason is in `app.log` (`update check fa
 
 **Server:** Debian 13 (tested); Debian 12 or Ubuntu Server 24.04+ should work (untested). Python 3.11+, NTP on. **Size:** small; a modest VM is enough.
 
-**Network:** server -> switches UDP 161; clients -> server TCP 8443; during install and
+**Network:** server -> switches UDP 161 (and TCP 4443 if you use the API user); clients -> server TCP 8443; during install and
 update, internet access to the package mirrors, github.com and PyPI, directly or through an
 HTTP proxy (see *Behind an outbound proxy*).
 
@@ -525,6 +525,15 @@ sites, which win over `config.yaml`. Map and VLAN list across all sites use the 
 
 The file is read in your browser; only VLAN IDs, colours and types (e.g. "Audio Dante")
 are sent to the server. The types are shown in the VLAN list of the port details.
+
+### Or read them over the switch's web interface (optional)
+
+1. On the switch, create a user of the lowest level (read only).
+2. In the app: *Admin > Baseline > SNMP > API user*: enter it, choose a switch, *Test*, then *Save*.
+3. Colours and types are then read when an administrator presses *Refresh*; colours picked by hand stay.
+
+The password is stored encrypted and sent only to the switches. Each switch's certificate is
+remembered at the first use; after it changes, press *Forget certificates*.
 
 ## VLAN colours and neighbour discovery (optional)
 

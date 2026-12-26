@@ -432,6 +432,14 @@ const devicesOf = (site) => [...site.switches, ...(site.routers || [])].sort((x,
 // the physical interfaces of a router drawn like the ports of a switch: a port's facts on mouse-over or click, the
 // uplinks coloured. "sw" and "menu" are given to administrators looking at an added router
 const UPLINK_FILL = "#4c8dff", STANDBY_FILL = "#e8a33d";
+// Refresh by an administrator also reads the VLAN colours over the switch's web API, where an API user is set
+async function readColours(sw) {
+  render();                                        // at once; the web interface of a switch may take long or not answer
+  if (!me.admin) return;
+  const r = await api(`/api/vlan-read/${encodeURIComponent(sw.id)}`, { method: "POST" }).catch(() => null);
+  if (r?.result?.ok) render();
+}
+
 function routerPanel(d, sw, menu, tools = []) {
   const list = (d.interfaces || []).filter((i) => /^(ether|wlan|wifi)/.test(i.type || ""));
   if (!list.length) return null;
@@ -644,7 +652,8 @@ function renderSites(data, discovered = []) {
               col("off", off ? `${off} disabled` : ""),
               col("poe", ...(poeOf(reachable) ? [poeLoad(inside), el("span", { class: "poe-text" }, poeOf(reachable))] : [])),
               col("away", away ? el("span", { title: `${away} W on offline or disabled switches` }, `⚠ ${away} W off`) : ""),
-              col("state", dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable")))),
+              // nothing to reach: no dot and no "all reachable"
+              col("state", ...(inside.length || allRouters.length ? [dot(bad ? "bad" : "ok"), bad ? ` ${bad} unreachable` : " all reachable"] : []))))),
         tiles && !shown.length ? (below ? null : el("p", { class: "muted empty" }, "No switches yet. Move some here with the ☰ on a switch.")) : tiles);
       if (handle) draggable(section, handle, ".site-row", (ids) => { markUnsaved(list); sortLike(data.sites, ids); });
       if (!arranging) {
@@ -734,9 +743,10 @@ function renderSites(data, discovered = []) {
     search, me.can_discover ? el("button", { class: "btn light", type: "button", onclick: () => openManual(managed(data.sites)) }, "Add switch") : null,
     me.admin && me.can_discover ? button("Autodiscover", openAuto) : null,
     me.admin ? button("New site", () => newSite()) : null,
+    me.portable && me.admin && !all.length && guideOff() ? button("Guide", () => guideShow(true)) : null,
     me.admin ? button("Arrange", () => { arranging = true; renderSites(data, discovered); }) : null,
     me.can_edit_colors && (me.admin || data.sites.some((s) => canOn(s, "colors"))) ? el("button", { class: "btn light", type: "button", onclick: () => openImport(data) }, "Import VLAN colours") : null),
-    !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", tagBar || "", list, discoveredFolder(discovered, managed(data.sites)) || "",
+    !me.admin && !data.sites.length ? el("p", { class: "alert" }, "No sites are selected for you yet. Ask an administrator.") : "", guideCard(data, discovered) || "", tagBar || "", list, discoveredFolder(discovered, managed(data.sites)) || "",
     removedCard(data.removed) || "", dismissedCard(data.dismissed) || "");
   $("#sites").replaceChildren(el("div", { class: "layout dash" }, side.node, main));
   followRefresh();               // a refresh that was started before this page was drawn goes on showing its circle
@@ -1255,12 +1265,16 @@ function navGroup(host, label, items) {
   placeUnder(menu, button);
   host.replaceChildren(button, menu);
 }
+// the portable app: one person on one computer, so what a server has for its users and its network is left out
+const SERVER_ONLY = ["#/syslog", "#/users", "#/alerting", "#/security", "#/setup", "#/intercom"];
+const portablePage = (i) => !me.portable || !Array.isArray(i) || !SERVER_ONLY.includes(i[1]);
 function topNav() {
+  if (me.portable) for (const id of ["#report", "#message-settings", "#inbox", "#update"]) $(id).hidden = true;
   $("#events-nav").hidden = !me.events;
   navGroup($("#assets-nav"), "Inventory", [["inventory", "Switches", "#/inventory"], ["vendors", "Vendors", "#/devices"], ["inventory", "Devices", "#/clients"], ["inventory", "Racks", "#/racks"]]
     .filter(([feature]) => me.features.includes(feature)).map(([, text, href]) => [text, href]));
-  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], ["STP advisor", "#/stp"], ["VLAN links", "#/vlan-links"], ["Baseline", [["Switches", "#/baseline/switches"], ["SNMP", "#/baseline/snmp"]]], ["Syslog", "#/syslog"], "hr", ["Users", "#/users"],
-    ["Alerting", "#/alerting"], ["Security", "#/security"], ["Settings", "#/settings"], ["Journal", "#/journal"], ["Setup check", "#/setup"]] : []);
+  navGroup($("#admin-nav"), "Admin", me.admin ? [["Server status", "#/status"], ["Network", "#/network"], ["STP advisor", "#/stp"], ["VLAN links", "#/vlan-links"], ["Baseline", [["Switches", "#/baseline/switches"], ["SNMP", "#/baseline/snmp"], ["STP", "#/baseline/stp"]]], ["Syslog", "#/syslog"], "hr", ["Users", "#/users"],
+    ["Alerting", "#/alerting"], ["Security", "#/security"], ["Settings", "#/settings"], ["Journal", "#/journal"], ["Setup check", "#/setup"]].filter(portablePage).concat(me.portable ? [["Backup and import", "#/portable"]] : []) : []);
 }
 placeUnder($("#account-menu"), $("#account"));
 $("#account-menu").addEventListener("click", (e) => { if (e.target.closest("button:not(.theme)")) $("#account-menu").hidePopover(); });
@@ -2418,7 +2432,7 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
     const at = !peek && !sw.preview && me.admin ? sites.sites.find((s) => s.id === sw.site.id) : null;
     const listed = at && [...at.switches, ...(at.routers || [])].find((s) => s.id === sw.id);
     const tools = !listed ? [] : [
-      liveControl(sites, sw, peek) && el("button", { class: "btn light panel-refresh", type: "button", title: "Refresh", onclick: render }, "↻ Refresh"),
+      liveControl(sites, sw, peek) && el("button", { class: "btn light panel-refresh", type: "button", title: "Refresh", onclick: () => readColours(sw) }, "↻ Refresh"),
       liveControl(sites, sw, peek), ...handoutControls({ ...sw, data: asSwitch(d) })].filter(Boolean);
     if (d.hw?.firmware) content.append(el("p", { class: "muted" }, el("b", {}, "Firmware "), d.hw.firmware));
     content.append(routerCard(d, listed ? sw : null, panelMenu(), tools));
@@ -2589,7 +2603,7 @@ function renderSwitch(sites, sw, peek = null, shown = null) {
   content.append(el("div", { class: "card frontcard" },
     el("div", { class: "card-head" }, el("h2", {}, "Front panel"), el("span", { class: "muted" }, "port colour = untagged VLAN"),
       el("span", { class: "spacer" }), patch ? patch.tools : null, poe ? poe.tools : null,
-      liveChoice ? el("button", { class: "btn light panel-refresh", type: "button", title: "Refresh", onclick: render }, "↻ Refresh") : null, liveChoice, handoutPick, inkPick, handout,
+      liveChoice ? el("button", { class: "btn light panel-refresh", type: "button", title: "Refresh", onclick: () => readColours(sw) }, "↻ Refresh") : null, liveChoice, handoutPick, inkPick, handout,
       ...(menu ? burger(menu, sw.name) : [])),
     patch ? patch.bar : null,
     el("div", { class: "panel-grid" }, el("div", { class: "panel-wrap" }, front.node), detail), legend));
@@ -3708,7 +3722,7 @@ function renderSettings(users, server, retention, writes) {
     el("div", { class: "settings" },
       settingsGroup("switches", "Switches", [...part("set-sites", "general", "snmp"), writesCard(writes), ...part("discovery"), sourcesCard()]),
       settingsGroup("looks", "Appearance", [optionsCard(), tagsCard(users)]),
-      settingsGroup("data", "Server and data", [...(server.managed ? [backupSettingsCard(server.values)] : []), retentionCard(retention)]),
+      settingsGroup("data", "Server and data", [...(server.managed && !me.portable ? [backupSettingsCard(server.values)] : []), retentionCard(retention)]),
       settingsGroup("debug", "Debug options", [sizesCard()])));
 }
 
@@ -3774,7 +3788,7 @@ async function render() {
     $("#login-page").hidden = true; $("#app").hidden = false;
     simulationBar();
     $("#sites").hidden = !!page; $("#switch").hidden = !page;
-    topNav(); $("#my-password").hidden = !me.can_change_password; $("#message-settings").hidden = !!me.simulated_by; otpBanner(); showFreeze();
+    topNav(); $("#my-password").hidden = !me.can_change_password; $("#message-settings").hidden = !!me.simulated_by || me.portable; otpBanner(); showFreeze();
     if (me.language && me.language !== LANG && keepLanguage(me.language)) { location.reload(); return; }
     if (me.password_expired) {                          // the server answers nothing else until it is changed
       $("#sites").hidden = false; $("#switch").hidden = true;
@@ -3869,6 +3883,17 @@ async function render() {
     if (location.hash === "#/baseline/snmp" && me.admin) {
       const data = await api("/api/snmp-profiles");
       if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderSnmpProfiles(data); }
+      return;
+    }
+    if (location.hash === "#/baseline/stp" && me.admin) {
+      const data = await api("/api/stp/profile");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderStpProfile(data); }
+      return;
+    }
+    if (me.portable && SERVER_ONLY.includes(location.hash)) { location.replace("#/"); return; }
+    if (location.hash === "#/portable" && me.admin && me.portable) {
+      const data = await api("/api/portable");
+      if (nav === navigation) { $("#crumb").replaceChildren(); $("#fresh").replaceChildren(); renderPortable(data); }
       return;
     }
     if (location.hash === "#/setup" && me.admin) {

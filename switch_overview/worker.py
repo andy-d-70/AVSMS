@@ -7,13 +7,15 @@ the web app must go through this one loop, because pysnmp engines belong to a lo
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 from typing import Any, Awaitable, Callable
 
 
 class Worker:
     def __init__(self) -> None:
-        self.loop = asyncio.new_event_loop()
+        # Windows' default loop reports a refused UDP datagram as a failed socket; SNMP runs on the plain one
+        self.loop = asyncio.SelectorEventLoop() if sys.platform == "win32" else asyncio.new_event_loop()
         self.thread = threading.Thread(target=self.loop.run_forever, name="snmp", daemon=True)
         self.thread.start()
 

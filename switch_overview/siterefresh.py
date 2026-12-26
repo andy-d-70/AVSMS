@@ -28,11 +28,13 @@ def register(app: FastAPI, state: dict[str, Any], cfg, require_user, same_origin
             return []
         return [site, *[s for s in seen.sites if s.parent == site_id]]
 
-    async def job(site_id: str, switches: list) -> None:
+    async def job(site_id: str, switches: list, who: dict | None) -> None:
         poller = state["poller"]
         async def one(sw) -> None:
             try:
                 await poller.poll(sw)
+                if who and (read := state.get("vlan_read")):      # an administrator's refresh: colours too
+                    await read(sw, who)
             finally:
                 waiting.get(site_id, set()).discard(sw.id)          # done, answered or not
 
@@ -60,7 +62,7 @@ def register(app: FastAPI, state: dict[str, Any], cfg, require_user, same_origin
         last[site_id] = time.monotonic()
         running[site_id] = {s.id for s in sites}
         waiting[site_id] = {sw.id for sw in switches}
-        task = asyncio.create_task(job(site_id, switches))
+        task = asyncio.create_task(job(site_id, switches, user if user["admin"] else None))
         tasks.add(task)
         task.add_done_callback(tasks.discard)
         return {"started": True, "running": True, "wait": 0, "switches": len(switches)}

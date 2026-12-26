@@ -33,7 +33,7 @@ from pysnmp.entity import engine as snmpengine
 from pysnmp.entity.rfc3413 import ntfrcv
 from pysnmp.proto.api import v2c
 
-from . import access, auth as authmod, config, neighbors, netaccess, settings, snmp
+from . import access, auth as authmod, config, neighbors, netaccess, settings, snmp, winport
 
 log = logging.getLogger("switch_overview.traps")
 
@@ -562,6 +562,8 @@ class Monitor:
                 self.ports.clear()
                 return
             await asyncio.sleep(0)               # lets the old socket go
+            if winport.portable:                 # the portable app listens to nobody
+                return
             if self.cfg.demo:
                 self.error = "demo mode: there are no switches to hear"
             else:

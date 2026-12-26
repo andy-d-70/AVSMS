@@ -171,12 +171,17 @@ class IgnoreTest(unittest.TestCase):
 
 
 class ClientPortTest(unittest.TestCase):
-    def advice(self, *ports):
+    def advice(self, *ports, wanted=frozenset(stpadvice.PROFILE)):
         rows = {"one": {"snapshot": {"sys": {"name": "one"}, "ports": list(ports), "rstp": {"priority": 32768, "root": True}}}}
         cfg = config.parse({"sites": [{"name": "A", "switches": [{"name": "one", "host": "192.0.2.1"}, {"name": "two", "host": "192.0.2.2"}]}]})
         # "switch: ports" per advice, as the page shows them
         return {a["title"]: " ".join(f"{w['name']}: {', '.join(map(str, w['ports']))}" for w in a.get("ports", []))
-                for a in stpadvice.advise(cfg, rows)["advice"]}
+                for a in stpadvice.advise(cfg, rows, wanted)["advice"]}
+
+    def test_an_empty_baseline_checks_no_setting(self):
+        bad = {**GOOD, "root_guard": False, "tcn_guard": False, "bpdu_guard": False, "auto_edge": False}
+        self.assertEqual(self.advice(client(1, **bad), wanted=frozenset()), {})
+        self.assertIn("Client ports with BPDU Filter on", self.advice(client(1, **{**GOOD, "bpdu_filter": True}), wanted=frozenset()))
 
     def test_good_client_ports_say_nothing(self):
         self.assertEqual(self.advice(client(1, **GOOD), client(2, **GOOD)), {})

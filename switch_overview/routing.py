@@ -14,7 +14,7 @@ from typing import Any, Callable, Literal
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import auth as authmod, mail, mailview, netaccess, settings
+from . import auth as authmod, mail, mailview, netaccess, settings, winport
 
 log = logging.getLogger("switch_overview.routing")
 
@@ -258,6 +258,8 @@ class Sender:
 
     def batches(self) -> list[tuple[str, str, str, mailview.Text | list[str]]]:
         """-> [(mail, address, subject, text) or (teams, url, "", lines)]; moves the pointers on. Blocking."""
+        if winport.portable:                                    # the portable app sends nothing out
+            return []
         store = self.state["store"]
         values = store.settings_get()
         last, changed = store.message_newest()

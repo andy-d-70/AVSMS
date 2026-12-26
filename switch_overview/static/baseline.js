@@ -350,3 +350,33 @@ function renderBaseline(d) {
     } catch { working("baseline", false); /* signed out or the server is away */ }
   }, 3000);
 }
+
+// the STP baseline for client ports (administrators): what the STP advisor checks; empty: nothing
+const STP_PROFILE = [["admin_edge", "Admin edge is on"], ["auto_edge", "Auto Edge is on"], ["bpdu_guard", "BPDU Guard is in effect on edge ports"],
+  ["root_guard", "Root Guard is on"], ["loop_guard", "Loop Guard is off"], ["tcn_guard", "TCN Guard is on"], ["unused_shut", "Unused ports are shut down"]];
+
+function renderStpProfile(d) {
+  const boxes = new Map(STP_PROFILE.map(([name]) => [name, el("input", { type: "checkbox" })]));
+  for (const name of d.checked) if (boxes.has(name)) boxes.get(name).checked = true;
+  const said = el("span", { class: "muted" });
+  const changed = () => { said.textContent = "Not saved yet"; };
+  for (const box of boxes.values()) box.addEventListener("change", changed);
+  const fill = () => { for (const [name, box] of boxes) box.checked = d.recommended.includes(name); changed(); };
+  const clear = () => { for (const box of boxes.values()) box.checked = false; changed(); };
+  const save = async () => {
+    try {
+      await api("/api/stp/profile", { method: "POST", body: JSON.stringify({ checked: [...boxes].filter(([, box]) => box.checked).map(([name]) => name) }) });
+      stpKnown.at = 0;
+      said.textContent = "Saved";
+    } catch (e) { if (!(e instanceof LoginRequired)) said.textContent = e.message; }
+  };
+  $("#sites").replaceChildren(el("div", { class: "status" }, el("div", { class: "toolbar" }, el("h1", {}, "STP baseline")),
+    el("section", { class: "card stp-card" },
+      el("div", { class: "card-head" }, el("h2", {}, "Client ports"), el("span", { class: "spacer" }),
+        el("button", { type: "button", class: "btn primary", onclick: save }, "Save")),
+      el("p", { class: "muted pad" }, "Only ticked settings are checked by the STP advisor. Nothing is written to a switch here."),
+      ...STP_PROFILE.map(([name, label]) => el("div", { class: "card-row" }, el("label", {}, boxes.get(name), " ", el("span", {}, label)))),
+      el("div", { class: "card-row" },
+        el("button", { type: "button", class: "btn light", onclick: fill }, "Fill with recommended values"),
+        el("button", { type: "button", class: "btn light", onclick: clear }, "Empty"), said))));
+}

@@ -75,9 +75,10 @@ async def expire_acks(store, sid: str, snap: dict[str, Any]) -> None:
 
 
 def overview(cfg: AppCfg, rows: dict[str, dict[str, Any]], acks: dict[str, Any] | None = None,
-             types: dict[str, str] | None = None, sightings: dict[str, list] | None = None) -> list[dict[str, Any]]:
+             types: dict[str, str] | None = None, sightings: dict[str, list] | None = None,
+             wanted: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """Every switch (the search finds them all): its issues by port, the priority it should have, BPDU Guard."""
-    advised = stpadvice.advise(cfg, rows)
+    advised = stpadvice.advise(cfg, rows, wanted)
     links = topology.build(cfg, rows)["links"]
     priority = {s["id"]: (s["priority"], s["recommended"]) for n in advised["plan"] for s in n["switches"] if s["recommended"] is not None}
     ports: dict[str, dict[int, list[dict[str, str]]]] = {}
@@ -150,7 +151,8 @@ def register(app: FastAPI, state: dict[str, Any], cfg: AppCfg, admin, same_origi
     async def current() -> list[dict[str, Any]]:
         values = await run(state["store"].settings_get)
         sightings = (await run(state["store"].clients_all))[0] if cfg.client_search_days else {}
-        return await run(overview, cfg, await run(state["store"].snapshots_all), load_acks(values), devicetypes.load(values), sightings)
+        return await run(overview, cfg, await run(state["store"].snapshots_all), load_acks(values), devicetypes.load(values), sightings,
+                         stpadvice.profile(values))
 
     @app.get("/api/stp/switches")
     async def switches(user=Depends(admin)):

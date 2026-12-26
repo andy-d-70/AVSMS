@@ -522,7 +522,7 @@ MAX_CLIENT_ROWS = 300_000
 OFFLINE_ACK = "offline"        # in the acks table: a switch that does not answer is known; ends with its next answer
 SERVER_ACKS = "@server"        # acks.switch_id of an acknowledged server warning (problem = its key)
 
-SEALED = ("mail",)          # settings stored encrypted: they hold a password or client secret
+SEALED = ("mail", "api_user")          # settings stored encrypted: they hold a password or client secret
 _SEAL = "enc:"
 
 
@@ -1107,6 +1107,11 @@ class Store:
                     "INSERT INTO vlan_colors (vlan, color, type, imported) VALUES (?, ?, ?, ?) "
                     "ON CONFLICT(vlan) DO UPDATE SET color=excluded.color, type=excluded.type, imported=excluded.imported",
                     [(*row, row[1]) for row in rows])
+
+    def colors_by_hand(self) -> set[int]:
+        """VLANs whose colour for all sites was chosen (or set back) by hand."""
+        with self._lock:
+            return {r[0] for r in self._db.execute("SELECT vlan FROM vlan_colors WHERE color != COALESCE(imported, '')")}
 
     def colors_reset(self) -> list[int]:
         """VLANs put back to the default colour whose imported colour is still there."""

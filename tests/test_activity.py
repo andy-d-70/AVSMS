@@ -9,7 +9,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from switch_overview import auth, config, demo, journal, status, syslogout
+from switch_overview import auth, config, demo, journal, status, syslogout, winport
 from switch_overview.store import SERVER_ACKS, Store
 from switch_overview.web import create_app
 
@@ -53,7 +53,9 @@ class Base(unittest.TestCase):
 
 class JournalTest(Base):
     def test_every_writing_route_is_classified(self):
-        writing = {(m, r.path) for r in self.app.routes for m in (getattr(r, "methods", None) or ())
+        with mock.patch.object(winport, "portable", True):      # its routes too; a server does not have them
+            app = create_app(self.cfg, poll_fn=demo.poll_switch)
+        writing = {(m, r.path) for r in app.routes for m in (getattr(r, "methods", None) or ())
                    if m in ("POST", "PUT", "DELETE")}
         known = set(journal.ACTIONS) | journal.OWN | journal.NOT_A_CHANGE
         self.assertEqual(writing - known, set())

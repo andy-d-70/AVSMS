@@ -13,6 +13,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import os
 import re
 import time
 from contextlib import asynccontextmanager
@@ -29,7 +30,7 @@ from . import __version__
 from . import auth as authmod
 from . import backup as backupmod
 from .status import OF_SWITCHES
-from . import access, admin, assets, baseline, clients, comments, config, dbcheck, demo, devicetypes, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portadmin, portlimits, portops, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, snmpown, snmpprofiles, stpadvice, stpfix, subsites, sso as ssomod, versions, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes
+from . import access, admin, apivlans, assets, baseline, clients, comments, config, dbcheck, demo, devicetypes, dns as dnslib, features, find, freeze, igmp, intercom, inventory, journal, mapviews, measure, racks, siterefresh, mail, makers, neighbors, netaccess, netbox, news, otpweb, patching, portable, portadmin, portlimits, portops, preview, removal, roles, routing, scan, settingsweb, simulate, sizes, snmp, snmpown, snmpprofiles, stpadvice, stpfix, subsites, sso as ssomod, versions, status, syslogin, syslogout, tags, topology, traps, update, vlanrules, vlans, wizard, writes, winport
 from .worker import Worker
 from .models import is_router, is_switch
 from .poller import Poller
@@ -558,7 +559,7 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             length = request.headers.get("content-length", "")
             limit = MAX_BODY_ANONYMOUS if request.url.path.startswith(ANONYMOUS_PATHS) else MAX_BODY
-            if request.url.path == "/api/backup/upload":     # a whole backup; read only after the admin is checked
+            if request.url.path == "/api/backup/upload" or (request.url.path == "/api/portable/import" and winport.portable):     # a whole backup; read only after the admin is checked
                 limit = backupmod.MAX_UPLOAD
             if "transfer-encoding" in request.headers and not length:
                 refusal = Response("a request needs a length\n", status_code=411, media_type="text/plain")
@@ -936,7 +937,10 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     @app.get("/api/me")
     async def me(request: Request, user=Depends(require_user)):
         return {"password_expired": bool(user.get("password_expired")), "password_min": state["auth"].cfg.password_min,
-                "setup_pending": user["admin"] and (await asyncio.to_thread(state["store"].settings_get)).get(wizard.NAME) == "pending",
+                "portable": winport.portable,
+                # tells a new installation from the one before: the browser keeps what it stored for this address
+                "install": int(os.path.getmtime(cfg.config_path)) if winport.portable else 0,
+                "setup_pending": not winport.portable and user["admin"] and (await asyncio.to_thread(state["store"].settings_get)).get(wizard.NAME) == "pending",
                 "user": user["username"], "title": await headline(), "demo": cfg.demo, "version": __version__,
                 "idle_minutes": state["auth"].idle_limit(user) / 60,
                 "events": user["admin"] or bool(user.get("ports")),
@@ -1706,6 +1710,9 @@ def create_app(cfg: config.AppCfg, poll_fn=None, ldap=None, identify_fn=None, dn
     portlimits.register(app, state, cfg, administrator, same_origin)
     snmpown.register(app, state, cfg, administrator, same_origin, inventory_lock, reapply)
     snmpprofiles.register(app, state, cfg, administrator, same_origin)
+    apivlans.register(app, state, cfg, administrator, same_origin)
+    if winport.portable:
+        portable.register(app, state, cfg, administrator, same_origin)
     portadmin.register(app, state, cfg, administrator, same_origin)
     portops.register(app, state, cfg, administrator, same_origin)
 

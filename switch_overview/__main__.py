@@ -207,7 +207,11 @@ def cmd_serve(cfg: config.AppCfg, args) -> int:
     cert, key = tls_files(cfg, web)
     log.warning("listening on %s://%s:%d", "https" if cert else "http", web.listen, web.effective_port)
     logging.getLogger("uvicorn.access").addFilter(_NoQuery())
-    uvicorn.run(create_app(cfg), host=web.listen, port=web.effective_port, log_level=args.log_level,
+    app = create_app(cfg)
+    if hosts := getattr(args, "allowed_hosts", None):      # the Windows app: only these names, see winapp
+        from starlette.middleware.trustedhost import TrustedHostMiddleware
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
+    uvicorn.run(app, host=web.listen, port=web.effective_port, log_level=args.log_level,
                 log_config=None,      # its lines go through our handlers, also into the log file
                 proxy_headers=False,  # X-Forwarded-For is handled in web.py (trusted_proxies)
                 server_header=False,

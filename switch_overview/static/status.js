@@ -427,7 +427,7 @@ function renderStatus(data) {
         ["Do not answer", String(failed)], ["Disabled", String(polling.disabled)]]),
       facts("Host", [
         ["System", `${host.system}, Python ${host.python}`],
-        ["CPU", `${host.cpus} core${host.cpus === 1 ? "" : "s"}, load ${host.load.join(" / ")}`],
+        ["CPU", `${host.cpus} core${host.cpus === 1 ? "" : "s"}${host.load.length ? `, load ${host.load.join(" / ")}` : ""}`],
         ["Memory", `${percent(host.memory)} used of ${bytes(host.memory_total)}`],
         ["we", bytes(host.app_memory)],
         ["Disk (data)", `${bytes(host.disk_free)} free of ${bytes(host.disk_total)}`],

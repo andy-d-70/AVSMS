@@ -150,7 +150,7 @@ def record(cfg: config.AppCfg) -> dict:
         for i in ids:
             get(f"/api/switches/{i}")
             get(f"/api/switches/{i}/devices")
-        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/racks", "/api/security/features", "/api/settings", "/api/intercom", "/api/retention", "/api/routing", "/api/traps", "/api/writes", "/api/teams", "/api/setup", "/api/baseline", "/api/stp", "/api/stp/switches", "/api/vlan-links", "/api/events", "/api/journal?limit=500&who=&action=", "/api/syslog", "/api/options"):
+        for path in ("/api/me", "/api/sites", "/api/devices", "/api/discovered", "/api/users", "/api/vlans", "/api/login-page", "/api/roles", "/api/mail", "/api/scan", "/api/health", "/api/status", "/api/arp-sources", "/api/security", "/api/inventory", "/api/inventory/devices", "/api/racks", "/api/security/features", "/api/settings", "/api/intercom", "/api/retention", "/api/routing", "/api/traps", "/api/writes", "/api/teams", "/api/setup", "/api/baseline", "/api/stp", "/api/stp/switches", "/api/stp/profile", "/api/api-user", "/api/vlan-links", "/api/events", "/api/journal?limit=500&who=&action=", "/api/syslog", "/api/options"):
             get(path)
         switches = [sw.id for sw in cfg.all_switches() if sw.kind == "switch"]
         for path in [f"{p}" for i in switches for p in (f"/api/port-limits/{i}", f"/api/switches/{i}/snmp")]:

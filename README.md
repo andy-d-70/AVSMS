@@ -12,7 +12,7 @@ patched where. In an AV network the question is usually "what is on that port, a
 dark?" This answers it in the browser, without a login on each switch. Small footprint: a modest VM
 is enough. No Docker, never runs as root. English and German.
 
-> **Status: BETA 0.2.9. Well tested on Debian 13.** [What has been verified on real hardware](#tested-on-real-hardware).
+> **Status: BETA 0.3.0. Well tested on Debian 13.** [What has been verified on real hardware](#tested-on-real-hardware).
 
 Formerly *Switch Overview*; folders, the service and the commands keep the name `switch-overview` for now.
 
@@ -114,6 +114,7 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 
 **VLANs and devices**
 - VLAN list and tracer: pick a VLAN and see every switch, port and trunk it is on, untagged or tagged, and where it is missing; jump with `vlan 17` in the search box or "Trace VLAN" in the top bar; filter, sort, PDF; administrators pick VLAN colours; notes on VLANs
+- VLAN types and colours imported from a configuration export, or read from a NETGEAR switch's web interface with an optional read-only API user
 - Devices by vendor: all devices of a vendor in one VLAN or all, as a list, on the map and as a PDF; vendor patterns, neighbour search, saved lists, tags that follow a vendor; the vendors and neighbours themselves as a list with site filter, columns, PDF and CSV
 - Comments on devices (the MAC address is the asset) and on switches, bulk edit; export of selected devices as a FreeRADIUS users file for MAC authentication
 
@@ -127,7 +128,7 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 - Intercom: requests to the administrators, announcements, alerts also by mail or Microsoft Teams webhook; several messages acknowledged or deleted together
 - VLAN links (administrators): links whose two ends carry different VLANs. A missing tagged VLAN can be added on a general-mode port of a switch with corrections allowed; nothing is removed, trunk ports (also Auto-Trunks) are advice only. **Writing is not yet verified on hardware**
 - Syslog receiver (administrators, menu Admin > Syslog, off by default): the app takes the switches' messages for debugging changes, UDP on port 5514, from known switches only, kept 2 hours; open that port in the firewall
-- STP advisor (administrators): each linked network as a tree with core, backup, distribution and access, the priority now and the recommended one, plus spanning tree advice. A priority recommendation can be ignored, with a note, and shown again. Issues are listed per switch; on a switch with write access and corrections allowed, client ports (and on request bridge priority and BPDU Guard) can be set one at a time, each read back, with a log. Links between switches are only advised, nothing is saved on the switch. **Writing is not yet verified on hardware**
+- STP advisor (administrators): each linked network as a tree with core, backup, distribution and access, the priority now and the recommended one, plus spanning tree advice. Which client port settings count is your STP baseline (*Admin > Baseline > STP*): empty until you fill it, with a button for recommended values. A priority recommendation can be ignored, with a note, and shown again. Issues are listed per switch; on a switch with write access and corrections allowed, client ports (and on request bridge priority and BPDU Guard) can be set one at a time, each read back, with a log. Links between switches are only advised, nothing is saved on the switch. **Writing is not yet verified on hardware**
 - Device types (administrators): set AP, switch, phone, camera and so on for many devices at once in Inventory > Devices; kept per MAC address and shown on the switch page and in the STP advisor, where a port with a switch or router behind it is advice only
 - **Switch baseline** (administrators, menu Admin > Baseline; several named ones with a default, chosen per site or switch): say how switches should be set (syslog, NTP, DNS, time zone,
   location, SSH, Telnet, management network), per site where needed. Switches are read once a day and the differences listed;
@@ -158,6 +159,7 @@ Only the latest release gets fixes. Report vulnerabilities privately as describe
 NETGEAR AV Line switches:
 
 - **Read:** ports, VLANs, neighbours, PoE and link state by SNMP v2c; hardware health
+- **API user:** VLAN list with types and colours over the switch's web interface (not every model)
 - **Traps:** link and PoE traps of a switch arrive over SNMPv3 and show up as events
 - **Write (optional, off by default, SNMPv3 with a write user of its own, enabled per switch):**
   - restart the device on a PoE port (some series): [docs/POE.md](docs/POE.md); on several ports at once (not yet verified on hardware)
@@ -175,6 +177,7 @@ NETGEAR AV Line switches:
 - **Seen in SNMP answers only, functions not yet on hardware:** device search, hardware health, the core from spanning tree priority, switches in several sites
 - **Tested with demo or made-up data only:** link aggregation, error counters, PoE budget, change history, live view, acknowledging hardware messages, PoE class, router interface details, RouterOS router nodes, VLAN-group names in per-user limits, SNMP settings per switch, the NetBox export (no import into a real NetBox yet)
 - **Alerts:** the alerts, log and teams are tested with local test traps only; Teams not against a real tenant
+- **Windows portable app:** tried on Windows and working; not every function checked there
 - **Login and server:** LDAP, single sign-on (made-up provider only), roles, disabled switches, pm2, uninstall, the installer's release choice and log rotation, password reset with a real mail server, network scan, autodiscover, discovery from the map, the outbound proxy, Safari / iPad
 - A healthy fan reporting a code NETGEAR's definition does not list (shown as normal); some models list more fans than they have
 
@@ -182,6 +185,11 @@ NETGEAR AV Line switches:
 
 - Debian 13 (well tested); Debian 12 and Ubuntu Server should work. Python 3.11+, `python3-venv`
 - SNMP v2c or v3 read access from the server to the switches
+- Optional: TCP 4443 from the server to the switches, for the API user
+
+## Windows portable app (beta)
+
+The same app on one Windows PC (64 bit), without installation, reachable from that PC only. Build the zip on Linux with `python3 tools/build_windows.py` (needs Go), unpack it on the PC and start `AVSwitch.exe` (tray icon). It offers to install or update in `%LOCALAPPDATA%\AVSwitch` (no administrator rights; data is kept), or runs from the unpacked folder. The program is not signed, so Windows may warn. Its data, including switch credentials, is in the `data` folder next to it; anyone who can copy that folder has them, so use an encrypted disk and delete it when done. It has the switch functions, without the server features (users and roles, mail, syslog and trap receivers, HTTPS, the built-in update) and without the vendor list. *Admin > Backup and import* exports the setup to one encrypted file and imports it into the next installation (a server's backup can be imported too), and keeps backups in a folder.
 
 ## Demo
 

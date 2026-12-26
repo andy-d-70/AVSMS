@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException
 
-from . import __version__, intercom, journal, routing
+from . import __version__, intercom, journal, routing, winport
 from .config import AppCfg
 
 log = logging.getLogger("switch_overview.status")
@@ -88,7 +88,8 @@ def own_disk(database: str, now: float | None = None) -> int:
                     info = os.lstat(os.path.join(folder, name))
                 except OSError:
                     continue
-                total += getattr(info, "st_blocks", 0) * 512
+                blocks = getattr(info, "st_blocks", None)        # not on Windows: the file's size
+                total += info.st_size if blocks is None else blocks * 512
     _own.update(at=now, bytes=total)
     return total
 
@@ -111,9 +112,15 @@ def host(database: str) -> dict[str, Any]:
         system = platform.freedesktop_os_release().get("PRETTY_NAME", platform.system())
     except OSError:
         system = platform.system()
-    load = os.getloadavg()
+    if winport.WINDOWS:                  # no load average there
+        load, percent = [], winport.cpu_percent()
+        total_b, free_b = winport.memory()
+        total, free = (total_b // 1024, free_b // 1024) if total_b else (None, None)
+    else:
+        load = os.getloadavg()
+        percent = round(100 * load[1] / cpus, 1)
     return {"app_disk": own_disk(database), "system": system, "python": platform.python_version(), "cpus": cpus,
-            "load": [round(v, 2) for v in load], "cpu": round(100 * load[1] / cpus, 1),
+            "load": [round(v, 2) for v in load], "cpu": percent,
             "memory_total": total * 1024 if total else None,
             "memory_free": free * 1024 if free is not None else None,
             "memory": round(100 * (1 - free / total), 1) if total and free is not None else None,

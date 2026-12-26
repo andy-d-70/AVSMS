@@ -38,6 +38,12 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("POST", "/api/stp/fix"): "stp_fix",
     ("POST", "/api/stp/ack"): "stp_ack",
     ("POST", "/api/stp/ignore"): "stp_ack",
+    ("POST", "/api/stp/profile"): "baseline_save",
+    ("POST", "/api/api-user"): "api_user",
+    ("POST", "/api/portable/options"): "backup_options",
+    ("POST", "/api/portable/now"): "backup_now",
+    ("POST", "/api/portable/export"): "backup_download",
+    ("POST", "/api/portable/import"): "backup_upload",
     ("POST", "/api/device-types"): "device_type",
     ("POST", "/api/syslog"): "syslog_receiver",
     ("POST", "/api/vlan-links/fix"): "vlan_link_fix",
@@ -154,6 +160,8 @@ OWN = {
 }
 # looking, signing in (recorded in auth.py) and view settings
 NOT_A_CHANGE = {
+    ("POST", "/api/api-user/test"),                    # signs in to one switch and reads, saves nothing
+    ("POST", "/api/vlan-read/{switch_id}"),          # journals itself, only when a colour changed
     ("POST", "/api/baseline/check"),           # reads the switches again
     ("POST", "/api/baseline/syntax"),
     ("POST", "/api/switches/{switch_id}/ports-admin/preview"),      # only looks

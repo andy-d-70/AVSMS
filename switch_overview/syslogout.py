@@ -20,6 +20,8 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Any
 
+from . import winport
+
 log = logging.getLogger("switch_overview.syslog")
 
 APP = "av-switch"
@@ -88,7 +90,7 @@ class Forwarder(logging.Handler):
     def __init__(self, store):
         super().__init__(logging.WARNING)
         self.store = store
-        self.target = load(store.settings_get().get("syslog"))
+        self.target = None if winport.portable else load(store.settings_get().get("syslog"))
         self.state: dict[str, Any] = {"error": None, "sent_at": None}
         self._lines: deque[bytes] = deque(maxlen=1000)
         self._wake = threading.Event()

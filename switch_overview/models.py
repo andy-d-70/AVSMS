@@ -34,6 +34,11 @@ def is_switch(model: str | None, descr: str | None) -> bool:
                 or re.search(r"\bswitch(es|ing)?\b", descr or "", re.I))
 
 
+def has_av_api(model: str | None, descr: str | None) -> bool:
+    """A NETGEAR AV Line model, whose web interface the API user signs in to."""
+    return bool(_MODEL_RE.search(f"{model or ''} {descr or ''}"))
+
+
 def is_router(model: str | None, descr: str | None) -> bool:
     """A MikroTik device running RouterOS, or a pfSense firewall: polled through its interface table."""
     return bool(re.search(r"\b(RouterOS|MikroTik|pfSense)\b", f"{model or ''} {descr or ''}", re.I))

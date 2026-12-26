@@ -92,10 +92,62 @@ function snmpProfileCard(lists, profile, done) {
   return card;
 }
 
+// The optional account for the switches' web API: VLAN types and colours, read when an administrator presses Refresh
+function apiUserCard() {
+  const user = el("input", { type: "text", maxlength: 64, autocomplete: "off" });
+  const password = el("input", { type: "password", maxlength: 128, autocomplete: "new-password" });
+  const msg = el("p", { class: "muted" });
+  const list = el("div");
+  const load = () => api("/api/api-user").then((d) => {
+    user.value = d.user;
+    password.placeholder = d.set ? "unchanged" : "";
+    list.replaceChildren(...d.results.map((r) => el("p", { class: r.ok ? "muted" : "alert" }, el("span", { translate: "no" }, r.name), ": ", el("span", {}, r.text))));
+  }).catch((e) => adminError(msg, e));
+  const save = async (values) => {
+    try {
+      await api("/api/api-user", { method: "POST", body: JSON.stringify(values) });
+      password.value = ""; msg.textContent = "Saved";
+      await load();
+    } catch (e) { adminError(msg, e); }
+  };
+  load();
+  // try the entries above on one switch: signs in and lists the VLANs, saves and changes nothing
+  let chosen = "";
+  const found = el("div"), pick = el("div", { class: "pick-row" });
+  api("/api/sites").then((d) => {
+    const choices = d.sites.flatMap((s) => s.switches.map((w) => ({ id: w.id, name: w.name, site: s.name })));
+    pick.replaceChildren(switchPicker(choices, "Switch to test with", (id) => { chosen = id; found.replaceChildren(); }).picker);
+  }).catch((e) => adminError(msg, e));
+  const swatch = (colour) => { const box = el("span", { class: "api-swatch" }, "■ "); box.style.color = colour; return box; };
+  const test = async () => {
+    if (!chosen) { found.replaceChildren(el("p", { class: "alert" }, "Choose a switch first")); return; }
+    found.replaceChildren(el("p", { class: "muted pad" }, "Testing …"));
+    try {
+      const r = await api("/api/api-user/test", { method: "POST", body: JSON.stringify({ switch_id: chosen, user: user.value, password: password.value }) });
+      found.replaceChildren(...(r.ok ? [el("p", { class: "muted pad" }, `It works. ${r.vlans.length} VLANs read.`),
+        el("table", { class: "ports" }, el("thead", {}, el("tr", {}, ...["VLAN", "Name", "Type", "Colour"].map((h) => el("th", {}, h)))),
+          el("tbody", {}, ...r.vlans.map((v) => el("tr", {}, el("td", { class: "num" }, String(v.id)), el("td", { translate: "no" }, v.name),
+            el("td", { translate: "no" }, v.type), el("td", { translate: "no" }, v.color ? swatch(v.color) : "", v.color || "–")))))]
+        : [el("p", { class: "alert" }, r.text)]));
+    } catch (e) { adminError(msg, e); found.replaceChildren(); }
+  };
+  return el("div", { class: "card" },
+    el("div", { class: "card-head" }, el("h2", {}, "API user (VLAN types and colours)")),
+    el("p", { class: "muted pad" }, "Optional. An account of the lowest level (read only) on the switches. Used only when an administrator presses Refresh."),
+    el("div", { class: "card-row" }, el("span", { class: "muted" }, "User"), user),
+    el("div", { class: "card-row" }, el("span", { class: "muted" }, "Password"), password),
+    el("div", { class: "card-row" },
+      el("button", { type: "button", class: "btn primary", onclick: () => save({ user: user.value, password: password.value }) }, "Save"),
+      el("button", { type: "button", class: "btn light", onclick: () => save({}) }, "Remove"),
+      el("button", { type: "button", class: "btn light", onclick: () => save({ user: user.value, forget_certificates: true }) }, "Forget certificates")),
+    msg, el("div", { class: "card-row" }, el("span", { class: "muted" }, "Test with switch"), pick,
+      el("button", { type: "button", class: "btn light", onclick: test }, "Test")), found, list);
+}
+
 function renderSnmpProfiles(data) {
   const reload = () => api("/api/snmp-profiles").then((d) => { if (location.hash === "#/baseline/snmp") renderSnmpProfiles(d); }).catch((e) => adminError($("#sites"), e));
   const add = el("div", { class: "card" }, el("div", { class: "card-head" }, el("h2", {}, "New profile")), snmpProfileForm(data, null, reload));
   $("#sites").replaceChildren(el("div", { class: "toolbar" }, el("h1", {}, "SNMP baseline"), el("a", { class: "nlink", href: "#/" }, "← Sites")),
     el("p", { class: "muted" }, "Named sets of SNMP settings. Nothing is written to a switch here; a profile is used when a switch or a network scan is set up."),
-    el("div", { class: "settings" }, ...data.profiles.map((p) => snmpProfileCard(data, p, reload)), add));
+    el("div", { class: "settings" }, ...data.profiles.map((p) => snmpProfileCard(data, p, reload)), add, apiUserCard()));
 }

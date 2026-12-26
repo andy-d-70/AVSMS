@@ -185,7 +185,7 @@ function serverSettingsCards(data) {
   };
   const sites = sitesCard(v, keep, redraw);
   sites.id = "set-sites";
-  return [
+  const cards = [
     plainCard("General and polling", "How often switches are read and what the app is called.", "general", [
       { key: "title", label: "Title" },
       { key: "poll_interval_minutes", label: "Poll every (minutes)", type: "number", placeholder: "15" },
@@ -235,6 +235,8 @@ function serverSettingsCards(data) {
       { key: "admin_groups", label: "Administrator groups (one per line)", type: "lines", tip: "Members of these groups become administrators here. One group ID per line. Keep this list short." },
     ], login.oidc || {}, keep, (values) => (values.issuer ? { ...values, enabled: login.oidc?.enabled ?? true } : {})),
   ];
+  // the portable app has no directory, single sign-on or login rules of its own
+  return me.portable ? cards.filter((c) => !["login", "ldap", "sso"].includes(c.dataset.section)) : cards;
 }
 
 // --- backups: when and where (the password and the keys stay on the server) ----------------
