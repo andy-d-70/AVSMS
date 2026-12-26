@@ -56,6 +56,18 @@ def launcher() -> bytes:
         return Path(tmp, "AVSwitch.exe").read_bytes()
 
 
+def go_license() -> str:
+    """The notice of the Go that builds AVSwitch.exe, taken from that installation (Go's own file, or Debian's)."""
+    root = subprocess.run(["go", "env", "GOROOT"], check=True, capture_output=True, text=True).stdout.strip()
+    own, debian = Path(root, "LICENSE"), Path("/usr/share/doc/golang-go/copyright")
+    if own.exists():
+        text = own.read_text(encoding="utf-8")
+    else:
+        part = debian.read_text(encoding="utf-8").split("License: Go\n Copyright")[1].split("SUCH DAMAGE.")[0]
+        text = "\n".join("" if line == " ." else line[1:] for line in ("  Copyright" + part + "SUCH DAMAGE.").split("\n")) + "\n"
+    return "AVSwitch.exe is built with Go and contains its runtime and standard library.\n\n" + text.lstrip()
+
+
 def main() -> int:
     cache = OUT / "cache"
     wheels = cache / f"wheels-{PYTHON}"
@@ -92,6 +104,7 @@ def main() -> int:
         for f in files:
             put(f"app/{f}", (ROOT / f).read_bytes())
         put("AVSwitch.exe", launcher())
+        put("app/LICENSE-GO.txt", go_license())      # in app/, so that it is installed too
         put("README.txt", README.replace("\n", "\r\n"))
     sha = hashlib.sha256(target.read_bytes()).hexdigest()
     (OUT / f"{name}.zip.sha256").write_text(f"{sha}  {name}.zip\n")
